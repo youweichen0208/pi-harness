@@ -5,8 +5,10 @@ import { join, resolve } from "node:path";
 
 export interface DocumentExtensionSettings {
 	backgroundEnabled: boolean;
-	/** Pre-authorize desktop control for every new conversation of this service. On by default; any single conversation can still be revoked. */
+	/** Authorize provisional desktop-control sessions while allowing explicit per-session choices to override it. */
 	desktopDefaultEnabled: boolean;
+	/** Allow ordinary conversations of the Desktop client to use background browser text and navigation actions. */
+	browserGlobalEnabled: boolean;
 }
 
 export function documentDataDir(): string {
@@ -25,8 +27,8 @@ function readSettings(): Record<string, unknown> {
 }
 
 function validate(value: Record<string, unknown>): DocumentExtensionSettings {
-	const result: DocumentExtensionSettings = { backgroundEnabled: true, desktopDefaultEnabled: true };
-	for (const key of ["backgroundEnabled", "desktopDefaultEnabled"] as const) {
+	const result: DocumentExtensionSettings = { backgroundEnabled: true, desktopDefaultEnabled: true, browserGlobalEnabled: false };
+	for (const key of ["backgroundEnabled", "desktopDefaultEnabled", "browserGlobalEnabled"] as const) {
 		if (value[key] !== undefined) {
 			if (typeof value[key] !== "boolean") throw new Error(`${key} must be a boolean`);
 			result[key] = value[key];

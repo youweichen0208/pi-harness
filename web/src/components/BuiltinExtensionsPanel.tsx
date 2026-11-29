@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { FiMonitor, FiServer, FiCode, FiSearch } from "react-icons/fi";
+import { FiMonitor, FiServer, FiCode, FiSearch, FiGlobe } from "react-icons/fi";
 import { useT } from "../i18n";
 import { withToken } from "../auth-token";
 import { getClientId } from "../use-chat";
@@ -8,12 +8,13 @@ import type { BuiltinExtensionsRequest, BuiltinExtensionsState } from "../types"
 const labels = {
 	"background-bash": ["backgroundTitle", "backgroundHint"],
 	"desktop-control": ["desktopControl", "desktopControlHint"],
+	"embedded-browser": ["embeddedBrowserGlobal", "embeddedBrowserGlobalHint"],
 	mcp: ["builtinMcp", "builtinMcpHint"],
 	codemode: ["builtinCodemode", "builtinCodemodeHint"],
 	"tool-search": ["builtinSearch", "builtinSearchHint"],
 } as const;
 
-const icons = { "background-bash": FiCode, "desktop-control": FiMonitor, mcp: FiServer, codemode: FiCode, "tool-search": FiSearch };
+const icons = { "background-bash": FiCode, "desktop-control": FiMonitor, "embedded-browser": FiGlobe, mcp: FiServer, codemode: FiCode, "tool-search": FiSearch };
 
 export function BuiltinExtensionsPanel({ cwd, conversationId, ready, canReload, reload, openNative }: {
 	cwd: string; conversationId: string; ready: boolean; canReload: boolean;
@@ -65,12 +66,12 @@ export function BuiltinExtensionsPanel({ cwd, conversationId, ready, canReload, 
 			const [title, description] = labels[item.id];
 			const Icon = icons[item.id];
 			const status = item.status;
-			const toggleableItem = item.id === "background-bash" || item.id === "desktop-control";
+			const toggleableItem = item.id === "background-bash" || item.id === "desktop-control" || item.id === "embedded-browser";
 			const version = item.settingsVersion ?? state?.documentVersion;
 			return <article className="ext-row builtin-row" key={item.id} data-builtin-id={item.id}>
 				<span className="builtin-icon" aria-hidden="true"><Icon /></span><div className="builtin-row-content"><div className="builtin-row-head"><div><strong>{t(title)}</strong><p className="settings-description">{t(description)}</p></div>
 					<span className="builtin-status" data-status={status}>{t(({ loaded: "builtinLoaded", disabled: "builtinDisabled", pending: "builtinPending", unavailable: "builtinUnavailable", error: "builtinError" } as const)[status])}</span>
-					{toggleableItem ? <input className="ext-switch" type="checkbox" role="switch" aria-label={`${t("extEnable")} ${t(title)}`} checked={item.enabled ?? false} disabled={busy || !ready || !version || item.enabled === undefined} onChange={event => void change({ action: "builtin-toggle", conversationId, id: item.id as "background-bash" | "desktop-control", enabled: event.target.checked, version: version! })} />
+					{toggleableItem ? <input className="ext-switch" type="checkbox" role="switch" aria-label={`${t("extEnable")} ${t(title)}`} checked={item.enabled ?? false} disabled={busy || !ready || !version || item.enabled === undefined} onChange={event => void change({ action: "builtin-toggle", conversationId, id: item.id as "background-bash" | "desktop-control" | "embedded-browser", enabled: event.target.checked, version: version! })} />
 						: <button onClick={openNative}>{t("builtinSettings")}</button>}
 				</div>
 				{item.id === "desktop-control" && state?.documentVersion && <label className="builtin-default"><input className="ext-switch" type="checkbox" role="switch" aria-label={t("desktopDefaultOn")} checked={item.desktopDefault ?? false} disabled={busy || !ready} onChange={event => void change({ action: "builtin-toggle", conversationId, id: "desktop-control", enabled: event.target.checked, version: state.documentVersion! })} /><span>{t("desktopDefaultOn")}</span><small className="settings-description">{t("desktopDefaultOnHint")}</small></label>}
@@ -81,7 +82,7 @@ export function BuiltinExtensionsPanel({ cwd, conversationId, ready, canReload, 
 				<details><summary>{t("extDetails")}</summary>
 					<p>{t("builtinTools")}: <code>{item.tools.join(", ") || "—"}</code></p>
 					{item.commands.length > 0 && <p>{t("builtinCommands")}: <code>{item.commands.map(command => `/${command}`).join(", ")}</code></p>}
-					{toggleableItem && item.id !== "desktop-control" && <button disabled={busy || !ready || !canReload || !state?.canReload} onClick={reload}>{t("extReload")}</button>}
+					{item.id === "background-bash" && <button disabled={busy || !ready || !canReload || !state?.canReload} onClick={reload}>{t("extReload")}</button>}
 				</details></div>
 			</article>;
 		})}</div>

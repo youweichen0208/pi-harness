@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from "react";
-import { FiChevronDown, FiCopy, FiGlobe, FiMousePointer } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiCopy, FiGlobe, FiMousePointer } from "react-icons/fi";
 import { appendComposerText } from "../composer-text";
 import { copyText } from "../clipboard";
 import { useChatT } from "../i18n";
@@ -116,10 +116,13 @@ export function BrowserSnapshotCard({
 			{open && (
 				<div className="snap-body">
 					{data && (
-						<header>
-							<strong className="snap-title">{title}</strong>
-							{data.url && <div className="snap-url">{data.url}</div>}
-							<div className="snap-counts">{counts}</div>
+						<header className="snap-page">
+							<span className="snap-status" aria-hidden="true"><FiCheck /></span>
+							<div className="snap-page-copy">
+								<strong className="snap-title">{title}</strong>
+								{data.url && <div className="snap-url">{data.url}</div>}
+								<div className="snap-counts">{counts}</div>
+							</div>
 						</header>
 					)}
 					<div className="snap-tabs" role="tablist" aria-label={t("browserActionSnapshot")}>
@@ -167,7 +170,7 @@ export function BrowserSnapshotCard({
 										<h4>{t("snapBody")}</h4>
 										{text && copyButton(t("snapCopyText"), text)}
 									</div>
-									<div className="snap-text">{(expanded ? text : preview) || t("snapEmptyText")}</div>
+									<div className={`snap-text${text ? "" : " empty"}`}>{(expanded ? text : preview) || t("snapEmptyText")}</div>
 									{text.trim() !== preview && (
 										<button className="snap-action" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
 											{t(expanded ? "snapLess" : "snapMore")}

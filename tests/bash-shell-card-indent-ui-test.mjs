@@ -1,6 +1,5 @@
-// 展开的 Shell 卡落在命令标签正下方，不与命令行同层（ui-design 4.2）：
-// 多行组与单命令组的 .bash-row-body 都缩进 26px（图标列 15–16px + 间距 10px），
-// 卡片左缘与命令文字左缘对齐（±2px）。Model-free, deterministic fixture.
+// 展开的 Shell 卡与命令胶囊／单命令灰块左缘对齐（ui-design 4.2），
+// 卡片左右 inset 一致，不再额外缩进到命令文字下。Model-free, deterministic fixture.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -94,44 +93,45 @@ try {
 	const group = await page.evaluate(() => {
 		const head = document.querySelector('.process-group.open .process-group-head');
 		const rows = document.querySelector('.process-group.open .process-group-rows');
-		const state = document.querySelector('.process-group.open .bash-row.ok .bash-state');
+		const state = document.querySelector('.process-group.open .bash-row.ok .command-status-dot.success');
 		const text = document.querySelector('.process-group.open .bash-row.ok .bash-row-subtitle');
 		const rowsBox = rows.getBoundingClientRect();
 		return {
 			borderLeftWidth: getComputedStyle(rows).borderLeftWidth,
 			rowsVsHead: rowsBox.left - head.getBoundingClientRect().left,
 			stateDisplay: getComputedStyle(state).display,
+			stateWidth: getComputedStyle(state).width,
 			lineToText: Math.round(text.getBoundingClientRect().left - (rowsBox.left + 1)),
 		};
 	});
 	assert.equal(group.borderLeftWidth, '1px', 'expanded list hangs on a left guide line');
 	assert(group.rowsVsHead >= 8 && group.rowsVsHead <= 12, `rows indent under the header (got ${group.rowsVsHead})`);
-	assert.equal(group.stateDisplay, 'none', 'expanded group children drop the repeated terminal icon');
-	assert(group.lineToText >= 8 && group.lineToText <= 16, `guide line to command text gap (got ${group.lineToText})`);
+	assert.equal(group.stateDisplay, 'block', 'the absolutely positioned status light remains visible');
+	assert.equal(group.stateWidth, '6px', 'the status light keeps its specified size');
+	assert(group.lineToText >= 26 && group.lineToText <= 34, `guide line to command text gap (got ${group.lineToText})`);
 	await page.locator('.process-group.open .bash-row-head').first().click();
 	await page.locator('.process-group.open .bash-row .bash-row-body .bash-shell-card').first().waitFor();
 	const multi = await geometry(page);
-	assert.equal(multi.paddingLeft, '7px', 'iconless multi-row group body padding-left');
+	assert.equal(multi.paddingLeft, '0px', 'iconless multi-row detail aligns with the command chip');
 	assert.equal(multi.bodyVsHead, 0, 'body block itself stays on the row line');
-	assert(Math.abs(multi.cardVsHead - 7) <= 1, `shell card nests 7px under the iconless row, got ${multi.cardVsHead}`);
-	assert(Math.abs(multi.cardVsLabel) <= 2, `shell card aligns under the command label, got ${multi.cardVsLabel}`);
+	assert(Math.abs(multi.cardVsHead) <= 1, `shell card aligns with the command chip, got ${multi.cardVsHead}`);
+	assert(Math.abs(multi.cardVsLabel + 10) <= 2, `shell card sits one chip-padding left of the label, got ${multi.cardVsLabel}`);
 
-	// B) 单命令组（无组头）：行本身是浅灰命令块（无图标），卡片缩进到块内文字下方（12px）。
+	// B) 单命令与多命令共用组头、时间线和命令胶囊，详情卡与胶囊左缘对齐。
 	const solo = bash('b-solo', 'echo solo');
 	await send([user('u-solo', '一条命令'), assistant('a-solo', solo), result(solo)]);
 	await page.locator('.process-group.single-command .bash-row-head').first().waitFor();
-	assert.equal(await page.locator('.process-group.single-command .bash-row.ok .bash-state').first().evaluate(el => getComputedStyle(el).display), 'none', 'single command block drops the terminal icon');
+	assert.equal(await page.locator('.process-group.single-command .command-status-dot.success').first().isVisible(), true, 'single command uses the same success light');
 	await page.locator('.process-group.single-command .bash-row-head').first().click();
 	await page.locator('.process-group.single-command .bash-row-body .bash-shell-card').first().waitFor();
 	const single = await geometry(page);
-	assert.equal(single.paddingLeft, '12px', 'single-command body padding-left');
-	assert(Math.abs(single.cardVsHead - 12) <= 1, `single-command shell card nests 12px, got ${single.cardVsHead}`);
-	assert(Math.abs(single.cardVsLabel) <= 2, `single-command card aligns under label, got ${single.cardVsLabel}`);
+	assert.equal(single.paddingLeft, '0px', 'single-command detail aligns with the gray command block');
+	assert(Math.abs(single.cardVsHead) <= 1, `single-command shell card aligns with the block, got ${single.cardVsHead}`);
+	assert(Math.abs(single.cardVsLabel + 10) <= 2, `single-command card sits one block-padding left of the label, got ${single.cardVsLabel}`);
 	assert(single.bodyVsHead === 0, 'single-command body block stays on the row line');
 
-	// C) 命令 + 图片读取同轮：读取不进命令组（2026-12 用户决定）——组头只写
-	// 「运行了命令」，读取行在组外正文行级，✓ 与组头图标同一条左线，
-	// 展开的图片缩进在读取行标签列（24px）。
+	// C) 命令 + 图片读取同轮：读取不进命令组或时间线，组头只写
+	// 「运行了命令」，读取行在组外正文行级，展开的图片缩进 24px。
 	const imgRead = { type: 'toolCall', id: 'read1', name: 'read', argumentsText: JSON.stringify({ path: 'assets/icon.png' }) };
 	const imgResult = { id: 'r-read1', role: 'toolResult', toolCallId: 'read1', toolName: 'read', isError: false, toolOutputUrl: '/api/tool-output?toolCallId=read1', content: [{ type: 'text', text: 'Read image file [image/jpeg]\n[Image: original 3136x240, displayed at 2000x153. Multiply coordinates by 1.57 to map to original image.]' }, { type: 'image', dataUrl: 'data:image/png;base64,' + readFileSync('build/icon.png').toString('base64') }] };
 	await send([user('u-mixed', '跑命令再读图'), assistant('a-mixed', c1, c2, imgRead), result(c1), result(c2), imgResult]);
@@ -147,6 +147,7 @@ try {
 		const iconBox = document.querySelector('.toolcall-read .toolcall-read-icon').getBoundingClientRect();
 		return {
 			readInsideGroup: group.contains(read),
+			readHasTimeline: read.closest('.tool-timeline') !== null,
 			stateDisplay: getComputedStyle(state).display,
 			groupHeadIcon: x('.process-group .process-group-icon'),
 			readIcon: iconBox.left,
@@ -156,6 +157,7 @@ try {
 		};
 	});
 	assert.equal(mixed.readInsideGroup, false, 'read row renders outside the command group');
+	assert.equal(mixed.readHasTimeline, false, 'read row renders without a timeline next to commands');
 	assert.equal(mixed.stateDisplay, 'none', 'a successful read shows no ✓ state glyph');
 	assert(Math.abs(mixed.readIconSize - 16) <= 1, `read icon uses the shared borderless 16px line icon, got ${mixed.readIconSize}`);
 	assert(Math.abs(mixed.readIcon - mixed.groupHeadIcon) <= 2, `read icon shares the prose left line with the group icon, got ${mixed.readIcon} vs ${mixed.groupHeadIcon}`);

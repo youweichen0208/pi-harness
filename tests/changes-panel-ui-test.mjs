@@ -74,7 +74,8 @@ try {
 	assert.equal(await page.locator('.bash-group-head').count(), 0);
 	const singleHead = page.locator('.process-group.single-command > .process-group-head.single-head');
 	assert.equal(await singleHead.count(), 1, 'a single successful command keeps a quiet label row');
-	assert.equal(await singleHead.locator('.process-group-chevron').count(), 0, 'the label row is not a toggle');
+	assert.equal(await singleHead.locator('.process-group-chevron').count(), 1, 'single and multi-command headers share the same toggle');
+	assert.equal(await singleHead.getAttribute('aria-expanded'), 'true');
 	assert.equal(await page.locator('.command-turn-summary').count(), 0);
 	await page.locator('.bash-row').waitFor({state:'visible'});
 	assert.match(await page.locator('.bash-row').textContent(), /git status/);

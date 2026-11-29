@@ -386,11 +386,19 @@
 	--tool-text: #8c8c8c;
 	/* 工具行参考样式：无边框灰色线性图标、浅蓝灰路径胶囊、灰耗时。 */
 	--tool-icon-fg: #6b7280;
-	--tool-dot-done: #f08c28;
 	--tool-pill-bg: #ecf1f6;
 	--tool-pill-fg: #0b63a5;
 	--tool-time-fg: #6e6e73;
 	--tool-command-fg: #646367;
+	--command-track: #e5e7eb;
+	--command-status-pending: #737373;
+	--command-status-running: #3b82f6;
+	--command-status-success: #16a34a;
+	--command-status-background: #b45309;
+	--command-status-failed: #dc4444;
+	--command-status-cancelled: var(--command-status-pending);
+	--tool-card-head-bg: var(--bg-elev);
+	--tool-card-border: var(--border-soft);
 	--thinking-text: #8f8f8f;
 	--shell-text: #666666;
 	--shell-border: #dedede;
@@ -5009,9 +5017,9 @@ button.toolcall-head:focus-visible {
 .toolcall-code.numbered { position: relative; display: block; padding: 4px 0; border: 0; border-radius: 0; background: transparent; font: 12px/1.65 var(--mono); font-variant-ligatures: none; }
 .toolcall-code.numbered .read-code-line { display: flex; align-items: flex-start; }
 .toolcall-code.numbered .read-code-num { flex: none; min-width: 40px; padding: 0 8px 0 0; text-align: right; color: var(--text-faint); background: transparent; position: sticky; left: 0; z-index: 1; user-select: none; -webkit-user-select: none; }
-.toolcall-code.numbered .read-code-text { flex: 1; min-width: 0; padding-right: 12px; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; color: var(--text); background: transparent; }
+.toolcall-code.numbered .read-code-text { flex: 1; min-width: 0; padding-right: 12px; padding-left: var(--read-indent, 0ch); text-indent: calc(-1 * var(--read-indent, 0ch)); white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font-variant-ligatures: none; font-feature-settings: "liga" 0, "calt" 0; color: var(--text); background: transparent; }
 .toolcall-code.numbered.no-wrap .read-code-line { width: max-content; min-width: 100%; }
-.toolcall-code.numbered.no-wrap .read-code-text { white-space: pre; overflow-wrap: normal; }
+.toolcall-code.numbered.no-wrap .read-code-text { padding-left: 0; text-indent: 0; white-space: pre; overflow-wrap: normal; }
 .toolcall-code.numbered.no-wrap .read-code-num { background: var(--bg-elev); }
 .toolcall-code.numbered:hover .copy-btn { opacity: 1; }
 /* Syntax palette mirrors the edit diff (.change-lines) so a read and an edit
@@ -10647,11 +10655,17 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 	--output-bg: #202329;
 	--tool-text: var(--text-faint);
 	--tool-icon-fg: #9299a4;
-	--tool-dot-done: #f5a453;
 	--tool-pill-bg: rgb(122 152 205 / 0.16);
 	--tool-pill-fg: #8ab6e8;
 	--tool-time-fg: var(--text-faint);
 	--tool-command-fg: var(--text-dim);
+	--command-track: #374151;
+	--command-status-pending: #737373;
+	--command-status-running: #60a5fa;
+	--command-status-success: #4ade80;
+	--command-status-background: #fbbf24;
+	--command-status-failed: #f87171;
+	--command-status-cancelled: var(--command-status-pending);
 	--thinking-text: var(--text-faint);
 	--shell-text: var(--text-dim);
 	--shell-border: var(--border);
@@ -14490,40 +14504,15 @@ html.pi-desktop .design-workspace .topbar { height: 48px; min-height: 48px; }
 
 /* Failure summaries keep recovery actions visible and technical details quiet. */
 
-/* Message flow: a completed single command is a row, not a card (29a). */
-.design-workspace .process-group.single-command { border: 0; background: transparent; margin-block: 4px 12px; padding: 0; }
-.design-workspace .single-command > .process-group-rows { padding: 0; border: 0; }
-.design-workspace .single-command .bash-group, .design-workspace .single-command .bash-group-items, .design-workspace .single-command .bash-row { border: 0; background: transparent; margin: 0; padding: 0; }
-.design-workspace .single-command .bash-row-head { display: flex; gap: 8px; min-height: 28px; padding: 2px 0; background: transparent; }
-/* 每一行的开头固定是状态点（✓ / ✗ / 转圈），后面才是可读名称/命令，最右是结果
-   计数（docs/ui-design.md 4.2「✓ 绿 / ✗ 红 … 右侧元信息」）。
-   这里曾给命令加 `order: -2` 把文字提到状态点前面，导致同一列里命令行的绿点跑到
-   文字右侧、编辑卡的点却在左侧，两种工具行的起始位置对不齐。 */
-.design-workspace .single-command .bash-row.ok .bash-inline-command { display: block; min-width: 0; max-width: 75%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); font: 11px/1.7 var(--mono); }
-.design-workspace .single-command .bash-row.ok .bash-inline-result { display: inline; color: var(--green); font: 11px var(--mono); }
-.design-workspace .single-command .bash-row.ok .bash-state { color: var(--green); }
-.design-workspace .single-command .bash-row.ok :is(.bash-readable-title, .bash-command-secondary, .bash-extra-lines) { display: none; }
-.design-workspace .single-command .bash-row.ok .bash-row-stats { margin-left: 0; color: var(--green); font: 11px var(--mono); }
-.design-workspace .single-command .bash-row-head > svg:last-child { margin-left: auto; color: var(--text-faint); }
-.design-workspace .single-command .bash-row.run { border: 1px solid var(--border-soft); border-radius: var(--r-md); padding: 10px 14px; }
-.design-workspace .single-command .bash-row.run .bash-row-head { min-height: 30px; }
-.design-workspace .process-group.ok:not(.single-command) > .process-group-head { background: transparent; border: 0; min-height: 26px; }
-.design-workspace .process-group.ok:not(.single-command) > .process-group-head .process-group-chevron { margin-left: 2px; }
-@media (max-width: 600px) {
-	.design-workspace .single-command .bash-row-head { flex-wrap: wrap; }
-	.design-workspace .single-command .bash-row.ok .bash-inline-command { max-width: 100%; flex: 1 1 65%; }
-}
-:root .design-workspace .process-group.single-command > .process-list { padding: 0; border: 0; }
-:root .design-workspace .process-group.single-command .bash-row-head { padding: 2px 0; }
-:root .design-workspace .process-group.single-command .bash-row.ok .bash-inline-command { flex: 0 1 auto; font-size: 11px; color: var(--text-muted); }
-:root .design-workspace .process-group.single-command .process-list .bash-group-items > .bash-row.run { border: 0; padding: 0; }
+.design-workspace .process-group.ok > .process-group-head { background: transparent; border: 0; min-height: 26px; }
+.design-workspace .process-group.ok > .process-group-head .process-group-chevron { margin-left: 2px; }
 
 /* Expanded successful groups expose the original command, with quiet per-row status. */
-:root .design-workspace .process-group.ok:not(.single-command).open { background: transparent; }
-:root .design-workspace .process-group.ok:not(.single-command).open .bash-row.ok .bash-inline-command { display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); font: 11px/1.8 var(--mono); }
-:root .design-workspace .process-group.ok:not(.single-command).open .bash-row.ok :is(.bash-readable-title, .bash-command-secondary, .bash-extra-lines, .bash-inline-result) { display: none; }
-:root .design-workspace .process-group.ok:not(.single-command).open .bash-row.ok :is(.bash-state, .bash-row-stats) { color: var(--text-muted); flex: none; }
-:root .design-workspace .process-group.ok:not(.single-command).open .bash-row-head { gap: 8px; }
+:root .design-workspace .process-group.ok.open { background: transparent; }
+:root .design-workspace .process-group.ok.open .bash-row.ok .bash-inline-command { display: block; flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-muted); font: 11px/1.8 var(--mono); }
+:root .design-workspace .process-group.ok.open .bash-row.ok :is(.bash-readable-title, .bash-command-secondary, .bash-extra-lines, .bash-inline-result) { display: none; }
+:root .design-workspace .process-group.ok.open .bash-row.ok .bash-row-stats { color: var(--text-muted); flex: none; }
+:root .design-workspace .process-group.ok.open .bash-row-head { gap: 8px; }
 .tree-hidden-summary { display: flex; gap: 7px; align-items: baseline; width: calc(100% - 20px); margin: 14px 10px; padding: 8px 10px; border: 1px dashed var(--border-soft); border-radius: var(--r-md); background: transparent; color: var(--text-muted); font: 12px/1.6 var(--sans); text-align: left; cursor: pointer; }
 .tree-hidden-summary > span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-faint); }
 .tree-hidden-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -14572,8 +14561,6 @@ html.pi-desktop .design-workspace .topbar { height: 48px; min-height: 48px; }
    checklist keeps the quiet card. */
 :root .design-workspace .todo-checklist { background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--r-lg); margin-block: 12px 18px; overflow: hidden; }
 :root .design-workspace .process-group .bash-row { border: 0; background: transparent; padding: 0; }
-:root .design-workspace .process-group .bash-row.ok .bash-state { color: var(--green); }
-:root .design-workspace .process-group .bash-row.run .bash-state,
 :root .design-workspace .process-group .bash-row.run .bash-row-stats { color: var(--text-faint); }
 .plan-progress-toggle { display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px; border: 0; background: transparent; color: var(--text-muted); font: 13px/1.5 var(--sans); text-align: left; cursor: pointer; }
 .plan-progress-segments { display: flex; gap: 4px; flex: 0 1 144px; min-width: 60px; }
@@ -14894,10 +14881,10 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .process-list .bash-row, :root .design-workspace .process-list .bash-group-items > .bash-row:first-child { border-top: 0; }
 :root .design-workspace .process-list .bash-group-head { background: transparent; }
 :root .design-workspace .process-group { margin: 6px 0 12px; border: 0; border-radius: 0; background: transparent; overflow: visible; }
-:root .design-workspace .process-group > .process-group-head, :root .design-workspace .process-group.ok:not(.single-command) > .process-group-head { padding: 2px 0; min-height: 26px; gap: 8px; background: transparent; border: 0; }
+:root .design-workspace .process-group > .process-group-head, :root .design-workspace .process-group.ok > .process-group-head { padding: 2px 0; min-height: 26px; gap: 8px; background: transparent; border: 0; }
 :root .design-workspace .process-group > .process-group-rows { margin: 0; padding: 2px 0; border-top: 0; }
 /* Codex 式展开：行列表挂在组头图标下方的竖引导线右侧。 */
-:root .design-workspace .process-group.open:not(.single-command) > .process-group-rows { margin-left: 10px; padding: 2px 0 2px 6px; border-left: 1px solid color-mix(in srgb, var(--text-faint) 25%, transparent); }
+:root .design-workspace .process-group.open > .process-group-rows { margin-left: 10px; padding: 2px 0 2px 6px; border-left: 1px solid color-mix(in srgb, var(--text-faint) 25%, transparent); }
 /* 已结束且收起的列表没有框，只留一行 [图标] 运行了命令 ›（可点开）。 */
 :root .design-workspace .process-group-summary-line { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0; padding: 2px 0; border: 0; background: transparent; color: var(--text-dim); text-align: left; font: 12.5px/1.6 var(--sans); cursor: pointer; }
 :root .design-workspace .process-group-summary-line:hover { color: var(--text); }
@@ -14905,7 +14892,6 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .process-group-summary-line .process-group-chevron { color: var(--text-faint); }
 /* 命令行。 */
 :root .design-workspace .bash-row-head { align-items: baseline; gap: 10px; min-height: 26px; padding: 3px 0; }
-:root .design-workspace .bash-row-head .bash-state { align-self: center; }
 :root .design-workspace .bash-row-head:hover { background: transparent; }
 :root .design-workspace .bash-row-head .bash-inline-command { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-faint); font: 12.5px/1.7 var(--mono); text-overflow: ellipsis; white-space: nowrap; }
 :root .design-workspace .bash-row-name { flex: none; color: var(--text); font: 500 13px/1.7 var(--sans); }
@@ -14916,9 +14902,8 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .bash-row-head:is([aria-expanded="true"], :focus-visible) > svg { opacity: 1; }
 :root .design-workspace .bash-row-head:focus { outline: none; }
 :root .design-workspace .bash-row-head:focus-visible > svg { outline: 2px solid var(--text-dim); outline-offset: 2px; border-radius: var(--r-sm); }
-/* 无输出的失败/未执行行是终态事实：✗/− 行首已说明一切，不再展开重复命令的
-   Shell 卡。箭头保留占位但隐藏（stats 自带 margin-left:auto，不会位移），
-   禁用态不响应悬停底色。 */
+/* 无输出的失败/未执行行已由状态灯表达结果，不再展开重复命令的 Shell 卡。
+   箭头保留占位但隐藏，禁用态不响应悬停底色。 */
 .bash-row-head > svg.quiet-chevron { visibility: hidden; }
 .bash-row-head:disabled { cursor: default; }
 :root .design-workspace .bash-row-head:disabled:hover { background: transparent; }
@@ -15106,7 +15091,7 @@ span.rich-math { display: inline-block; }
    `max-width: 75%` 截断的摘要（`.bash-inline-command`）在展开状态下只是同一
    条命令的重复，中间的省略号还会被误读成命令本身坏了。收起时它是这一行的全部
    信息，必须保留。
-   `.process-group.ok:not(.single-command).open` 对同一元素写了 `display: block`，
+   `.process-group.ok.open` 对同一元素写了 `display: block`，
    特异性 (0,10,0)；与其继续堆类名打架（本文件已经被同类问题坑过），这里用一个
    只控制显隐的 `!important`——不参与间距，不会静默压掉后续规则。 */
 :root .design-workspace .bash-row-head[aria-expanded="true"] > .bash-inline-command { display: none !important; }
@@ -15120,28 +15105,7 @@ span.rich-math { display: inline-block; }
    `web/src/text-script.ts` 的 `isCjkDominant()`，阈值 0.6，混排段落保持西文
    设置不动——一段里中英交替本来就会产生混合行距，收紧只会挤到英文词。 */
 :root .design-workspace .view-pane:not(.wiki-view) .main .msg-text:has(.md.md-cjk) { line-height: 1.68; }
-:root .design-workspace .process-group .bash-row.run :is(.bash-state, .bash-row-stats) { color: var(--progress-text); }
-:root .design-workspace .process-group .bash-row.run .bash-state .thinking-spinner {
-	border-color: color-mix(in srgb, var(--progress-text) 26%, transparent);
-	border-top-color: var(--progress-text);
-}
-/* 同一个圆环在命令行的 `.bash-state` 里被挤成 2px 宽的一条：该元素是
-   `display: inline-grid; width: 12px` 的网格容器，而内部 12px 的圆环作为自动列
-   的最小内容撑不开它，列宽塌到 2px（`place-items` 居中后两侧被裁掉）。以前的蓝色
-   圆环在这里同样残缺，只是不太显眼。给它固定的 12×12 盒子并让圆环留一点边距，
-   绿环才是完整的圆。 */
-:root .design-workspace .process-group .bash-row.run .bash-state {
-	display: inline-grid;
-	place-items: center;
-	width: 12px;
-	height: 12px;
-	overflow: hidden;
-}
-:root .design-workspace .process-group .bash-row.run .bash-state .thinking-spinner {
-	width: 10px;
-	height: 10px;
-	border-width: 1.5px;
-}
+:root .design-workspace .process-group .bash-row.run .bash-row-stats { color: var(--progress-text); }
 
 /* 折叠行的箭头必须紧贴文字结尾。
    12549 那条 `flex: 0 100 auto` 把预览撑成父级 100% 宽，`.msg-collapsed-body`
@@ -15177,16 +15141,9 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .view-pane:not(.wiki-view) .main .msg-assistant .msg-text .md > p,
 :root .design-workspace .view-pane:not(.wiki-view) .main .msg-user .msg-text .md > p { margin-block: 10px; }
 
-/* 命令行的展开箭头同样紧贴文字，不推到容器最右边。
-   行布局是 `状态 · 命令 · 结果(4.6s) · >`，其中箭头被 `margin-left: auto`
-   （14437 的 single-command 规则）和默认的 flex 排列挤到最右，`4.6s` 后面就
-   空着几十个字符——用户读完命令和耗时，视线不会继续往右扫，等于看不见这个
-   「可展开」的提示。折叠摘要行（.msg-collapsed）之前是同一个毛病，这里保持
-   两处一致：箭头跟在内容后面。
-   箭头仍然只在展开时或悬停时出现（12576 的规则不动），所以收起态的行首和
-   行尾都不会因为鼠标移动而跳动。 */
-:root .design-workspace .process-group .bash-row-head > svg,
-:root .design-workspace .single-command .bash-row-head > svg { margin-left: 0; }
+/* 命令行的展开箭头紧跟命令与耗时，不被 flex 排列推到容器最右。
+   箭头只在展开、悬停或键盘聚焦时出现，隐藏仍保留原位置。 */
+:root .design-workspace .process-group .bash-row-head > svg { margin-left: 0; }
 :root .design-workspace .process-group .bash-row-head > svg { margin-left: 2px; }
 /* 命令名与耗时之间不要再被 flex 拉开：结果留在命令后面，箭头紧跟其后。 */
 :root .design-workspace .process-group .bash-row-head .bash-row-stats { margin-left: 2px; }
@@ -15226,8 +15183,7 @@ span.rich-math { display: inline-block; }
    就出现一段说不清来源的断档（实测头部 30px、内容 15px）。
    改成居中对齐并让头部按内容高度收缩：箭头、状态点、命令文字在同一条中线上，
    头部贴着正文，不再留出这半行空。 */
-/* 特异性要压过 `14439` 的 `.single-command .bash-row.run .bash-row-head`
-   （4 个类 + min-height: 30px），否则运行过的单条命令仍然停在 30px。 */
+/* 各状态与命令数量共用同一行高，展开箭头不会撑高行头。 */
 :root .design-workspace .process-group:is(.single-command, .ok, .err, .run) .bash-row-head,
 :root .design-workspace .process-group .bash-row:is(.ok, .err, .run) .bash-row-head {
 	align-items: center;
@@ -15236,8 +15192,8 @@ span.rich-math { display: inline-block; }
 }
 :root .design-workspace .process-group .bash-row-head > svg { align-self: center; }
 
-/* Only failed edit/write details use a card; normal tool rows stay borderless. */
-:root .design-workspace .msg-body > .change-card.err,
+/* 折叠的错误行保留原错误卡；展开的 Edit／Write 使用统一 Tool Card。 */
+:root .design-workspace .msg-body > .change-card.err:not(.tool-card),
 :root .design-workspace .msg-body > .change-group.err {
 	margin: 10px 0;
 	border: 1px solid color-mix(in srgb, var(--red) 42%, var(--border));
@@ -15246,9 +15202,9 @@ span.rich-math { display: inline-block; }
 	overflow: hidden;
 	padding-inline: 14px;
 }
-:root .design-workspace .msg-body > .change-card.err > .change-card-head,
+:root .design-workspace .msg-body > .change-card.err:not(.tool-card) > .change-card-head,
 :root .design-workspace .msg-body > .change-group.err > .change-group-head { min-height: 32px; }
-:root .design-workspace .msg-body > .change-card.err > .change-card-body { border-top: 1px solid var(--border-soft); padding-inline: 0; }
+:root .design-workspace .msg-body > .change-card.err:not(.tool-card) > .change-card-body { border-top: 1px solid var(--border-soft); padding-inline: 0; }
 
 /* 分组头内部对齐：箭头居中、计数靠右。
    头部栏是一条 32px 的横条，里面的箭头必须垂直居中、计数推到最右（与代码块
@@ -15629,7 +15585,6 @@ span.rich-math { display: inline-block; }
 
 /* Running work shares the green breathing dot; waiting keeps the brand mark. */
 .running-indicator { vertical-align: middle; }
-:root .design-workspace .process-group .bash-row.run .bash-state { width: 16px; overflow: visible; }
 .design-workspace .toolcall.run .toolcall-status::before { display: none; }
 
 /* Terminal semantics retain their original text and whitespace. */
@@ -16463,10 +16418,9 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	overflow-wrap: anywhere;
 }
 
-/* 成功行只显示终端图标与命令，点击后在行下展开 Shell 详情。 */
+/* 成功行显示绿色状态灯与命令，点击后在行下展开 Shell 详情。 */
 :root .design-workspace .bash-row-subtitle { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--tool-command-fg); font: 400 12.5px/20px var(--mono); letter-spacing: 0; }
 :root .design-workspace .bash-row-body { margin: 6px 0; padding: 0; }
-:root .design-workspace .process-group.single-command .bash-row-body { margin: 6px 0; padding: 0 8px; }
 .bash-detail-card { background: transparent; border-radius: 0; padding: 2px 0; margin: 0 0 12px; }
 .bash-detail-card:last-of-type { margin-bottom: 0; }
 .bash-detail-card .bash-detail-heading { justify-content: space-between; min-height: 0; padding: 0 0 8px; border-bottom: 0; color: var(--text); font-size: 13px; }
@@ -16478,8 +16432,8 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .bash-detail-card .bash-row-actions { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
 @media (max-width: 560px) { .bash-detail-card { padding: 2px 0; } }
 
-/* Streaming command/thought labels shimmer in neutral gray, without a green light. */
-.bash-row-subtitle > :is(.streaming-color, .current-command-step) {
+/* 文本流光与命令状态灯分离：文字保持中性灰，灯色只表达执行状态。 */
+.bash-row-subtitle > :is(.streaming-color, .current-command-step, .bash-syntax) {
 	display: inline-block;
 	max-width: 100%;
 	overflow: hidden;
@@ -16503,40 +16457,25 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root .design-workspace .process-group-summary-line,
 :root .design-workspace .process-group > .process-group-head { font: 400 14px/20px var(--command-font); letter-spacing: 0; }
 /* Expanded settled groups use the same dark label as the collapsed reference. */
-:root .design-workspace .process-group.ok:not(.single-command) > .process-group-head { color: var(--text); }
+:root .design-workspace .process-group.ok > .process-group-head { color: var(--text); }
 :root .design-workspace .process-group .bash-row.ok .bash-row-subtitle { color: var(--tool-command-fg); }
-:root .design-workspace .process-group.open:not(.single-command) > .process-group-rows { border-left-color: color-mix(in srgb, var(--text-faint) 14.7%, transparent); }
+:root .design-workspace .process-group.open > .process-group-rows { border-left-color: var(--command-track); transition: border-left-color 150ms ease-out; }
 :root .design-workspace .process-group .bash-row.ok > .bash-row-head { gap: 8px; min-height: 37px; padding-block: 8px; }
-/* 展开的命令组：父级图标已表示工具类型，成功子行不再重复终端图标（2026-11 用户决定
-   「去掉重复图标」）；运行 / 失败 / 未执行保留状态标记。 */
-:root .design-workspace .process-group.open:not(.single-command) .bash-row.ok .bash-state { display: none; }
-:root .design-workspace .process-group.open:not(.single-command) .bash-row.ok .bash-row-body { padding-left: 7px; }
+/* 展开的命令组：父级图标表示工具类型，每条命令只保留自己的执行状态灯。 */
+:root .design-workspace .process-group.open .bash-row.ok .bash-row-body { padding-left: 7px; }
 
-/* 单命令是「运行了命令」标签行 + 下方浅灰命令块：标签行无箭头不可点，灰块缩进到
-   标签文字正下方（16px 图标 + 8px 间距 = 24px），无行内图标、等宽命令、整块可点
-   （2026-11 用户截图）。 */
-:root .design-workspace .process-group.single-command > .process-group-head { color: var(--text); cursor: default; }
-:root .design-workspace .process-group.single-command.ok > .process-group-rows { padding-left: 24px; }
-:root .design-workspace .process-group.single-command .bash-row.ok > .bash-row-head { gap: 0; min-height: 0; margin: 2px 0; padding: 10px 12px; border-radius: var(--r-md); background: var(--code-bg); }
-:root .design-workspace .process-group.single-command .bash-row.ok > .bash-row-head:is(:hover, :focus-visible) { background: var(--code-bg); }
-:root .design-workspace .process-group.single-command .bash-row.ok .bash-state { display: none; }
-:root .design-workspace .process-group.single-command .bash-row.ok .bash-inline-command { flex: 1; max-width: none; color: var(--tool-command-fg); font-size: 12.5px; }
 
-/* 工具行时间线：连续的工具块（命令组、读取、搜索组）共享一条左竖线，每个块头一个圆点（2026-11 用户截图）。 */
+/* 外层只组织命令组；实际竖线和状态灯由组内持有，读取不进入该容器。 */
 .tool-timeline { position: relative; padding-left: 22px; }
 .tool-timeline::before { content: ""; position: absolute; left: 9px; top: 16px; bottom: 16px; width: 1px; background: color-mix(in srgb, var(--text-faint) 25%, transparent); }
 .tool-timeline > :is(.process-group, .toolcall-read, .read-group) > :is(.process-group-head, .process-group-summary-line, .toolcall-read-head, .read-group-head) { position: relative; }
 .tool-timeline > :is(.process-group, .toolcall-read, .read-group) > :is(.process-group-head, .process-group-summary-line, .toolcall-read-head, .read-group-head)::before { content: ""; position: absolute; left: -15px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: color-mix(in srgb, var(--text-faint) 55%, transparent); }
-/* 完成的步骤点亮橙色圆点（2026-11 用户截图「完成了可以亮橙色的灯」）；运行中/排队保持灰色。 */
-.tool-timeline > :is(.process-group.ok, .toolcall-read.ok, .read-group.ok) > :is(.process-group-head, .process-group-summary-line, .toolcall-read-head, .read-group-head)::before { background: var(--tool-dot-done); }
-:root .design-workspace .process-group.single-command .bash-row > .bash-row-head { column-gap: 8px; }
-:root .design-workspace .process-group.single-command .bash-row .bash-row-subtitle { margin-left: 0; }
 :root .design-workspace .process-group .bash-row.ok .bash-row-head:is(:hover, :focus-visible) { background: transparent; }
 :root .design-workspace .process-group .bash-row.ok .bash-row-head:is(:hover, :focus-visible) .bash-row-subtitle { color: var(--text); }
 
 /* Shell detail: one quiet terminal card for command, output and terminal state. */
 :root .design-workspace .bash-shell-card { margin: 2px 0 4px; padding: 6px 10px; border: 1px solid var(--shell-border); border-radius: var(--r-lg); background: transparent; }
-:root .design-workspace .bash-shell-card .bash-shell-heading { min-height: 20px; padding: 0 0 3px; border: 0; color: var(--shell-text); font: 400 14px/20px var(--command-font); }
+:root .design-workspace .bash-shell-card .bash-shell-heading { color: var(--shell-text); font: 400 14px/20px var(--command-font); }
 :root .design-workspace .bash-shell-card .bash-shell-heading strong { font-weight: 400; }
 :root .design-workspace .bash-shell-card .bash-detail-controls { opacity: 0; transition: opacity .12s; }
 :root .design-workspace .bash-shell-card:is(:hover, :focus-within) .bash-detail-controls { opacity: 1; }
@@ -16602,31 +16541,43 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .browser-start button:hover { background: var(--row-active); }
 .browser-start button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* Built-in browser read result */
-.snapshot-card { max-width: 100%; min-width: 0; font: 13px/1.5 var(--sans); color: var(--text); }
+/* Built-in browser read result: quiet summary row and a framed page card. */
+.snapshot-card { max-width: 100%; min-width: 0; font: 14px/1.5 var(--sans); color: var(--text); }
 .snapshot-card button { font: inherit; color: inherit; cursor: pointer; }
 .snap-head,.snap-action,.snap-footer,.snap-tabs,.snap-section-head,.snap-filters { display: flex; align-items: center; gap: 8px; }
-.snap-head { width: 100%; background: transparent; border: 0; padding: 4px 0; text-align: start; }
+.snap-head { width: 100%; min-height: 32px; gap: 10px; background: transparent; border: 0; padding: 4px 0; text-align: start; font-size: 15px; }
 .snap-head > svg { flex: none; color: var(--text-dim); }
+.snap-head > svg:first-child { width: 18px; height: 18px; }
+.snap-head > svg:last-child { width: 14px; height: 14px; }
 .snap-head .closed { transform: rotate(-90deg); }
-.snap-body { margin-block: 8px 14px; padding-inline-start: 14px; border-inline-start: 2px solid var(--border-soft); overflow-wrap: anywhere; min-width: 0; }
-.snap-title { display: block; font-size: 15px; color: var(--heading); }
-.snap-url,.snap-counts,.snap-muted,.snap-meta,.snap-body small { color: var(--text-dim); font-size: 12px; }
-.snap-counts { margin-block: 3px 10px; }
-.snap-tabs { border-bottom: 1px solid var(--border); gap: 12px; flex-wrap: wrap; }
+.snap-body { margin-block: 8px 14px; border: 1px solid var(--tool-card-border); border-radius: var(--r-lg); background: var(--bg-elev); overflow: hidden; overflow-wrap: anywhere; min-width: 0; }
+.snap-page { display: flex; align-items: flex-start; gap: 12px; padding: 16px 20px 12px; background: linear-gradient(to bottom, var(--output-bg), var(--bg-elev)); }
+.snap-page-copy { min-width: 0; }
+.snap-status { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 20px; height: 20px; margin-top: 4px; border-radius: 50%; background: var(--command-status-success); color: var(--accent-fg); }
+.snap-status svg { width: 12px; height: 12px; stroke-width: 3; }
+.snap-title { display: block; font: 600 18px/1.5 var(--sans); color: var(--heading); }
+.snap-url,.snap-counts,.snap-muted,.snap-meta,.snap-body small { color: var(--text-dim); }
+.snap-url,.snap-counts { font-size: 13px; }
+.snap-url { margin-top: 2px; }
+.snap-counts { margin-block: 4px 0; }
+.snap-tabs { margin-inline: 20px; border-bottom: 1px solid var(--border); gap: 28px; flex-wrap: wrap; }
 .snap-tabs button,.snap-action { background: transparent; border: 0; padding: 4px 0; }
-.snap-tabs button { color: var(--text-dim); border-bottom: 2px solid transparent; }
+.snap-tabs button { padding: 12px 0 10px; color: var(--text-dim); border-bottom: 2px solid transparent; }
 .snap-tabs button[aria-selected="true"] { color: var(--accent); border-color: currentColor; font-weight: 600; }
-.snap-body [role="tabpanel"] { padding-block-start: 8px; }
-.snap-body .snap-action { display: inline-flex; gap: 4px; color: var(--link); font-size: 12px; }
+.snap-body [role="tabpanel"] { padding: 16px 20px 0; }
+.snap-body .snap-action { display: inline-flex; gap: 4px; color: var(--link); font-size: 13px; }
 .snap-body .snap-action:hover { text-decoration: underline; }
 .snap-excerpt { margin: 0 0 10px; line-height: 1.5; }
-.snap-section-head { justify-content: space-between; flex-wrap: wrap; }
+.snap-section-head { justify-content: space-between; flex-wrap: wrap; margin-bottom: 8px; }
 .snap-key { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-block-start: 8px; }
 .snap-key button { display: block; max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.snap-key h4,.snap-section-head h4 { margin: 0; font-size: 12px; color: var(--text-dim); }
+.snap-key h4 { margin: 0; font-size: 12px; color: var(--text-dim); }
+.snap-section-head h4 { margin: 0; font-size: 14px; color: var(--text); }
 .snap-text { white-space: pre-wrap; line-height: 1.5; max-height: 18rem; overflow: auto; }
+.snap-text.empty { color: var(--text-dim); }
 .snap-footer,.snap-filters,.snap-meta > div { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-block: 8px; }
+.snap-footer { margin-block: 16px; }
+.snap-meta { margin: 0 0 20px; padding: 12px 14px; border-radius: var(--r-md); background: var(--output-bg); }
 .snap-meta summary { cursor: pointer; }
 .snap-filters input,.snap-filters select { min-width: 0; max-width: 100%; padding: 4px 8px; color: var(--text); border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); }
 .snap-filters input { flex: 1 1 140px; }
@@ -16927,14 +16878,9 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	.compact-navigation .global-entries .global-new-chat svg { width: 18px; height: 18px; }
 }
 
-/* 展开的命令组必须展现层级（用户截图反馈「这应该展现层级啊」）：行列表挂在
-   组头图标下方的 1px 左竖引导线右侧（上方 14874 的提交态规则），曾短暂拉平成
-   单一竖线，展开后父子层级消失，已还原。
-   展开的 Shell 卡再缩进到该行命令标签正下方，不与命令行同层：行左内边距 6px
-   + 16px 状态列 + 8px 间距 + 5px margin = 35px；单命令组无行内边距与 margin，
-   16px + 10px = 26px。 */
+/* 展开的命令组必须展现层级：所有命令行都挂在组头图标下方的左竖引导线右侧，
+   Shell 详情与命令胶囊左缘对齐，单命令与多命令不再使用不同缩进。 */
 :root .design-workspace .process-group .bash-row-body { padding-left: 35px; }
-:root .design-workspace .process-group.single-command .bash-row-body { padding: 0 8px 0 12px; }
 /* 读取不进「运行了命令」组（2026-12 用户决定，两轮截图反馈「读取应该在外面」）：
    在正文行级单独成行，沿用 29a 行式语言——无外框、行头左内边距 0、间距 10px；
    展开正文缩进 24px（标签列）。「读取 N 个文件」子组同样无边框成行，展开项保持
@@ -16948,19 +16894,195 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root .design-workspace .msg .toolcall-read-state { width: 16px; }
 :root .design-workspace .msg .toolcall-read-state.ok { display: none; }
 :root .design-workspace .msg .toolcall-read > .toolcall-body { padding-left: 24px; }
-/* 文本读取的展开正文是卡片（2026-11 用户截图）：文件名头部 + 只读标签 + 行号代码 + 底部「展开全部」。 */
+/* 文本读取展开为统一 Tool Card：文件名头部下直接展示代码或 Markdown 正文。 */
 :root .design-workspace .msg .toolcall-read > .toolcall-body:has(> .toolcall-read-card) { padding-left: 0; }
-.toolcall-read-card { margin: 4px 0 8px; border: 1px solid var(--border-soft); border-radius: var(--r-lg); background: var(--bg-elev); overflow: hidden; }
+.toolcall-read-card { margin: 4px 0 8px; }
 .read-card-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-soft); }
 .read-card-head > svg { width: 14px; height: 14px; flex: none; color: var(--tool-icon-fg); }
-.read-card-head strong { font: 600 13px/1.5 var(--sans); color: var(--text); }
+.read-card-head strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; font: 600 13px/1.5 var(--sans); color: var(--text); }
 .read-card-dir { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-dim); font-size: 12px; }
 .read-card-head .toolcall-wrap { display: inline-flex; align-items: center; gap: 4px; }
 .read-card-head .toolcall-wrap svg { width: 12px; height: 12px; }
 .read-card-zoom { display: inline-flex; align-items: center; justify-content: center; padding: 2px; border: 0; background: none; color: var(--text-dim); cursor: pointer; }
 .read-card-zoom:hover { color: var(--text); }
 .read-card-zoom svg { width: 13px; height: 13px; }
-.toolcall-read-card .toolcall-output-label { margin: 0; padding: 8px 12px 0; }
 .toolcall-read-card .toolcall-code, .toolcall-read-card .toolcall-markdown, .toolcall-read-card > pre { margin: 0 12px; }
+.toolcall-read-card .toolcall-markdown { border: 0; border-radius: 0; background: transparent; }
 .toolcall-read-card .toolcall-output-more { display: flex; width: 100%; align-items: center; justify-content: center; gap: 4px; margin: 6px 0 0; padding: 7px 12px; border: 0; border-top: 1px solid var(--border-soft); border-radius: 0; background: none; color: var(--text-dim); font: 12px var(--sans); cursor: pointer; }
 .toolcall-read-card .toolcall-output-more:hover { color: var(--text); }
+
+/* Command-group reference: quiet parent terminal, semantic status lights and
+   content-width command chips. All command states share one fixed geometry. */
+.tool-timeline:has(> .process-group):not(:has(> .toolcall-read, > .read-group)) { padding-left: 0; }
+.tool-timeline:has(> .process-group):not(:has(> .toolcall-read, > .read-group))::before { content: none; }
+.tool-timeline > .process-group > :is(.process-group-head, .process-group-summary-line)::before { display: none; }
+:root .design-workspace .process-group > :is(.process-group-head, .process-group-summary-line) { gap: 12px; }
+:root .design-workspace .process-group .process-group-icon {
+	box-sizing: border-box;
+	width: 22px;
+	height: 22px;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+}
+:root .design-workspace .process-group .process-group-icon svg { width: 14px; height: 14px; }
+:root .design-workspace .process-group > .process-group-head { font-weight: 500; }
+:root .design-workspace .process-group .process-group-chevron { width: 14px; height: 14px; }
+:root .design-workspace .process-group.open > .process-group-rows {
+	margin-left: 11px;
+	padding: 12px 0 2px 16px;
+	overflow: visible;
+}
+:root .design-workspace .process-group.open .bash-row-head { position: relative; }
+:root .design-workspace .process-group.open:not(:has(.bash-row)) .grep-summary-head { position: relative; }
+:root .design-workspace .process-group.open:not(:has(.bash-row)) .grep-summary-head::before {
+	content: "";
+	position: absolute;
+	left: -19px;
+	top: 50%;
+	width: 6px;
+	height: 6px;
+	margin-top: -3px;
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--text-faint) 55%, transparent);
+}
+.command-status-dot {
+	display: inline-block;
+	box-sizing: border-box;
+	width: 6px;
+	height: 6px;
+	flex: 0 0 6px;
+	border-radius: 50%;
+	background: var(--command-status-pending);
+	transition: background-color 150ms ease-out, opacity 150ms ease-out;
+}
+.command-status-dot.pending { background: var(--command-status-pending); }
+.command-status-dot.running { background: var(--command-status-running); animation: command-status-breathe 1.6s ease-in-out infinite; }
+.command-status-dot.success { background: var(--command-status-success); }
+.command-status-dot.background { background: var(--command-status-background); }
+.command-status-dot.failed { background: var(--command-status-failed); }
+.command-status-dot.cancelled { background: var(--command-status-cancelled); }
+:root .design-workspace .process-group.open .bash-row.ok { padding: 11px 0; }
+:root .design-workspace .process-group.open .bash-row.ok > .bash-row-head {
+	width: fit-content;
+	max-width: 100%;
+	min-height: 28px;
+	margin: 0;
+	padding: 4px 10px;
+	border-radius: var(--r-md);
+	background: var(--code-bg);
+}
+:root .design-workspace .process-group.open .bash-row.ok > .bash-row-head:is(:hover, :focus-visible) { background: var(--code-bg); }
+:root .design-workspace .process-group .bash-row.ok .bash-row-subtitle { font-size: 13px; }
+:root .design-workspace .process-group.open .bash-row.ok .bash-row-body {
+	margin: 22px 0 0;
+	padding: 0;
+}
+/* 所有命令状态共用同一个竖线状态灯，文字起点不随状态变化。 */
+:root .design-workspace .process-group.open .bash-row:not(.ok) > .bash-row-head {
+	min-height: 28px;
+	padding: 4px 10px;
+	align-items: center;
+}
+:root .design-workspace .process-group.open .command-status-dot {
+	position: absolute;
+	left: -19px;
+	top: 50%;
+	transform: translateY(-50%);
+}
+@keyframes command-status-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+:root .design-workspace .process-group.open .bash-row:not(.ok) .bash-row-body { margin: 12px 0 0; padding: 0; }
+
+/* Shell 使用共享 Tool Card 操作区；复制反馈保留状态色。 */
+:root .design-workspace .bash-shell-card .bash-shell-heading strong { font-weight: 500; }
+:root .design-workspace .bash-shell-card .bash-detail-controls { opacity: 1; }
+:root .design-workspace .bash-shell-card .bash-detail-controls button.copied { color: var(--green); }
+:root .design-workspace .bash-shell-card .bash-detail-controls button.copy-error { color: var(--red); }
+@media (prefers-reduced-motion: reduce) {
+	.command-status-dot { animation: none; transition: none; }
+	:root .design-workspace .process-group.open > .process-group-rows { transition: none; }
+}
+
+/* Expanded tools share one quiet card shell; tool-specific classes own content. */
+:root .design-workspace .tool-card {
+	margin: 8px 0;
+	padding: 0;
+	border: 1px solid var(--tool-card-border);
+	border-radius: var(--r-lg);
+	background: var(--bg-elev);
+	box-shadow: none;
+	overflow: visible;
+}
+:root .design-workspace .tool-card > .tool-card-head {
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+	min-height: 40px;
+	padding: 8px 12px;
+	border: 0;
+	border-bottom: 1px solid var(--tool-card-border);
+	border-radius: var(--r-lg) var(--r-lg) 0 0;
+	background: var(--tool-card-head-bg);
+	color: var(--text);
+}
+:root .design-workspace .tool-card .tool-card-actions {
+	display: flex;
+	align-items: center;
+	flex: none;
+	gap: 4px;
+	margin-left: auto;
+}
+:root .design-workspace .tool-card .tool-card-actions :is(button, summary) {
+	position: static;
+	box-sizing: border-box;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	min-width: 28px;
+	width: auto;
+	height: 28px;
+	min-height: 28px;
+	padding: 4px 6px;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	opacity: 1;
+	cursor: pointer;
+}
+:root .design-workspace .tool-card .tool-card-actions :is(button, summary):hover:not(:disabled) { background: var(--row-hover); color: var(--text); }
+:root .design-workspace .tool-card .tool-card-actions :is(button, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:root .design-workspace .tool-card .tool-card-actions :is(button, summary):disabled { opacity: .45; cursor: default; }
+:root .design-workspace .tool-card .tool-card-actions :is(button, summary) > svg { width: 14px; height: 14px; flex: none; }
+:root .design-workspace .bash-shell-card .bash-detail-controls button { font-size: 0; }
+:root .design-workspace .tool-card-content { min-width: 0; }
+:root .design-workspace .tool-card .change-counts .add { color: var(--review-add-marker); }
+:root .design-workspace .tool-card .change-counts .del { color: var(--review-del-marker); }
+:root .design-workspace .bash-shell-card > .bash-shell-command { padding: 12px 14px; }
+:root .design-workspace .bash-shell-card > .bash-response-card:not(:empty) { padding: 0 14px 12px; }
+:root .design-workspace .tool-card-footer {
+	box-sizing: border-box;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: 4px;
+	width: 100%;
+	margin: 0;
+	padding: 8px 12px;
+	border: 0;
+	border-top: 1px solid var(--tool-card-border);
+	border-radius: 0 0 var(--r-lg) var(--r-lg);
+	background: transparent;
+	color: var(--text-dim);
+	font: 12px var(--sans);
+	text-align: center;
+	cursor: pointer;
+}
+:root .design-workspace .tool-card-footer:hover:not(:disabled) { background: var(--row-hover); color: var(--text); }
+:root .design-workspace .toolcall-zoom-body .tool-card { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
+@media (pointer: coarse) {
+	:root .design-workspace .tool-card .tool-card-actions :is(button, summary) { min-width: 44px; width: auto; height: 44px; min-height: 44px; }
+}

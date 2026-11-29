@@ -83,13 +83,15 @@ try {
 	assert.equal(await card.locator('.bash-shell-status').count(), 0);
 	const shellCommandStyle = await card.locator('.bash-request-code').evaluate(el => { const s = getComputedStyle(el); return { family: s.fontFamily, size: s.fontSize, weight: s.fontWeight, height: s.lineHeight, zoom: s.zoom }; });
 	const shellOutputStyle = await card.locator('.bash-numbered-output').evaluate(el => { const s = getComputedStyle(el); return { family: s.fontFamily, size: s.fontSize, weight: s.fontWeight, height: s.lineHeight, zoom: s.zoom, border: s.borderTopWidth, radius: s.borderTopLeftRadius }; });
-	assert.match(shellCommandStyle.family, /SFMono-Regular/);
-	assert.match(shellOutputStyle.family, /SFMono-Regular/);
+	assert.match(shellCommandStyle.family, /JetBrains Mono/);
+	assert.match(shellOutputStyle.family, /JetBrains Mono/);
 	for (const style of [shellCommandStyle, shellOutputStyle]) { assert.equal(style.size, '13px'); assert.equal(style.weight, '400'); assert.equal(style.height, '20px'); assert.equal(style.zoom, '1'); }
 	assert.equal(shellOutputStyle.border, '0px');
 	assert.equal(shellOutputStyle.radius, '0px');
-	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
-	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).borderTopColor), 'rgb(222, 222, 222)');
+	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).borderTopColor), 'rgb(236, 236, 236)');
+	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).borderTopLeftRadius), '12px');
+	assert.equal(await card.locator('.bash-shell-heading').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
 	assert.match(await card.locator('.bash-request-code').textContent(), /python3 - <<'PY'/);
 	assert.match(await card.locator('.bash-request-code').textContent(), /print\(11\)/);
 	assert.equal(await card.locator('.bash-numbered-line').count(), 6);

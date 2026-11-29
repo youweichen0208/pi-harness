@@ -81,6 +81,13 @@ try {
 		const card = page.locator(".snapshot-card");
 		await card.locator(".snap-title").waitFor();
 		assert.equal(await card.locator(".snap-title").innerText(),fixture.title);
+		const frame = await card.locator('.snap-body').evaluate(el => { const style = getComputedStyle(el); return { border: style.borderTopWidth, radius: style.borderTopLeftRadius, background: style.backgroundColor }; });
+		assert.deepEqual(frame, { border: '1px', radius: '12px', background: 'rgb(255, 255, 255)' }, 'page snapshot uses the reference card frame');
+		assert.equal(await card.locator('.snap-status').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(22, 163, 74)', 'the page title carries a filled green success mark');
+		assert.equal(await card.locator('.snap-title').evaluate(el => getComputedStyle(el).fontSize), '18px');
+		assert.match(await card.locator('.snap-page').evaluate(el => getComputedStyle(el).backgroundImage), /linear-gradient/);
+		assert.equal(await card.locator('.snap-tabs').evaluate(el => getComputedStyle(el).gap), '28px');
+		assert.equal(await card.locator('.snap-meta').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(250, 250, 250)', 'metadata uses a quiet gray disclosure row');
 		assert.equal(await card.locator(".snap-url,.snap-json").count(),0,"legacy snapshot shows neither a fabricated URL nor raw JSON by default");
 		assert.equal((await card.locator(".snap-text").innerText()).split("\n").length,10);
 		await card.getByRole("button",{name:language==="zh"?"展开正文":"Show more text"}).click();
@@ -97,7 +104,24 @@ try {
 		await page.setViewportSize({width:390,height:800});
 		assert(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1),"snapshot fits narrow chats");
 		await page.setViewportSize({width:1000,height:850});
-		if (process.env.PI_SNAPSHOT_SCREENSHOT && language === "zh") await card.screenshot({path:process.env.PI_SNAPSHOT_SCREENSHOT});
+		await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
+		await page.waitForTimeout(180);
+		assert.equal(await card.locator('.snap-body').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(35, 38, 44)');
+		assert.equal(await card.locator('.snap-status').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(74, 222, 128)');
+		assert.equal(await card.locator('.snap-meta').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(32, 35, 41)');
+		if (process.env.PI_SNAPSHOT_SCREENSHOT && language === "zh") {
+			await page.setViewportSize({width:1000,height:1000});
+			await card.evaluate(el => { el.style.scrollMarginTop = '120px'; el.scrollIntoView({ block: 'start' }); });
+			await page.waitForTimeout(100);
+			await card.screenshot({path:process.env.PI_SNAPSHOT_SCREENSHOT.replace(/\.png$/, '-dark.png')});
+		}
+		await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
+		if (process.env.PI_SNAPSHOT_SCREENSHOT && language === "zh") {
+			await page.waitForTimeout(180);
+			await card.evaluate(el => { el.style.scrollMarginTop = '120px'; el.scrollIntoView({ block: 'start' }); });
+			await page.waitForTimeout(100);
+			await card.screenshot({path:process.env.PI_SNAPSHOT_SCREENSHOT});
+		}
 		const browserTool = 'embedded_browser';
 		const browserMessages = [undefined, 60000].flatMap((durationMs, index) => {
 			const id = `browser-timeout-${index}`;

@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { dedentReadPreview, displayReadPath, readPath, splitFrontmatter } from "../../web/src/read-presentation.js";
+import { dedentReadPreview, displayReadPath, readIndentColumns, readPath, splitFrontmatter } from "../../web/src/read-presentation.js";
 
 test("read calls show a compact path instead of internal JSON", () => {
 	expect(readPath('{"path":"/Users/alice/.agents/skills/grilling/SKILL.md"}')).toBe("/Users/alice/.agents/skills/grilling/SKILL.md");
@@ -20,6 +20,15 @@ test("read previews drop the indentation every line shares", () => {
 	expect(dedentReadPreview(text)).toBe("models={chat.models}\naccounts={chat.accounts}\n\tattachments={attachments}");
 	// Ragged indentation keeps the shortest shared prefix, blank lines included.
 	expect(dedentReadPreview("\tconst a = 1;\n\n\t  const b = 2;")).toBe("const a = 1;\n\n  const b = 2;");
+});
+
+test("read hanging indents measure spaces and 4-wide tab stops", () => {
+	expect(readIndentColumns("const value = 1")).toBe(0);
+	expect(readIndentColumns("  const value = 1")).toBe(2);
+	expect(readIndentColumns("\tconst value = 1")).toBe(4);
+	expect(readIndentColumns("\t\tconst value = 1")).toBe(8);
+	expect(readIndentColumns("\t const value = 1")).toBe(5);
+	expect(readIndentColumns(" \tconst value = 1")).toBe(4);
 });
 
 test("read previews keep their text when nothing safe to strip", () => {

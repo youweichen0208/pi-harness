@@ -92,11 +92,13 @@ export function installExtensionsRoutes(app: Express, service: () => AgentServic
 		const agentDir = getAgentDir();
 		try {
 			if (["builtin-list", "builtin-toggle"].includes(action)) {
+				const desktopClient = process.env.PI_EMBEDDED_BROWSER === "1" && !!process.send && cs.clientId === process.env.PI_WEB_DESKTOP_CLIENT_ID;
 				const conversationId = req.body.conversationId;
 				const valid = () => cs.cwd === cwd && !cs.switchingWorkspace && cs.conversationId === conversationId && !service().quiesceInfo().quiesced;
 				if (!valid()) throw Error("Conversation changed; refresh and retry");
 				if (action === "builtin-toggle") {
 					if (mutation) throw Error("Extension manager busy");
+					if (req.body.id === "embedded-browser" && (!desktopClient || cs.activeIsWiki)) throw Error("Browser global authorization requires Desktop ordinary chat");
 					if (req.body.id === "desktop-control") {
 						if (cs.activeIsWiki) throw Error("Desktop control requires ordinary chat");
 						// A document-settings version address the service-wide default switch; the grant version addresses this conversation.
@@ -104,7 +106,7 @@ export function installExtensionsRoutes(app: Express, service: () => AgentServic
 						else toggleDesktop(cs.session.sessionManager, req.body.enabled, req.body.version);
 					} else toggleBuiltinDocument(req.body.id, req.body.enabled, req.body.version);
 				}
-				res.json(builtinExtensionsState(cs.session, conversationId, cs.session.isIdle, cs.activeIsWiki));
+				res.json(builtinExtensionsState(cs.session, conversationId, cs.session.isIdle, cs.activeIsWiki, desktopClient));
 				return;
 			}
 			if (action === "open-info" && req.body.id === "extensions:user") {

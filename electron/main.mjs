@@ -135,6 +135,7 @@ async function startServer(reusePort) {
 			// Workspace 列表与命令行版共用 ~/.pi-web 里的同一份；测试指定数据目录时保持隔离
 			...(process.env.PI_WEB_DATA_DIR ? {} : { PI_WEB_WORKSPACES_FILE: join(process.env.HOME || process.env.USERPROFILE || "~", ".pi-web", "project-workspaces.json") }),
 			PI_EMBEDDED_BROWSER: "1",
+			PI_WEB_DESKTOP_CLIENT_ID: clientId,
 			PI_WEB_NO_BROWSER: "1", // 不要自动打开浏览器（本身也不会打开，桌面版有自己的窗口）
 			PI_WEB_PKG_ROOT: getPkgRoot(), // 告诉 server 去哪找 web/dist
 			ELECTRON_RUN_AS_NODE: "1", // 以 Node.js 模式运行（非 Electron）
@@ -309,7 +310,7 @@ function wireAppWindow(win, { hideOnClose }) {
 	// An already fullscreen window has no transition to wait for.
 	win.on("enter-html-full-screen", () => { fullscreenSettling.set(win, !win.isFullScreen()); });
 	for (const event of ["enter-full-screen", "leave-full-screen"]) win.on(event, () => { fullscreenSettling.set(win, false); });
-	for (const event of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen", "enter-html-full-screen", "leave-html-full-screen", "restore"]) {
+	for (const event of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen", "enter-html-full-screen", "leave-html-full-screen", "restore", "show", "hide"]) {
 		win.on(event, publishWindowState);
 	}
 	win.webContents.on("did-finish-load", publishWindowState);
@@ -530,7 +531,7 @@ ipcMain.handle("pi-window-state-read", (event) => {
 	return windowState(win);
 });
 function windowState(win) {
-	return { maximized: win.isMaximized(), fullscreen: win.isFullScreen(), fullscreenSettling: fullscreenSettling.get(win) ?? false };
+	return { maximized: win.isMaximized(), fullscreen: win.isFullScreen(), visible: win.isVisible(), fullscreenSettling: fullscreenSettling.get(win) ?? false };
 }
 
 // ── 托盘 ──

@@ -1,5 +1,5 @@
-export async function contrastRatios(page, selector, pseudo = null) {
-	return page.locator(selector).evaluateAll((elements, pseudo) => {
+export async function contrastRatios(page, selector, pseudo = null, foregroundProperty = "color") {
+	return page.locator(selector).evaluateAll((elements, { pseudo, foregroundProperty }) => {
 		const context = document.createElement("canvas").getContext("2d");
 		const parse = value => {
 			context.clearRect(0, 0, 1, 1);
@@ -16,14 +16,14 @@ export async function contrastRatios(page, selector, pseudo = null) {
 		};
 		return elements.map(element => {
 			let background = getComputedStyle(document.body).backgroundColor;
-			for (let node = element; node; node = node.parentElement) {
+			for (let node = foregroundProperty === "backgroundColor" ? element.parentElement : element; node; node = node.parentElement) {
 				const candidate = getComputedStyle(node).backgroundColor;
 				if (parse(candidate)[3] === 255) { background = candidate; break; }
 			}
-			const foregroundColor = getComputedStyle(element, pseudo).color;
+			const foregroundColor = getComputedStyle(element, pseudo)[foregroundProperty];
 			const foreground = luminance(parse(foregroundColor));
 			const surface = luminance(parse(background));
 			return { text: element.textContent?.trim() ?? "", foreground: foregroundColor, background, ratio: (Math.max(foreground, surface) + 0.05) / (Math.min(foreground, surface) + 0.05) };
 		});
-	}, pseudo);
+	}, { pseudo, foregroundProperty });
 }

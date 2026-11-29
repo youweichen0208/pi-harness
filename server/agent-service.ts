@@ -67,6 +67,7 @@ import { unexecutedToolText, TOOL_TEXT_CONTINUE_PROMPT } from "./tool-text.js";
 
 /** Upper bound of automatic requests per user prompt (each also needs real tool progress). */
 export const TOOL_TEXT_MAX_CONTINUES = 1;
+const readDesktopDefault = () => getDocumentSettings().desktopDefaultEnabled;
 export { TOOL_TEXT_CONTINUE_PROMPT } from "./tool-text.js";
 import { clientIdleMsFromEnv, isClientEvictable } from "./client-eviction.js";
 import { PiConfigProbe, checkUpdate, installPiAgent, isPiCliInstalled } from "./pi-environment.js";
@@ -661,9 +662,6 @@ export class ClientSession {
 			registerExtensionModuleScope(join(cwd, ".pi", "extensions"));
 			registerExtensionModuleScope(join(cwd, ".pi", "npm"));
 			const settings = conversationSettings(cwd, this.agentDir);
-			// Read per session so the settings switch applies to chats created after saving it.
-			let desktopDefaultEnabled = false;
-			try { desktopDefaultEnabled = getDocumentSettings().desktopDefaultEnabled; } catch {}
 			const executionTrace = this.executionTraces.forSession(sessionManager.getSessionId());
 			const extensionFactories = nativeToolExtensions();
 			if (executionTrace) extensionFactories.push({ name: "pi-harness-execution-trace", replaceable: false, factory: createExecutionTraceExtension(executionTrace) });
@@ -683,15 +681,15 @@ export class ClientSession {
 				}));
 				extensionFactories.push({ name: "background-bash", replaceable: true, factory: backgroundBash(sessionManager, settings, () => this.scheduleSnapshot(), view => executionTrace?.backgroundCommand(view)) });
 				if (process.env.PI_EMBEDDED_BROWSER === "1" && process.send) extensionFactories.push({
-					name: "pi-harness-browser", factory: embeddedBrowser(this.clientId, () => {
-						const conv = this.convs.get(this.activeId);
-						return conv?.session.sessionManager === sessionManager ? conv.id + "/" + sessionManager.getSessionId() : undefined;
+					name: "pi-harness-browser", factory: embeddedBrowser(this.clientId, global => {
+						const conv = [...this.convs.values()].find(item => item.session.sessionManager === sessionManager && !item.wiki);
+						return conv && (global || this.activeId === conv.id) ? conv.id + "/" + sessionManager.getSessionId() : undefined;
 					}),
 				});
 				extensionFactories.push({
 					name: "pi-harness-desktop",
 					factory: pi => {
-						if (desktopSupported()) desktopControl(sessionManager, desktopDefaultEnabled)(pi);
+						if (desktopSupported()) desktopControl(sessionManager, readDesktopDefault)(pi);
 					},
 				});
 			}

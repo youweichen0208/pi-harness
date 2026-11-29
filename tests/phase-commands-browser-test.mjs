@@ -37,7 +37,7 @@ try {
 	await page.locator('button.file-name[title=".flow-hidden"]').waitFor();
 	assert.equal(await page.locator('.tree-hidden-summary').count(), 0);
 	assert.equal(await page.locator('.process-group').count(), 2, 'successful calls keep their phases while failed bash attempts stay hidden');
-	assert.equal(await page.locator('.process-group-head[aria-expanded="true"]').count(), 0, 'settled phases do not add expanded group headers');
+	assert.equal(await page.locator('.process-group-head[aria-expanded="true"]').count(), 1, 'only the default-expanded single command shows the shared group header');
 	assert.match(await page.locator('.messages').textContent(), /实现模型层拦截/);
 	assert.match(await page.locator('.process-group-summary-line').first().textContent(), /运行了命令|Ran commands/);
 	assert.equal(await page.locator('.process-group.ok .process-group-status svg').count(), 0);

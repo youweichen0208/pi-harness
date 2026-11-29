@@ -51,7 +51,10 @@ try {
 		await sleep(400);
 		for (const theme of ['light', 'dark']) {
 			await page.evaluate(value => document.documentElement.dataset.appearance = value, theme);
-			assert.equal(await page.locator('.change-card').first().evaluate(el => getComputedStyle(el).borderTopWidth), '0px', 'normal edit rows have no outer border');
+			assert.equal(await page.locator('.change-card').first().evaluate(el => getComputedStyle(el).borderTopWidth), '1px', 'expanded edits use the shared Tool Card frame');
+			assert.equal(await page.locator('.change-card').first().evaluate(el => getComputedStyle(el).borderTopLeftRadius), '12px');
+			assert.equal(await page.locator('.change-card .change-card-head').first().evaluate(el => getComputedStyle(el).backgroundColor), theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(35, 38, 44)', 'expanded edits use the shared themed header');
+			assert(await page.locator('.change-card').first().evaluate(el => getComputedStyle(el).backgroundColor === getComputedStyle(el.querySelector('.change-card-head')).backgroundColor), 'Edit header and body use the same background');
 		}
 		await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
 	};
@@ -108,11 +111,14 @@ try {
 	assert.equal(await body().count(), 1, 'historical edit content remains visible');
 	assert.equal(await card().locator('.change-open').count(), 0, 'no redundant open-file action');
 	assert.match(await page.locator('.change-card[data-tool-call-id="edit1"] .change-card-head').innerText(), /app\.ts/);
+	assert.equal(await card().locator('.change-card-toggle code > svg').count(), 0, 'the path label drops its duplicate file icon');
 	assert.match(await card().locator('.change-card-head .change-counts').innerText(), /\+1/);
 
 	// 5) Explicit collapse and expand remain available.
 	await page.locator('.change-card[data-tool-call-id="edit1"] .change-card-toggle').click();
 	assert.equal(await body().count(), 0);
+	assert.equal(await card().evaluate(el => getComputedStyle(el).borderTopWidth), '0px', 'collapsed edits return to a borderless row');
+	assert.equal(await card().locator('.change-raw summary').evaluate(el => el.getBoundingClientRect().height), 24, 'collapsed More keeps its compact 24px target');
 	assert(await card().locator('.change-state.done svg').isVisible(), 'the collapsed row keeps its visible state glyph');
 	await card().locator('.change-card-toggle').click();
 	await body().waitFor();
@@ -134,6 +140,7 @@ try {
 	for (const theme of ['light', 'dark']) {
 		await page.evaluate(value => document.documentElement.dataset.appearance = value, theme);
 		await summary.screenshot({ path: `/tmp/pi-edit-summary-${theme}.png` });
+		await card().screenshot({ path: `/tmp/pi-edit-tool-card-${theme}.png` });
 	}
 	// 5297c6c 起内联摘要的 header（含「全部查看」）不再提供该入口；
 	// bare diff 干脆不渲染它，文件行也确实只剩卡片头部那一处。

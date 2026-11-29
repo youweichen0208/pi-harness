@@ -61,6 +61,7 @@ try {
 	// 读取不进命令组（2026-12 用户决定）：正文行级直接成行，没有组头可点。
 	assert.equal(await page.locator('.process-group-summary-line').count(), 0);
 	await page.locator('.toolcall-read').waitFor();
+	assert.equal(await page.locator('.toolcall-read').evaluate(el => el.closest('.tool-timeline') === null), true, 'read rows have no timeline line or completion dot');
 	assert.equal(await page.locator('.process-group').count(), 0, 'a lone read renders outside any command group');
 	assert.equal(await page.locator('.read-group-head,.read-file-head').count(), 0, 'single read has no redundant nested rows');
 	assert.equal(await page.locator('.toolcall-read .read-download,.toolcall-read .toolcall-output').count(), 0, 'image read hides full output download and redundant notice');
@@ -98,10 +99,25 @@ try {
 	await page.reload();
 	assert.equal(await page.locator('.process-group-summary-line').count(), 0);
 	await page.locator('.toolcall-read').waitFor();
+	assert.equal(await page.locator('.toolcall-read').evaluate(el => el.closest('.tool-timeline') === null), true, 'read rows have no timeline line or completion dot');
+	assert.equal(await page.locator('.toolcall-read-card .toolcall-output-label').count(), 0, 'read content drops the model-only label');
+	const readFrame = await page.locator('.toolcall-read-card').evaluate(el => { const style = getComputedStyle(el); return { border: style.borderTopWidth, radius: style.borderTopLeftRadius, headerBackground: getComputedStyle(el.querySelector('.read-card-head')).backgroundColor }; });
+	assert.deepEqual(readFrame, { border: '1px', radius: '12px', headerBackground: 'rgb(255, 255, 255)' }, 'expanded read content uses the shared Tool Card shell');
+	assert.equal(await page.locator('.toolcall-read-title code > svg').count(), 0, 'the path chip drops its duplicate file icon');
+	assert.equal(await page.locator('.toolcall-code > .copy-btn').count(), 0, 'copy no longer floats over code');
+	assert.equal(await page.locator('.read-card-head .tool-card-actions .copy-btn').count(), 1, 'copy lives in the header actions');
+	const actionOrder = await page.locator('.read-card-head .tool-card-actions > button').evaluateAll(buttons => buttons.map(button => button.className));
+	assert.deepEqual(actionOrder, ['toolcall-wrap', 'copy-btn', 'read-card-zoom']);
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	await page.locator('.read-card-head .copy-btn').click();
+	const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
+	assert.match(clipboardText, /^const line1 = 1;/, 'header copy preserves the current source text');
 	const stats = await page.locator('.toolcall-read-stats').textContent();
 	assert.match(stats ?? '', /^0\.1s$/, `read row shows only the recorded duration (got ${stats})`);
 	const previewLines = async () => page.locator('.toolcall-read .toolcall-code .read-code-line').count();
 	assert.equal(await previewLines(), 10, 'expanded read previews at most READ_PREVIEW_LINES lines');
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await page.locator('.msg-assistant').first().screenshot({ path: '/tmp/pi-read-no-timeline.png' });
 	await page.locator('.toolcall-read .toolcall-output-more').click();
 	assert.equal(await previewLines(), 180, 'the expand control reveals the whole file');
 	// Tab-indented sources keep a 4-wide tab (not the browser default 8 that
@@ -123,9 +139,92 @@ try {
 	const previewText = (await page.locator('.toolcall-read .toolcall-code .read-code-text').first().textContent()) ?? '';
 	assert(previewText.startsWith('const line1'), `read preview drops the indentation every line shares (got ${JSON.stringify(previewText.slice(0, 20))})`);
 	await page.locator('.toolcall-read').screenshot({ path: '/tmp/pi-read-card-text.png' });
+	await page.locator('.read-card-head .read-card-zoom').click();
+	const zoomDialog = page.locator('.toolcall-zoom');
+	await zoomDialog.waitFor();
+	assert.equal(await zoomDialog.locator('.toolcall-read-card').evaluate(el => getComputedStyle(el).borderTopWidth), '0px', 'fullscreen does not nest another card frame');
+	assert.equal(await zoomDialog.locator('.tool-card-actions .copy-btn').count(), 1, 'fullscreen keeps the header copy action');
+	await page.keyboard.press('Escape');
+	assert.equal(await page.locator('.toolcall-zoom').count(), 0, 'Escape closes fullscreen');
+
+	// 嵌套长行的续行与首行代码起点对齐；切到横向滚动时不改变原始缩进。
+	const nestedText = '\tconst accepted = await new Promise(resolve => {\n\t\tdisplay: { id: randomUUID(), target: "' + 'very-long-target-'.repeat(12) + '", purpose: a.purpose },\n\t});';
+	phaseMessages = [
+		{ id: 'user', role: 'user', content: [{ type: 'text', text: 'Read nested.mjs' }] },
+		{ id: 'read', role: 'assistant', content: [{ type: 'toolCall', id: 'read1', name: 'read', argumentsText: JSON.stringify({ path: 'nested.mjs' }) }] },
+		{ id: 'result', role: 'toolResult', toolCallId: 'read1', content: [{ type: 'text', text: nestedText }] },
+	];
+	await page.reload();
+	const nestedCode = page.locator('.read-code-line').nth(1).locator('.read-code-text');
+	await nestedCode.waitFor();
+	const hanging = await nestedCode.evaluate(el => { const style = getComputedStyle(el); return { padding: parseFloat(style.paddingLeft), indent: parseFloat(style.textIndent), tabSize: style.tabSize }; });
+	assert(hanging.padding > 0, `nested source keeps its own indent (${hanging.padding}px)`);
+	assert(Math.abs(hanging.padding + hanging.indent) <= 0.5, `continuation uses the same hanging indent (${JSON.stringify(hanging)})`);
+	assert.equal(hanging.tabSize, '4');
+	await page.locator('.msg-assistant').first().screenshot({ path: '/tmp/pi-read-hanging-indent.png' });
+	await page.locator('.read-card-head .toolcall-wrap').click();
+	const unwrapped = await nestedCode.evaluate(el => { const style = getComputedStyle(el); return { padding: style.paddingLeft, indent: style.textIndent, whiteSpace: style.whiteSpace }; });
+	assert.deepEqual(unwrapped, { padding: '0px', indent: '0px', whiteSpace: 'pre' }, 'horizontal-scroll mode keeps the original whitespace');
+
+	// 长且不中断的文件名在标题内省略，不能把固定操作区挤出卡片。
+	const longName = 'very-long-unbroken-segment-'.repeat(12) + 'final.ts';
+	phaseMessages = [
+		{ id: 'user', role: 'user', content: [{ type: 'text', text: 'Read a long filename' }] },
+		{ id: 'read', role: 'assistant', content: [{ type: 'toolCall', id: 'read1', name: 'read', argumentsText: JSON.stringify({ path: `src/${longName}` }) }] },
+		{ id: 'result', role: 'toolResult', toolCallId: 'read1', content: [{ type: 'text', text: 'const value = 1;\n' }] },
+	];
+	await page.reload();
+	const longTitle = page.locator('.read-card-head strong');
+	await longTitle.waitFor();
+	assert.equal(await longTitle.textContent(), longName);
+	for (const width of [1440, 375]) {
+		await page.setViewportSize({ width, height: 1000 });
+		const layout = await page.locator('.read-card-head').evaluate(el => {
+			const title = el.querySelector('strong');
+			const style = getComputedStyle(title);
+			const card = el.closest('.tool-card').getBoundingClientRect();
+			const actions = el.querySelector('.tool-card-actions').getBoundingClientRect();
+			return { clipped: title.scrollWidth > title.clientWidth, overflow: style.overflow, ellipsis: style.textOverflow, wrap: style.whiteSpace, actionsFit: actions.left >= card.left && actions.right <= card.right + 1, cardRight: card.right, viewport: innerWidth, pageWidth: document.documentElement.scrollWidth };
+		});
+		assert(layout.clipped, `long filename is clipped inside its own flex item at ${width}px`);
+		assert.deepEqual({ overflow: layout.overflow, ellipsis: layout.ellipsis, wrap: layout.wrap }, { overflow: 'hidden', ellipsis: 'ellipsis', wrap: 'nowrap' });
+		assert(layout.actionsFit, `header actions stay inside the card at ${width}px`);
+		assert(layout.cardRight <= layout.viewport + 1 && layout.pageWidth <= layout.viewport + 1, `long Read filename causes no horizontal page overflow at ${width}px`);
+	}
+	await page.locator('.toolcall-read-card').screenshot({ path: '/tmp/pi-read-long-name-mobile.png' });
+	await page.setViewportSize({ width: 1440, height: 1000 });
+
+	// Markdown 使用同一 Tool Card，正文不重复边框，原文切换仍可用。
+	phaseMessages = [
+		{ id: 'user', role: 'user', content: [{ type: 'text', text: 'Read resume.md' }] },
+		{ id: 'read', role: 'assistant', content: [{ type: 'toolCall', id: 'read1', name: 'read', argumentsText: JSON.stringify({ path: 'references/resume.md' }) }] },
+		{ id: 'result', role: 'toolResult', toolCallId: 'read1', content: [{ type: 'text', text: '# Resume approval\n\nUse this guide for Feature and Complex changes.\n\n## Record the decision\n\nKeep approval in the existing change document.' }] },
+	];
+	await page.reload();
+	await page.locator('.toolcall-read .toolcall-markdown .md h1').waitFor();
+	assert.equal(await page.locator('.toolcall-read-card .toolcall-output-label').count(), 0);
+	const outerMarkdownCard = await page.locator('.toolcall-read-card').evaluate(el => { const style = getComputedStyle(el); return { border: style.borderTopWidth, radius: style.borderTopLeftRadius, headerBackground: getComputedStyle(el.querySelector('.read-card-head')).backgroundColor }; });
+	assert.deepEqual(outerMarkdownCard, { border: '1px', radius: '12px', headerBackground: 'rgb(255, 255, 255)' });
+	assert.deepEqual(await page.locator('.read-card-head .tool-card-actions > button').evaluateAll(buttons => buttons.map(button => button.className)), ['toolcall-md-toggle', 'copy-btn', 'read-card-zoom']);
+	const markdownFrame = await page.locator('.toolcall-read-card .toolcall-markdown').evaluate(el => { const style = getComputedStyle(el); return { border: style.borderTopWidth, radius: style.borderTopLeftRadius, background: style.backgroundColor }; });
+	assert.deepEqual(markdownFrame, { border: '0px', radius: '0px', background: 'rgba(0, 0, 0, 0)' }, 'Markdown content has no inner frame');
+	assert.equal(await page.locator('.read-card-head .toolcall-md-toggle').count(), 1, 'Markdown source toggle stays available');
+	assert.equal(await page.locator('.read-card-head .read-card-zoom').count(), 1, 'zoom stays available');
+	await page.locator('.msg-assistant').first().screenshot({ path: '/tmp/pi-read-tool-card-markdown.png' });
+	await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
+	await page.waitForTimeout(200);
+	assert.equal(await page.locator('.read-card-head').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(35, 38, 44)', 'Read uses the dark body background for its header');
+	await page.locator('.toolcall-read-card').screenshot({ path: '/tmp/pi-read-tool-card-dark.png' });
+	await page.setViewportSize({ width: 375, height: 1000 });
+	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Read card and actions fit a narrow viewport');
+	await page.locator('.toolcall-read-card').screenshot({ path: '/tmp/pi-read-tool-card-mobile.png' });
+	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await page.locator('.read-card-head .toolcall-md-toggle').click();
+	assert.match(await page.locator('.toolcall-read-card > pre').innerText(), /# Resume approval/);
 
 	assert.deepEqual(errors, []);
-	console.log('PASS read rows mirror bash rows, line-count cap, image preview, collapse, zoom, themes and narrow width');
+	console.log('PASS unified Tool Card: Read source/copy/fullscreen, Markdown, hanging indents, dark and narrow layouts');
 } finally {
 	await browser?.close().catch(() => {});
 	server?.kill('SIGTERM');

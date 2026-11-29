@@ -363,10 +363,18 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		return state();
 	});
 	async function execute(msg) {
-		const wc = current();
-		if (!shown || !bounds || !owner || owner !== msg.owner || msg.client !== getClient() || !getWindow()?.isVisible() || !wc)
-			throw Error("Browser control is inactive. Ask the user to open the Browser panel in this conversation, then retry.");
+		let wc = current();
 		const a = msg.args.action === "find" ? { ...msg.args, query: (msg.args.query ?? msg.args.text)?.trim() } : msg.args;
+		const global = msg.global === true;
+		const background = global && ["read", "find", "tabs", "navigate", "openTab", "selectTab"].includes(a.action);
+		if (background && !wc) {
+			add();
+			wc = current();
+		}
+		const visible = () => !!(shown && bounds && getWindow()?.isVisible() && wc);
+		if (msg.client !== getClient() || !msg.owner || !wc || (!global && (!visible() || !owner || owner !== msg.owner)))
+			throw Error("Browser control is inactive. Ask the user to open the Browser panel in this conversation, then retry.");
+		if (global && !background && !visible()) throw Error("The Browser panel must be visible for screenshots, element input and confirmed actions.");
 		if (a.action === "find" && !a.query) throw Error("Provide text to find using query (or text).");
 		if (["fill", "type"].includes(a.action) && typeof a.text !== "string") throw Error("Missing input text.");
 		if (a.action === "key" && !["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp"].includes(a.key)) throw Error("Unsupported key.");
@@ -383,7 +391,8 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			snapshot = token;
 		}
 		const check = () => {
-			if (signal.aborted || owner !== msg.owner || !shown || !bounds || !getWindow()?.isVisible()) throw Error("Browser control cancelled or inactive.");
+			if (signal.aborted || msg.client !== getClient()) throw Error("Browser control cancelled or inactive.");
+			if (global ? !background && !visible() : owner !== msg.owner || !visible()) throw Error("Browser control cancelled or inactive.");
 			if (snapshot !== token || current() !== wc) throw staleSnapshot("Page changed. Read or view the active tab again.");
 		};
 		async function run(action, data = a) {
@@ -396,6 +405,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			return response.value;
 		}
 		async function approve(target) {
+			if (!visible()) throw Error("The Browser panel must be visible to confirm this action.");
 			check();
 			const accepted = await new Promise(resolve => {
 				const cancel = () => confirmation?.finish(false);

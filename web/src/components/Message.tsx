@@ -394,9 +394,9 @@ export const Message = memo(function Message({
 
 	const renderContentBlocks = (skipText: boolean): ReactNode[] => {
 
-		// 3a: consecutive thinking/command/read/search rows share one list.
-		const elements: { node: ReactNode; process: boolean; timeline?: boolean; tally?: (stats: ProcessStats) => void }[] = [];
-		const push = (node: ReactNode, process = false, tally?: (stats: ProcessStats) => void, timeline = false) => elements.push({ node, process, timeline, tally });
+		// 3a: consecutive thinking/command/search rows share one list.
+		const elements: { node: ReactNode; process: boolean; tally?: (stats: ProcessStats) => void }[] = [];
+		const push = (node: ReactNode, process = false, tally?: (stats: ProcessStats) => void) => elements.push({ node, process, tally });
 		const tallyTool = (stats: ProcessStats, view: ToolView, id: string) => {
 			stats.toolIds.push(id);
 			const failed = view.result?.isError || view.status?.isError;
@@ -474,10 +474,9 @@ export const Message = memo(function Message({
 					reads.push(next);
 					i++;
 				}
-				// 读取不进「运行了命令」组（2026-12 用户决定）：它打断过程 run，
-				// 在调用位置正文行级单独成行；连续读取由 ReadGroup 合并为
-				// 「读取 N 个文件」。组头因此不再附加「已读取 N 个文件」。
-				push(<ReadGroup key={`${message.id}-${first.id}`} items={reads.map((item) => ({ block: item, view: viewFor(item) }))} wrap={toolsWrap} />, false, undefined, true);
+				// 读取打断过程 run，在调用位置正文行级单独成行，不进入命令组或时间线；
+				// 连续读取由 ReadGroup 合并为「读取 N 个文件」。
+				push(<ReadGroup key={`${message.id}-${first.id}`} items={reads.map((item) => ({ block: item, view: viewFor(item) }))} wrap={toolsWrap} />);
 				continue;
 			}
 
@@ -498,7 +497,7 @@ export const Message = memo(function Message({
 		}
 		const grouped: { node: ReactNode; timeline: boolean }[] = [];
 		for (let i = 0; i < elements.length; i++) {
-			if (!elements[i].process) { grouped.push({ node: elements[i].node, timeline: !!elements[i].timeline }); continue; }
+			if (!elements[i].process) { grouped.push({ node: elements[i].node, timeline: false }); continue; }
 			const run: ReactNode[] = [];
 			const start = i;
 			const stats = emptyProcessStats();
@@ -512,7 +511,7 @@ export const Message = memo(function Message({
 			const grouped1 = stats.commands + stats.searches > 0;
 			grouped.push({ node: grouped1 ? <ProcessGroup key={key} stats={stats} currentCommandId={currentCommandId}>{run}</ProcessGroup> : <div className="process-list" key={key}>{run}</div>, timeline: grouped1 });
 		}
-		// 连续的工具行（命令组、读取、搜索）包进一条左侧时间线：竖线贯穿、每行一个圆点。
+		// 只有命令组进入时间线容器；读取等普通行直接落在正文流中。
 		const out: ReactNode[] = [];
 		for (let i = 0; i < grouped.length; i++) {
 			if (!grouped[i].timeline) { out.push(grouped[i].node); continue; }

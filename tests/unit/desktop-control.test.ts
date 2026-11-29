@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { desktopControl, desktopGrant, toggleDesktop } from "../../server/desktop-control.js";
+import { desktopControl, desktopGrant, refreshDesktopDefaults, toggleDesktop } from "../../server/desktop-control.js";
 
 afterEach(() => { vi.unstubAllEnvs(); });
 it.skipIf(!["darwin", "win32"].includes(process.platform))("scopes desktop consent to the current session and cancels it on revoke or rotation", () => {
@@ -59,4 +59,33 @@ it.skipIf(!["darwin", "win32"].includes(process.platform))("keeps the default un
 	desktopControl(owner, true)({ registerTool: () => {} } as never);
 	desktopGrant(owner);
 	expect(desktopGrant(owner).controller).toBeUndefined();
+});
+it.skipIf(!["darwin", "win32"].includes(process.platform))("applies global defaults to provisional owners without overriding explicit choices", () => {
+	vi.stubEnv("PI_WEB_HOST", "127.0.0.1");
+	let enabled = true;
+	const readDefault = () => enabled;
+	const provisional = { getSessionId: () => "provisional" };
+	const explicitOff = { getSessionId: () => "explicit-off" };
+	const explicitOn = { getSessionId: () => "explicit-on" };
+	for (const owner of [provisional, explicitOff, explicitOn]) desktopControl(owner, readDefault)({ registerTool: () => {} } as never);
+	toggleDesktop(explicitOff, false, desktopGrant(explicitOff).version);
+	toggleDesktop(explicitOn, true, desktopGrant(explicitOn).version);
+	const running = desktopGrant(provisional).controller;
+	const staleVersion = desktopGrant(provisional).version;
+	enabled = false;
+	refreshDesktopDefaults();
+	expect(running?.signal.aborted).toBe(true);
+	expect(desktopGrant(provisional).controller).toBeUndefined();
+	expect(() => toggleDesktop(provisional, true, staleVersion)).toThrow(/settings changed/);
+	const late = { getSessionId: () => "created-while-off" };
+	desktopControl(late, readDefault)({ registerTool: () => {} } as never);
+	expect(desktopGrant(late).controller).toBeUndefined();
+	expect(desktopGrant(explicitOff).controller).toBeUndefined();
+	expect(desktopGrant(explicitOn).controller?.signal.aborted).toBe(false);
+	enabled = true;
+	refreshDesktopDefaults();
+	expect(desktopGrant(provisional).controller?.signal.aborted).toBe(false);
+	expect(desktopGrant(late).controller?.signal.aborted).toBe(false);
+	expect(desktopGrant(explicitOff).controller).toBeUndefined();
+	expect(desktopGrant(explicitOn).controller?.signal.aborted).toBe(false);
 });

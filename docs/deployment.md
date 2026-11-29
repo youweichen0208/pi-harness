@@ -123,6 +123,7 @@ npm run publish:electron       # 同 build，但 --publish always——本地跑
   过期 revision 的写入被拒绝，不会覆盖另一边的改动。
 - 桌面客户端 ID 保存到 `<PI_WEB_DATA_DIR>/desktop-client-id`，由主进程通过沙箱 preload
   传给前端，不依赖随机端口的浏览器存储；完整退出再启动仍恢复服务端保存的最近项目和最后工作目录。
+  主进程还将它作为内部 `PI_WEB_DESKTOP_CLIENT_ID` 传给受控服务子进程，内置浏览器全局授权设置只对这一 Desktop 客户端开放；其他 Web/Wiki clientId 不能切换或执行。
   浏览器版继续为每个标签页分配独立 ID。旧版各临时 ID 下的记录保留，不自动合并。
   Wiki 独立窗口（ADR-0003）忽略该固定 ID 改用窗口级 sessionStorage，避免与主窗口互为镜像（issue #10）。
 - HTTP/HTTPS 新窗口链接和离开应用的页面跳转由系统默认浏览器打开；应用内锚点保留，

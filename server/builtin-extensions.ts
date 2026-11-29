@@ -1,4 +1,4 @@
-import { desktopGrant, desktopSupported } from "./desktop-control.js";
+import { desktopGrant, desktopSupported, refreshDesktopDefaults } from "./desktop-control.js";
 import { createHash } from "node:crypto";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { nativeExtensionRegistry } from "./native-tools.js";
@@ -7,6 +7,7 @@ import type { BuiltinExtensionId, BuiltinExtensionsState, BuiltinExtensionState 
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { revokeGlobalBrowserRequests } from "./embedded-browser.js";
 
 const expectedTools: Partial<Record<BuiltinExtensionId, string[]>> = {
 	codemode: ["codemode"], "tool-search": ["tool_search"],
@@ -22,17 +23,24 @@ export function documentSettingsVersion(): string {
 	return createHash("sha256").update(JSON.stringify(getDocumentSettings())).digest("hex");
 }
 export function toggleBuiltinDocument(id: unknown, enabled: unknown, version: unknown): void {
-	if (id === "desktop-control" && typeof enabled === "boolean" && version === documentSettingsVersion()) {
+	if (typeof enabled !== "boolean" || !["background-bash", "desktop-control", "embedded-browser"].includes(String(id))) throw Error("Invalid built-in extension change");
+	if (version !== documentSettingsVersion()) throw Error("Document settings changed; refresh and retry");
+	if (id === "desktop-control") {
 		updateDocumentSettings({ desktopDefaultEnabled: enabled });
+		refreshDesktopDefaults();
 		return;
 	}
-	if (id !== "background-bash" || typeof enabled !== "boolean") throw Error("Invalid built-in extension change");
-	if (version !== documentSettingsVersion()) throw Error("Document settings changed; refresh and retry");
+	if (id === "embedded-browser") {
+		if (process.env.PI_EMBEDDED_BROWSER !== "1" || !process.send) throw Error("Browser global authorization requires Desktop");
+		updateDocumentSettings({ browserGlobalEnabled: enabled });
+		if (!enabled) revokeGlobalBrowserRequests();
+		return;
+	}
 	updateDocumentSettings({ backgroundEnabled: enabled });
 }
 
 /** Inventory reads existing session resources; it never runs factories or reloads. */
-export function builtinExtensionsState(session: AgentSession, conversationId: string, canReload: boolean, wiki = false): BuiltinExtensionsState {
+export function builtinExtensionsState(session: AgentSession, conversationId: string, canReload: boolean, wiki = false, desktopClient = false): BuiltinExtensionsState {
 	const resources = session.resourceLoader.getExtensions();
 	const tools = session.getAllTools();
 	// Codemode itself is active for the model but deliberately not nested-callable.
@@ -67,6 +75,18 @@ export function builtinExtensionsState(session: AgentSession, conversationId: st
 		const helperInstalled = existsSync(join(homedir(), ".pi-desktop-control", process.platform === "win32" ? "Scripts/python.exe" : "bin/python"));
 		const defaultSettings = desktopSettings();
 		items.push({ id: "desktop-control", enabled, status: defaultSettings.error ? "error" : enabled ? "loaded" : "disabled", ...(defaultSettings.error ? { error: defaultSettings.error } : {}), settingsVersion: grant.version, commands: [], tools: ["desktop_window"], desktopDefault: defaultSettings.defaultEnabled, helperInstalled });
+	}
+	if (!wiki && desktopClient) {
+		const id = "embedded-browser", source = "pi-harness-browser";
+		const extension = resources.extensions.find(extension => owns(extension.path, source));
+		const ownedTools = tools.filter(tool => owns(tool.sourceInfo.path, source));
+		const conflict = tools.some(tool => tool.name === "embedded_browser" && !owns(tool.sourceInfo.path, source));
+		const failure = resources.errors.find(error => owns(error.path, source));
+		const item: BuiltinExtensionState = { id, enabled: documentSettings?.browserGlobalEnabled, status: "loaded", error: documentError, commands: extension ? [...extension.commands.keys()] : [], tools: ownedTools.map(tool => tool.name) };
+		if (documentError || failure) items.push({ ...item, status: "error", error: documentError ?? failure?.error });
+		else if (conflict || !extension || !ownedTools.some(tool => tool.name === "embedded_browser")) items.push({ ...item, status: "unavailable", reason: conflict ? "conflict" : "missing" });
+		else if (!callable.has("embedded_browser")) items.push({ ...item, status: "disabled", reason: "filtered" });
+		else items.push(item);
 	}
 	return { conversationId, items, documentVersion, canReload };
 }

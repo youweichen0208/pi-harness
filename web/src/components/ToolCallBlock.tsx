@@ -12,7 +12,7 @@ import { ToolStructuredOutput } from "./ToolStructuredOutput";
 
 import { commandPresentation, gitStatusLine, gitStatusSummary, numberedOutputLine, differentCommandDirectory, searchOutputKind, isLikelyErrorLine, selectVisibleOutputLines, displayBashCommand } from "../bash-presentation";
 import { WorkspacePathContext } from "../workspace-context";
-import { Fragment, memo, useContext, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useContext, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
 	FiCopy,
 	FiCheck,
@@ -28,7 +28,7 @@ import { useChatT } from "../i18n";
 import { Markdown } from "./Markdown";
 import { highlightLine, highlightLines, langFromPath } from "../hljs-lite";
 import { CopyButton } from "./copy-button";
-import { dedentReadPreview, displayReadPath, readPath, splitFrontmatter } from "../read-presentation";
+import { dedentReadPreview, displayReadPath, readIndentColumns, readPath, splitFrontmatter } from "../read-presentation";
 import { bashCommand, parseBashDiagnostics, parseLabeledBashSteps, type BashStepRun } from "../bash-steps";
 
 export interface ToolView {
@@ -455,6 +455,7 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 	// starts at the left edge instead of ~30 columns in (see the read card's
 	// reference design). Markdown reads keep their own layout.
 	const readCodeText = block.name === "read" ? dedentReadPreview(visibleOutput) : visibleOutput;
+	const readCodeLines = readCodeText.replace(/\n$/, "").split("\n");
 	const markdownRead = isMarkdown && markdownPreview && !isError ? splitFrontmatter(visibleOutput) : null;
 	const targetPath = block.name === "read" ? readPath(block.argumentsText) : null;
 	const structured = generic;
@@ -498,7 +499,7 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 			: "";
 	// 成功的 bash 行不在头部写状态（参考样式与 29a 规则一致）；失败/运行/等待保留。
 	const bashHeadStatus = block.name === "bash" && !isError && done && (!bashRun || bashRun.status === "done") ? "" : statusLabel;
-	// 文本读取的展开正文是一张卡片：文件名头部（换行/放大）+「文件内容·仅供模型读取」+ 行号代码。
+	// 文本读取展开为统一 Tool Card：文件名头部集中放换行/原文/复制/全屏操作。
 	const readCard = block.name === "read" && !imageReadNotice && !!targetPath;
 	const readDisplayPath = targetPath ? displayReadPath(targetPath) : "";
 	const readBase = readDisplayPath.split("/").at(-1) ?? "";
@@ -562,11 +563,34 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 			</div>)}
 			{structured && output && <ToolStructuredOutput key={block.id} output={output} url={view.result?.toolOutputUrl} error={isError} truncated={!!view.result?.content.some(part => part.type === "text" && part.truncated)} />}
 			{output.length > 0 && !imageReadNotice && !structured && (block.name === "bash" ? bashRun && bashView === "steps" ? <BashSteps run={bashRun} wrap={lineWrap} /> : bashDiagnostics.length > 0 ? <BashFailure diagnostics={bashDiagnostics} output={output} wrap={lineWrap} /> : <BashOutput output={output} wrap={lineWrap} cwd={differentCommandDirectory(block.argumentsText, cwd) ?? ""} searchOutput={searchOutputKind(block.argumentsText)} command={commandDisplay?.command ?? ""} /> : (
-				<div className={`toolcall-output${readCard ? " toolcall-read-card" : ""}`}>
-					{readCard && <div className="read-card-head">
+				<div className={`toolcall-output${readCard ? " toolcall-read-card tool-card" : ""}`}>
+					{readCard && <div className="read-card-head tool-card-head">
 						<UiIcon name="file" />
 						<strong>{readBase}</strong>
 						{readDir && <span className="read-card-dir" title={targetPath ?? undefined}>{readDir}</span>}
+						<div className="tool-card-actions">
+							{isMarkdown && !isError && (
+								<button
+									type="button"
+									className="toolcall-md-toggle"
+									title={markdownPreview ? t("showMarkdownSource") : t("showMarkdownPreview")}
+									onClick={() => setMarkdownPreview((v) => !v)}
+								>
+									{markdownPreview ? t("readRaw") : t("showMarkdownPreview")}
+								</button>
+							)}
+							{codeLang && (
+								<button type="button" className="toolcall-wrap" aria-pressed={lineWrap} onClick={() => setLineWrap((value) => !value)}><UiIcon name="wrap" />{t("toolWrap")}</button>
+							)}
+							<CopyButton text={readCodeText} />
+							<button type="button" className="read-card-zoom" aria-label={t("zoomCode")} title={t("zoomCode")} onClick={() => setZoomed(true)}><UiIcon name="maximize" /></button>
+						</div>
+					</div>}
+					{!readCard && <div className="toolcall-output-label">
+						{isError ? t("errorOutput") : t("output")}
+						{running && (
+							<RunningIndicator />
+						)}
 						<span className="toolcall-output-spacer" />
 						{codeLang && (
 							<button type="button" className="toolcall-wrap" aria-pressed={lineWrap} onClick={() => setLineWrap((value) => !value)}><UiIcon name="wrap" />{t("toolWrap")}</button>
@@ -585,54 +609,28 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 								{markdownPreview ? t("readRaw") : t("showMarkdownPreview")}
 							</button>
 						)}
-						<button type="button" className="read-card-zoom" aria-label={t("zoomCode")} title={t("zoomCode")} onClick={() => setZoomed(true)}><UiIcon name="maximize" /></button>
 					</div>}
-					<div className="toolcall-output-label">
-						{isError ? t("errorOutput") : block.name === "read" ? t("modelReadOnly") : t("output")}
-						{running && (
-							<RunningIndicator />
-						)}
-						{!readCard && <span className="toolcall-output-spacer" />}
-						{!readCard && codeLang && (
-							<button type="button" className="toolcall-wrap" aria-pressed={lineWrap} onClick={() => setLineWrap((value) => !value)}>{t("toolWrap")}</button>
-						)}
-						{!readCard && isMarkdown && !isError && (
-							<button
-								type="button"
-								className="toolcall-md-toggle"
-								title={
-									markdownPreview
-										? t("showMarkdownSource")
-										: t("showMarkdownPreview")
-								}
-								onClick={() => setMarkdownPreview((v) => !v)}
-							>
-								{markdownPreview ? t("readRaw") : t("showMarkdownPreview")}
-							</button>
-						)}
-					</div>
 					{editDiff ? (
 						<DiffView diff={editDiff} lang={editLang} path={editPath} />
 					) : isMarkdown && markdownPreview && !isError ? (
-						<div className="toolcall-markdown">
+						<div className="toolcall-markdown tool-card-content">
 							{markdownRead && markdownRead.fields.length > 0 && <dl className="toolcall-frontmatter">{markdownRead.fields.map(({ name, value }) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
 							<Markdown text={markdownRead?.body ?? visibleOutput} />
 						</div>
 					) : codeLang ? (
-						<div className={`toolcall-code numbered${lineWrap ? "" : " no-wrap"}`}>
-							<CopyButton text={readCodeText} />
-							{highlightLines(readCodeText.replace(/\n$/, ""), codeLang).map((html, i) => (
+						<div className={`toolcall-code numbered${lineWrap ? "" : " no-wrap"}${readCard ? " tool-card-content" : ""}`}>
+							{highlightLines(readCodeLines.join("\n"), codeLang).map((html, i) => (
 								<div className="read-code-line" key={previewLineNumbers[i] ?? i}>
 									<span className="read-code-num" aria-hidden="true">{previewLineNumbers[i]}</span>
 									{/* biome-ignore lint: highlightLines only ever returns hljs's own escaped/span-wrapped output (see hljs-lite.ts), never raw input. */}
-									<code className="read-code-text hljs" dangerouslySetInnerHTML={{ __html: html || "\u200b" }} />
+									<code className="read-code-text hljs" style={{ "--read-indent": `${readIndentColumns(readCodeLines[i] ?? "")}ch` } as CSSProperties} dangerouslySetInnerHTML={{ __html: html || "\u200b" }} />
 								</div>
 							))}
 						</div>
 					) : (
-						<pre>{readCodeText}</pre>
+						<pre className={readCard ? "tool-card-content" : undefined}>{readCodeText}</pre>
 					)}
-					{block.name !== "bash" && outputLines.length > READ_PREVIEW_LINES && <button type="button" className="toolcall-output-more" onClick={() => setExpanded((value) => !value)}>{expanded || zoomed ? <FiChevronUp aria-hidden="true" /> : <FiChevronDown aria-hidden="true" />}{expanded || zoomed ? t("collapseCode") : t("expandAllLines", { n: outputLines.length })}</button>}
+					{block.name !== "bash" && outputLines.length > READ_PREVIEW_LINES && <button type="button" className={`toolcall-output-more${readCard ? " tool-card-footer" : ""}`} onClick={() => setExpanded((value) => !value)}>{expanded || zoomed ? <FiChevronUp aria-hidden="true" /> : <FiChevronDown aria-hidden="true" />}{expanded || zoomed ? t("collapseCode") : t("expandAllLines", { n: outputLines.length })}</button>}
 				</div>
 			))}
 			{generic && !output && view.result?.toolOutputUrl && <div className="toolcall-result-actions">{!output && <span>{t("toolOutputFileOnly")}</span>}<ToolOutputDownload url={view.result.toolOutputUrl} compact /></div>}
@@ -668,7 +666,7 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 					{statusClass === "run" ? <RunningIndicator /> : statusClass === "err" ? "✗" : readNotExecuted ? "−" : "✓"}
 				</span>
 				<span className="toolcall-read-icon" aria-hidden="true"><UiIcon name={imageReadNotice ? "image" : "file"} /></span>
-				<span className="toolcall-read-title"><span>{t("readVerb")}</span><code title={targetPath}><UiIcon name={imageReadNotice ? "image" : "file"} /><span>{displayReadPath(targetPath)}</span></code></span>
+				<span className="toolcall-read-title"><span>{t("readVerb")}</span><code title={targetPath}><span>{displayReadPath(targetPath)}</span></code></span>
 				{readStats && <span className="toolcall-read-stats"><UiIcon name="clock" />{readStats}</span>}
 			</button>
 			) : (

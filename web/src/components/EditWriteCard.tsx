@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useContext, useState } from "react";
 import { FiChevronRight, FiMoreHorizontal } from "react-icons/fi";
-import { LuFileText, LuSquarePen, LuSquarePlus } from "react-icons/lu";
+import { LuSquarePen, LuSquarePlus } from "react-icons/lu";
 import type { UiToolCallBlock } from "../types";
 import { useChatT } from "../i18n";
 import { WorkspacePathContext } from "../workspace-context";
@@ -35,17 +35,17 @@ function ChangeBody({ change, state, path, toolId }: { change: EditWriteChange; 
 	// 其余折叠成「展开其余 N 行」；完整的 diff 仍在改动面板与文件预览里。
 	const diffLines = change.hunks.flatMap(hunk => hunk.lines);
 	const previewLines = expanded ? diffLines : clampDiffPreview(diffLines);
-	if (!change.error && !change.empty && state === "done") return <div className="change-card-body"><ChangeSummaryCard bare inlineDiff files={[{
+	if (!change.error && !change.empty && state === "done") return <div className="change-card-body tool-card-content"><ChangeSummaryCard bare inlineDiff files={[{
 		path, added: change.added, removed: change.removed, counted: true,
 		lines: previewLines, unlocated: change.fromArguments,
 		truncated: change.diffTruncated, toolIds: [toolId],
-	}]} footer={diffLines.length > EDIT_WRITE_PREVIEW_LINES ? <button type="button" className="change-more" onClick={() => setExpanded(value => !value)}>{expanded ? t("collapseCode") : t("expandRemainingLines", { n: diffLines.length - EDIT_WRITE_PREVIEW_LINES })}</button> : undefined} /></div>;
+	}]} footer={diffLines.length > EDIT_WRITE_PREVIEW_LINES ? <button type="button" className="change-more tool-card-footer" onClick={() => setExpanded(value => !value)}>{expanded ? t("collapseCode") : t("expandRemainingLines", { n: diffLines.length - EDIT_WRITE_PREVIEW_LINES })}</button> : undefined} /></div>;
 	const allLines = diffLines.length;
 	let remaining = expanded ? Infinity : EDIT_WRITE_PREVIEW_LINES;
 	// 头部已经显示 `+N −M`，hunk 头已经显示行号／函数名，diff 行本身也带红绿和
 	// `+`/`−` 标记。再单独列一行「删除 N · 新增 N」是把同一件事说三遍，正文从这里开始。
 	const failure = change.errorText.split("\n").find((line) => line.trim()) || t("changeFailed");
-	return <div className="change-card-body">
+	return <div className="change-card-body tool-card-content">
 		{change.error && <div className="change-error">{failure}</div>}
 		{change.empty ? <div className="change-empty">{change.error ? t("changeNoOriginal") : change.kind === "write" ? `${t("emptyFile")} (${change.path.split("/").at(-1)})` : state === "done" ? t("changeNoDiff") : state === "skipped" ? t("changeNotExecuted") : t("changeWaiting")}</div> : change.hunks.map((hunk, index) => {
 			if (remaining <= 0) return null;
@@ -54,11 +54,11 @@ function ChangeBody({ change, state, path, toolId }: { change: EditWriteChange; 
 			return <div className="change-hunk" key={index}><div className="change-hunk-head">{change.error ? change.kind === "write" ? t("changeAttemptedWrite") : t("changeOriginal") : change.kind === "write" ? t("changeWrittenLines", { n: change.added }) : change.fromArguments ? t("changeReplacement") : t("changeAtLine", { n: hunk.line })}{hunk.functionName && <span> · {hunk.functionName}</span>}</div><Lines lines={visible} path={change.path} /></div>;
 		})}
 		{change.diffTruncated && <div className="change-empty">{t("truncated")}</div>}
-		{allLines > EDIT_WRITE_PREVIEW_LINES && <button type="button" className="change-more" onClick={() => setExpanded((value) => !value)}>{expanded ? t("collapseCode") : t("expandRemainingLines", { n: allLines - EDIT_WRITE_PREVIEW_LINES })}</button>}
+		{allLines > EDIT_WRITE_PREVIEW_LINES && <button type="button" className="change-more tool-card-footer" onClick={() => setExpanded((value) => !value)}>{expanded ? t("collapseCode") : t("expandRemainingLines", { n: allLines - EDIT_WRITE_PREVIEW_LINES })}</button>}
 	</div>;
 }
 
-export function EditWriteCard({ item, retried = false, live = false }: { item: Item; compact?: boolean; retried?: boolean; live?: boolean }) {
+export function EditWriteCard({ item, compact = false, retried = false, live = false }: { item: Item; compact?: boolean; retried?: boolean; live?: boolean }) {
 	const t = useChatT();
 	const change = useMemo(() => editWriteChange(item.block, item.view.result), [item.block, item.view.result]);
 	// Show the change directly, including historical edits; an explicit collapse wins.
@@ -85,11 +85,11 @@ export function EditWriteCard({ item, retried = false, live = false }: { item: I
 	// 末尾斜杠在某些调用传目录时会出现，渲染前去掉。
 	const trimmed = absolute.replace(/\/+$/, "") || absolute;
 	const path = outputPath(trimmed, cwd);
-	return <div className={`change-card transcript-tool ${state}`} data-tool-call-id={item.block.id} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: item.block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
-		<div className="change-card-head">
-			<button type="button" className="change-card-toggle" aria-expanded={open && !noDiff} disabled={noDiff} onClick={() => setManual(!open)}>{!noDiff && <FiChevronRight className={open ? "open" : ""} />}<span className={`change-state ${state}`} aria-label={retried ? t("changeRetried") : state === "err" ? t("error") : state === "done" ? t("done") : state === "skipped" ? t("toolNotExecuted") : state === "running" ? t("running") : t("toolQueued")}>{state === "done" ? (item.block.name === "edit" ? <LuSquarePen className="change-state-icon" aria-hidden="true" /> : <LuSquarePlus className="change-state-icon" aria-hidden="true" />) : <i />}</span><span className="change-verb">{item.block.name === "edit" ? t("changeEdit") : t("changeWrite")}</span><code title={absolute}><LuFileText aria-hidden="true" /><span className="change-path-text">{path}</span></code></button>
+	return <div className={`change-card transcript-tool ${state}${open && !noDiff && !compact ? " tool-card" : ""}`} data-tool-call-id={item.block.id} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: item.block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
+		<div className="change-card-head tool-card-head">
+			<button type="button" className="change-card-toggle" aria-expanded={open && !noDiff} disabled={noDiff} onClick={() => setManual(!open)}>{!noDiff && <FiChevronRight className={open ? "open" : ""} />}<span className={`change-state ${state}`} aria-label={retried ? t("changeRetried") : state === "err" ? t("error") : state === "done" ? t("done") : state === "skipped" ? t("toolNotExecuted") : state === "running" ? t("running") : t("toolQueued")}>{state === "done" ? (item.block.name === "edit" ? <LuSquarePen className="change-state-icon" aria-hidden="true" /> : <LuSquarePlus className="change-state-icon" aria-hidden="true" />) : <i />}</span><span className="change-verb">{item.block.name === "edit" ? t("changeEdit") : t("changeWrite")}</span><code title={absolute}><span className="change-path-text">{path}</span></code></button>
 			<span className="change-counts">{!change.error && <>{change.added > 0 && <span className="add">+{change.added}</span>}{change.removed > 0 && <span className="del">−{change.removed}</span>}</>}</span>
-			<details className="change-raw"><summary aria-label={t("more")}><FiMoreHorizontal /></summary><div><strong>{t("changeRawArgs")}</strong><pre>{item.block.argumentsText}</pre>{change.output && <><strong>{t("changeRawOutput")}</strong><pre>{change.output}</pre></>}</div></details>
+			<details className={`change-raw${open && !noDiff && !compact ? " tool-card-actions" : ""}`}><summary aria-label={t("more")}><FiMoreHorizontal /></summary><div><strong>{t("changeRawArgs")}</strong><pre>{item.block.argumentsText}</pre>{change.output && <><strong>{t("changeRawOutput")}</strong><pre>{change.output}</pre></>}</div></details>
 		</div>
 		{open && !noDiff && <ChangeBody change={change} state={state} path={path} toolId={item.block.id} />}
 	</div>;

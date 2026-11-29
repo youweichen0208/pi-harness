@@ -205,7 +205,9 @@ try {
 	}
 	const state = await request(a, "builtin-list"); assert.equal(state.items.length, inventoryCount);
 	assert.equal(item(state, "background-bash").status, "loaded");
+	assert.equal(item(state, "embedded-browser"), undefined);
 	assert.equal(item(await request(wiki, "builtin-list"), "background-bash"), undefined);
+	assert.equal(item(await request(wiki, "builtin-list"), "embedded-browser"), undefined);
 	if (process.argv.includes("--background")) await verifyBackgroundCommands(a, b);
 	assert.equal(item(state, "pi-harness-subagents"), undefined);
 	assert.match((await request(a, "builtin-toggle", { id: "pi-harness-subagents", enabled: true, version: state.documentVersion }, 400)).error, /Invalid/);
@@ -223,13 +225,14 @@ try {
 		assert.equal(item(await request(a, "builtin-list"), "desktop-control").enabled, true);
 		await prompt(a, "Check desktop tool grant", 'text(await tools.desktop_window({action:"view"}));');
 		assert.match(JSON.stringify(a.state.messages.findLast(message => message.role === "toolResult")), /Select a window id/);
-		// Service-wide default: saved in document settings, applies to conversations started afterwards only.
+		// Service-wide default: provisional conversations follow it immediately; explicit choices remain authoritative.
 		const settings = await request(a, "builtin-list");
 		await request(a, "builtin-toggle", { id: "desktop-control", enabled: false, version: settings.documentVersion });
 		const disabledByDefault = item(await request(a, "builtin-list"), "desktop-control");
 		assert.equal(disabledByDefault.desktopDefault, false);
 		assert.equal(disabledByDefault.enabled, true);
 		assert.equal(item(await request(b, "builtin-list"), "desktop-control").desktopDefault, false);
+		assert.equal(item(await request(b, "builtin-list"), "desktop-control").enabled, false);
 		assert.equal(JSON.parse(readFileSync(join(data, "document-extensions.json"), "utf8")).desktopDefaultEnabled, false);
 		const beforeDefault = a.state.conversationId; a.send({ type: "new_chat", fresh: true });
 		await wait(() => a.state.conversationId !== beforeDefault && !a.state.tree?.verifying, "new chat with desktop default off");
@@ -239,6 +242,8 @@ try {
 		const restored = await request(a, "builtin-list");
 		await request(a, "builtin-toggle", { id: "desktop-control", enabled: true, version: restored.documentVersion });
 		assert.equal(item(await request(a, "builtin-list"), "desktop-control").desktopDefault, true);
+		assert.equal(item(await request(a, "builtin-list"), "desktop-control").enabled, true);
+		assert.equal(item(await request(b, "builtin-list"), "desktop-control").enabled, true);
 	}
 	assert.equal(item(state, "pi-harness-pdf-markdown"), undefined);
 	assert.match((await request(a, "builtin-toggle", { id: "pi-harness-pdf-markdown", enabled: true, version: state.documentVersion }, 400)).error, /Invalid/);

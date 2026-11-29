@@ -59,11 +59,15 @@ export function BrowserPanel({ owner, close }: { owner: string; close: () => voi
 			}
 		};
 		document.addEventListener("visibilitychange", resume);
+		window.addEventListener("focus", resume);
+		const unsubscribeWindow = desktopAPI?.onWindowState(state => { if (state.visible) resume(); });
 		return () => {
 			unsubscribe();
+			unsubscribeWindow?.();
 			observer.disconnect();
 			clearInterval(timer);
 			document.removeEventListener("visibilitychange", resume);
+			window.removeEventListener("focus", resume);
 			void browser("hide").catch(() => {});
 		};
 	}, [browser, owner]);

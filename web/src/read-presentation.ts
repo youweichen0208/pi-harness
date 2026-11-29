@@ -43,6 +43,14 @@ export function dedentReadPreview(text: string): string {
 	return lines.map((line) => (line.startsWith(shared) ? line.slice(shared.length) : line)).join("\n");
 }
 
+/** Visual columns in one line's own leading whitespace, using the preview's 4-wide tabs. */
+export function readIndentColumns(line: string): number {
+	const indent = /^[\t ]*/.exec(line)?.[0] ?? "";
+	let columns = 0;
+	for (const char of indent) columns = char === "\t" ? columns + 4 - (columns % 4) : columns + 1;
+	return columns;
+}
+
 /** Keep YAML frontmatter out of Markdown rendering, where `---` can turn
  *  its first value into a giant setext heading. */
 export function splitFrontmatter(text: string): { fields: { name: string; value: string }[]; body: string } {

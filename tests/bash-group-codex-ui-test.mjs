@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
+import { contrastRatios } from './lib/contrast.mjs';
 import { portUp } from './lib/port-utils.mjs';
 import { testEnv } from './lib/test-env.mjs';
 const port = 9417;
@@ -24,6 +25,19 @@ const user = (id, text) => ({ id, role: 'user', timestamp: time, content: [{ typ
 const pure = [bash('p0', `cd '${cwd}' && ls -la`), bash('p1', `cd '${cwd}' && git status`), bash('p2', 'rg -n todo src'), bash('p3', 'cat server/security-headers.ts; echo "=== token-auth ===" && cat server/token-auth.ts && cat tests/unit/token-auth.test.ts && rg -n "token-auth" server web tests docs && git log -3 --oneline -- server/token-auth.ts')];
 const pureTranscript = () => [user('u-pure', '看看项目'), ...pure.flatMap(c => [assistant(`a-${c.id}`, c), result(c)])];
 let server, browser;
+const commandGeometry = page => page.evaluate(() => {
+	const group = document.querySelector('.process-group.open');
+	const head = group.querySelector('.process-group-head');
+	const rows = group.querySelector('.process-group-rows');
+	const row = group.querySelector('.bash-row.ok > .bash-row-head');
+	const x = element => element.getBoundingClientRect().x;
+	const css = element => getComputedStyle(element);
+	return { parent: group.parentElement.className, groupX: x(group), titleX: x(head.querySelector('.process-group-summary')), gap: css(head).gap, icon: css(head.querySelector('.process-group-icon')).width, rowsX: x(rows), rowsMargin: css(rows).marginLeft, rowsPadding: css(rows).paddingLeft, border: css(rows).borderLeftWidth, rowX: x(row), rowPadding: css(row).paddingLeft };
+});
+const commandDotStyle = dot => dot.evaluate(el => {
+	const style = getComputedStyle(el);
+	return { color: style.backgroundColor, width: style.width, height: style.height, animation: style.animationName, transition: style.transitionDuration, opacity: style.opacity, label: el.getAttribute('aria-label') };
+});
 const attach = async (page) => {
 	let socket, base, fixture = null;
 	await page.routeWebSocket('**/ws', route => {
@@ -59,7 +73,8 @@ const attach = async (page) => {
 		snap.state.rev += 1;
 		socket.send(JSON.stringify(snap));
 	};
-	return { send };
+	const toolStatus = status => socket.send(JSON.stringify({ type: 'tool_status', conversationId: base.state.conversationId, ...status }));
+	return { send, toolStatus };
 };
 try {
 	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -70,7 +85,7 @@ try {
 	const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 	const page = await context.newPage(); page.setDefaultTimeout(10000);
 	const errors = []; page.on('pageerror', e => errors.push(e.message));
-	const { send } = await attach(page);
+	const { send, toolStatus } = await attach(page);
 
 	// A) Pure group collapsed: headless line with icon + plain label + chevron, no count.
 	await send(pureTranscript());
@@ -80,9 +95,11 @@ try {
 	assert.doesNotMatch(await summary.innerText(), /\d/, 'pure command header drops the count');
 	assert.equal(await page.locator('.process-group-head').count(), 0, 'collapsed successful group is headless');
 	assert.equal(await summary.locator('.process-group-icon').count(), 1);
-	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).width), '16px');
-	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).height), '16px');
-	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).borderTopWidth), '0px', 'tool icons are borderless');
+	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).width), '22px');
+	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).height), '22px');
+	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).borderTopWidth), '0px', 'command group icon has no frame');
+	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).borderTopLeftRadius), '0px');
+	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
 	assert.equal(await summary.locator('.process-group-chevron').count(), 0, 'collapsed GPT-style group has no chevron');
 	assert.equal(await summary.locator('.process-group-summary-text').evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'completed title uses solid gray, not a streaming gradient');
 	assert.equal(await summary.locator('.process-group-summary-text').evaluate(el => getComputedStyle(el).animationName), 'none');
@@ -102,10 +119,10 @@ try {
 	await page.mouse.move(1000, 500);
 	assert.equal(await head.getAttribute('aria-expanded'), 'true');
 	assert.equal(await head.locator('.process-group-icon').count(), 1);
-	assert.equal(await head.locator('.process-group-icon').evaluate(el => getComputedStyle(el).width), '16px');
+	assert.equal(await head.locator('.process-group-icon').evaluate(el => getComputedStyle(el).width), '22px');
 	assert.equal(await head.locator('.process-group-icon').evaluate(el => getComputedStyle(el).color), quietIconColor);
 	assert.equal(await head.locator('.process-group-summary').evaluate(el => getComputedStyle(el).color), quietColor);
-	assert.equal(await head.evaluate(el => getComputedStyle(el).fontWeight), '400');
+	assert.equal(await head.evaluate(el => getComputedStyle(el).fontWeight), '500');
 	assert.equal(await head.evaluate(el => getComputedStyle(el).fontSize), '14px');
 	assert.equal(await head.evaluate(el => getComputedStyle(el).lineHeight), '20px');
 	assert(['0px', 'normal'].includes(await head.evaluate(el => getComputedStyle(el).letterSpacing)));
@@ -119,43 +136,49 @@ try {
 	});
 	assert.deepEqual(commandRgb, [100, 99, 103], 'command text uses #646367 on white');
 	assert.equal(await page.locator('.bash-row.ok').count(), 4);
-	assert.equal(await page.locator('.bash-row.ok .bash-row-icon').count(), 4, 'row icons stay in the DOM');
-	assert.equal(await page.locator('.bash-row.ok .bash-state').first().evaluate(el => getComputedStyle(el).display), 'none', 'expanded group children drop the repeated terminal icon (parent icon carries the tool type)');
-	assert.equal(await page.locator('.bash-row.ok .bash-state').filter({ hasText: '✓' }).count(), 0);
+	assert.equal(await page.locator('.bash-row.ok .bash-row-icon').count(), 0, 'rows do not repeat the parent terminal icon');
+	assert.equal(await page.locator('.bash-row.ok .command-status-dot.success').count(), 4, 'every successful command owns a green status light');
+	const successDot = page.locator('.bash-row.ok .command-status-dot.success').first();
+	assert.deepEqual(await commandDotStyle(successDot), { color: 'rgb(22, 163, 74)', width: '6px', height: '6px', animation: 'none', transition: '0.15s, 0.15s', opacity: '1', label: 'Done' });
+	assert.equal(await successDot.getAttribute('title'), 'Done');
 	assert.equal(await page.locator('.bash-row.ok :is(.bash-row-title, .bash-row-sep, .bash-row-stats, .bash-extra-lines)').count(), 0, 'successful rows contain only the command');
 	// GPT-style rows: the chevron slot exists but stays invisible until hover/focus/expand.
 	const rowArrow = page.locator('.bash-row.ok .bash-row-head > svg').first();
 	assert.equal(await page.locator('.bash-row.ok .bash-row-head > svg').count(), 4, 'every successful row reserves the chevron slot');
 	await page.mouse.move(1000, 900);
 	assert.equal(await rowArrow.evaluate(el => getComputedStyle(el).opacity), '0', 'successful rows hide the chevron at rest');
-	assert.equal(await page.locator('.process-group.open .process-group-rows').first().evaluate(el => getComputedStyle(el).borderLeftWidth), '1px', 'expanded list hangs on a left guide line');
+	const trackStyle = await page.locator('.process-group.open .process-group-rows').first().evaluate(el => { const style = getComputedStyle(el); return { width: style.borderLeftWidth, color: style.borderLeftColor, transition: style.transitionDuration }; });
+	assert.deepEqual(trackStyle, { width: '1px', color: 'rgb(229, 231, 235)', transition: '0.15s' }, 'command track uses the specified color and transition');
 	// 行列表贴着引导线：线到命令文字只留 14px（曾为 32px，用户反馈太宽）。
 	const indent = await page.evaluate(() => {
 		const rows = document.querySelector('.process-group.open .process-group-rows').getBoundingClientRect();
 		const text = document.querySelector('.bash-row.ok .bash-row-subtitle').getBoundingClientRect();
 		return Math.round(text.left - (rows.left + 1));
 	});
-	assert(indent <= 16 && indent >= 8, `guide line to command text gap stays tight (got ${indent}px)`);
+	assert(indent <= 34 && indent >= 26, `guide line to command text matches the reference spacing (got ${indent}px)`);
 	const cmd = page.locator('[data-tool-call-id="p2"] .bash-row-subtitle');
 	assert.equal(await cmd.textContent(), 'rg -n todo src');
 	assert.equal(await cmd.evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
 	assert.equal(await cmd.evaluate(el => getComputedStyle(el).textOverflow), 'ellipsis');
 	assert.match(await cmd.evaluate(el => getComputedStyle(el).fontFamily), /JetBrains Mono/);
 	assert.equal(await cmd.evaluate(el => getComputedStyle(el).fontWeight), '400');
-	assert.equal(await cmd.evaluate(el => getComputedStyle(el).fontSize), '12.5px');
+	assert.equal(await cmd.evaluate(el => getComputedStyle(el).fontSize), '13px');
 	assert.equal(await cmd.evaluate(el => getComputedStyle(el).lineHeight), '20px');
 	assert(['0px', 'normal'].includes(await cmd.evaluate(el => getComputedStyle(el).letterSpacing)));
 	const titleX = await head.locator('.process-group-summary').evaluate(el => el.getBoundingClientRect().left);
 	const commandX = await cmd.evaluate(el => el.getBoundingClientRect().left);
-	assert(Math.round(commandX - titleX) >= -4 && Math.round(commandX - titleX) <= 4, `iconless command text aligns with the title (got ${Math.round(commandX - titleX)}px)`);
+	const referenceGeometry = await commandGeometry(page);
+	assert(Math.abs(commandX - titleX) <= 8, `command text stays close to the title line (got ${commandX - titleX}px)`);
 	const firstRowBox = await page.locator('.bash-row.ok .bash-row-head').nth(0).boundingBox();
 	const secondRowBox = await page.locator('.bash-row.ok .bash-row-head').nth(1).boundingBox();
-	assert.equal(Math.round(secondRowBox.y + secondRowBox.height / 2 - firstRowBox.y - firstRowBox.height / 2), 37, 'command row centers are 37px apart');
+	assert.equal(Math.round(secondRowBox.y + secondRowBox.height / 2 - firstRowBox.y - firstRowBox.height / 2), 50, 'command row centers keep the reference breathing room');
 	assert.notEqual(await head.locator('.process-group-chevron').evaluate(el => getComputedStyle(el).transform), 'none');
 	const restCommandColor = await cmd.evaluate(el => getComputedStyle(el).color);
+	const restBackground = await page.locator('[data-tool-call-id="p2"] .bash-row-head').evaluate(el => getComputedStyle(el).backgroundColor);
+	assert.notEqual(restBackground, 'rgba(0, 0, 0, 0)', 'successful commands use a quiet gray chip');
 	await page.locator('[data-tool-call-id="p2"] .bash-row-head').hover();
 	assert.notEqual(await cmd.evaluate(el => getComputedStyle(el).color), restCommandColor, 'hovered command darkens like the reference');
-	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-row-head').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)', 'hover adds no background wash');
+	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-row-head').evaluate(el => getComputedStyle(el).backgroundColor), restBackground, 'hover keeps the same chip background');
 	await page.waitForTimeout(200);
 	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-row-head > svg').evaluate(el => getComputedStyle(el).opacity), '1', 'hover reveals the trailing chevron');
 	// Long commands end-truncate: the text keeps the whole first line and CSS clips it,
@@ -163,7 +186,7 @@ try {
 	const longRow = page.locator('[data-tool-call-id="p3"] .bash-row-subtitle');
 	assert.equal(await longRow.textContent(), 'cat server/security-headers.ts; echo "=== token-auth ===" && cat server/token-auth.ts && cat tests/unit/token-auth.test.ts && rg -n "token-auth" server web tests docs && git log -3 --oneline -- server/token-auth.ts');
 	assert.doesNotMatch(await longRow.textContent(), /…/, 'row text is not truncated in the middle');
-	assert(await longRow.evaluate(el => el.scrollWidth > el.clientWidth), 'clipping happens at the row edge');
+	assert(await longRow.locator(':scope > span').evaluate(el => el.scrollWidth > el.clientWidth), 'clipping happens inside the command chip');
 	await page.locator('.process-group').first().screenshot({ path: '/tmp/pi-codex-bash-reference-hover.png' });
 	await page.mouse.move(1000, 500);
 
@@ -175,6 +198,18 @@ try {
 	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-request-card').count(), 0);
 	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-response-card .bash-detail-heading').count(), 0);
 	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-shell-status').count(), 0);
+	await page.mouse.move(0, 0);
+	await page.waitForTimeout(200);
+	const shellControls = page.locator('[data-tool-call-id="p2"] .bash-shell-card .bash-detail-controls');
+	assert.equal(await shellControls.locator('button').nth(0).getAttribute('aria-label'), '换行');
+	assert.equal(await shellControls.locator('button').nth(1).getAttribute('aria-label'), '复制命令');
+	assert.equal(await shellControls.locator('button').nth(2).getAttribute('aria-label'), '复制输出');
+	for (let i = 0; i < 3; i++) assert.equal(await shellControls.locator('button').nth(i).evaluate(el => getComputedStyle(el).opacity), '1', `Shell action ${i} stays visible in the shared header`);
+	await page.locator('.process-group').first().screenshot({ path: '/tmp/pi-codex-bash-detail-reference.png' });
+	await page.locator('[data-tool-call-id="p2"] .bash-shell-card').hover();
+	await page.waitForTimeout(150);
+	assert.equal(await shellControls.locator('button').nth(0).evaluate(el => getComputedStyle(el).opacity), '1', 'hover does not change the stable actions');
+	await page.mouse.move(0, 0);
 	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-row-body').evaluate(el => getComputedStyle(el).borderLeftWidth), '0px', 'Shell detail has no outer border');
 	assert(await page.locator('[data-tool-call-id="p2"] .bash-row-body').evaluate(el => { const style = getComputedStyle(el); return style.borderLeftColor === style.borderTopColor; }), 'detail guide matches the other card borders');
 	await head.click();
@@ -205,29 +240,48 @@ try {
 	assert.equal(await mixHead.locator('.process-group-dot').count(), 0);
 	await page.locator('.process-group').first().screenshot({ path: '/tmp/pi-codex-bash-mixed-expanded.png' });
 
-	// F) Single command: a quiet label row above the gray command block.
+	// F) Single command: the same header, timeline and command chip as a multi-command group.
 	const single = bash('s0', 'echo single');
 	await send([user('u-single', '单条'), assistant('a-s0', single), result(single)]);
 	await page.locator('.single-command .bash-row.ok').first().waitFor();
 	const singleHead = page.locator('.process-group.single-command > .process-group-head.single-head');
 	assert.equal(await singleHead.count(), 1, 'settled single command keeps a quiet label row');
 	assert.match(await singleHead.innerText(), /运行了命令/);
-	assert.equal(await singleHead.locator('.process-group-chevron').count(), 0, 'the label row has no chevron');
-	assert.equal(await singleHead.evaluate(el => el.tagName), 'DIV', 'the label row is not clickable');
+	assert.equal(await singleHead.locator('.process-group-chevron').count(), 1, 'single and multi-command headers share the same chevron');
+	assert.equal(await singleHead.evaluate(el => el.tagName), 'BUTTON', 'the single-command header is clickable');
+	assert.equal(await singleHead.getAttribute('aria-expanded'), 'true');
 	assert.equal(await page.locator('.process-group-summary-line').count(), 0);
-	assert.equal(await page.locator('.single-command .bash-row.ok .bash-state').first().evaluate(el => getComputedStyle(el).display), 'none', 'the gray command block drops the repeated terminal icon');
-	const blockStyle = await page.locator('.single-command .bash-row.ok > .bash-row-head').first().evaluate(el => { const s = getComputedStyle(el); return { bg: s.backgroundColor, radius: s.borderRadius, paddingLeft: s.paddingLeft }; });
+	assert.equal(await page.locator('.single-command .command-status-dot.success').count(), 1, 'single commands use the same success light');
+	assert.equal(await page.locator('.single-command .bash-row-icon').count(), 0, 'single commands drop the repeated terminal icon');
+	assert.equal(await page.locator('.single-command > .process-group-rows').evaluate(el => getComputedStyle(el).borderLeftWidth), '1px', 'single commands use the same timeline');
+	const blockStyle = await page.locator('.single-command .bash-row.ok > .bash-row-head').first().evaluate(el => { const s = getComputedStyle(el); return { bg: s.backgroundColor, radius: s.borderRadius, paddingLeft: s.paddingLeft, paddingTop: s.paddingTop, dotWidth: getComputedStyle(el.querySelector('.command-status-dot')).width }; });
 	assert.notEqual(blockStyle.bg, 'rgba(0, 0, 0, 0)', 'single command row is a filled block');
 	assert.equal(blockStyle.radius, '8px', 'command block uses the diff-card radius');
-	assert.equal(blockStyle.paddingLeft, '12px', 'command text starts at the block padding');
-	const labelX = await singleHead.locator('.process-group-summary').evaluate(el => el.getBoundingClientRect().x);
-	const blockX = await page.locator('.single-command .bash-row.ok > .bash-row-head').first().evaluate(el => el.getBoundingClientRect().x);
-	assert(Math.abs(labelX - blockX) <= 1, `gray block aligns under the label text (Δ=${Math.abs(labelX - blockX)}px)`);
+	assert.equal(blockStyle.paddingLeft, '10px', 'command text starts at the shared row padding');
+	assert.equal(blockStyle.paddingTop, '4px', 'single and multi-command chips share vertical padding');
+	assert.equal(blockStyle.dotWidth, '6px', 'single and multi-command rows share the same status light');
+	assert.deepEqual(await commandGeometry(page), referenceGeometry, 'single and multi-command groups share the same geometry');
+	await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
+	await page.waitForTimeout(200);
+	assert.equal((await commandDotStyle(page.locator('.single-command .command-status-dot.success'))).color, 'rgb(74, 222, 128)', 'success light uses its dark-theme token');
+	assert.equal(await page.locator('.single-command > .process-group-rows').evaluate(el => getComputedStyle(el).borderLeftColor), 'rgb(55, 65, 81)', 'track uses its dark-theme token');
+	await page.locator('.process-group.single-command').screenshot({ path: '/tmp/pi-command-status-dark.png' });
+	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
+	await page.waitForTimeout(200);
 	const commandText = page.locator('.single-command .bash-row-subtitle > span').first();
 	assert.equal(await commandText.evaluate(el => getComputedStyle(el).animationName), 'none');
+	await page.locator('.process-group.single-command').screenshot({ path: '/tmp/pi-codex-bash-single-expanded.png' });
+	await singleHead.click();
+	const collapsedSingle = page.locator('.process-group.single-command > .process-group-summary-line');
+	await collapsedSingle.waitFor();
+	assert.equal(await page.locator('.single-command > .process-group-rows').evaluate(el => el.hidden), true, 'the header collapses the command block');
+	await collapsedSingle.focus();
+	await page.keyboard.press('Enter');
+	await singleHead.waitFor();
+	assert.equal(await page.locator('.single-command > .process-group-rows').evaluate(el => el.hidden), false, 'Enter restores the command block');
 	await send([user('u-single-live', '运行单条')], { isStreaming: true, streamingMessage: assistant('a-single-live', single) });
 	await page.locator('.single-command .bash-row.run').first().waitFor();
-	assert.equal(await commandText.evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
+	assert.equal(await commandText.evaluate(el => getComputedStyle(el).animationName), 'none', 'queued command text stays static until tool execution starts');
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	assert.equal(await commandText.evaluate(el => getComputedStyle(el).animationName), 'none');
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
@@ -274,7 +328,7 @@ try {
 		assert(!(await shimmerFrame(label, 0)).equals(await shimmerFrame(label, 0.5)), 'visible glyphs change during the sweep');
 	}
 
-	// G) Running group auto-expands with the plain label and neutral running feedback.
+	// G) Running group auto-expands; pending, running and success use real command status lights.
 	const done = bash('r0', 'echo done');
 	const live = bash('live', 'sleep 5');
 	await send([...pureTranscript(), assistant('next-section', { type: 'text', text: '接下来运行检查。' }), assistant('a-r0', done), result(done)], { isStreaming: true, streamingMessage: assistant('a-live', live, { type: 'thinking', thinking: 'Check the current state' }) });
@@ -292,8 +346,32 @@ try {
 	assert.equal(await runHead.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer', 'command group title shimmers while running');
 	assert.equal(await runHead.locator('.process-group-thought').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer', 'thought suffix shimmers while running');
 	await page.locator('.bash-row.run').first().waitFor();
-	assert.equal(await page.locator('.bash-row.run .bash-row-icon').count(), 1, 'running rows keep the neutral terminal mark');
-	assert.equal(await page.locator('.process-group .running-indicator').count(), 0, 'no green lights remain in the running process group');
+	const liveDot = page.locator('[data-tool-call-id="live"] .command-status-dot');
+	await liveDot.waitFor();
+	assert.deepEqual(await commandDotStyle(liveDot), { color: 'rgb(115, 115, 115)', width: '6px', height: '6px', animation: 'none', transition: '0.15s, 0.15s', opacity: '1', label: 'Queued' }, 'a tool call waits in gray until execution actually starts');
+	const [pendingContrast] = await contrastRatios(page, '[data-tool-call-id="live"] .command-status-dot.pending', null, 'backgroundColor');
+	assert(pendingContrast.ratio >= 3, `pending light has non-text contrast against its command chip: ${JSON.stringify(pendingContrast)}`);
+	const pendingStats = page.locator('[data-tool-call-id="live"] .bash-row-stats');
+	assert.match(await pendingStats.innerText(), /Queued|排队中/);
+	assert.doesNotMatch(await pendingStats.innerText(), /Running|运行中|\d+s|\d+ 秒/);
+	assert.equal(await pendingStats.evaluate(el => getComputedStyle(el).animationName), 'none', 'queued commands do not start the running shimmer or timer');
+	await page.locator('.process-group:has([data-tool-call-id="live"])').screenshot({ path: '/tmp/pi-command-pending.png' });
+	toolStatus({ toolCallId: 'live', toolName: 'bash', running: true, isError: false });
+	const runningDot = page.locator('[data-tool-call-id="live"] .command-status-dot.running');
+	await runningDot.waitFor();
+	await page.waitForTimeout(180);
+	const runningStyle = await commandDotStyle(runningDot);
+	assert.equal(runningStyle.color, 'rgb(59, 130, 246)');
+	assert.equal(runningStyle.animation, 'command-status-breathe');
+	assert.equal(runningStyle.label, 'Running…');
+	const breatheOpacity = await runningDot.evaluate(el => { const animation = el.getAnimations()[0]; animation.pause(); animation.currentTime = 800; return getComputedStyle(el).opacity; });
+	assert(Number(breatheOpacity) <= 0.56, `running light breathes without changing size (opacity ${breatheOpacity})`);
+	assert.equal(await runningDot.evaluate(el => getComputedStyle(el).width), '6px');
+	const alignedCommandX = await page.locator('.process-group.run .bash-row.ok .bash-row-subtitle').first().evaluate(el => el.getBoundingClientRect().x);
+	const runningCommandX = await page.locator('.process-group.run .bash-row.run .bash-row-subtitle').first().evaluate(el => el.getBoundingClientRect().x);
+	assert(Math.abs(runningCommandX - alignedCommandX) <= 1, `running and settled commands share one text alignment (${runningCommandX} vs ${alignedCommandX})`);
+	assert.equal(await page.locator('.bash-row.run .bash-row-icon').count(), 0, 'running rows use a status light, not another terminal icon');
+	assert.equal(await page.locator('.process-group .running-indicator').count(), 0, 'no legacy running indicator remains in the command group');
 	assert.equal(await page.locator('.bash-row.run .bash-row-stats').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
 	const liveThought = page.locator('.thinking.live').first();
 	await liveThought.waitFor();
@@ -321,11 +399,22 @@ try {
 	await liveThought.locator('.thinking-toggle').click();
 	await liveSummary.waitFor();
 	assert.equal(await runHead.evaluate(el => getComputedStyle(el, '::after').content), 'none');
-	assert.equal(await runHead.evaluate(el => getComputedStyle(el, '::before').content), '""', 'the only ::before is the timeline dot');
-	await page.screenshot({ path: '/tmp/pi-codex-bash-running.png' });
+	assert.equal(await runHead.evaluate(el => getComputedStyle(el, '::before').display), 'none', 'the group head has no aggregate status light');
+	await page.locator('.process-group:has([data-tool-call-id="live"])').screenshot({ path: '/tmp/pi-command-running.png' });
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	assert.equal(await runHead.evaluate(el => getComputedStyle(el, '::after').content), 'none');
+	const reducedRunning = await commandDotStyle(liveDot);
+	assert.equal(reducedRunning.color, 'rgb(59, 130, 246)', 'reduced motion keeps the running color');
+	assert.equal(reducedRunning.animation, 'none');
+	assert.equal(reducedRunning.transition, '0s');
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
+	toolStatus({ toolCallId: 'live', toolName: 'bash', running: false, isError: false, durationMs: 1200 });
+	const settledLiveDot = page.locator('[data-tool-call-id="live"] .command-status-dot.success');
+	await settledLiveDot.waitFor();
+	await page.waitForTimeout(180);
+	assert.equal((await commandDotStyle(settledLiveDot)).color, 'rgb(22, 163, 74)', 'running transitions to a static green success light');
+	assert.equal((await commandDotStyle(settledLiveDot)).animation, 'none');
+	await page.locator('.process-group:has([data-tool-call-id="live"])').screenshot({ path: '/tmp/pi-command-success.png' });
 	await send([user('u-technical', '技术输出')], { isStreaming: true, streamingMessage: assistant('a-technical', { type: 'thinking', thinking: 'npm run build' }) });
 	const technicalThought = page.locator('.thinking.live').first();
 	await technicalThought.waitFor();
@@ -334,7 +423,30 @@ try {
 	assert.equal(await technicalThought.locator('.thinking-toggle').count(), 0, 'technical-only content has no empty disclosure');
 	assert.equal(await technicalThought.locator('.thinking-body').count(), 0);
 
-	// H) English locale uses "Ran commands" (isolated context, no reload race).
+	// H) Search-only groups keep their neutral timeline dot, distinct from command status lights.
+	const grepCall = { type: 'toolCall', id: 'grep-only', name: 'grep', argumentsText: JSON.stringify({ pattern: 'TODO', path: 'src' }) };
+	await send([user('u-grep-only', '搜索'), assistant('a-grep-only', grepCall), { ...result(grepCall, 'src/app.ts:1:TODO\n'), toolName: 'grep' }]);
+	const searchSummary = page.locator('.process-group-summary-line').first();
+	await searchSummary.waitFor();
+	await searchSummary.click();
+	const searchHead = page.locator('.process-group.open:not(:has(.bash-row)) .grep-summary-head').first();
+	await searchHead.waitFor();
+	const searchDot = await searchHead.evaluate(el => {
+		const style = getComputedStyle(el, '::before');
+		const head = el.getBoundingClientRect();
+		const rows = el.closest('.process-group-rows').getBoundingClientRect();
+		return { content: style.content, color: style.backgroundColor, width: style.width, height: style.height, animation: style.animationName, center: head.left - 16, line: rows.left + 1 };
+	});
+	assert.notEqual(searchDot.content, 'none');
+	assert.notEqual(searchDot.color, 'rgba(0, 0, 0, 0)');
+	assert.equal(searchDot.width, '6px');
+	assert.equal(searchDot.height, '6px');
+	assert.equal(searchDot.animation, 'none');
+	assert(Math.abs(searchDot.center - searchDot.line) <= 1, `search dot stays centered on the neutral timeline (${searchDot.center} vs ${searchDot.line})`);
+	assert.equal(await searchHead.locator('.command-status-dot').count(), 0, 'search does not gain a command execution status light');
+	await page.locator('.process-group.open').screenshot({ path: '/tmp/pi-grep-neutral-dot.png' });
+
+	// I) English locale uses "Ran commands" (isolated context, no reload race).
 	const enContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 	await enContext.addInitScript(() => localStorage.setItem('pi-harness:lang', 'en'));
 	const enPage = await enContext.newPage(); enPage.setDefaultTimeout(10000);
@@ -349,7 +461,7 @@ try {
 	assert.equal(await enPage.locator('.thinking.live .thinking-summary').innerText(), 'Check the current state');
 	await enContext.close();
 
-	// I) Dark mode + narrow viewports: icon stays, no horizontal overflow, no page errors.
+	// J) Dark mode + narrow viewports: icon stays, no horizontal overflow, no page errors.
 	await send(pureTranscript());
 	await page.locator('.process-group-summary-line').first().waitFor();
 	await page.evaluate(() => document.documentElement.dataset.platform = 'darwin');
@@ -358,7 +470,7 @@ try {
 	await macCommand.waitFor();
 	assert.match(await macCommand.evaluate(el => getComputedStyle(el).fontFamily), /JetBrains Mono/, 'macOS command summaries use the monospace stack');
 	assert.equal(await macCommand.evaluate(el => getComputedStyle(el).fontWeight), '400');
-	assert.equal(await macCommand.evaluate(el => getComputedStyle(el).fontSize), '12.5px');
+	assert.equal(await macCommand.evaluate(el => getComputedStyle(el).fontSize), '13px');
 	await page.mouse.move(1000, 500);
 	await page.locator('.process-group').first().screenshot({ path: '/tmp/pi-codex-bash-command-font.png' });
 	await page.locator('.process-group-head').first().click();

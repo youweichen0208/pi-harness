@@ -8,6 +8,7 @@ export interface AppUpdateState {
 export interface DesktopWindowState {
 	maximized: boolean;
 	fullscreen: boolean;
+	visible?: boolean;
 	/** Page fullscreen requested while macOS still animates the window into fullscreen. */
 	fullscreenSettling?: boolean;
 }

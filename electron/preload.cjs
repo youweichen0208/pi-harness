@@ -43,17 +43,22 @@ contextBridge.exposeInMainWorld("electronAPI", {
 		}
 	},
 	onWindowState: (callback) => {
+		let active = true;
 		const normalize = (state) => ({
 			maximized: !!state.maximized,
 			fullscreen: !!state.fullscreen,
+			visible: !!state.visible,
 			fullscreenSettling: !!state.fullscreenSettling,
 		});
-		const listener = (_event, state) => callback(normalize(state));
+		const listener = (_event, state) => { if (active) callback(normalize(state)); };
 		ipcRenderer.on("pi-window-state", listener);
 		ipcRenderer.invoke("pi-window-state-read").then((state) => {
-			if (state) callback(normalize(state));
+			if (active && state) callback(normalize(state));
 		});
-		return () => ipcRenderer.removeListener("pi-window-state", listener);
+		return () => {
+			active = false;
+			ipcRenderer.removeListener("pi-window-state", listener);
+		};
 	},
 	versions: {
 		node: process.versions.node,

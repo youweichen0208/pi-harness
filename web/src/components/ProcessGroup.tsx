@@ -15,7 +15,7 @@ export function ProcessGroup({ stats, currentCommandId, children }: { stats: Pro
 	// Unresolved failures remain visible; successful retries use the normal success state.
 	// A background task outliving the turn keeps the list open (its row is still
 	// live) without making the header itself read as running.
-	const open = single || (manual ?? (stats.running || stats.backgroundRunning || stats.failed > 0));
+	const open = manual ?? (single || stats.running || stats.backgroundRunning || stats.failed > 0);
 	const ids = stats.toolIds.join("\n");
 	useEffect(() => {
 		const reveal = (event: Event) => {
@@ -38,14 +38,9 @@ export function ProcessGroup({ stats, currentCommandId, children }: { stats: Pro
 	// 29a: a finished list drops its head and border entirely — the steps read as
 	// the quiet text Claude Code prints between two paragraphs. Running and failed
 	// lists keep a headless one-row summary so the state stays visible.
-	const headless = !single && passed && !open;
-	const settledSingle = single && passed;
+	const headless = passed && !open;
 	return <section className={`process-group ${state}${open ? " open" : ""}${single ? " single-command" : ""}${headless ? " headless" : ""}`}>
-		{settledSingle && <div className="process-group-head single-head">
-			<span className="process-group-icon" aria-hidden="true"><LuSquareTerminal /></span>
-			<span className="process-group-summary"><span>{parts.join(" · ")}</span></span>
-		</div>}
-		{!single && !headless && <button type="button" className="process-group-head" aria-expanded={open} onClick={() => setManual(!open)}>
+		{!headless && <button type="button" className={`process-group-head${single ? " single-head" : ""}`} aria-expanded={open} onClick={() => setManual(!open)}>
 			<span className="process-group-icon" aria-hidden="true"><LuSquareTerminal /></span>
 			<span className={`process-group-summary${activeTitle ? " streaming-color" : ""}`}><span>{parts.join(" · ")}</span></span>
 			{thought && <><span className="process-group-dot" aria-hidden="true">·</span><span className={`process-group-thought${stats.running ? " streaming-color" : ""}`}>{thought}</span></>}
