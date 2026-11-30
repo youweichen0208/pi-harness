@@ -1,3 +1,4 @@
+import { identifySkillRead } from "./skill-read.js";
 import { codemodeDetails } from "./codemode-presentation.js";
 import { parseDelegateNotification } from "./delegate-notification.js";
 import { visibleUserPrompt } from "./user-attachments.js";
@@ -13,6 +14,9 @@ import type { UiContentBlock, UiMessage } from "./protocol.js";
 
 /** AgentMessage is not re-exported from the package root; derive it from AgentSession. */
 export type AgentMessage = AgentSession["messages"][number];
+
+export interface SkillReadContext { cwd: string; skills: readonly { name: string; filePath: string }[] }
+const identify = (name: string, args: unknown, context?: SkillReadContext) => context ? identifySkillRead(name, args, context.cwd, context.skills) : undefined;
 
 const TEXT_CAP = 200_000;
 const TOOL_OUTPUT_CAP = 100_000;
@@ -72,6 +76,9 @@ function serializeUserContent(
 	content: Extract<AgentMessage, { content: unknown }>["content"],
 ): UiContentBlock[] {
 	if (typeof content === "string") return [{ type: "text", text: content }];
+	// `custom` entries can omit content entirely (host bookkeeping). Treat it as
+	// an empty list instead of throwing out of the whole snapshot.
+	if (!Array.isArray(content)) return [];
 	return content.map((b) => {
 		if (b.type === "image") {
 			const img = b as unknown as {
@@ -109,6 +116,7 @@ function serializeUserContent(
 
 function serializeAssistantContent(
 	content: Extract<AgentMessage, { role: "assistant" }>["content"],
+	context?: SkillReadContext,
 ): UiContentBlock[] {
 	return content.map((b) => {
 		if (b.type === "text") {
@@ -130,6 +138,7 @@ function serializeAssistantContent(
 				type: "toolCall",
 				id: b.id,
 				name: b.name,
+				skill: identify(b.name, b.arguments, context),
 				argumentsText: text,
 				argumentsTruncated: truncated,
 			};
@@ -141,6 +150,7 @@ function serializeAssistantContent(
 export function serializeMessage(
 	m: AgentMessage,
 	seq: number,
+	context?: SkillReadContext,
 ): UiMessage | null {
 	switch (m.role) {
 		case "user": {
@@ -163,7 +173,7 @@ export function serializeMessage(
 			return {
 				id: `a-${m.timestamp}-${seq}`,
 				role: "assistant",
-				content: serializeAssistantContent(m.content),
+				content: serializeAssistantContent(m.content, context),
 				timestamp: m.timestamp,
 				model: m.model,
 				provider: m.provider,
@@ -183,7 +193,7 @@ export function serializeMessage(
 			const nestedCalls = m.nestedCalls?.calls.slice(0, 256).map(call => {
 				const args = call.arguments ? truncate(JSON.stringify(call.arguments), ARGS_CAP) : undefined;
 				if (args?.truncated) nestedComplete = false;
-				return { id: call.id, name: call.name, status: call.status, durationMs: call.durationMs,
+				return { skill: identify(call.name, call.arguments, context), id: call.id, name: call.name, status: call.status, durationMs: call.durationMs,
 					error: call.error?.slice(0, 500), argumentsBytes: call.argumentsBytes,
 					argumentsText: args?.text };
 			});
@@ -228,6 +238,13 @@ export function serializeMessage(
 				return null;
 			}
 			const content = serializeUserContent(m.content);
+			// 宿主自己的后台命令记录（`pi-harness:background-command`）只更新任务
+			// 状态；结果由 background-results 的 custom_message 投递，行本身是
+			// 那条 bash 调用。当成聊天条目渲染会多出一个没有正文的空块
+			// （2026-11 geocheck 用户截图：正文与命令组之间两处空白框）。
+			if ((m as { customType?: unknown }).customType === "pi-harness:background-command" || content.length === 0) {
+				return null;
+			}
 			const recovery = m.customType === "pi-harness:run-continuation" ? m.details as { reason?: unknown; attempt?: unknown; limit?: unknown } | undefined : undefined;
 			const autoRecovery: UiMessage["autoRecovery"] = recovery && (recovery.reason === "length" || recovery.reason === "repetition") && typeof recovery.attempt === "number" && typeof recovery.limit === "number"
 				? { reason: recovery.reason, attempt: recovery.attempt, limit: recovery.limit } : undefined;
@@ -262,13 +279,11 @@ export function serializeMessage(
 			};
 		}
 
+		// Unknown entry kinds carry context for the model, not a chat row. Returning
+		// a message with no blocks made the UI reserve space for a row it could not
+		// fill, which read as a blank box in the transcript (geocheck screenshot).
 		default:
-			return {
-				id: `x-${seq}`,
-				role: String((m as { role?: unknown }).role ?? "unknown"),
-				content: [],
-				timestamp: (m as { timestamp?: number }).timestamp,
-			};
+			return null;
 	}
 }
 
@@ -281,8 +296,8 @@ export function serializeMessage(
  * 60ms. The timestamp is fixed at message creation, so `stream-<ts>` stays
  * constant for the whole stream.
  */
-export function serializeStreamingMessage(m: AgentMessage): UiMessage | null {
-	const msg = serializeMessage(m, 0);
+export function serializeStreamingMessage(m: AgentMessage, context?: SkillReadContext): UiMessage | null {
+	const msg = serializeMessage(m, 0, context);
 	if (!msg) return null;
 	return { ...msg, id: `stream-${m.timestamp ?? 0}` };
 }

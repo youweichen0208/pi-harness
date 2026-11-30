@@ -91,6 +91,15 @@ export function commandPreview(command: string, cwd: string): string {
 	// GPT-style rows end-truncate: keep the whole first line and let CSS ellipsis
 	// clip it. No mid-string «head…tail» and no «…/leaf» path folding here — the
 	// leaf is only worth rescuing on short labels (commandReading, task steps).
+	const lines = preview.split(/\r?\n/);
+	const heredoc = /^\s*python(?:[23](?:\.\d+)?)?\s+-\s*<<(-?)\s*(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)"|([A-Za-z_]\w*))\s*$/.exec(lines[0]);
+	if (heredoc) {
+		const delimiter = heredoc[2] ?? heredoc[3] ?? heredoc[4];
+		const end = lines.findIndex((line, index) => index > 0 && (heredoc[1] ? line.replace(/^\t+/, "") : line) === delimiter);
+		const body = lines.slice(1, end < 0 ? undefined : end);
+		const meaningful = body.map(line => line.trim()).filter(line => line && !/^(?:#|import\s|from\s+\S+\s+import\s)/.test(line));
+		if (meaningful.length) return `${lines[0]} · ${meaningful[0]}`;
+	}
 	return commandSummaryLine(preview);
 }
 

@@ -5,6 +5,9 @@ interface LazyMountProps {
 	id: string;
 	/** false = 渲染固定高度占位符；true = 渲染真实内容。 */
 	show: boolean;
+	/** 仍在变化的尾部消息（流式回复 / 回合进行中的工具卡片）：只用于标记
+	 *  `data-lazy-live`——按帧重排时量到的高度是中间态，不能当作占位高度缓存。 */
+	live?: boolean;
 	/** 占位高度（上次实测值或角色估算值）。 */
 	height: number;
 	/** 滚动容器（.messages），用于显示瞬间的 scrollTop 补偿。 */
@@ -25,6 +28,7 @@ export const LazyMount = memo(function LazyMount({
 	id,
 	show,
 	height,
+	live,
 	containerRef,
 	onMeasured,
 	lazyRef,
@@ -64,14 +68,14 @@ export const LazyMount = memo(function LazyMount({
 				ref={lazyRef}
 				className="msg-lazy-ph"
 				data-msg-id={id}
-			data-lazy-id={id}
+				data-lazy-id={id}
 				style={{ height }}
 				aria-hidden="true"
 			/>
 		);
 	}
 	return (
-		<div ref={lazyRef} data-lazy-id={id}>
+		<div ref={lazyRef} data-lazy-id={id} data-lazy-live={live ? "1" : undefined}>
 			<div ref={innerRef}>{children}</div>
 		</div>
 	);

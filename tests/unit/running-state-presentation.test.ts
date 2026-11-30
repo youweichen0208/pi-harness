@@ -31,3 +31,12 @@ it("command previews expose the executable while preserving complex shell setup"
 	expect(commandPreview(long, cwd)).not.toContain("…");
 	expect(commandPreview("cat /Users/example/project/src/app/config.json 2>/dev/null", cwd)).toBe("cat ~/project/src/app/config.json");
 });
+
+it("Python heredoc previews distinguish script bodies without swallowing following commands", () => {
+	const cwd = "/Users/example/project";
+	const script = (path: string) => `python3 - <<'PY'\nfrom pathlib import Path\n# update source\np = Path('${path}')\np.write_text('x')\nPY\nnpm test`;
+	expect(commandPreview(script("a.ts"), cwd)).toBe("python3 - <<'PY' · p = Path('a.ts')");
+	expect(commandPreview(script("b.ts"), cwd)).not.toBe(commandPreview(script("a.ts"), cwd));
+	expect(commandPreview("python3 - <<'PY'\nimport os\nPY\nnpm test", cwd)).toBe("python3 - <<'PY'");
+	expect(commandPreview("cat <<'PY'\nhello\nPY", cwd)).toBe("cat <<'PY'");
+});

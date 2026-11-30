@@ -1,3 +1,4 @@
+import { identifySkillRead } from "./skill-read.js";
 import { backgroundBash, commandViews, hasRunningCommand, stopRequestCommands } from "./background-bash.js";
 import { getDocumentSettings } from "./document-extension-settings.js";
 import { engineeringResources } from "./engineering-skills.js";
@@ -1057,6 +1058,7 @@ export class ClientSession {
 				if (event.parentToolCallId) this.emit({
 					type: "tool_status", conversationId: conv.id, parentToolCallId: event.parentToolCallId,
 					toolCallId: event.toolCallId, toolName: event.toolName, isError: false, running: true,
+					skill: identifySkillRead(event.toolName, event.args, conv.cwd, conv.session.resourceLoader.getSkills().skills),
 					argumentsText: JSON.stringify(event.args)?.slice(0, 20_000),
 				});
 				conv.runningToolNames.set(event.toolCallId, event.toolName);
@@ -1287,7 +1289,7 @@ export class ClientSession {
 				}
 			}
 		}
-		const cacheKey = `${key}#${n}${toolRevision}`;
+		const cacheKey = `${key}#${n}${toolRevision}#${JSON.stringify(conv.session.resourceLoader.getSkills().skills.map(s => [s.name, s.filePath]))}`;
 		const tl = timings.enabled ? performance.now() : -1;
 		const cached = conv.uiMessageCache.get(cacheKey);
 		if (tl >= 0) {
@@ -1313,7 +1315,7 @@ export class ClientSession {
 				conv.userSeqByKey.set(key, seq);
 			}
 		}
-		const measured = conv.thinkingTimings.annotate(serializeMessage(m, seq), m.timestamp ?? 0);
+		const measured = conv.thinkingTimings.annotate(serializeMessage(m, seq, { cwd: conv.cwd, skills: conv.session.resourceLoader.getSkills().skills }), m.timestamp ?? 0);
 		const msg = this.thinkingDurationStore.annotate(measured, conv.session.sessionFile, m.timestamp ?? 0);
 		if (msg) {
 			if (m.role === "toolResult") msg.toolOutputUrl = `/api/tool-output?${new URLSearchParams({ clientId: this.clientId, conversationId: conv.id, toolCallId: m.toolCallId })}`;
@@ -1394,7 +1396,7 @@ export class ClientSession {
 		const state = conv.session.agent.state;
 		const model = state.model;
 		const streamingMessage = state.streamingMessage
-			? conv.thinkingTimings.annotate(serializeStreamingMessage(state.streamingMessage), state.streamingMessage.timestamp ?? 0)
+			? conv.thinkingTimings.annotate(serializeStreamingMessage(state.streamingMessage, { cwd: conv.cwd, skills: conv.session.resourceLoader.getSkills().skills }), state.streamingMessage.timestamp ?? 0)
 			: null;
 		let stats: UiState["stats"] = {
 			totalMessages: 0,

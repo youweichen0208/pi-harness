@@ -10290,8 +10290,8 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 .codemode-card.run .codemode-state { color: var(--yellow-fg); }
 .codemode-head small, .codemode-call small { color: var(--text-faint); white-space: nowrap; }
 .codemode-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 0 16px; padding: 0 16px; border-bottom: 1px solid var(--border); }
-.codemode-tabs > button { border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-faint); padding: 9px 0; font-size: 11px; cursor: pointer; }
-.codemode-tabs > button[aria-selected=true] { color: var(--accent); border-bottom-color: var(--accent); }
+.codemode-tabs > button { border: 0; background: none; color: var(--text-faint); padding: 9px 0; font-size: 11px; cursor: pointer; }
+.codemode-tabs > button[aria-selected=true] { color: var(--accent); }
 .codemode-tabs > span { flex: 1; }
 .codemode-download { display: inline-flex; align-items: center; gap: 8px; color: var(--text-faint); font-size: 11px; }
 .codemode-download .tool-output-download-link { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--text-faint); padding: 9px 0; font: inherit; cursor: pointer; }
@@ -14886,10 +14886,6 @@ span.rich-math { display: inline-block; }
 /* Codex 式展开：行列表挂在组头图标下方的竖引导线右侧。 */
 :root .design-workspace .process-group.open > .process-group-rows { margin-left: 10px; padding: 2px 0 2px 6px; border-left: 1px solid color-mix(in srgb, var(--text-faint) 25%, transparent); }
 /* 已结束且收起的列表没有框，只留一行 [图标] 运行了命令 ›（可点开）。 */
-:root .design-workspace .process-group-summary-line { display: flex; align-items: center; gap: 8px; width: 100%; margin: 0; padding: 2px 0; border: 0; background: transparent; color: var(--text-dim); text-align: left; font: 12.5px/1.6 var(--sans); cursor: pointer; }
-:root .design-workspace .process-group-summary-line:hover { color: var(--text); }
-:root .design-workspace .process-group-summary-text { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-:root .design-workspace .process-group-summary-line .process-group-chevron { color: var(--text-faint); }
 /* 命令行。 */
 :root .design-workspace .bash-row-head { align-items: baseline; gap: 10px; min-height: 26px; padding: 3px 0; }
 :root .design-workspace .bash-row-head:hover { background: transparent; }
@@ -14911,6 +14907,8 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .process-group .bash-row.ok .bash-row-subtitle { flex: 0 1 auto; }
 :root .design-workspace .bash-row-head :is(.bash-row-stats, .bash-live-line) { margin-left: auto; }
 :root .design-workspace .bash-row-head .bash-attempt-count { flex: none; color: var(--text-faint); }
+/* 非零退出码跟在命令后面的一枚小标签：不单独成行，也就不在命令行和输出之间留白。 */
+:root .design-workspace .bash-row-head .bash-row-exit { flex: none; color: var(--red); font: 11px/1.7 var(--sans); white-space: nowrap; }
 :root .design-workspace .bash-row-head .bash-live-line { min-width: 0; overflow: hidden; font-style: italic; text-overflow: ellipsis; white-space: nowrap; }
 :root .design-workspace .bash-row-stats { font: 12px var(--sans); color: var(--text-faint); }
 :root .design-workspace .bash-row-body { padding: 2px 0 10px 34px; }
@@ -14931,6 +14929,16 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .change-card-head, :root .design-workspace .change-group-head { min-height: 26px; gap: 10px; padding: 3px 0; }
 :root .design-workspace .change-card-head:hover, :root .design-workspace .change-group-head:hover { background: transparent; }
 :root .design-workspace .change-card-toggle { gap: 10px; flex: 0 1 auto; }
+/* 一行里的三者（图标列、动作词、路径胶囊）与命令组头共用同一条左线和同一个
+   文字起点：组头是 22px 图标盒 + 12px gap（图标到文字 34px）。先前这里图标
+   盒 16px、gap 10px、动作词 12.5px，于是「运行了命令」和 Write/Edit 行在同一
+   段里左右抖（2026-11 用户截图：三行没对齐）。统一图标盒 22px、svg 14px、
+   gap 12px，动作词回到 14px/20px/400。 */
+:root .design-workspace .change-card-head { gap: 0; }
+:root .design-workspace .change-card-toggle { gap: 12px; }
+:root .design-workspace .change-state { width: 22px; height: 22px; justify-content: center; gap: 0; }
+:root .design-workspace .change-state > .change-state-icon { width: 22px; height: 22px; }
+:root .design-workspace .change-state > .change-state-icon svg { width: 14px; height: 14px; }
 :root .design-workspace .change-card-head > .change-counts { margin-left: 0; }
 :root .design-workspace .change-card-head > .change-raw { margin-left: auto; }
 /* 箭头只在已展开时出现，悬停不再显示。用 display 而不是 opacity：opacity: 0
@@ -14941,10 +14949,13 @@ span.rich-math { display: inline-block; }
    一个箭头。 */
 /* 只隐藏直接子级的展开箭头（> svg）：状态标记（.change-state 里的绿勾）
    嵌在 span 里，不能被这条规则一并藏掉，否则完成态行首没有任何图标。 */
-:root .design-workspace .change-card-toggle > svg { width: 12px; height: 12px; display: none; }
+/* 展开箭头改排在行尾（与命令组头的箭头位置一致）：放在行首会随展开/收起
+   把图标和文字整体推右 12px + 12px gap，于是同一段里「运行了命令」与
+   Write 行的左缘对不上（2026-11 用户截图）。行首布局不随展开变化。 */
+:root .design-workspace .change-card-toggle > svg { order: 99; width: 12px; height: 12px; display: none; }
 :root .design-workspace .change-card-toggle > svg.open { display: block; }
 :root .design-workspace .change-card-toggle code { color: var(--text); font: 13px/1.7 var(--mono); }
-:root .design-workspace .change-verb { color: var(--text-dim); font-size: 12.5px; }
+:root .design-workspace .change-verb { color: var(--text-dim); font: 400 14px/20px var(--command-font); }
 :root .design-workspace .change-state { order: -1; margin-left: 0; }
 :root .design-workspace .change-state i { width: 7px; height: 7px; }
 :root .design-workspace .change-card-body { padding: 2px 0 8px; border-top: 0; }
@@ -15003,10 +15014,10 @@ span.rich-math { display: inline-block; }
 @media (hover: hover) { :root .design-workspace .bash-row-head:hover { background: var(--output-bg); } }
 /* Press feedback on the two expandable row kinds: scales only while enabled, and the
    press itself must stay legible — the wash is the static cue, the 0.96 scale is polish. */
-:root .design-workspace :is(.bash-row-head, .change-card-toggle, .process-group-summary-line) { -webkit-tap-highlight-color: transparent; }
-@media (hover: hover) { :root .design-workspace :is(.bash-row-head, .change-card-toggle, .process-group-summary-line):active:not(:disabled) { background: var(--row-hover); } }
-:root .design-workspace :is(.bash-row-head, .change-card-toggle, .process-group-summary-line):active:not(:disabled) { scale: 0.96; transition: scale 150ms ease-out; }
-@media (prefers-reduced-motion: reduce) { :root .design-workspace :is(.bash-row-head, .change-card-toggle, .process-group-summary-line) { transition: none; } :root .design-workspace :is(.bash-row-head, .change-card-toggle, .process-group-summary-line):active:not(:disabled) { scale: none; } }
+:root .design-workspace :is(.bash-row-head, .change-card-toggle) { -webkit-tap-highlight-color: transparent; }
+@media (hover: hover) { :root .design-workspace :is(.bash-row-head, .change-card-toggle):active:not(:disabled) { background: var(--row-hover); } }
+:root .design-workspace :is(.bash-row-head, .change-card-toggle):active:not(:disabled) { scale: 0.96; transition: scale 150ms ease-out; }
+@media (prefers-reduced-motion: reduce) { :root .design-workspace :is(.bash-row-head, .change-card-toggle) { transition: none; } :root .design-workspace :is(.bash-row-head, .change-card-toggle):active:not(:disabled) { scale: none; } }
 /* ---- 29d: spacing measured between boxes ------------------------------------------
    Every message carries padding-bottom: 14px, so the old model stacked padding under
    margin and the gaps never matched what the CSS said (a 14px margin read as 28px).
@@ -16452,10 +16463,12 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	:root .design-workspace .process-group.run .streaming-color,
 	:root .design-workspace .process-list .thinking.live .streaming-color { animation: none; background: none; color: var(--text-faint); }
 }
-:root .design-workspace .process-group-summary-line .process-group-summary-text:not(.streaming-color) { background: none; color: var(--text); }
 /* Command groups use the supplied native-font reference for both collapsed and expanded heads. */
-:root .design-workspace .process-group-summary-line,
 :root .design-workspace .process-group > .process-group-head { font: 400 14px/20px var(--command-font); letter-spacing: 0; }
+/* 收起状态也必须看得到「可以点开」：箭头对运行/失败/已完成的组一视同仁地常驻。 */
+:root .design-workspace .process-group > .process-group-head > .process-group-chevron { opacity: 1; }
+/* 收起的组头镜像最新一条命令行反馈（「已有 30s 未收到新输出」）：和行内那份同样单行省略。 */
+:root .design-workspace .process-group-head .process-group-live { flex: 0 1 auto; min-width: 0; overflow: hidden; color: var(--text-faint); font: italic 12.5px/20px var(--sans); text-overflow: ellipsis; white-space: nowrap; }
 /* Expanded settled groups use the same dark label as the collapsed reference. */
 :root .design-workspace .process-group.ok > .process-group-head { color: var(--text); }
 :root .design-workspace .process-group .bash-row.ok .bash-row-subtitle { color: var(--tool-command-fg); }
@@ -16468,8 +16481,8 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 /* 外层只组织命令组；实际竖线和状态灯由组内持有，读取不进入该容器。 */
 .tool-timeline { position: relative; padding-left: 22px; }
 .tool-timeline::before { content: ""; position: absolute; left: 9px; top: 16px; bottom: 16px; width: 1px; background: color-mix(in srgb, var(--text-faint) 25%, transparent); }
-.tool-timeline > :is(.process-group, .toolcall-read, .read-group) > :is(.process-group-head, .process-group-summary-line, .toolcall-read-head, .read-group-head) { position: relative; }
-.tool-timeline > :is(.process-group, .toolcall-read, .read-group) > :is(.process-group-head, .process-group-summary-line, .toolcall-read-head, .read-group-head)::before { content: ""; position: absolute; left: -15px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: color-mix(in srgb, var(--text-faint) 55%, transparent); }
+.tool-timeline > :is(.process-group, .toolcall-read, .read-group) > :is(.process-group-head, .toolcall-read-head, .read-group-head) { position: relative; }
+.tool-timeline > :is(.process-group, .toolcall-read, .read-group) > :is(.process-group-head, .toolcall-read-head, .read-group-head)::before { content: ""; position: absolute; left: -15px; top: 50%; width: 5px; height: 5px; margin-top: -2.5px; border-radius: 50%; background: color-mix(in srgb, var(--text-faint) 55%, transparent); }
 :root .design-workspace .process-group .bash-row.ok .bash-row-head:is(:hover, :focus-visible) { background: transparent; }
 :root .design-workspace .process-group .bash-row.ok .bash-row-head:is(:hover, :focus-visible) .bash-row-subtitle { color: var(--text); }
 
@@ -16915,8 +16928,8 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
    content-width command chips. All command states share one fixed geometry. */
 .tool-timeline:has(> .process-group):not(:has(> .toolcall-read, > .read-group)) { padding-left: 0; }
 .tool-timeline:has(> .process-group):not(:has(> .toolcall-read, > .read-group))::before { content: none; }
-.tool-timeline > .process-group > :is(.process-group-head, .process-group-summary-line)::before { display: none; }
-:root .design-workspace .process-group > :is(.process-group-head, .process-group-summary-line) { gap: 12px; }
+.tool-timeline > .process-group > .process-group-head::before { display: none; }
+:root .design-workspace .process-group > .process-group-head { gap: 12px; }
 :root .design-workspace .process-group .process-group-icon {
 	box-sizing: border-box;
 	width: 22px;
@@ -17086,3 +17099,19 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 @media (pointer: coarse) {
 	:root .design-workspace .tool-card .tool-card-actions :is(button, summary) { min-width: 44px; width: auto; height: 44px; min-height: 44px; }
 }
+
+/* 对话里的工具行共用同一条左线和同一个文字起点：命令组头是 22px 图标盒 +
+   12px gap（图标到文字 34px）。展开的 Edit/Write 卡同时带 `tool-card-head`，
+   那条规则给了 `padding: 8px 12px`，把行首往里推了 13px（1px 边框 + 12px），
+   于是「运行了命令 / Write / 运行了命令」三行左右抖（2026-11 用户截图）。
+   对话里的工具行不套卡片内缩；这条放在文件末尾，赢过后面的 tool-card 规则。 */
+:root .design-workspace .msg .change-card > .change-card-head.tool-card-head { padding-inline: 0; }
+/* Edit/Write 行的图标与命令组头同款：22px 盒子内居中一枚 14px svg。
+   `.change-state svg` 的旧规则（12px，且没有居中约束）会让 svg 撑满盒子，
+   图标左缘于是比命令组头多出 3px。 */
+:root .design-workspace .change-card .change-state > .change-state-icon,
+:root .design-workspace .change-card .change-state > .change-state-icon > svg { width: 14px; height: 14px; }
+:root .design-workspace .change-card .change-state { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; }
+/* 卡片自身的 1px 边框会把行首再推右 1px（图标与文字都比命令组头多 1px）。
+   用负外边距抵消，让「运行了命令」与 Edit/Write 行落在同一条竖线上。 */
+:root .design-workspace .msg-body > .change-card { margin-left: -1px; }

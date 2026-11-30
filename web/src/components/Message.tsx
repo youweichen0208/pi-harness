@@ -274,6 +274,13 @@ export const Message = memo(function Message({
 	// toolResult content is rendered inside its toolCall card — never standalone
 	// (otherwise the same output shows twice: formatted card + plain text).
 	if (message.role === "toolResult") return null;
+	// A message with no blocks has nothing to show; rendering it anyway leaves an
+	// empty meta row and a gap in the transcript (geocheck screenshot: blank box
+	// under a prose paragraph). Known custom cards render on their own below.
+	if (
+		message.content.length === 0 &&
+		!(message.role === "custom" && (message.customType === "acp-delegate" || message.customType === "goal-review" || message.customType === "goal-wizard"))
+	) return null;
 	if (message.role === "custom" && message.customType === "acp-delegate") return <DelegateNotification message={message} />;
 	if (message.origin === "auto-recovery") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t(message.autoRecovery?.reason === "length" ? "runRecoveryLengthEvent" : "runRecoveryRepetitionEvent")}{message.autoRecovery && ` · ${message.autoRecovery.attempt}/${message.autoRecovery.limit}`}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
 	if (message.origin === "auto-reminder") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t("toolReminderEvent")}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
@@ -466,11 +473,15 @@ export const Message = memo(function Message({
 				});
 				continue;
 			}
+			if (first?.skill) {
+				push(<ToolCallBlock key={first.id} block={first} view={viewFor(first)} wrap={toolsWrap} />);
+				continue;
+			}
 			if (first?.name === "read") {
 				const reads: UiToolCallBlock[] = [first];
 				while (i + 1 < message.content.length) {
 					const next = asToolCall(message.content[i + 1]);
-					if (next?.name !== "read") break;
+					if (next?.name !== "read" || next.skill) break;
 					reads.push(next);
 					i++;
 				}
@@ -1023,7 +1034,7 @@ function Block({
 			...(abandoned ? { abandoned: true } : {}),
 			status: toolStatuses.get(toolCall.id),
 		};
-		return <ToolCallBlock block={toolCall} conversationId={conversationId} view={view} onKillBash={onKillBash} wrap={toolsWrap} />;
+		return <ToolCallBlock block={toolCall} conversationId={conversationId} view={view} wrap={toolsWrap} />;
 	}
 
 	const image = asImage(block);

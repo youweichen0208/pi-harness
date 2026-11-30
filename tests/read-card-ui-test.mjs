@@ -59,7 +59,7 @@ try {
 	await page.goto(`http://127.0.0.1:${port}`);
 
 	// 读取不进命令组（2026-12 用户决定）：正文行级直接成行，没有组头可点。
-	assert.equal(await page.locator('.process-group-summary-line').count(), 0);
+	assert.equal(await page.locator('.process-group-head').count(), 0);
 	await page.locator('.toolcall-read').waitFor();
 	assert.equal(await page.locator('.toolcall-read').evaluate(el => el.closest('.tool-timeline') === null), true, 'read rows have no timeline line or completion dot');
 	assert.equal(await page.locator('.process-group').count(), 0, 'a lone read renders outside any command group');
@@ -97,7 +97,7 @@ try {
 		{ id: 'result', role: 'toolResult', toolCallId: 'read1', content: [{ type: 'text', text: longText }], durationMs: 120 },
 	];
 	await page.reload();
-	assert.equal(await page.locator('.process-group-summary-line').count(), 0);
+	assert.equal(await page.locator('.process-group-head').count(), 0);
 	await page.locator('.toolcall-read').waitFor();
 	assert.equal(await page.locator('.toolcall-read').evaluate(el => el.closest('.tool-timeline') === null), true, 'read rows have no timeline line or completion dot');
 	assert.equal(await page.locator('.toolcall-read-card .toolcall-output-label').count(), 0, 'read content drops the model-only label');
@@ -112,8 +112,7 @@ try {
 	await page.locator('.read-card-head .copy-btn').click();
 	const clipboardText = await page.evaluate(() => navigator.clipboard.readText());
 	assert.match(clipboardText, /^const line1 = 1;/, 'header copy preserves the current source text');
-	const stats = await page.locator('.toolcall-read-stats').textContent();
-	assert.match(stats ?? '', /^0\.1s$/, `read row shows only the recorded duration (got ${stats})`);
+	assert.equal(await page.locator('.toolcall-read-stats').count(), 0, 'successful read rows omit duration');
 	const previewLines = async () => page.locator('.toolcall-read .toolcall-code .read-code-line').count();
 	assert.equal(await previewLines(), 10, 'expanded read previews at most READ_PREVIEW_LINES lines');
 	await page.setViewportSize({ width: 1440, height: 1000 });

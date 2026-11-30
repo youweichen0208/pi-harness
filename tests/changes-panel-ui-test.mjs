@@ -73,6 +73,10 @@ try {
 	assert.equal(await page.locator('.bash-group.historical-step').count(),1);
 	assert.equal(await page.locator('.bash-group-head').count(), 0);
 	const singleHead = page.locator('.process-group.single-command > .process-group-head.single-head');
+	// 单条命令默认收起（2026-11）：展开后才出现组头与命令行。
+	assert.equal(await page.locator('.process-group.single-command > .process-group-rows').evaluate(el => el.hidden), true, 'a settled single command starts collapsed');
+	await page.locator('.process-group.single-command > .process-group-head').click();
+	await singleHead.waitFor();
 	assert.equal(await singleHead.count(), 1, 'a single successful command keeps a quiet label row');
 	assert.equal(await singleHead.locator('.process-group-chevron').count(), 1, 'single and multi-command headers share the same toggle');
 	assert.equal(await singleHead.getAttribute('aria-expanded'), 'true');

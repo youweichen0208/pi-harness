@@ -22,6 +22,7 @@ export interface UiThinkingBlock {
 }
 
 export interface UiToolCallBlock {
+	skill?: { name: string; path: string };
 	type: "toolCall";
 	id: string;
 	name: string;
@@ -64,6 +65,7 @@ export interface UiCodemodeDetails {
 }
 
 export interface UiNestedToolCall {
+	skill?: { name: string; path: string };
 	id: string;
 	name: string;
 	argumentsText?: string;
@@ -1213,6 +1215,7 @@ export type ServerMessage =
 	 *  for the model" instead of an indefinite "running". */
 	| {
 			type: "tool_status";
+			skill?: { name: string; path: string };
 			conversationId?: string;
 			/** Nested calls also send a start status before their eventual end. */
 			running?: boolean;

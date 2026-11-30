@@ -354,9 +354,10 @@ try {
 			await task.click();
 			await page.locator(".bash-row-body").first().waitFor();
 			await page.reload();
-			const stop = page.getByRole("button", { name: "停止命令", exact: true });
-			await stop.click();
-			await page.locator(".bash-row").getByText("Cancelled", {exact:true}).waitFor();
+			// The card carries no stop control; stopping stays with the composer's stop button.
+			await page.getByRole("button", { name: "后台任务" }).first().waitFor();
+			assert.equal(await page.getByRole("button", { name: "停止命令", exact: true }).count(), 0);
+			assert.equal(await page.getByRole("button", { name: "停止", exact: true }).count(), 0);
 		}
 		async function openSettings(en = false) {
 			try { await page.getByRole("button", { name: en ? "Settings" : "设置", exact: true }).first().click(); }

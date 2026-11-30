@@ -59,6 +59,8 @@ try {
 	});
 	await page.goto(`http://127.0.0.1:${port}`);
 
+	// 命令组默认收起（2026-11）：先点开组头，行才可见。
+	await page.locator('.process-group-head').first().click();
 	await page.locator('.bash-row-head').click();
 	const commandToggle = page.locator('.bash-row-head');
 	assert.equal(await commandToggle.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
@@ -170,9 +172,9 @@ try {
 		return [{id:`cycle-${i}`,role:'assistant',content:[{type:'thinking',thinking:`Check ${i}`,durationMs:1000}, ...calls]}, ...calls.map(call => ({id:`result-${call.id}`,role:'toolResult',toolCallId:call.id,content:[{type:'text',text:'ok'}]}))];
 	}).flat()];
 	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,messages:cycles}}));
-	await page.locator('.process-group-summary-line').first().waitFor();
+	await page.locator('.process-group-head').first().waitFor();
 	assert.equal(await page.locator('.process-group').count(), 1, '13 command/thinking cycles share one group');
-	const summary = page.locator('.process-group-summary-line');
+	const summary = page.locator('.process-group-head');
 	// Codex-style header drops the command count (bash-group-codex-style); the #167
 	// merge is verified by the single group above and the 26 expanded rows below.
 	assert.match(await summary.textContent(), /运行了命令|Ran commands/);

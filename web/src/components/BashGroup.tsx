@@ -1,6 +1,6 @@
 import { highlightLine } from "../hljs-lite";
 import { copyText } from "../clipboard";
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FiCheck, FiChevronDown, FiChevronRight, FiCopy } from "react-icons/fi";
 import { LuSquareTerminal, LuWrapText } from "react-icons/lu";
 import { commandReading, consecutiveAttempts } from "../command-reading";
@@ -29,6 +29,18 @@ function useLiveSeconds(active: boolean) {
 	}, [active]);
 	return elapsed;
 }
+/** Wall clock that re-renders on an interval, or a single read when `intervalMs` is undefined. */
+function useNowTick(intervalMs: number | undefined) {
+	const [now, setNow] = useState(() => Date.now());
+	useEffect(() => {
+		setNow(Date.now());
+		if (intervalMs === undefined) return;
+		const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
+		return () => window.clearInterval(timer);
+	}, [intervalMs]);
+	return now;
+}
+
 /** Run state of one call; shared with the process group header. */
 export function stateOf(view: ToolView): "ok" | "err" | "run" | "empty" {
 	if (view.background) return ["foreground", "background"].includes(view.background.state) ? "run" : view.background.state === "done" ? "ok" : "err";
@@ -159,7 +171,10 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 	const executing = state === "run" && indicator !== "pending";
 	const mountedSeconds = useLiveSeconds(executing && view.connected !== false);
 	const liveSeconds = task && executing && view.connected !== false ? Math.max(0, Math.floor((Date.now() - task.startedAt) / 1000)) : mountedSeconds;
-	const quietSeconds = outputSilenceSeconds(view.lastOutputAt, Date.now());
+	// 静默计时自己走：它只取决于「上次输出在多久以前」，原来只在别的状态变化时重算，
+	// 于是「已有 30s 未收到新输出」永远等不到出现的那一刻（非用户操作触发的提示）。
+	const nowTick = useNowTick(executing ? 1000 : undefined);
+	const quietSeconds = outputSilenceSeconds(view.lastOutputAt, nowTick);
 	const feedback = task?.state === "background" ? "" : executing
 		? view.connected === false ? t("bashConnectionLost")
 			: quietSeconds !== undefined ? t("bashNoOutputFor", { time: elapsedLabel(quietSeconds) })
@@ -168,17 +183,37 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 		: !view.result && view.status && !view.status.running ? t("bashCommandFinished") : "";
 	const shimmer = executing && view.connected !== false ? "streaming-color" : undefined;
 	const runningStats = indicator === "pending" ? t("toolQueued") : view.connected === false ? t("bashConnectionLost") : liveSeconds > 0 ? `${t("processRunning")} ${elapsedLabel(liveSeconds)}` : t("processRunning");
-	const liveLine = executing && !open ? latestOutputLine(task?.output ?? view.liveOutput ?? "") : "";
+	// 「只显示最新一行」是按运行时状态定的，不是按展开状态：组收起时行也是收起的，
+	// 那时这行 textContent 正是组头要镜像的进展；行自己展开时不再重复。
+	const liveLine = executing ? latestOutputLine(task?.output ?? view.liveOutput ?? "") : "";
 	const shownLines = all ? lines : state === "run" ? lines.slice(-6) : lines.slice(0, 6);
 	const lineOffset = !all && state === "run" ? lines.length - shownLines.length : 0;
+	// 运行中的尾部输出预留到 6 行的高度：不预留的话卡每多一行就长一行，把下面
+	// 已经读到的正文一路顶下去——展开命令、停在底部看它跑时，那就是「一直晃」。
+	// 行高由字体决定（实测 ≈21.44px，不是声明的 20px），所以在 DOM 里量 1 行；
+	// 用 getBoundingClientRect（亚像素）而不是 offsetHeight（取整成 21）——取整后
+	// 攒满 6 行仍会差出 2.6px 再跳一下。量不到时不预留。
+	const tailRef = useRef<HTMLDivElement>(null);
+	const [lineBox, setLineBox] = useState<number>();
+	useLayoutEffect(() => {
+		const row = tailRef.current?.querySelector<HTMLElement>(".bash-numbered-line");
+		const measured = row ? row.getBoundingClientRect().height : 0;
+		if (measured > 0) setLineBox((prev) => (prev === measured ? prev : measured));
+	});
+	const tailStyle = state === "run" && !all && lineBox ? { minHeight: `${lineBox * 6}px` } : undefined;
 	const details = view.result?.details as { exitCode?: number; fullOutputPath?: string; truncation?: { truncated?: boolean } } | undefined;
 	const exitCode = task?.exitCode ?? details?.exitCode ?? view.status?.exitCode;
+	// 成功命令不单独占一行报「退出码 0」：0 是默认结果，行首绿灯已经说完了。
+	// `backgroundCommands`／`tool_status`／结果 details 三者不同步时，0 会短暂落在
+	// 一条已完成的命令上，于是在命令行和它的输出之间闪出一行孤零零的
+	// 「退出码 0」（用户截图）。只保留非零退出码，而且不新起一行，跟在命令后面。
+	const notableExitCode = exitCode !== undefined && exitCode !== 0 ? exitCode : undefined;
 	const truncated = task?.fullOutputPath || details?.fullOutputPath || details?.truncation?.truncated || view.result?.content.some((part) => part.type === "text" && part.truncated);
 	const copy = async (kind: "command" | "output", doc: Document) => {
 		setCopyError(null);
 		try { await copyText(kind === "command" ? command : output, doc); setCopied(kind); clearTimeout(copyTimer.current); copyTimer.current = setTimeout(() => setCopied(null), 1500); } catch { setCopied(null); setCopyError(kind); }
 	};
-	return <div className={`bash-row ${state}`} data-tool-call-id={block.id} data-msg-id={messageId} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
+	return <div className={`bash-row ${state}`} data-tool-call-id={block.id} data-msg-id={messageId} data-bash-live={feedback || undefined} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
 		<button type="button" className="bash-row-head" title={command} aria-expanded={open && !quietFailure} disabled={quietFailure} onClick={() => setOpen(!open)}>
 			<span className={`command-status-dot ${indicator}`} role="img" aria-label={indicatorLabel} title={indicatorLabel} />
 			<span className="bash-row-subtitle" title={command}>{state === "ok" && !currentStep ? <span className="bash-syntax" dangerouslySetInnerHTML={{ __html: subtitleHtml }} /> : <span className={shimmer ?? (state === "ok" && currentStep ? "current-command-step" : undefined)}>{subtitle}</span>}</span>
@@ -186,22 +221,22 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 				{attempts && <span className="bash-attempt-count">{t("commandAttempts", { n: attempts })}</span>}
 				{commandLines.length > 1 && <span className="bash-extra-lines">{t("bashExtraLines", { n: commandLines.length - 1 })}</span>}
 				{!open && feedback && <span className="bash-live-line"><span className={shimmer}>{feedback}</span></span>}
-				{!feedback && liveLine && <span className="bash-live-line" title={liveLine}>{liveLine}</span>}
-				{compact ? <span className={`bash-row-stats${shimmer ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && exitCode !== undefined ? `exit ${exitCode}` : (toolDuration(view) ?? 0) >= 100 ? commandDuration(toolDuration(view)!) : t("toolLineCount", { n: lines.length })}</span> : <span className={`bash-row-stats${shimmer ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : exitCode !== undefined && state === "err" ? t("bashExitCode", { n: exitCode }) : t("toolLineCount", { n: lines.length })}{toolDuration(view) !== undefined && seconds(toolDuration(view)!) ? ` · ${seconds(toolDuration(view)!)}` : ""}</span>}
+				{!feedback && liveLine && !open && <span className="bash-live-line" title={liveLine}>{liveLine}</span>}
+				{notableExitCode !== undefined && !compact && <span className="bash-row-exit">{t("bashExitCode", { n: notableExitCode })}</span>}
+				{compact ? <span className={`bash-row-stats${shimmer ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && notableExitCode !== undefined ? `exit ${notableExitCode}` : (toolDuration(view) ?? 0) >= 100 ? commandDuration(toolDuration(view)!) : t("toolLineCount", { n: lines.length })}</span> : <span className={`bash-row-stats${shimmer ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && notableExitCode !== undefined ? t("bashExitCode", { n: notableExitCode }) : t("toolLineCount", { n: lines.length })}{toolDuration(view) !== undefined && seconds(toolDuration(view)!) ? ` · ${seconds(toolDuration(view)!)}` : ""}</span>}
 			</>}
 			{/* GPT-style rows reserve the chevron slot on every state and fade it in on hover/focus/expand, so revealing it never nudges the command.
 			    Quiet failures keep the slot but hide the glyph: there is nothing to expand. */}
 			{open && !quietFailure ? <FiChevronDown /> : <FiChevronRight className={quietFailure ? "quiet-chevron" : undefined} />}
 		</button>
-		{/* An interrupted task with no exit code has nothing to say here: the red status light
-		    already marks the failure and the expanded body keeps the output, so the
-		    actions strip renders only when it carries a real control or fact. */}
-		{task && (task.state === "background" || task.state === "stopped" || task.exitCode !== undefined || state === "run") && <div className="bash-row-actions">
+		{/* An interrupted task with nothing but a status light has nothing to say here: the red
+		    light already marks the failure and the expanded body keeps the output. The strip
+		    renders ONLY controls now — a successful exit code used to live here and landed on
+		    its own full-width line between a command and its output. */}
+		{task && (task.state === "background" || task.state === "stopped" || state === "run") && <div className="bash-row-actions">
 			{/* Auto-detach at 30s owns backgrounding; the card only offers a clickable entry into the live output. */}
 			{task.state === "background" && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{t("backgroundTask")}{!output && " · " + t("backgroundEmpty")}</button>}
 			{task.state === "stopped" && <span>{t("cancelled")}</span>}
-			{task.exitCode !== undefined && <span>{t("bashExitCode", { n: task.exitCode })}</span>}
-			{state === "run" && <button disabled={view.connected === false} onClick={() => control?.(task.id, "stop")}>{t("backgroundStop")}</button>}
 		</div>}
 		{open && !quietFailure && <div className="bash-row-body">
 			{feedback && <div className="bash-output-feedback"><span className={shimmer}>{feedback}</span></div>}
@@ -216,14 +251,16 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 				<div className="bash-shell-command tool-card-content"><span className="bash-detail-prompt" aria-hidden="true">$</span><pre className={`bash-request-code bash-syntax${longRequest && !requestOpen ? " clamped" : ""}`} dangerouslySetInnerHTML={{ __html: commandHtml }} /></div>
 				{longRequest && <button type="button" className="bash-group-more tool-card-footer" aria-expanded={requestOpen} onClick={() => setRequestOpen(value => !value)}>{requestOpen ? t("collapseCode") : t("bashRemainingLines", { n: rawCommandLines.length - 6 })}</button>}
 				<div className="bash-response-card tool-card-content">
-					{lines.length > 0 && <div className={`bash-numbered-output${wrapOutput ? " wrap" : ""}`} data-msg-id={view.result?.id}>{shownLines.map((line, i) => <div key={lineOffset + i} className={`bash-numbered-line${isLikelyErrorLine(line) ? " error" : ""}`}><code>{line}</code></div>)}</div>}
-					{lines.length > 6 && <button type="button" className="bash-group-more tool-card-footer" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? t("collapseCode") : t("expandCode")}</button>}
+					{lines.length > 0 && <div ref={tailRef} style={tailStyle} className={`bash-numbered-output${wrapOutput ? " wrap" : ""}`} data-msg-id={view.result?.id}>{shownLines.map((line, i) => <div key={lineOffset + i} className={`bash-numbered-line${isLikelyErrorLine(line) ? " error" : ""}`}><code>{line}</code></div>)}</div>}
+					{/* 运行中不出「展开代码」页脚：尾部输出本来就在滚，页脚出现会再长高 34px，
+					    叠在上面那条 min-height 之外继续顶动正文。回合结束（state 不再是 run）后才出现。 */}
+					{lines.length > 6 && state !== "run" && <button type="button" className="bash-group-more tool-card-footer" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? t("collapseCode") : t("expandCode")}</button>}
 					{((truncated && view.result?.toolOutputUrl) || (state === "run" && !task && onKill)) && <div className="bash-row-actions">
 						{truncated && view.result?.toolOutputUrl && <ToolOutputDownload url={view.result.toolOutputUrl} />}
-						{state === "run" && !task && onKill && <button type="button" onClick={onKill}>{t("stopBash")}</button>}
+						{state === "run" && !task && onKill && <button type="button" onClick={onKill}>{t("stop")}</button>}
 					</div>}
 				</div>
-				{(state === "err" || state === "empty") && <footer className={`bash-shell-status ${state}`}>{state === "err" ? `✗ ${exitCode !== undefined ? t("bashExitCode", { n: exitCode }) : t("error")}` : `− ${t("toolNotExecuted")}`}</footer>}
+				{(state === "err" || state === "empty") && <footer className={`bash-shell-status ${state}`}>{state === "err" ? `✗ ${notableExitCode !== undefined ? t("bashExitCode", { n: notableExitCode }) : t("error")}` : `− ${t("toolNotExecuted")}`}</footer>}
 			</section>
 			{history}
 		</div>}

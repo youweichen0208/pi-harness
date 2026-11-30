@@ -61,15 +61,12 @@ export function toolDuration(view: Pick<ToolView, "status" | "result" | "backgro
 
 export function liveNestedCalls(parentId: string, statuses: ReadonlyMap<string, ToolStatus>): UiMessage["nestedCalls"] {
 	const calls = [...statuses.values()].filter(status => status.parentToolCallId === parentId).slice(0, 256).map(status => ({
-		id: status.toolCallId, name: status.toolName, argumentsText: status.argumentsText,
+		skill: status.skill, id: status.toolCallId, name: status.toolName, argumentsText: status.argumentsText,
 		status: status.running ? "unfinished" as const : status.isError ? "error" as const : "ok" as const,
 		durationMs: status.durationMs,
 	}));
 	return calls.length ? { calls, complete: false } : undefined;
 }
-
-/** Kill just the running bash command(s) — the agent run itself continues. */
-export type KillBashHandler = () => void;
 
 function notifyToolHover(toolCallId: string | null) {
 	window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId } }));
@@ -297,8 +294,6 @@ type ToolCallBlockProps = {
 	conversationId?: string;
 	block: UiToolCallBlock;
 	view: ToolView;
-	/** Kill the running bash command (bash cards only, while running). */
-	onKillBash?: KillBashHandler;
 	/** 设置面板「完整显示工具」开关：true（开）→ 工具始终完整展开；
 	 *  false（关）→ 默认折叠，点击展开。 */
 	wrap?: boolean;
@@ -341,7 +336,7 @@ export const ToolCallBlock = memo(function ToolCallBlock(props: ToolCallBlockPro
 });
 
 
-function BashCommandHeader({ command, original, directory, running, elapsed, status, full, onFull, onKill, children }: { command: string; original: string; directory: string | null; running: boolean; elapsed: number; status: string; full: boolean; onFull: () => void; onKill?: () => void; children?: React.ReactNode }) {
+function BashCommandHeader({ command, original, directory, running, elapsed, status, full, onFull, children }: { command: string; original: string; directory: string | null; running: boolean; elapsed: number; status: string; full: boolean; onFull: () => void; children?: React.ReactNode }) {
 	const t = useChatT();
 	const commit = /^git\s+commit\s+(?:-q\s+)?-m\s+(?:"([^"$`]+)"|'([^']+)')\s*$/.exec(command);
 	const label = useRef<HTMLSpanElement>(null);
@@ -360,18 +355,17 @@ function BashCommandHeader({ command, original, directory, running, elapsed, sta
 		<button type="button" className="bash-head-command" title={original} disabled={!clipped && !full} aria-expanded={full} aria-label={full ? t("collapseCode") : clipped ? t("bashExpandFullCommand") : command} onClick={onFull}>{commit && <span className="bash-command-verb">git commit</span>}<span ref={label} className={`bash-command-text${commit ? " bash-commit-subject" : ""}`}>{commit ? commit[1] ?? commit[2] : command}</span>{(clipped || full) && <FiChevronDown className={full ? "open" : ""} />}</button>
 		{directory && <span className="bash-directory" title={directory}>{directory}</span>}
 		<span className="toolcall-status">{running ? `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}` : status}</span>
-		{running && onKill && <button type="button" className="toolcall-kill" title={t("stopBashTip")} onClick={onKill}><FiSquare aria-hidden="true" />{t("stopBash")}</button>}
 		{children && <details className="bash-card-more"><summary aria-label={t("more")}>⋯</summary><div>{children}</div></details>}
 	</div>;
 }
 
-function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCallBlockProps) {
+function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) {
 	const nestedCalls = view.result?.nestedCalls ?? view.nestedCalls;
 	const t = useChatT();
 	const browser = browserAction(block.name, t, block.argumentsText);
 	const acpDelegate = block.name === "acp_delegate";
 	const quietDelegate = acpDelegate;
-	const [open, setOpen] = useState(browser || acpDelegate ? false : wrap);
+	const [open, setOpen] = useState(block.skill || browser || acpDelegate ? false : wrap);
 	const [copyError, setCopyError] = useState(false);
 	const [copied, setCopied] = useState(false);
 	// 读取预览默认软换行（长行不再被截断/横向滚动）；bash 输出保持默认不换行。
@@ -479,16 +473,9 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 	// 参考样式：成功的行只留实测耗时，不再写「已完成 · 0.3s」；失败保留错误标签。
 	if (done && !isError && !quietDelegate) statusLabel = duration || statusLabel;
 	else if (duration) statusLabel = `${statusLabel} · ${duration}`;
-	// `read` rows mirror the compact bash rows in the process list: state glyph +
-	// path + timing, with the file body only after clicking the row.
+	// Read rows keep failure/cancellation feedback without displaying elapsed time.
 	const readNotExecuted = abandoned && !done && !waitingModel;
-	const readStats = imageReadNotice
-		? duration
-		: readNotExecuted
-			? t("toolNotExecuted")
-			: isError
-				? `${t("error")}${duration ? ` · ${duration}` : ""}`
-				: duration;
+	const readStats = readNotExecuted ? t("toolNotExecuted") : isError ? t("error") : "";
 	if (bashRun) statusLabel = bashRun.status === "partial" ? t("bashPartial", { ok: bashRun.completed, total: bashRun.steps.length }) : bashRun.status === "failed" ? t("bashFailed") : bashRun.status === "no-match" ? t("bashNoMatch") : bashRun.status === "running" ? `${t("bashRunning")}${elapsed ? ` · ${elapsed}s` : ""}` : duration || t("done");
 	else if (block.name === "bash" && isError) statusLabel = `${t("bashFailed")}${Number.isFinite(bashExit) ? ` · exit ${bashExit}` : ""}${bashDiagnostics.length ? ` · ${t("bashErrorCount", { n: bashDiagnostics.length })}` : ""}`;
 
@@ -658,7 +645,7 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 				</button>
 				{open && browserTimeout && <p className="browser-progress-update"><strong>{t("browserResponseTimeout")}</strong></p>}
 				{running && output.trim() && <div className="browser-progress-update">{output.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 240)}</div>}
-			</> : commandDisplay ? <BashCommandHeader command={commandDisplay.command} original={command!} directory={commandDisplay.directory ?? differentCommandDirectory(block.argumentsText, cwd)} running={isBashRunning} elapsed={elapsed} status={bashHeadStatus} full={fullCommand} onFull={() => { setFullCommand((value) => !value); setOpen(true); }} onKill={onKillBash}>
+			</> : commandDisplay ? <BashCommandHeader command={commandDisplay.command} original={command!} directory={commandDisplay.directory ?? differentCommandDirectory(block.argumentsText, cwd)} running={isBashRunning} elapsed={elapsed} status={bashHeadStatus} full={fullCommand} onFull={() => { setFullCommand((value) => !value); setOpen(true); }}>
 				{bashRun && <span className="bash-view-switch"><button type="button" className={bashView === "steps" ? "active" : ""} onClick={() => setBashView("steps")}>{t("bashSteps")}</button><button type="button" className={bashView === "raw" ? "active" : ""} onClick={() => setBashView("raw")}>{t("bashRaw")}</button></span>}
 			</BashCommandHeader> : targetPath ? (
 			<button type="button" className="toolcall-head toolcall-read-head" aria-expanded={open} aria-label={`${t("readVerb")} ${displayReadPath(targetPath)}`} onClick={() => setOpen((v) => !v)}>
@@ -666,8 +653,8 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 					{statusClass === "run" ? <RunningIndicator /> : statusClass === "err" ? "✗" : readNotExecuted ? "−" : "✓"}
 				</span>
 				<span className="toolcall-read-icon" aria-hidden="true"><UiIcon name={imageReadNotice ? "image" : "file"} /></span>
-				<span className="toolcall-read-title"><span>{t("readVerb")}</span><code title={targetPath}><span>{displayReadPath(targetPath)}</span></code></span>
-				{readStats && <span className="toolcall-read-stats"><UiIcon name="clock" />{readStats}</span>}
+				<span className="toolcall-read-title"><span>{block.skill ? t("skillRead") : t("readVerb")}</span><code title={targetPath}><span>{block.skill ? `◇ ${block.skill.name}` : displayReadPath(targetPath)}</span></code></span>
+				{readStats && <span className="toolcall-read-stats">{readStats}</span>}
 			</button>
 			) : (
 			<button type="button" className="toolcall-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -692,6 +679,10 @@ function RegularToolCallBlock({ block, view, onKillBash, wrap = true }: ToolCall
 					{browser ? bodyRest : bodyContent}
 				</div>
 			)}
+			{nestedCalls?.calls.filter(call => call.skill).map(call => <details key={call.id} className="tool-nested-call" data-parent-tool-call-id={block.id}>
+				<summary>◇ {t("skillRead")} · {call.skill!.name} · {call.status === "unfinished" ? (view.result || !view.streaming ? t("cancelled") : t("running")) : call.status === "error" ? t("error") : t("ok")}</summary>
+				<code>{call.skill!.path}</code><pre>{call.argumentsText}</pre>{call.error && <p>{call.error}</p>}
+			</details>)}
 			{zoomed && (
 				// biome-ignore lint/a11y/useKeyWithClickEvents: Esc is handled on window
 				<div className="modal-backdrop" onClick={() => setZoomed(false)}>

@@ -13,7 +13,7 @@ import '/src/styles.css';
 const root = createRoot(document.getElementById('root'));
 window.renderCommand = (overrides = {}, key = 'stable') => {
  const view = { streaming:true, connected:true, liveOutput:'[1/104] smoke-runner-test', lastOutputAt:Date.now()-31000, ...overrides };
- root.render(React.createElement(LanguageProvider, {}, React.createElement(BashGroup, { key, active:true, items:[{block:{type:'toolCall',id:'fixture',name:'bash',argumentsText:JSON.stringify({command:'npm run test:smoke'})},view}],onKill:()=>{window.stopped=true;} })));
+ root.render(React.createElement(LanguageProvider, {}, React.createElement(BashGroup, { key, active:true, items:[{block:{type:'toolCall',id:'fixture',name:'bash',argumentsText:JSON.stringify({command:'npm run test:smoke'})},view}] })));
 };
 window.renderCommand();`;
 const server = await createServer({ configFile: false, root: fileURLToPath(new URL("../web", import.meta.url)), server: { host: "127.0.0.1", port: 9890, strictPort: false }, plugins: [{ name: "command-feedback-fixture", resolveId(id) { if (id === "/fixture.js") return "\0command-fixture"; }, load(id) { if (id === "\0command-fixture") return fixture; }, configureServer(server) {
@@ -31,12 +31,14 @@ try {
 	const errors = []; page.on("pageerror", error => { errors.push(error.message); console.error(error.message); });
 	page.setDefaultTimeout(12000);
 	await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fixture`);
+	console.log("DBG", JSON.stringify(await page.evaluate(() => ({ live: !!document.querySelector('.process-group-live'), attr: document.querySelector('.bash-row')?.getAttribute('data-bash-live'), groupOpen: document.querySelector('.process-group')?.className, text: document.body.innerText }))));
 	await page.getByText(/No new output for/).waitFor();
-	await page.locator(".bash-row-head").click();
-	await page.locator(".bash-output-feedback").waitFor();
 	assert.equal(await page.locator(".bash-group").count(), 1);
 	assert.equal(await page.getByRole("button", { name: /在终端|terminal/i }).count(), 0);
 	assert.equal(await page.locator(".bash-detail-card button").count() > 0, true);
+	// 收起的命令组也要看得到这条静默提示：组头把行内反馈镜像过来。
+	await page.locator(".bash-row-head").click();
+	await page.locator(".bash-output-feedback").waitFor();
 	for (const theme of ["light", "dark"]) {
 		await page.evaluate(theme => document.documentElement.dataset.appearance = theme, theme);
 		for (const width of [1280, 390]) {
@@ -46,6 +48,8 @@ try {
 		}
 	}
 	await page.evaluate(() => window.renderCommand({lastOutputAt:Date.now(),liveOutput:'[2/104] next'}));
+	// 静默提示在收起行上；展开后由卡内 .bash-output-feedback 承担，两者互斥。
+	if (!await page.locator('.bash-output-feedback').count()) await page.locator('.bash-row-head').click();
 	await page.waitForFunction(() => !document.querySelector('.bash-output-feedback'));
 	await page.evaluate(() => window.renderCommand({connected:false}));
 	await page.getByText('Disconnected · waiting to reconnect', {exact:true}).first().waitFor();

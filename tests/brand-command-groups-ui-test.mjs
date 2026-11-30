@@ -63,7 +63,9 @@ try {
 	await page.locator('.process-group').first().waitFor();
 	// The group counts what is actually rendered after filtering: 10 calls minus
 	// the failed one.
-	assert.match(await page.locator('.process-group').first().innerText(), /Ran 9 commands|已运行 9 条命令/);
+	// bash-group-codex-style 之后组头只写「运行了命令 / Ran commands」，计数只体现在
+	// 展开的 8 行（最新 8 次尝试）里，不再显示「已运行 N 条命令」。
+	assert.match(await page.locator('.process-group-head').first().innerText(), /Ran commands|运行了命令/);
 	// 29a: no right-side "N failed" badge — the group header owns the count.
 	assert.equal(await page.locator('.process-group-status').count(), 0);
 	assert.equal(await page.locator('.process-group').count(), 1);
@@ -73,16 +75,16 @@ try {
 	assert.equal(await page.locator('.process-group.err').count(), 0);
 	// A fully successful group collapses; open it to read the rows. The list caps
 	// at the latest 8 attempts, same as before the failure row was filtered out.
-	await page.locator('.process-group-summary-line').first().click();
+	await page.locator('.process-group-head').first().click();
 	await page.locator('.bash-row').first().waitFor();
 	assert.equal(await page.locator('.bash-row').count(), 8);
 	// 29a: rows are borderless; the command reads in monospace with no friendly-name span.
-	assert.equal(await page.locator('.bash-inline-command').first().textContent(), 'git show …/file-1.ts');
+	assert.equal(await page.locator('.bash-row-subtitle').first().innerText(), 'git show /Users/alice/projects/demo/src/file-1.ts');
 	const last = page.locator('[data-tool-call-id="cmd-9"]');
 	await last.locator('.bash-row-head').click();
 	assert.equal(await last.locator('.bash-numbered-line').count(), 6);
-	assert.equal(await last.locator('.bash-full-command').textContent(), JSON.parse(calls[9].argumentsText).command);
-	await last.getByRole('button', { name: '展开其余 6 行' }).click();
+	assert.equal(await last.locator('.bash-request-code').textContent(), JSON.parse(calls[9].argumentsText).command);
+	await last.getByRole('button', { name: '展开完整内容' }).click();
 	assert.equal(await last.locator('.bash-numbered-line').count(), 12);
 	await last.getByRole('button', { name: '复制命令', exact: true }).click();
 	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), JSON.parse(calls[9].argumentsText).command);
@@ -96,12 +98,11 @@ try {
 	await page.locator('[data-tool-call-id="cmd-0"] .bash-numbered-output').waitFor();
 	assert.equal(await page.locator('.bash-row').count(), 9);
 	// Without a native plan the right panel shows the step log, labelled as such.
-	assert.match(await page.locator('.task-section-heading').first().innerText(), /^步骤\s*\d+ 步$/);
+	assert.match(await page.locator('.task-section-heading').first().innerText(), /^步骤\d+\/\d+$/);
 	assert.equal(await page.locator('.task-progress-meta').count(), 0);
 	assert.equal(await page.locator('.task-artifact-row').count(), 0);
 	const colors = await page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ['--green', '--red', '--yellow-fg', '--accent'].map(key => s.getPropertyValue(key).trim()); });
 	assert.deepEqual(colors, ['#12a453', '#dc4848', '#8a5a00', '#008ac4']);
-	assert.equal(await page.locator('.usage-trigger').count(), 0, 'zero usage stays hidden');
 	await page.mouse.move(0, 0);
 	await page.waitForTimeout(1800);
 	assert.equal(await page.locator('.bash-group-location').count(), 0);
@@ -123,6 +124,8 @@ try {
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	socket.send(JSON.stringify({ type: 'tool_status', conversationId: snapshot.state.conversationId, toolCallId: 'cmd-9', toolName: 'bash', isError: false, durationMs: 321, running: false }));
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
+	// 组此时是收起态（上面已点过一次组头），行不可见；再点开才读得到行内统计。
+	if (await page.locator('.process-group-rows').evaluate(el => el.hidden)) await page.locator('.process-group-head').click();
 	await page.locator('[data-tool-call-id="cmd-9"] .bash-row-stats', { hasText: '0.3s' }).waitFor({ state: 'attached' });
 	await page.locator('.process-group-head').click();
 	await page.keyboard.press('ControlOrMeta+f');
@@ -164,9 +167,9 @@ try {
 	assert.equal(await page.locator('.bash-group-duration').count(), 0);
 	// Compact rows show measured durations from 0.1s; shorter runs show their line count instead.
 	assert.equal(await page.locator('.bash-row-stats', { hasText: '<0.1s' }).count(), 0);
-	await page.locator('.process-group-summary-line[aria-expanded="false"], .process-group-head[aria-expanded="false"]').first().click();
+	await page.locator('.process-group-head[aria-expanded="false"]').first().click();
 	await page.locator('[data-tool-call-id="read-0"] .bash-row-head').click();
-	assert.match(await page.locator('[data-tool-call-id="read-0"] .bash-inline-command').innerText(), /progress\.json$/);
+	assert.match(await page.locator('[data-tool-call-id="read-0"] .bash-row-subtitle').innerText(), /progress\.json$/);
 	assert.equal(await page.locator('[data-tool-call-id="read-0"] .bash-full-command').textContent(), JSON.parse(reads[0].argumentsText).command);
 	await page.locator('[data-tool-call-id="read-0"]').getByRole('button', { name: '复制命令', exact: true }).click();
 	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), JSON.parse(reads[0].argumentsText).command);

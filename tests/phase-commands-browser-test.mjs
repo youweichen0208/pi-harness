@@ -37,12 +37,14 @@ try {
 	await page.locator('button.file-name[title=".flow-hidden"]').waitFor();
 	assert.equal(await page.locator('.tree-hidden-summary').count(), 0);
 	assert.equal(await page.locator('.process-group').count(), 2, 'successful calls keep their phases while failed bash attempts stay hidden');
-	assert.equal(await page.locator('.process-group-head[aria-expanded="true"]').count(), 1, 'only the default-expanded single command shows the shared group header');
+	assert.equal(await page.locator('.process-group-head[aria-expanded="true"]').count(), 0, 'settled groups start collapsed, including a single command');
 	assert.match(await page.locator('.messages').textContent(), /实现模型层拦截/);
-	assert.match(await page.locator('.process-group-summary-line').first().textContent(), /运行了命令|Ran commands/);
+	assert.match(await page.locator('.process-group-head').first().textContent(), /运行了命令|Ran commands/);
 	assert.equal(await page.locator('.process-group.ok .process-group-status svg').count(), 0);
 	const single = page.locator('.process-group.single-command');
 	assert.equal(await single.count(), 1);
+	assert.equal(await single.locator('.process-group-rows').evaluate(el => el.hidden), true, 'a settled single command stays collapsed until asked');
+	await single.locator('.process-group-head').click();
 	assert.match(await single.locator('.bash-row-subtitle').innerText(), /echo c/);
 	assert.equal(await single.locator('.bash-row').evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
 	await single.locator('.bash-row-head').click();
@@ -53,7 +55,7 @@ try {
 	assert.equal(await page.locator('.bash-row.err').count(), 0);
 	assert.equal(await page.locator('.command-turn-summary').count(), 0);
 	assert.equal(await page.locator('.system-event').count(), 0);
-	await page.locator('.process-group-summary-line').first().click();
+	await page.locator('.process-group-head').first().click();
 	assert.equal(await page.locator('.process-group').first().locator('.bash-row').count(), 2);
 	assert.equal(await page.locator('.process-group').first().locator('.bash-row-subtitle:visible').count(), 2);
 	assert.equal(await page.locator('.process-group').first().locator('.bash-row-subtitle').first().evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');

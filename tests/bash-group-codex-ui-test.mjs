@@ -87,28 +87,31 @@ try {
 	const errors = []; page.on('pageerror', e => errors.push(e.message));
 	const { send, toolStatus } = await attach(page);
 
-	// A) Pure group collapsed: headless line with icon + plain label + chevron, no count.
+	// A) Pure group collapsed: one header row with icon + plain label + chevron, no count.
+	// 收起和展开必须是同一个组头：以前收起会换成没有箭头的 summary-line，两条
+	// 其它方面完全一样的命令组就出现「有的有 › 有的没有」。
 	await send(pureTranscript());
-	const summary = page.locator('.process-group-summary-line').first();
+	const summary = page.locator('.process-group-head').first();
 	await summary.waitFor();
 	assert.match(await summary.innerText(), /运行了命令/);
 	assert.doesNotMatch(await summary.innerText(), /\d/, 'pure command header drops the count');
-	assert.equal(await page.locator('.process-group-head').count(), 0, 'collapsed successful group is headless');
+	assert.equal(await page.locator('.process-group').first().evaluate(el => el.querySelector('.process-group-rows').hidden), true, 'settled group starts collapsed');
 	assert.equal(await summary.locator('.process-group-icon').count(), 1);
 	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).width), '22px');
 	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).height), '22px');
 	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).borderTopWidth), '0px', 'command group icon has no frame');
 	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).borderTopLeftRadius), '0px');
 	assert.equal(await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
-	assert.equal(await summary.locator('.process-group-chevron').count(), 0, 'collapsed GPT-style group has no chevron');
-	assert.equal(await summary.locator('.process-group-summary-text').evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'completed title uses solid gray, not a streaming gradient');
-	assert.equal(await summary.locator('.process-group-summary-text').evaluate(el => getComputedStyle(el).animationName), 'none');
+	assert.equal(await summary.locator('.process-group-chevron').count(), 1, 'collapsed group keeps the same chevron as an expanded one');
+	assert.equal(await summary.getAttribute('aria-expanded'), 'false');
+	assert.equal(await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'completed title uses solid gray, not a streaming gradient');
+	assert.equal(await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'none');
 	await send(pureTranscript(), { isStreaming: true, streamingMessage: assistant('reply', { type: 'text', text: '这个' }) });
 	await summary.locator('.streaming-color').waitFor();
-	assert.equal(await summary.locator('.process-group-summary-text').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
+	assert.equal(await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
 	await send(pureTranscript());
 	await summary.locator('.streaming-color').waitFor({ state: 'detached' });
-	const quietColor = await summary.locator('.process-group-summary-text').evaluate(el => getComputedStyle(el).color);
+	const quietColor = await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).color);
 	const quietIconColor = await summary.locator('.process-group-icon').evaluate(el => getComputedStyle(el).color);
 	await summary.screenshot({ path: '/tmp/pi-codex-bash-collapsed-light.png' });
 
@@ -213,11 +216,11 @@ try {
 	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-row-body').evaluate(el => getComputedStyle(el).borderLeftWidth), '0px', 'Shell detail has no outer border');
 	assert(await page.locator('[data-tool-call-id="p2"] .bash-row-body').evaluate(el => { const style = getComputedStyle(el); return style.borderLeftColor === style.borderTopColor; }), 'detail guide matches the other card borders');
 	await head.click();
-	await page.locator('.process-group-summary-line').first().waitFor();
+	await page.locator('.process-group-head').first().waitFor();
 	assert.equal(await page.locator('.bash-row:visible').count(), 0);
 
 	// D) Keyboard Enter expands; pi:reveal-tool jumps open.
-	await page.locator('.process-group-summary-line').first().focus();
+	await page.locator('.process-group-head').first().focus();
 	await page.keyboard.press('Enter');
 	await page.locator('.bash-row').first().waitFor();
 	await page.locator('.process-group-head').first().click();
@@ -227,7 +230,7 @@ try {
 	// E) Mixed group (thinking + commands) uses the plain label without count or collapsed thought time.
 	const mixed = [assistant('a-mix', { type: 'thinking', thinking: 'plan', durationMs: 2000 }, bash('m0', 'echo a'), bash('m1', 'echo b')), result(bash('m0', 'echo a')), result(bash('m1', 'echo b'))];
 	await send([user('u-mix', '混合'), ...mixed]);
-	const mixSummary = page.locator('.process-group-summary-line').first();
+	const mixSummary = page.locator('.process-group-head').first();
 	await mixSummary.waitFor();
 	assert.match(await mixSummary.innerText(), /运行了命令/, 'mixed group uses the plain Codex label');
 	assert.doesNotMatch(await mixSummary.innerText(), /已运行|\d+ 条命令/, 'command count is dropped');
@@ -241,8 +244,14 @@ try {
 	await page.locator('.process-group').first().screenshot({ path: '/tmp/pi-codex-bash-mixed-expanded.png' });
 
 	// F) Single command: the same header, timeline and command chip as a multi-command group.
+	// 单条命令默认收起（2026-11 用户决定「运行命令是默认不展开」），点开后才出现组头与行。
 	const single = bash('s0', 'echo single');
 	await send([user('u-single', '单条'), assistant('a-s0', single), result(single)]);
+	const singleCollapsed = page.locator('.process-group.single-command > .process-group-head');
+	await singleCollapsed.waitFor();
+	assert.equal(await page.locator('.process-group.single-command > .process-group-rows').evaluate(el => el.hidden), true, 'a settled single command starts collapsed');
+	assert.equal(await singleCollapsed.getAttribute('aria-expanded'), 'false');
+	await singleCollapsed.click();
 	await page.locator('.single-command .bash-row.ok').first().waitFor();
 	const singleHead = page.locator('.process-group.single-command > .process-group-head.single-head');
 	assert.equal(await singleHead.count(), 1, 'settled single command keeps a quiet label row');
@@ -250,7 +259,7 @@ try {
 	assert.equal(await singleHead.locator('.process-group-chevron').count(), 1, 'single and multi-command headers share the same chevron');
 	assert.equal(await singleHead.evaluate(el => el.tagName), 'BUTTON', 'the single-command header is clickable');
 	assert.equal(await singleHead.getAttribute('aria-expanded'), 'true');
-	assert.equal(await page.locator('.process-group-summary-line').count(), 0);
+	assert.equal(await page.locator('.process-group.single-command > .process-group-head').count(), 1, 'expanded single command keeps the same header row');
 	assert.equal(await page.locator('.single-command .command-status-dot.success').count(), 1, 'single commands use the same success light');
 	assert.equal(await page.locator('.single-command .bash-row-icon').count(), 0, 'single commands drop the repeated terminal icon');
 	assert.equal(await page.locator('.single-command > .process-group-rows').evaluate(el => getComputedStyle(el).borderLeftWidth), '1px', 'single commands use the same timeline');
@@ -272,7 +281,7 @@ try {
 	assert.equal(await commandText.evaluate(el => getComputedStyle(el).animationName), 'none');
 	await page.locator('.process-group.single-command').screenshot({ path: '/tmp/pi-codex-bash-single-expanded.png' });
 	await singleHead.click();
-	const collapsedSingle = page.locator('.process-group.single-command > .process-group-summary-line');
+	const collapsedSingle = page.locator('.process-group.single-command > .process-group-head');
 	await collapsedSingle.waitFor();
 	assert.equal(await page.locator('.single-command > .process-group-rows').evaluate(el => el.hidden), true, 'the header collapses the command block');
 	await collapsedSingle.focus();
@@ -287,15 +296,18 @@ try {
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
 
 	await send([user('u-fast', '快速命令'), assistant('a-first', pure[0]), result(pure[0]), assistant('a-next', {type:'text', text:'Checking diff'}, single), result(single)], {isStreaming:true});
+	// 命令组默认收起：当前步骤在收起行里不可见，需要先点开组头再看流光。
 	const current = page.locator('[data-tool-call-id="s0"] .current-command-step');
+	const fastGroup = page.locator('.process-group', { has: page.locator('[data-tool-call-id="s0"]') }).last();
+	await fastGroup.locator('.process-group-head').click();
 	await current.waitFor();
 	assert.equal(await current.evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
 	assert.equal(await page.locator('[data-tool-call-id="p0"] .bash-row-subtitle > span').evaluate(el => getComputedStyle(el).animationName), 'none');
 
 	await send(pureTranscript(), { isStreaming: true });
 	const group = page.locator('.process-group').first();
-	await group.locator('.process-group-summary-line .streaming-color').waitFor();
-	await group.locator('.process-group-summary-line').click();
+	await group.locator('.process-group-head .streaming-color').waitFor();
+	await group.locator('.process-group-head').click();
 	const labels = group.locator('.bash-row-subtitle > span');
 	await labels.last().waitFor();
 	assert.equal(await labels.count(), pure.length);
@@ -303,7 +315,7 @@ try {
 		pure.map((_, i) => i === pure.length - 1 ? 'waiting-text-shimmer' : 'none'));
 
 	await group.locator(".process-group-head").click();
-	await group.locator(".process-group-summary-line").waitFor();
+	await group.locator(".process-group-head").waitFor();
 
 	const shimmerFrame = async (label, fraction) => {
 		await label.evaluate((el, fraction) => {
@@ -318,7 +330,7 @@ try {
 	const many = Array.from({ length: 35 }, (_, i) => bash(`many-${i}`, i === 34 ? 'grep ' + 'directory/file '.repeat(80) : `echo ${i}`));
 	const hidden = bash('hidden-failure', 'false');
 	await send([user('many', '检查项目'), ...many.flatMap(c => [assistant(`a-${c.id}`, c), result(c)]), assistant('a-hidden', hidden), { ...result(hidden), isError: true }], { isStreaming: true });
-	await group.locator('.process-group-summary-line').click();
+	await group.locator('.process-group-head').click();
 	const lastVisible = group.locator('.bash-row-subtitle > span').last();
 	assert.equal(await group.locator('.bash-row').count(), 8);
 	assert.equal(await group.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
@@ -334,7 +346,7 @@ try {
 	await send([...pureTranscript(), assistant('next-section', { type: 'text', text: '接下来运行检查。' }), assistant('a-r0', done), result(done)], { isStreaming: true, streamingMessage: assistant('a-live', live, { type: 'thinking', thinking: 'Check the current state' }) });
 	const runHead = page.locator('.process-group.run .process-group-head').first();
 	await runHead.waitFor();
-	const completedTitle = page.locator('.process-group-summary-line .process-group-summary-text').first();
+	const completedTitle = page.locator('.process-group-head .process-group-summary').first();
 	assert.equal(await completedTitle.evaluate(el => getComputedStyle(el).animationName), 'none', 'earlier commands stay static while the next group runs');
 	const shimmerTitle = runHead.locator('.process-group-summary');
 	const firstFrame = await shimmerFrame(shimmerTitle, 0);
@@ -426,7 +438,7 @@ try {
 	// H) Search-only groups keep their neutral timeline dot, distinct from command status lights.
 	const grepCall = { type: 'toolCall', id: 'grep-only', name: 'grep', argumentsText: JSON.stringify({ pattern: 'TODO', path: 'src' }) };
 	await send([user('u-grep-only', '搜索'), assistant('a-grep-only', grepCall), { ...result(grepCall, 'src/app.ts:1:TODO\n'), toolName: 'grep' }]);
-	const searchSummary = page.locator('.process-group-summary-line').first();
+	const searchSummary = page.locator('.process-group-head').first();
 	await searchSummary.waitFor();
 	await searchSummary.click();
 	const searchHead = page.locator('.process-group.open:not(:has(.bash-row)) .grep-summary-head').first();
@@ -452,9 +464,9 @@ try {
 	const enPage = await enContext.newPage(); enPage.setDefaultTimeout(10000);
 	const en = await attach(enPage);
 	await en.send(pureTranscript());
-	await enPage.locator('.process-group-summary-line').first().waitFor();
-	assert.match(await enPage.locator('.process-group-summary-line').first().innerText(), /Ran commands/);
-	assert.equal(await enPage.locator('.process-group-summary-line .process-group-icon').count(), 1);
+	await enPage.locator('.process-group-head').first().waitFor();
+	assert.match(await enPage.locator('.process-group-head').first().innerText(), /Ran commands/);
+	assert.equal(await enPage.locator('.process-group-head .process-group-icon').count(), 1);
 	await en.send([user('u-en-thinking', 'Thinking')], { isStreaming: true, streamingMessage: assistant('a-en-thinking', { type: 'thinking', thinking: 'Check the current state' }) });
 	await enPage.locator('.thinking.live').waitFor();
 	assert.match(await enPage.locator('.thinking.live .thinking-status').innerText(), /^Elapsed \d+s/);
@@ -463,9 +475,9 @@ try {
 
 	// J) Dark mode + narrow viewports: icon stays, no horizontal overflow, no page errors.
 	await send(pureTranscript());
-	await page.locator('.process-group-summary-line').first().waitFor();
+	await page.locator('.process-group-head').first().waitFor();
 	await page.evaluate(() => document.documentElement.dataset.platform = 'darwin');
-	await page.locator('.process-group-summary-line').first().click();
+	await page.locator('.process-group-head').first().click();
 	const macCommand = page.locator('.bash-row.ok .bash-row-subtitle').first();
 	await macCommand.waitFor();
 	assert.match(await macCommand.evaluate(el => getComputedStyle(el).fontFamily), /JetBrains Mono/, 'macOS command summaries use the monospace stack');
@@ -474,10 +486,10 @@ try {
 	await page.mouse.move(1000, 500);
 	await page.locator('.process-group').first().screenshot({ path: '/tmp/pi-codex-bash-command-font.png' });
 	await page.locator('.process-group-head').first().click();
-	await page.locator('.process-group-summary-line').first().waitFor();
+	await page.locator('.process-group-head').first().waitFor();
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
 	await page.waitForTimeout(250);
-	assert.equal(await page.locator('.process-group-summary-line .process-group-icon').count(), 1);
+	assert.equal(await page.locator('.process-group-head .process-group-icon').count(), 1);
 	for (const width of [900, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		await page.waitForTimeout(250);
@@ -486,7 +498,7 @@ try {
 	await page.screenshot({ path: '/tmp/pi-codex-bash-dark.png' });
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
 	await page.setViewportSize({ width: 1440, height: 1000 });
-	await page.locator('.process-group-summary-line').first().click();
+	await page.locator('.process-group-head').first().click();
 	await page.locator('.bash-row.ok').first().waitFor();
 	assert.equal(await page.locator('.process-group-head').first().evaluate(el => getComputedStyle(el, '::after').content), 'none', 'completed groups do not retain the running line');
 	await page.screenshot({ path: '/tmp/pi-codex-bash-light.png' });

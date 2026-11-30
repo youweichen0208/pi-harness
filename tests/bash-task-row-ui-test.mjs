@@ -76,7 +76,7 @@ try {
 	// A) bash + bash_task 混合：收起为一行「运行了命令」，没有通用工具卡片。
 	const run = bash('b0', 'echo hi');
 	await send([user('u-mix', '看看后台'), assistant('a-b0', run), result(run), assistant('a-t0', listCall), result(listCall, listOutput)]);
-	const summary = page.locator('.process-group-summary-line').first();
+	const summary = page.locator('.process-group-head').first();
 	await summary.waitFor();
 	assert.match(await summary.innerText(), /运行了命令/);
 	assert.equal(await page.locator('.toolcall').count(), 0, 'bash_task no longer renders a generic tool card');
@@ -100,21 +100,23 @@ try {
 	const readCall = task('t1', { action: 'read', id: 'toolu_x', cursor: 12 });
 	const stopCall = task('t2', { action: 'stop', id: 'toolu_x' });
 	await send([user('u-rs', '读取并停止'), assistant('a-t1', readCall), result(readCall, 'output\n'), assistant('a-t2', stopCall), result(stopCall, 'stopped\n')]);
-	await page.locator('.process-group-summary-line').first().click();
+	await page.locator('.process-group-head').first().click();
 	await page.locator('[data-tool-call-id="t1"].bash-row.ok').waitFor();
 	assert.equal(await page.locator('[data-tool-call-id="t1"] .bash-row-subtitle').textContent(), 'bash_task read toolu_x --cursor 12');
 	assert.equal(await page.locator('[data-tool-call-id="t2"] .bash-row-subtitle').textContent(), 'bash_task stop toolu_x');
 
 	// E) 单条 bash_task：与多命令共用组头、时间线和命令胶囊。
 	await send([user('u-single', '单独查看'), assistant('a-single', listCall), result(listCall, listOutput)]);
+	// 单条命令默认收起（2026-11）：先确认收起态，再点开看行。
+	await page.locator('.process-group.single-command > .process-group-head').first().click();
 	await page.locator('.single-command .bash-row.ok').first().waitFor();
 	assert.equal(await page.locator('.process-group.single-command > .process-group-head.single-head').count(), 1);
-	assert.equal(await page.locator('.process-group-summary-line').count(), 0);
+	assert.equal(await page.locator('.single-command > .process-group-head[aria-expanded="true"]').count(), 1, 'the same header expands the single command');
 	assert.equal(await page.locator('.single-command .bash-row-subtitle').textContent(), 'bash_task list');
 
 	// F) pi:reveal-tool 定位 bash_task 行仍然有效。
 	await send([user('u-reveal', '定位'), assistant('a-b0', run), result(run), assistant('a-t0', listCall), result(listCall, listOutput)]);
-	await page.locator('.process-group-summary-line').first().waitFor();
+	await page.locator('.process-group-head').first().waitFor();
 	await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool', { detail: { toolCallId: 't0' } })));
 	await page.locator('[data-tool-call-id="t0"] .bash-row-body').waitFor();
 

@@ -14,8 +14,25 @@ export function ProcessGroup({ stats, currentCommandId, children }: { stats: Pro
 	const single = stats.commands === 1 && !stats.searches && !stats.thinking && !stats.failed && !stats.skipped;
 	// Unresolved failures remain visible; successful retries use the normal success state.
 	// A background task outliving the turn keeps the list open (its row is still
-	// live) without making the header itself read as running.
-	const open = manual ?? (single || stats.running || stats.backgroundRunning || stats.failed > 0);
+	// live) without making the header itself read as running. A settled single
+	// command collapses like any other finished group (2026-11 user decision:
+	// 运行命令默认不展开).
+	const open = manual ?? (stats.running || stats.backgroundRunning || stats.failed > 0);
+	// 收起的组只有一行摘要，行里那句「已有 30s 未收到新输出」就看不见了。命令行把自己的
+	// 实时反馈挂在 data-bash-live 上（见 BashGroup），这里用 MutationObserver 把它镜像到
+	// 组头：静默提示是计时器推出来的、不伴随用户操作，靠事件监听会漏掉。
+	const [rowFeedback, setRowFeedback] = useState<string>();
+	const lastId = stats.toolIds.at(-1) ?? "";
+	useEffect(() => {
+		const read = () => {
+			const rows = Array.from(document.querySelectorAll<HTMLElement>(`[data-bash-live][data-tool-call-id="${CSS.escape(lastId)}"]`));
+			setRowFeedback(rows.at(-1)?.getAttribute("data-bash-live")?.trim() || undefined);
+		};
+		read();
+		const observer = new MutationObserver(read);
+		observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-bash-live"], childList: true, characterData: true });
+		return () => observer.disconnect();
+	}, [lastId]);
 	const ids = stats.toolIds.join("\n");
 	useEffect(() => {
 		const reveal = (event: Event) => {
@@ -35,21 +52,18 @@ export function ProcessGroup({ stats, currentCommandId, children }: { stats: Pro
 	const state = processGroupState(stats);
 	const passed = state === "ok";
 	const activeTitle = stats.running || (passed && currentCommandId !== undefined && stats.toolIds.includes(currentCommandId));
-	// 29a: a finished list drops its head and border entirely — the steps read as
-	// the quiet text Claude Code prints between two paragraphs. Running and failed
-	// lists keep a headless one-row summary so the state stays visible.
-	const headless = passed && !open;
-	return <section className={`process-group ${state}${open ? " open" : ""}${single ? " single-command" : ""}${headless ? " headless" : ""}`}>
-		{!headless && <button type="button" className={`process-group-head${single ? " single-head" : ""}`} aria-expanded={open} onClick={() => setManual(!open)}>
+	// 29a: finished lists keep exactly the same head as running ones — one row with the
+	// terminal icon, 「运行了命令」 and the chevron. The collapse target used to swap in a
+	// chevron-less `.process-group-summary-line`, which made two settled groups that
+	// looked identical in every other way disagree on whether they had a `›`.
+	return <section className={`process-group ${state}${open ? " open" : ""}${single ? " single-command" : ""}`}>
+		<button type="button" className={`process-group-head${single ? " single-head" : ""}`} aria-expanded={open} onClick={() => setManual(!open)}>
 			<span className="process-group-icon" aria-hidden="true"><LuSquareTerminal /></span>
 			<span className={`process-group-summary${activeTitle ? " streaming-color" : ""}`}><span>{parts.join(" · ")}</span></span>
+			{!open && rowFeedback && <span className="process-group-live">{rowFeedback}</span>}
 			{thought && <><span className="process-group-dot" aria-hidden="true">·</span><span className={`process-group-thought${stats.running ? " streaming-color" : ""}`}>{thought}</span></>}
 			<FiChevronRight className="process-group-chevron" aria-hidden="true" />
-		</button>}
-		{headless && <button type="button" className="process-group-summary-line" aria-expanded={false} onClick={() => setManual(true)}>
-			<span className="process-group-icon" aria-hidden="true"><LuSquareTerminal /></span>
-			<span className={`process-group-summary-text${activeTitle ? " streaming-color" : ""}`}>{parts.join(" · ")}</span>
-		</button>}
+		</button>
 		<div className="process-list process-group-rows" hidden={!open}>{children}</div>
 	</section>;
 }

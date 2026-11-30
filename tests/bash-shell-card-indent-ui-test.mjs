@@ -87,7 +87,7 @@ try {
 	// A) 多行命令组：收起为一行，点开后展开首行 → Shell 卡缩进到命令标签下。
 	const c1 = bash('b1', 'echo one'), c2 = bash('b2', 'echo two'), c3 = bash('b3', 'echo three');
 	await send([user('u-multi', '跑几条命令'), assistant('a-multi', c1, c2, c3), result(c1), result(c2), result(c3)]);
-	await page.locator('.process-group-summary-line').first().click();
+	await page.locator('.process-group-head').first().click();
 	await page.locator('.process-group.open .bash-row-head').first().waitFor();
 	// 层级：行列表缩进在组头之下，挂在 1px 左竖引导线右侧（ui-design 4.2）。
 	const group = await page.evaluate(() => {
@@ -120,6 +120,8 @@ try {
 	// B) 单命令与多命令共用组头、时间线和命令胶囊，详情卡与胶囊左缘对齐。
 	const solo = bash('b-solo', 'echo solo');
 	await send([user('u-solo', '一条命令'), assistant('a-solo', solo), result(solo)]);
+	// 单条命令同样默认收起（2026-11）：先点开组头再看行。
+	await page.locator('.process-group.single-command > .process-group-head').first().click();
 	await page.locator('.process-group.single-command .bash-row-head').first().waitFor();
 	assert.equal(await page.locator('.process-group.single-command .command-status-dot.success').first().isVisible(), true, 'single command uses the same success light');
 	await page.locator('.process-group.single-command .bash-row-head').first().click();
@@ -136,7 +138,7 @@ try {
 	const imgResult = { id: 'r-read1', role: 'toolResult', toolCallId: 'read1', toolName: 'read', isError: false, toolOutputUrl: '/api/tool-output?toolCallId=read1', content: [{ type: 'text', text: 'Read image file [image/jpeg]\n[Image: original 3136x240, displayed at 2000x153. Multiply coordinates by 1.57 to map to original image.]' }, { type: 'image', dataUrl: 'data:image/png;base64,' + readFileSync('build/icon.png').toString('base64') }] };
 	await send([user('u-mixed', '跑命令再读图'), assistant('a-mixed', c1, c2, imgRead), result(c1), result(c2), imgResult]);
 	await page.locator('.toolcall-read .tool-result-image img').waitFor();
-	const summaryText = await page.locator('.process-group-summary-line').first().innerText();
+	const summaryText = await page.locator('.process-group-head').first().innerText();
 	assert.match(summaryText, /运行了命令/, 'command group keeps its label');
 	assert(!/已读取/.test(summaryText), `read no longer joins the command group header (got ${summaryText})`);
 	const mixed = await page.evaluate(() => {

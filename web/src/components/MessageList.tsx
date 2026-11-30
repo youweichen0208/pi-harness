@@ -84,8 +84,6 @@ interface MessageListProps {
 		attachments?: PromptAttachment[],
 		options?: { entryId?: string; newSession?: boolean },
 	) => void;
-	/** Kill the running bash command from its tool card (agent run continues). */
-	onKillBash?: () => void;
 	onStop?: () => void;
 	/** 思考文本是否换行（设置面板开关；false = 不换行横向滚动）。 */
 	thinkingWrap?: boolean;
@@ -125,7 +123,7 @@ function ReloadEvent({ event }: { event: ReloadStatus }) {
 	</div>;
 }
 
-export const MessageList = memo(function MessageList({ recovery, state, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onKillBash, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = [] }: MessageListProps) {
+export const MessageList = memo(function MessageList({ recovery, state, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = [] }: MessageListProps) {
 	const t = useT();
 	const projectedMessages = useMemo(() => projectToolTextMessages(withoutRetiredPlans(state.messages)), [state.messages]);
 	state = { ...state, messages: projectedMessages };
@@ -307,8 +305,10 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 	const virtualOn = state.messages.length > COLLAPSE_MIN && !searchOpen;
 	const virtualOnRef = useRef(virtualOn);
 	virtualOnRef.current = virtualOn;
-	// 底部常驻区（永不占位）：随每次渲染按预算重算（读取最新实测高度），
-	// 首次全量测量后巨型消息会被预算挤出常驻区、参与正常窗口化。
+	// 底部常驻区（永不占位）：随每次渲染按预算重算（读取最新实测高度）。
+	// 只从已落盘的历史里挑：正在流式的那条消息高度每帧都在变（实测值是中间
+	// 态，被记进 heights 后会让预算判断失真），而它永远贴着视口底部，本来就走
+	// LazyMount「跨视口边缘不算隐藏」的分支，不需要常驻豁免。
 	const alwaysSet = pickAlways(
 		state.messages,
 		heightsRef.current,
@@ -336,7 +336,7 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 			items.push({ id, top: b.top, bottom: b.bottom });
 			// 显示中的元素顺手记录实测高度——pickAlways 的预算与占位高度都靠它；
 			// 只在隐藏时测量的话，「初始就显示」的消息会永远停留在估算值。
-			heightsRef.current.set(id, b.bottom - b.top);
+			if (el.dataset.lazyLive !== "1") heightsRef.current.set(id, b.bottom - b.top);
 		}
 		const plan = planWindow(items, viewport, alwaysRef.current, hiddenRef.current);
 		// 收起时用刚实测的高度做占位 ⇒ 流总高度不变 ⇒ 无需任何 scrollTop 补偿。
@@ -832,6 +832,7 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 							key={m.id}
 							id={m.id}
 							show={show}
+							live={m.role === "assistant" && i >= lastUserIndex}
 							height={
 								heightsRef.current.get(m.id) ??
 								estimateMessageHeight(m.role, m.customType)
@@ -861,7 +862,6 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 							streaming={state.isStreaming && connected && i > lastUserIndex}
 							toolsRunning={state.isStreaming && i > lastUserIndex}
 							bashActive={state.isStreaming && i > lastUserIndex && !state.messages.slice(i + 1).some(message => message.role === "assistant" && message.content.some(block => block.type === "text" && typeof block.text === "string" && block.text.trim())) && !state.streamingMessage?.content.some(block => block.type === "text" && typeof block.text === "string" && block.text.trim())}
-							onKillBash={onKillBash}
 							toolsWrap={toolsWrap}
 							thinkingWrap={thinkingWrap}
 							isLast={m.id === lastId || (!!lastId && bashGroups.owners.get(lastId) === m.id)}
@@ -903,7 +903,6 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 						isLast
 						onEdit={onEdit}
 							conversationId={state.conversationId}
-						onKillBash={onKillBash}
 						toolsWrap={toolsWrap}
 						thinkingWrap={thinkingWrap}
 					/>
