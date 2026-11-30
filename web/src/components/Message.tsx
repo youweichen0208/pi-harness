@@ -221,6 +221,7 @@ export const Message = memo(function Message({
 }: MessageProps) {
 	const t = useChatT();
 	const outputLimited = message.role === "assistant" && message.stopReason === "length" && !turnContinues && !streaming;
+	const thinkingOnly = message.role === "assistant" && message.stopReason === "stop" && !streaming && !turnContinues && !message.content.some(block => block.type === "toolCall" || block.type === "text" && typeof block.text === "string" && !!block.text.trim()) && message.content.some(block => block.type === "thinking" && typeof block.thinking === "string" && !!block.thinking.trim());
 	const hasPartialReply = message.content.some(block => block.type === "text" && typeof block.text === "string" && !!block.text.trim());
 	const cwd = useContext(WorkspacePathContext);
 	const background = useContext(BackgroundContext);
@@ -282,7 +283,7 @@ export const Message = memo(function Message({
 		!(message.role === "custom" && (message.customType === "acp-delegate" || message.customType === "goal-review" || message.customType === "goal-wizard"))
 	) return null;
 	if (message.role === "custom" && message.customType === "acp-delegate") return <DelegateNotification message={message} />;
-	if (message.origin === "auto-recovery") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t(message.autoRecovery?.reason === "length" ? "runRecoveryLengthEvent" : "runRecoveryRepetitionEvent")}{message.autoRecovery && ` · ${message.autoRecovery.attempt}/${message.autoRecovery.limit}`}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
+	if (message.origin === "auto-recovery") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t(message.autoRecovery?.reason === "no-text" ? "runRecoveryNoText" : message.autoRecovery?.reason === "length" ? "runRecoveryLengthEvent" : "runRecoveryRepetitionEvent")}{message.autoRecovery && ` · ${message.autoRecovery.attempt}/${message.autoRecovery.limit}`}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
 	if (message.origin === "auto-reminder") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t("toolReminderEvent")}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
 	// SDK system messages are system-prompt snapshots: one quiet divider, not a chat row (3a).
 	if (message.role === "system") return null;
@@ -713,6 +714,7 @@ export const Message = memo(function Message({
 								{errorRepeatCount > 1 && <span className="msg-error-count" aria-label={t("messageErrorRepeated", { n: errorRepeatCount })}>×{errorRepeatCount}</span>}
 							</div>
 						)}
+						{thinkingOnly && <div className="reply-output-limit" role="status">{t("replyThinkingOnly")}</div>}
 						{outputLimited && (
 							<div className="msg-error reply-output-limit" role="status">
 								<span>{t(hasPartialReply ? "replyLengthLimit" : "replyLengthNoText")}</span>

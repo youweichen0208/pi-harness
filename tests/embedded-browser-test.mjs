@@ -57,6 +57,9 @@ async function waitForSlowRequest(count) {
 let failNavigation = true;
 const site = createServer((req, res) => {
 	res.setHeader("content-type", "text/html");
+	if (req.url === "/frames") return res.end(`<meta charset="utf-8"><title>Frame shell</title><iframe src="/frame-inner"></iframe><iframe src="http://localhost:${site.address().port}/frame-inner"></iframe>`);
+	if (req.url === "/frame-inner") return res.end('<meta charset="utf-8"><h1>HELLO-IFRAME</h1><input aria-label="Nested field"><button>下载</button><iframe src="/frame-deep"></iframe>');
+	if (req.url === "/frame-deep") return res.end('<p>DEEP FRAME</p>');
 	if (req.url === "/wide") return res.end('<title>Wide</title><main style="width:1100px">Wide layout</main>');
 	if (req.url === "/slow") { slowRequestCount++; return; }
 	if (req.url === "/retry") {
@@ -392,6 +395,17 @@ try {
 	const expanded = JSON.parse(JSON.parse(await direct({action:"read"})));
 	assert.match(await direct({action:"click", element:expanded.elements.find(el => el.label === "Next").id, snapshot:expanded.snapshot}), /Done/);
 	assert.match(await direct({action:"read"}), /Second page result/);
+	await direct({action:"navigate", snapshot:getToken(await direct({action:"read"})), url:siteOrigin + "/frames"});
+	await guestTitle("Frame shell");
+	const framed = JSON.parse(JSON.parse(await direct({action:"read"})));
+	assert.match(framed.text, /HELLO-IFRAME/); assert.match(framed.text, /DEEP FRAME/);
+	assert(framed.frames.some(frame => frame.status === "unread"));
+	assert.match(framed.hint, /cross-origin/);
+	const nestedField = framed.elements.find(element => element.label === "Nested field");
+	assert(nestedField.frame > 0);
+	assert.match(await direct({action:"fill", snapshot:framed.snapshot, element:nestedField.id, text:"nested-value"}), /Done/);
+	assert.match(await direct({action:"find", query:"DEEP FRAME"}), /DEEP FRAME/);
+
 	await direct({action:"selectTab", tab:tabs.active, snapshot:getToken(await direct({action:"tabs"}))});
 	await guestTitle("Saved314");
 	const scrollSnapshot = JSON.parse(JSON.parse(await direct({action:"view"})));

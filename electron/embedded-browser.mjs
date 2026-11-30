@@ -8,15 +8,43 @@ function staleSnapshot(message) {
 
 // Runs in an isolated world. The caller supplies data, never executable source.
 function pageAction(action, args, token, staleSnapshot) {
-	const visible = el => el.checkVisibility() && el.getClientRects().length;
+	const visible = el => {
+		if (!el.checkVisibility() || !el.getClientRects().length) return false;
+		let doc = el.ownerDocument;
+		while (doc !== document) {
+			const frame = doc.defaultView?.frameElement;
+			if (!frame?.isConnected || !frame.checkVisibility() || !frame.getClientRects().length) return false;
+			doc = frame.ownerDocument;
+		}
+		return true;
+	};
+	const documents = [{ doc: document, frame: 0 }], frames = [];
+	let framesTruncated = false;
+	if (action === "read" || action === "find") {
+		for (let i = 0; i < documents.length; i++) {
+			for (const el of documents[i].doc.querySelectorAll("iframe,frame")) {
+				if (!visible(el)) continue;
+				if (frames.length >= 64) { framesTruncated = true; break; }
+				const item = { id: frames.length + 1, parent: documents[i].frame, url: "", status: "unread" };
+				try { const u = new URL(el.src || "about:blank", documents[i].doc.baseURI); item.url = u.origin === "null" ? u.protocol : u.origin + u.pathname; } catch {}
+				frames.push(item);
+				try {
+					const doc = el.contentDocument;
+					if (doc?.body) { item.status = "read"; documents.push({ doc, frame: item.id }); }
+				} catch {}
+			}
+		}
+	}
+	const unread = frames.filter(frame => frame.status !== "read").length;
+	const frameHint = unread ? `${unread} nested frames could not be read (cross-origin or unavailable). Inspect frame URLs or use view; an empty result does not mean the page is empty.` : "";
 	if (action === "find") {
-		const body = document.body.innerText;
+		const body = documents.map(({ doc }) => doc.body?.innerText ?? "").join("\n");
 		const matches = [];
 		const query = args.query;
 		const haystack = body.toLowerCase(), needle = query.toLowerCase();
 		for (let i = haystack.indexOf(needle); i >= 0 && matches.length < 20; i = haystack.indexOf(needle, i + needle.length))
 			matches.push(body.slice(Math.max(0, i - 120), i + needle.length + 120));
-		return { matches };
+		return { matches, frames, framesTruncated, ...(frameHint ? { hint: frameHint } : {}) };
 	}
 	function labelFor(el) {
 		const ids = (el.getAttribute("aria-labelledby") || "").trim().split(/\s+/);
@@ -30,10 +58,10 @@ function pageAction(action, args, token, staleSnapshot) {
 		return el.matches("a[href]") && /^https?:$/.test(el.protocol) ? (el.origin + el.pathname).slice(0, 200) : "";
 	}
 	if (action === "read") {
-		const visibleElements = Array.from(document.querySelectorAll("a[href],summary,button,input,select,textarea,[contenteditable=true],[role=button]"))
+		const visibleElements = documents.flatMap(({ doc }) => Array.from(doc.querySelectorAll("a[href],summary,button,input,select,textarea,[contenteditable=true],[role=button]")))
 			.filter(visible);
 		const elements = visibleElements.slice(0, 180);
-		const text = document.body.innerText;
+		const text = documents.map(({ doc }) => doc.body?.innerText ?? "").join("\n");
 		const main = document.querySelector("main, [role=main]") || document.body;
 		const intro = [];
 		for (const el of main.querySelectorAll("h1, p")) {
@@ -44,8 +72,9 @@ function pageAction(action, args, token, staleSnapshot) {
 		}
 		globalThis.piBrowserElements = elements;
 		globalThis.piBrowserSnapshot = token;
-		const items = elements.map((el, index) => ({ id: index + 1, role: el.getAttribute("role") || el.tagName.toLowerCase(), label: labelFor(el) }));
+		const items = elements.map((el, index) => ({ id: index + 1, frame: documents.find(item => item.doc === el.ownerDocument).frame, role: el.getAttribute("role") || el.tagName.toLowerCase(), label: labelFor(el) }));
 		return {
+			frames, framesTruncated,
 			title: document.title,
 			url: location.origin + location.pathname,
 			excerpt: intro.join(" · ").slice(0, 240),
@@ -54,7 +83,7 @@ function pageAction(action, args, token, staleSnapshot) {
 			elementsTruncated: visibleElements.length > elements.length,
 			text: text.slice(0, 24000),
 			elements: items,
-			...(items.some(item => !item.label) ? { hint: "For unnamed controls use view, then clickAt with the snapshot from view." } : {}),
+			...((frameHint || items.some(item => !item.label)) ? { hint: [frameHint, items.some(item => !item.label) ? "For unnamed controls use view, then clickAt with the snapshot from view." : ""].filter(Boolean).join(" ") } : {}),
 		};
 	}
 	function describe(el) {
@@ -113,11 +142,11 @@ function pageAction(action, args, token, staleSnapshot) {
 	}
 	if (
 		action === "fill" &&
-		(el instanceof HTMLTextAreaElement ||
-			(el instanceof HTMLInputElement && ["search", "text", "url", "email", "tel", "number"].includes(el.type))) &&
+		(el.tagName === "TEXTAREA" ||
+			(el.tagName === "INPUT" && ["search", "text", "url", "email", "tel", "number"].includes(el.type))) &&
 		!el.readOnly
 	) {
-		const prototype = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+		const prototype = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
 		Object.getOwnPropertyDescriptor(prototype, "value").set.call(el, args.text);
 		el.dispatchEvent(new Event("input", { bubbles: true }));
 		el.dispatchEvent(new Event("change", { bubbles: true }));
@@ -125,12 +154,12 @@ function pageAction(action, args, token, staleSnapshot) {
 	}
 	if (action === "fill" && el.isContentEditable) {
 		el.focus();
-		const range = document.createRange();
+		const range = el.ownerDocument.createRange();
 		range.selectNodeContents(el);
-		const selection = window.getSelection();
+		const selection = el.ownerDocument.defaultView.getSelection();
 		selection.removeAllRanges();
 		selection.addRange(range);
-		if (document.execCommand("insertText", false, args.text)) return true;
+		if (el.ownerDocument.execCommand("insertText", false, args.text)) return true;
 	}
 	throw Error("Unsupported field.");
 }

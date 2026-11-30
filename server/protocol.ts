@@ -130,7 +130,7 @@ export type TreeResponse =
 
 export interface UiMessage {
 	origin?: "auto-reminder" | "auto-recovery";
-	autoRecovery?: { reason: "repetition" | "length"; attempt: number; limit: number };
+	autoRecovery?: { reason: "repetition" | "no-text" | "length"; attempt: number; limit: number };
 	toolText?: { incidentId: string; attempt: number };
 	questionText?: string;
 	userAttachments?: { path: string; mode: "inline" | "lines" | "reference"; preview: string; nativeRef: { entryId: string; index: number } }[];
@@ -235,7 +235,7 @@ export interface UiCacheWarming {
 }
 
 export interface UiRunRecovery {
-	reason: "repetition" | "length" | "tool-text";
+	reason: "repetition" | "no-text" | "length" | "tool-text";
 	phase: "stopping" | "recovering" | "stopped";
 	attempt: number;
 	limit: number;

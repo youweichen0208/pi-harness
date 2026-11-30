@@ -8,7 +8,7 @@ export function RunRecoveryStatus({ state, connected, send }: { state: Pick<UiSt
 	const recovery = state?.runRecovery;
 	if (!recovery) return null;
 	const active = recovery.phase !== "stopped";
-	const reason = recovery.reason === "length" ? "runRecoveryLength" : recovery.reason === "tool-text" ? "runRecoveryToolText" : "runRecoveryRepetition";
+	const reason = recovery.reason === "no-text" ? "runRecoveryNoText" : recovery.reason === "length" ? "runRecoveryLength" : recovery.reason === "tool-text" ? "runRecoveryToolText" : "runRecoveryRepetition";
 	const detail = recovery.detail === "exhausted" ? "runRecoveryExhausted"
 		: recovery.detail === "unsafe" ? "runRecoveryUnsafe"
 		: recovery.detail === "empty" ? "runRecoveryEmpty"

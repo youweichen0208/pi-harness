@@ -33,6 +33,7 @@ const model = createServer((req, res) => { void (async () => {
 	assert(name, "request retains its user task");
 	const count = (calls.get(name) ?? 0) + 1; calls.set(name, count);
 	res.writeHead(200, { "content-type": "text/event-stream" }); res.flushHeaders();
+	if (name.endsWith("no_text")) { chunk(res, { reasoning_content: "Reasoning with no final answer." }); chunk(res, {}, "stop"); return res.end("data: [DONE]\n\n"); }
 	if (name.endsWith("exhaust")) return finish(res, `Part ${count}: the request lifecycle has more evidence to document in the next section.`, "length");
 	if (name.endsWith("length") && count === 1) return finish(res, "The first section describes the request lifecycle and the remaining investigation.", "length");
 	if (name.endsWith("repetition") && count === 1) {
@@ -70,6 +71,10 @@ try {
 		await page.screenshot({ path: `/tmp/pi-run-recovery-ui-${locale}-settings.png` });
 		await page.keyboard.press("Escape");
 		const status = page.locator(".run-recovery-status");
+		await input.fill(`CASE:${locale}_no_text Complete the investigation.`); await page.locator(".composer-action.send").click();
+		await waitCalls(`${locale}_no_text`, 2);
+		await page.locator('.run-recovery-status[data-recovery-reason="no-text"][data-recovery-phase="stopped"]').waitFor();
+		await page.getByText(locale === "zh" ? "本次回复只有思考内容，尚未生成正文。可展开思考查看，或请模型继续作答。" : "This response contains only thinking, with no answer. Expand the thinking to inspect it, or ask the model to continue.", {exact:true}).waitFor();
 		for (const scenario of process.argv.includes("--length-only") ? ["length"] : ["length", "repetition"]) {
 			await input.fill("/new "); await page.locator(".composer-action.send").click();
 			await page.waitForFunction(() => { const input = document.querySelector(".inputbox textarea"); return input && !input.disabled && input.value === ""; });

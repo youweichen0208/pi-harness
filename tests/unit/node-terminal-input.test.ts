@@ -12,6 +12,13 @@ describe("terminal automatic replies", () => {
 		}
 	});
 
+	it("matches device attributes replies without marking the terminal as typed", () => {
+		const input = new NodeTerminalInput();
+		input.observeOutput("\x1b[c\x1b[>0c\x1b[5n");
+		expect(input.userInput("\x1b[?1;2c\x1b[>0;276;0c\x1b[0n")).toBe("");
+		expect(input.userInput("\x1b[?1;2c")).toBe("\x1b[?1;2c");
+	});
+
 	it("matches each cursor reply to one query, including every output split", () => {
 		for (const query of ["\x1b[6n", "\x1b[?6n"]) {
 			for (let split = 0; split <= query.length; split++) {

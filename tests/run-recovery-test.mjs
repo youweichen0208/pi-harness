@@ -54,6 +54,8 @@ const model = createServer((req, res) => { void (async () => {
 	}
 	res.writeHead(200, { "content-type": "text/event-stream" });
 	res.flushHeaders(); streams.set(`${name}:${nth}`, res);
+	if (name === "no_text_once") return nth === 1 ? finish(res, "Reasoning without a final answer.", "stop", true) : finish(res, "RECOVERED_no_text_once");
+	if (name === "no_text_exhaust") return finish(res, "Still thinking without an answer.", "stop", true);
 	if (name === "length_once") return finish(res, nth === 1 ? "The first part explains the request lifecycle and records the observed state." : "RECOVERED_length_once", nth === 1 ? "length" : "stop");
 	if (name === "length_exhaust") return finish(res, `Partial result number ${nth}: the next section has not yet been completed.`, "length");
 	if (name === "thinking_once") return nth === 1 ? finish(res, "Consider the available evidence and select a useful next step.", "length", true) : finish(res, "RECOVERED_thinking_once");
@@ -150,6 +152,15 @@ try {
 	assert.equal(firstRequest.max_tokens ?? firstRequest.max_completion_tokens, 128000, "recovery does not lower the existing default output allowance");
 	assert(JSON.stringify(requests.get("length_once")[1].messages).includes("The first part explains"), "length continuation retains the unfinished answer");
 	console.log("PASS length continues once and retains the partial answer");
+	await fresh(client); await prompt(client, "no_text_once");
+	await settled(client, "no_text_once", 2, state => !state.runRecovery && JSON.stringify(state.messages).includes("RECOVERED_no_text_once"));
+	assert(client.state.messages.some(message => message.autoRecovery?.reason === "no-text"));
+	await fresh(client); await prompt(client, "no_text_exhaust");
+	await settled(client, "no_text_exhaust", 2, state => state.runRecovery?.detail === "exhausted");
+	assert.equal(client.state.runRecovery.reason, "no-text");
+	assert.equal(client.state.runRecovery.limit, 1);
+	console.log("PASS thinking-only normal stop recovers once, then stops at the persisted limit");
+
 	await fresh(client); await prompt(client, "length_exhaust");
 	await settled(client, "length_exhaust", 3, state => state.runRecovery?.phase === "stopped");
 	assert.equal(client.state.runRecovery.reason, "length");
@@ -171,6 +182,7 @@ try {
 	assert.equal(client.state.runRecovery.attempt, 2);
 	console.log("PASS repeated thinking-only length stops after two continuations");
 	const { serializeConversation } = await import(pathToFileURL(join(getPackageDir(), "dist/core/compaction/utils.js")));
+	client = await connect(); // isolate the added no-text cases from the eight-conversation limit
 	for (const name of ["text_progress", "thinking_progress"]) {
 		await fresh(client); await prompt(client, name);
 		await settled(client, name, 3, state => !state.runRecovery && JSON.stringify(state.messages).includes(`RECOVERED_${name}`));

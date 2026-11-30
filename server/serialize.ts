@@ -246,7 +246,7 @@ export function serializeMessage(
 				return null;
 			}
 			const recovery = m.customType === "pi-harness:run-continuation" ? m.details as { reason?: unknown; attempt?: unknown; limit?: unknown } | undefined : undefined;
-			const autoRecovery: UiMessage["autoRecovery"] = recovery && (recovery.reason === "length" || recovery.reason === "repetition") && typeof recovery.attempt === "number" && typeof recovery.limit === "number"
+			const autoRecovery: UiMessage["autoRecovery"] = recovery && (recovery.reason === "length" || recovery.reason === "repetition" || recovery.reason === "no-text") && typeof recovery.attempt === "number" && typeof recovery.limit === "number"
 				? { reason: recovery.reason, attempt: recovery.attempt, limit: recovery.limit } : undefined;
 			return {
 				id: `c-${m.timestamp}-${seq}`,

@@ -48,6 +48,15 @@ assert.equal(terminal.manualTyped,false,'a requested cursor report is not keyboa
 await ready();
 assert.equal((await service.execute('fixture',nodeId,'term',root,'pwd',5)).output,root);
 await ready();
+// #201: device attributes replies are terminal traffic, not a partial command.
+await manualInput('printf "\\033[c"; IFS= read -rs -d c reply\r');
+for(let i=0;i<200 && !terminal.buffer.includes('\x1b[c');i++) await new Promise(r=>setTimeout(r,10));
+assert(terminal.buffer.includes('\x1b[c'));
+await manualInput('\x1b[?1;2c');
+await ready();
+assert.equal(terminal.manualTyped,false);
+assert.equal((await service.execute('fixture',nodeId,'term',root,'pwd',5)).output,root);
+await ready();
 // #96: hand off immediately after manual input, before Bash emits its next prompt.
 // Do not call ready() here: execute must wait for the manual command to finish itself.
 await service.handle('fixture',{type:'node_request',action:'terminal_input',requestId:'manual-short',nodeId,terminalId:'term',conversationId:opened.conversationId,payload:{data:'sleep 0.2; printf "manual-finished\\n"\n'}});

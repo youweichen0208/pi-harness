@@ -105,6 +105,24 @@ describe("RunRecoveryCoordinator", () => {
 		expect(f.session.sendCustomMessage).not.toHaveBeenCalled();
 	});
 
+	it("recovers a normally stopped thinking-only response once", async () => {
+		const f = fixture();
+		f.assistant("stop", [{ type: "thinking", thinking: "Reasoning only" }]); await f.settled();
+		expect(f.requests).toHaveLength(1);
+		expect(f.coordinator.status).toMatchObject({ reason: "no-text", attempt: 1, limit: 1 });
+		f.assistant("stop", [{ type: "thinking", thinking: "Still no answer" }]); await f.settled();
+		expect(f.requests).toHaveLength(1);
+		expect(f.coordinator.status).toMatchObject({ reason: "no-text", detail: "exhausted" });
+	});
+
+	it("counts thinking-only recovery against the shared budget", async () => {
+		const f = fixture(); f.assistant();
+		f.coordinator.reserveAutomaticAction("length"); f.coordinator.reserveAutomaticAction("length"); f.coordinator.reserveToolText();
+		f.assistant("stop", [{ type: "thinking", thinking: "Reasoning only" }]); await f.settled();
+		expect(f.requests).toHaveLength(0);
+		expect(f.coordinator.status).toMatchObject({ reason: "no-text", detail: "exhausted" });
+	});
+
 	it("continues when thinking consumes the output budget before any visible answer", async () => {
 		const f = fixture(); f.assistant("length", [{ type: "thinking", thinking: "Still reasoning" }]); await f.settled();
 		expect(f.requests).toHaveLength(1);

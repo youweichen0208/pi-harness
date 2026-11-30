@@ -57,6 +57,7 @@ const ALL = [
 	"changes-panel-ui-test",
 	"tool-text-continue-test",
 	"run-recovery-test",
+	"embedded-browser-frames-test",
 	"execution-trace-test",
 	"clear-provider-key-test",
 	"provider-catalog-test",

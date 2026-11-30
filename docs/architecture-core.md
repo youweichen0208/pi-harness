@@ -142,9 +142,9 @@ SDK `tool_execution_update.partialResult` 是累计输出快照，服务端发�
 
 检测命中后使用绑定 conversation 的 `interruptRun`，保留 SDK `aborted` 语义及强制重建兜底。等原中断完成后唯一定位已落盘的失败 assistant；只在该消息没有 toolCall、会话 idle 且归属未变化时通过原生 `appendContextEdit(id,null)` 和 `refreshContext()` 隔离。原日志保留，当前上下文、压缩和分支摘要不再使用该消息；不删除此前正常工具调用与结果。首次异常通过可见 `pi-harness:run-continuation` custom message 从已有进度恢复，第二次仍中止隔离，但不续跑。不得直接使用底层 `agent.continue()`，也不得在 `agent_settled` 回调内立即发起新 run，否则原 abort 会等到恢复结束。
 
-每个真实用户请求最多 length 续接 2 次、重复恢复 1 次，连同既有工具文本自动提醒共享 3 次宿主自动动作额度。原生 SDK 工具循环、压缩与重试不计入此宿主次数。次数和可见状态保存在不进入模型上下文的 `pi-harness:run-recovery` custom entry 中，按当前分支恢复；页面重连不清零，进程重启不自动启动任务。新用户请求重置次数，自动消息不重置。
+每个真实用户请求最多 length 续接 2 次、重复恢复 1 次、正常 stop 且只有非空 thinking（无正文和工具调用）时 no-text 恢复 1 次，连同既有工具文本自动提醒共享 3 次宿主自动动作额度。原生 SDK 工具循环、压缩与重试不计入此宿主次数。次数和可见状态保存在不进入模型上下文的 `pi-harness:run-recovery` custom entry 中，按当前分支恢复；页面重连不清零，进程重启不自动启动任务。新用户请求重置次数，自动消息不重置。
 
-用户停止撤销待续接；队列、原生恢复、历史操作、外部修改、运行时重建与 quiesce 阻止自动动作。没有明确未完成证据的普通 `stop` 不续跑。`runRecovery` 快照独立于 SDK `recovery`；`auto-recovery` 消息跳过问题导航和用户轮次计数。运行设置提供默认开启的 `repetitionProtection`，保存在原生会话 custom entry，明确需要大量重复内容时可关闭。
+用户停止撤销待续接；队列、原生恢复、历史操作、外部修改、运行时重建与 quiesce 阻止自动动作。没有明确未完成证据的普通 `stop` 不续跑。仅有思考的 stop 通过原生 custom message 请求最终答复，不将思考改写为正文，不重放工具。无正文兜底提示保留原思考展开入口；历史恢复不自动重启。`runRecovery` 快照独立于 SDK `recovery`；`auto-recovery` 消息跳过问题导航和用户轮次计数。运行设置提供默认开启的 `repetitionProtection`，保存在原生会话 custom entry，明确需要大量重复内容时可关闭。
 
 验证：`tests/run-recovery-test.mjs` 使用真实 SDK、本地 SSE 和 WS 检查截断次数、正文/思考重复、工具结果保留、原始日志及上下文隔离、停止、后台归属与开关；单测覆盖分块、尾换行、围栏和协调器竞态。真实 Windows 网关故障仍需脱敏事件回放，不能用模拟服务通过代替现场验收。
 

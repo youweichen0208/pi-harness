@@ -30,7 +30,7 @@ interface RecoveryHost {
 /** One coordinator per native session. Persistence is branch-local and never
  * starts work on restore; only a newly observed run can schedule a continuation. */
 export class RunRecoveryCoordinator {
-	private record: RecordState = { root: "", counts: { length: 0, repetition: 0, "tool-text": 0 } };
+	private record: RecordState = { root: "", counts: { length: 0, repetition: 0, "tool-text": 0, "no-text": 0 } };
 	private epoch = 0;
 	private quarantineEpoch = 0;
 	private cancelled = false;
@@ -50,7 +50,7 @@ export class RunRecoveryCoordinator {
 			if (entry.customType !== RUN_RECOVERY_ENTRY || !entry.data || typeof entry.data !== "object") continue;
 			const data = entry.data as RecordState;
 			if (data.root === root && data.counts && ["length", "repetition", "tool-text"].every(k => Number.isSafeInteger(data.counts[k as Reason]) && data.counts[k as Reason] >= 0)) {
-				this.record = { ...data, counts: { ...data.counts }, status: data.status ? { ...data.status, phase: "stopped", ...(data.status.phase !== "stopped" ? { detail: "cancelled" as const } : {}) } : undefined };
+				this.record = { ...data, counts: { ...data.counts, "no-text": Number.isSafeInteger(data.counts["no-text"]) && data.counts["no-text"] >= 0 ? data.counts["no-text"] : 0 }, status: data.status ? { ...data.status, phase: "stopped", ...(data.status.phase !== "stopped" ? { detail: "cancelled" as const } : {}) } : undefined };
 			}
 		}
 	}
@@ -72,7 +72,7 @@ export class RunRecoveryCoordinator {
 		this.cancelled = false;
 		this.userStopped = false;
 		this.nativeFailed = false;
-		this.record = { root, counts: { length: 0, repetition: 0, "tool-text": 0 } };
+		this.record = { root, counts: { length: 0, repetition: 0, "tool-text": 0, "no-text": 0 } };
 	}
 	private save(status: UiRunRecovery | undefined, persist = true): void {
 		this.record = { ...this.record, counts: { ...this.record.counts }, status };
@@ -191,6 +191,12 @@ export class RunRecoveryCoordinator {
 			const last = this.session.messages.findLast(m => m.role === "assistant");
 			if (last?.role !== "assistant") return;
 			if (this.nativeFailed) { if (last.stopReason === "length") this.fail("length"); return; }
+			const text = last.content.filter(b => b.type === "text").map(b => b.text).join("\n");
+			const hasThinking = last.content.some(b => b.type === "thinking" && /\S/u.test(b.thinking));
+			if (last.stopReason === "stop" && !text.trim() && hasThinking && !last.content.some(b => b.type === "toolCall")) {
+				await this.continue("no-text", epoch, root);
+				return;
+			}
 			if (last.stopReason !== "length") {
 				if (this.record.status?.phase === "recovering") {
 					if (last.stopReason === "error") { this.fail(this.record.status.reason); return; }
@@ -199,8 +205,7 @@ export class RunRecoveryCoordinator {
 				this.working = undefined;
 				void this.host.toolText().catch(() => { if (this.epoch === epoch && !this.cancelled) this.fail("tool-text"); }); return;
 			}
-			const text = last.content.filter(b => b.type === "text").map(b => b.text).join("\n");
-			const hasThinking = last.content.some(b => b.type === "thinking" && /\S/u.test(b.thinking));
+
 			const detail = last.content.some(b => b.type === "toolCall") ? "unsafe" : !/[\p{L}\p{N}]/u.test(text) && !hasThinking ? "empty" : undefined;
 			if (detail) { this.save({ reason: "length", phase: "stopped", attempt: this.record.counts.length, limit: 2, detail }); return; }
 			if (hasThinking && !this.session.sessionManager.buildSessionProjection().messages.some(message => message.role === "assistant" && message.timestamp === last.timestamp && message.content.some(block => block.type === "thinking" && /\S/u.test(block.thinking)))) {
@@ -209,7 +214,7 @@ export class RunRecoveryCoordinator {
 			await this.continue("length", epoch, root);
 		} finally { if (this.working === operation) this.working = undefined; }
 	}
-	private async continue(reason: "length" | "repetition", epoch: number, root: string): Promise<void> {
+	private async continue(reason: "length" | "repetition" | "no-text", epoch: number, root: string): Promise<void> {
 		if (!this.available(reason)) { this.save({ reason, phase: "stopped", attempt: this.record.counts[reason], limit: this.limit(reason), detail: "exhausted" }); return; }
 		const leaf = this.session.sessionManager.getLeafId();
 		const release = await this.host.prepare();
@@ -225,7 +230,9 @@ export class RunRecoveryCoordinator {
 		}
 		const attempt = this.count(reason), limit = this.limit(reason);
 		this.save({ reason, phase: "recovering", attempt, limit });
-		const content = reason === "repetition"
+		const content = reason === "no-text"
+			? "上一次回复只生成了思考内容，没有输出正文。请直接给出最终答复，不要重复思考过程或已完成的操作。"
+			: reason === "repetition"
 			? "上一次生成因重复输出已中止，异常回复已隔离。此前已执行的工具调用和结果均已保留。请从尚未完成的步骤继续，不要重复已完成的操作；需要操作时通过真实工具调用执行，任务已完成则直接给出结果。"
 			: "上一次回复因输出额度耗尽而截断。请从已有内容和工具结果继续完成尚未完成的部分，不要重写已有正文或重复已完成的操作；任务完成后直接结束。";
 		// Do not hold the coordinator lock for the model run: its next response
