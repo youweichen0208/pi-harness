@@ -286,13 +286,13 @@
 	--windows-muted: oklch(0.45 0.01 80);
 	--scrollbar-thumb: oklch(0.82 0.005 80);
 	--scrollbar-active: oklch(0.7 0.005 80);
-	--input-border: #dedede;
+	--input-border: #d9d9d9;
 	--send-disabled-bg: #ededed;
 	--stop-bg: oklch(0.24 0.01 80);
 	--bg: #ffffff;
 	--bg-elev: #ffffff;
 	--bg-elev2: #f5f5f5;
-	--border: #e5e5e5;
+	--border: #d9d9d9;
 	--border-soft: #ececec;
 	--text: #333333;
 	--text-dim: #666666;
@@ -301,10 +301,10 @@
 	--accent: #008ac4;
 	--accent-soft: #e0f3fc;
 	--link: #00729f;
-	--sidebar-bg: #fafafa;
-	--row-active: #efefef;
-	/* 全局悬停行底色：各主题随 --bg-elev2 自动适配；code-workspace 局部覆盖。 */
-	--row-hover: var(--bg-elev2);
+	--sidebar-bg: #f7f7f7;
+	--row-active: #ececec;
+	/* 简白使用中性悬停色；其他主题随 --bg-elev2 适配，编辑器局部覆盖。 */
+	--row-hover: #f0f0f0;
 	--bubble-bg: #f5f5f5;
 	--code-chip-bg: #f0f0f0;
 	--green: #12a453;
@@ -10599,7 +10599,7 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 .component-updates-panel button { font: inherit; font-size: 12px; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg-elev); color: var(--text); }
 .component-updates-panel button { cursor: pointer; flex-shrink: 0; }
 .component-updates-panel button:disabled { cursor: default; opacity: .45; }
-.component-updates-panel .settings-primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+.component-updates-panel .settings-primary { background: var(--action); color: var(--action-fg); border-color: var(--action); }
 .settings-page-title { font-size: 21px; font-weight: 600; letter-spacing: -.5px; margin: 4px 0 16px; }
 .settings-page-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
 .settings-page-heading h2 { margin-bottom: 0; }
@@ -10760,7 +10760,7 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 .settings-modal { position: relative; width: min(1240px, calc(100vw - 32px)); max-width: min(1240px, calc(100vw - 32px)); height: min(800px, calc(100dvh - 48px)); max-height: none; padding: 0; border-radius: var(--r-md); background: var(--bg-elev); gap: 0; }
 .settings-modal > .modal-head { position: absolute; right: 22px; top: 20px; z-index: 2; margin: 0; padding: 0; border: 0; }
 .settings-modal .settings-layout { margin: 0; gap: 0; height: 100%; }
-.settings-modal .settings-rail { width: 216px; padding: 22px 10px; background: var(--bg); border-right: 1px solid var(--border-soft); gap: 2px; }
+.settings-modal .settings-rail { width: 216px; padding: 22px 10px; background: var(--sidebar-bg); border-right: 1px solid var(--border-soft); gap: 2px; }
 .settings-rail > h2 { margin: 0 12px 22px; font: 600 14px var(--sans); }
 .settings-modal .settings-tab { min-height: 34px; font-size: 13.5px; padding: 7px 12px; border-radius: var(--r-sm); }
 .settings-modal .settings-tab-icon { display: none; }
@@ -10819,7 +10819,7 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 .settings-modal .ext-auto > small { flex: 1; color: var(--text-dim); }
 .settings-switch, .settings-modal .ext-switch { appearance: none; flex: 0 0 34px; width: 34px; height: 20px; border: 0; border-radius: var(--r-switch); background: var(--border); position: relative; cursor: pointer; margin: 0; }
 .settings-switch::before, .settings-modal .ext-switch::before { content: ''; position: absolute; width: 16px; height: 16px; border-radius: 50%; background: var(--accent-fg); top: 2px; left: 2px; transition: transform .12s; }
-.settings-switch:checked, .settings-modal .ext-switch:checked { background: var(--accent); }
+.settings-switch:checked, .settings-modal .ext-switch:checked { background: var(--action); }
 .settings-switch:checked::before, .settings-modal .ext-switch:checked::before { transform: translateX(14px); }
 .settings-switch:disabled { cursor: default; opacity: .5; }
 .settings-segment { display: inline-flex; flex-shrink: 0; padding: 2px; background: var(--bg); border-radius: var(--r-sm); gap: 2px; }
@@ -11626,8 +11626,9 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 :root { --r-wiki-grid: 3px; --r-wiki-code: 4px; --wiki-tree-selected: var(--row-active); }
 :root[data-appearance="dark"] { --wiki-tree-selected: var(--bg-elev2); }
 
-.theme-swatch[data-theme="warm"] { --bg: #ffffff; --bg-elev: #ffffff; --border: #e5e5e5; --border-soft: #ececec; --text: #333333; --text-faint: #767676; --bubble-bg: #f5f5f5; --input-border: #dedede; --sidebar-bg: #fafafa; --accent: #008ac4; }
+.theme-swatch[data-theme="warm"] { --bg: #ffffff; --bg-elev: #ffffff; --border: #d9d9d9; --border-soft: #ececec; --text: #333333; --text-faint: #767676; --bubble-bg: #f5f5f5; --input-border: #d9d9d9; --sidebar-bg: #f7f7f7; --accent: #008ac4; }
 .theme-swatch[data-theme="graphite"] { --bg: #17191d; --bg-elev: #23262c; --border: #3c414a; --border-soft: #30343c; --text: #e5e7eb; --text-faint: #929aa7; --bubble-bg: #2c3037; --input-border: #454c57; --sidebar-bg: #1d2025; --accent: #52b5e5; }
+:root[data-theme="mist"], :root[data-theme="sage"], :root[data-theme="oat"], :root[data-appearance="dark"] { --row-hover: var(--bg-elev2); }
 /* Background tints (settings → appearance). Light themes retint neutrals only; the blue accent and status colors stay. graphite is the dark appearance above. */
 :root[data-theme="mist"], .theme-swatch[data-theme="mist"] {
 	--bg: oklch(0.984 0.004 245);
@@ -13184,7 +13185,7 @@ html.pi-desktop .wiki-window-header .desktop-window-controls { -webkit-app-regio
 .wiki-outline .wiki-outline-fold svg { width: 13px; height: 13px; }
 
 /* Workspace directory: library header, compact actions and nested conversations. */
-.design-workspace .panel-left { background: var(--bg-elev); }
+.design-workspace .panel-left { background: var(--sidebar-bg); }
 .design-workspace .workspace-groups { padding: 0 12px 12px; }
 .workspace-book { display: block; flex: none; width: 22px; height: 24px; stroke: var(--workspace-group-outline); stroke-width: 1.2; fill: var(--workspace-group-fill); stroke-linejoin: round; }
 .workspace-book-front { fill: var(--bg-elev); }
@@ -13564,7 +13565,7 @@ html.pi-desktop .wiki-window-header .desktop-window-controls { -webkit-app-regio
 .md [data-rich-collapse-body][hidden] { display: none; }
 
 /* Single-column Workspace navigation, October 20 proposal. */
-:root { --navigation-book: #397dcc; --navigation-book-fill: #b9d8ff; --navigation-row: #efeff0;  }
+:root { --navigation-book: #397dcc; --navigation-book-fill: #b9d8ff; --navigation-row: var(--row-active);  }
 :root[data-appearance="dark"] { --navigation-book: #83b4ef; --navigation-book-fill: #284568; --navigation-row: var(--row-active); }
 .design-workspace.dual-navigation > .drawer-left,
 .design-workspace.dual-navigation > .drawer-left:has(.directory-collapsed) { width: var(--left-w, 240px); }
@@ -14450,7 +14451,7 @@ html.pi-desktop .design-workspace .topbar { height: 48px; min-height: 48px; }
 .answer-history-expand:hover { color: var(--accent); }
 .answer-history-expand:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .design-workspace .msg-assistant .msg-model { display: inline-block; max-width: 45%; padding: 1px 10px; border-radius: var(--r-switch); background: var(--bg-elev2); color: var(--text-muted); font-size: 11px; font-weight: 400; line-height: 1.6; }
-.design-workspace .msg-assistant .md :is(strong, b) { font-weight: 500; background: var(--bg-elev2); border-radius: var(--r-sm); }
+.design-workspace .msg-assistant .md :is(strong, b) { font-weight: 600; background: transparent; }
 .design-workspace .msg-assistant .md :not(pre) > code { background: var(--bg-elev2); font-weight: 400; }
 .design-workspace .process-group-head { min-height: 44px; padding: 8px 14px; color: var(--text-muted); }
 .design-workspace .process-group-chevron { color: var(--text-faint); }
@@ -14477,7 +14478,7 @@ html.pi-desktop .design-workspace .topbar { height: 48px; min-height: 48px; }
 :root:not([data-appearance="dark"]) .design-workspace { --accent: var(--workspace-active); --accent-soft: var(--workspace-active-soft); --green: var(--workspace-success); }
 .right-panel-tabs { display: flex; flex: none; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--border-soft); }
 .right-panel-tabs > button { flex: 1; padding: 7px 12px; border: 0; border-radius: var(--r-md); background: transparent; color: var(--text-muted); font: 13px var(--sans); cursor: pointer; }
-.right-panel-tabs > button[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); font-weight: 500; }
+.right-panel-tabs > button[aria-selected="true"] { color: var(--heading); background: var(--row-active); font-weight: 600; }
 .right-panel-tabs > button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .right-files-pane { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
 .right-files-pane > .panel-body { flex: 1; min-height: 0; overflow-y: auto; }
@@ -14485,7 +14486,7 @@ html.pi-desktop .design-workspace .topbar { height: 48px; min-height: 48px; }
 .panel-right > .panel-lower { border-top: 0; }
 :root .design-workspace .topbar-actions .panel-tab-bar > .view-switch { gap: 2px; padding: 3px; height: auto; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--bg-elev2); }
 :root .design-workspace .topbar-actions .panel-tab-bar .view-switch > button { border-radius: var(--r-sm); }
-:root .design-workspace .topbar-actions .panel-tab-bar .view-switch > button:is(.active, [aria-expanded="true"]) { color: var(--accent); background: var(--accent-soft); box-shadow: none; font-weight: 500; }
+:root .design-workspace .topbar-actions .panel-tab-bar .view-switch > button:is(.active, [aria-expanded="true"]) { color: var(--heading); background: var(--row-active); box-shadow: none; font-weight: 600; }
 :root .design-workspace .tab-change-count { color: var(--green); background: var(--green-soft); border: 0; }
 .header-task-segments { display: flex; gap: 3px; max-width: 140px; min-width: 60px; flex: 1; }
 .header-task-segments i { flex: 1; height: 4px; min-width: 2px; border-radius: var(--r-sm); background: var(--border-soft); }
@@ -14498,7 +14499,7 @@ html.pi-desktop .design-workspace .topbar { height: 48px; min-height: 48px; }
 :root .design-workspace .btn.composer-action.send:disabled { color: var(--text-faint); background: var(--bg-elev2); box-shadow: none; cursor: not-allowed; opacity: 1; }
 .design-workspace .status-cwd { display: inline-flex; align-items: center; gap: 7px; min-width: 0; }
 .design-workspace .status-cwd .status-branch { display: inline-flex; align-items: center; gap: 5px; flex: none; padding-left: 8px; border-left: 1px solid var(--border-soft); }
-.design-workspace .session-item.active { color: var(--text); background: var(--accent-soft); }
+.design-workspace .session-item.active { color: var(--text); background: var(--row-active); }
 @media (max-width: 600px) {
 	.header-task-segments { display: none; }
 	.design-workspace .status-cwd .status-branch { max-width: 90px; }
@@ -14733,7 +14734,7 @@ html.pi-desktop .design-workspace .topbar { height: 48px; min-height: 48px; }
 .settings-skills .settings-skill-info code { font-size: 14px; font-weight: 600; }
 .settings-skills .settings-skill-info small { white-space: normal; overflow-wrap: anywhere; line-height: 1.7; }
 .settings-skills .settings-skill-row > .settings-readonly { padding: 4px 12px; border: 1px solid var(--border); border-radius: var(--r-lg); white-space: nowrap; }
-.settings-skills .settings-switch:checked { background: var(--link); }
+.settings-skills .settings-switch:checked { background: var(--action); }
 @media (max-width: 600px) {
 	.settings-skills .settings-skill-row { padding: 16px; gap: 10px; flex-wrap: wrap; }
 	.settings-skills .settings-skill-info { flex-basis: calc(100% - 50px); }

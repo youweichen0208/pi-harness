@@ -6,7 +6,7 @@ import { useChatT } from "../i18n";
 import { WorkspacePathContext } from "../workspace-context";
 import { outputPath } from "../task-outputs";
 import { editWriteChange, clampDiffPreview, EDIT_WRITE_PREVIEW_LINES, type ChangeLine, type EditWriteChange } from "../edit-write-presentation";
-import { highlightLine, langFromPath } from "../hljs-lite";
+import { ChangeDiff } from "./ChangeDiff";
 import { ChangeSummaryCard } from "./ChangeSummaryCard";
 import type { ToolView } from "./ToolCallBlock";
 
@@ -21,11 +21,8 @@ function status(item: Item) {
 }
 
 function Lines({ lines, path }: { lines: ChangeLine[]; path: string }) {
-	const lang = langFromPath(path);
-	// 只给小一列行号：新行存在就显示新行号，否则退回旧行号。
-	// 之前并排渲染 `旧 新` 两列，看着就是每个行号写了两遍（`85 85`、`87 -`），
-	// 而读者要的只是「这一段在文件的哪一行」。
-	return <div className="change-lines">{lines.map((line, index) => <div key={index} className={`change-line ${line.marker === "+" ? "add" : line.marker === "-" ? "del" : "context"}`}><span className="change-old">{line.newLine ?? line.oldLine ?? ""}</span><span className="change-marker">{line.marker === "-" ? "−" : line.marker}</span><code className="hljs" dangerouslySetInnerHTML={{ __html: highlightLine(line.text, lang) || "&#8203;" }} /></div>)}</div>;
+	const [gaps, setGaps] = useState<Set<string>>(new Set());
+	return <ChangeDiff file={{ path, lines, added: 0, removed: 0, counted: false }} gaps={gaps} expandGap={id => setGaps(previous => new Set([...previous, id]))} />;
 }
 
 function ChangeBody({ change, state, path, toolId }: { change: EditWriteChange; state: string; path: string; toolId: string }) {

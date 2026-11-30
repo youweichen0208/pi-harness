@@ -55,6 +55,7 @@ const ALL = [
 	"long-history-cache-test",
 	"long-history-browser-test",
 	"changes-panel-ui-test",
+	"edit-write-state-style-test",
 	"tool-text-continue-test",
 	"run-recovery-test",
 	"embedded-browser-frames-test",
