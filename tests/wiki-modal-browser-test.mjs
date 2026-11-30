@@ -418,6 +418,13 @@ try {
 	await wiki.page.getByRole("dialog", { name: "删除文件夹" }).getByRole("button", { name: "删除", exact: true }).click();
 	await newFolderRow.waitFor({ state: "detached" });
 	assert.equal(existsSync(join(cwd, "knowledge/inline-created")), false);
+	// Removing the tree row precedes the asynchronous fallback-document switch.
+	// Wait for navigation admission to reopen before testing the exit action.
+	await wiki.page.waitForFunction(() => {
+		const folder = document.querySelector(".wiki-view .file-search-trigger");
+		return folder && !folder.disabled && !new URL(location.href).searchParams.get("doc")?.includes("inline-created/");
+	});
+	await wiki.editor.waitFor();
 	await close();
 	await page.locator(".attach-chip.current-file", {hasText: "@background.txt"}).waitFor();
 
