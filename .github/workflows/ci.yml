@@ -93,6 +93,8 @@ jobs:
         run: |
           npx vitest run tests/unit/scm-operations.test.ts
           node tests/scm-operations-browser-test.mjs
+      - name: Content-less provider failures and truncations stay visible
+        run: node tests/provider-error-visible-browser-test.mjs
       - run: npx electron-builder install-app-deps
       - name: Actual Electron typography and DPI regression
         run: node tests/windows-rendering-test.mjs

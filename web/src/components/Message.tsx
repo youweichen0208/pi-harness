@@ -6,6 +6,7 @@ import { isProcessNarration } from "../command-reading";
 import { navigateSibling } from "../tree-events";
 import { isValidElement, memo, useContext, useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { parseReplySegments } from "../question-cards";
+import { keepsEmptyContentRow } from "../assistant-error-presentation";
 import { registerQuestions } from "../question-answers";
 import { AnswerSummary } from "./AnswerSummary";
 import { parseAnswerSummary } from "../answer-history";
@@ -277,11 +278,9 @@ export const Message = memo(function Message({
 	if (message.role === "toolResult") return null;
 	// A message with no blocks has nothing to show; rendering it anyway leaves an
 	// empty meta row and a gap in the transcript (geocheck screenshot: blank box
-	// under a prose paragraph). Known custom cards render on their own below.
-	if (
-		message.content.length === 0 &&
-		!(message.role === "custom" && (message.customType === "acp-delegate" || message.customType === "goal-review" || message.customType === "goal-wizard"))
-	) return null;
+	// under a prose paragraph). Known custom cards render on their own below, and
+	// settled failures / truncations keep their row even with `content: []`.
+	if (message.content.length === 0 && !keepsEmptyContentRow(message)) return null;
 	if (message.role === "custom" && message.customType === "acp-delegate") return <DelegateNotification message={message} />;
 	if (message.origin === "auto-recovery") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t(message.autoRecovery?.reason === "no-text" ? "runRecoveryNoText" : message.autoRecovery?.reason === "length" ? "runRecoveryLengthEvent" : "runRecoveryRepetitionEvent")}{message.autoRecovery && ` · ${message.autoRecovery.attempt}/${message.autoRecovery.limit}`}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
 	if (message.origin === "auto-reminder") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t("toolReminderEvent")}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;

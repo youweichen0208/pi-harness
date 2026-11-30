@@ -29,7 +29,10 @@ export function userPreviewParts(message: UiMessage): { skill?: string; text: st
 	return { ...(skill ? { skill: skill.name } : {}), text, files };
 }
 
-/** A settled reply with nothing to show (no prose, thinking, tools or error) — e.g. an empty retry. */
+/** A settled reply with nothing to show (no prose, thinking, tools or error) — e.g. an empty retry.
+ *  The row-render threshold in Message.tsx is `keepsEmptyContentRow` (same module
+ *  family); keep the two aligned so an error/truncation row is never counted as
+ *  empty here and dropped there. */
 export function isEmptyReply(message: UiMessage): boolean {
 	return message.role === "assistant" && message.stopReason !== "length" && !message.errorMessage && !message.content.some(block =>
 		block.type === "text" ? typeof block.text === "string" && !!block.text.trim()
