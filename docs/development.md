@@ -107,6 +107,8 @@ spawn 后记录 `server.pid`，测试收尾（含异常 catch 路径）用 `proc
 
 2026-11-30 已授权真实复测通过：仓库 SDK 1.6.0，`kimi-k3.1-pro`，medium thinking；`background-bash.ts` SHA-256 为 `50931a19ed2a3504719bfed83e457ee5b04a386723b61ace064a39d3f21fb120`。收到后台回执后 6349ms 进入 Idle，随后 53748ms 等待窗口内新增模型请求 0、纯等待工具调用 0；完成通知消费 1 次、自动接续 run 1 次。模型实际依次执行 Bash、Read、Write，最终大写文件内容与生成时机均通过校验，原任务归属保留。共 5 次模型请求，usage 为 input 5034 / output 868 / cacheRead 14848 / cacheWrite 0；trace coverage 为 1。原始记录位于 `.scratch/background-yield/2026-11-30T15-10-31-362Z/`。这是一次受控实测，不表示所有模型或所有任务都能保证遵守。
 
+同日追加 `deepseek-v4.1-flash` 实测通过：使用用户指定的 Anthropic 兼容接口与临时来源配置，SDK、thinking 和源码版本同上。后台回执后 1286ms 进入 Idle，58835ms 等待窗口内新增模型请求 0、纯等待工具调用 0；完成通知与自动接续 run 各 1 次，原任务归属及最终文件校验通过。模型执行的三个 Bash 分别启动准备任务、读取输入、转换并写出最终文件，没有空等待命令。共 5 次模型请求，usage 为 input 4300 / output 377 / cacheRead 16256 / cacheWrite 0；trace coverage 为 1。原始记录位于 `.scratch/background-yield/2026-11-30T15-17-40-228Z/`；临时凭据已清理，报告、trace 和会话不含令牌。两次测试接口不同，不作为模型速度或价格的对比基准。
+
 ### 测试家族速查
 
 | 测试组 | 说明 |
