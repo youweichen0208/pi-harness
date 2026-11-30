@@ -127,7 +127,13 @@ pi-harness 加载全局和受信任项目的 MCP 配置时会忽略旧版浏览�
 
 Bash 的工具描述和 `promptGuidelines` 明确覆盖持续监控请求：等待完成或失败提醒时立即使用 `background: true` 启动会持续等待的命令；GitHub Actions 使用 `gh run watch <id> --exit-status`，一次性 `gh run view` 不算监控。只有收到后台任务 ID 且 `willNotify: true` 才能承诺自动通知，把命令交给用户自行运行不算 agent 已启动监控。
 
+**Yield on Background Tasks（后台任务主动让出）**：后台等待由 Runtime 负责。Bash 的 `promptGuidelines` 与运行中任务回执的 `note` 复用 `backgroundContinuation` 核心规则：收到任务 ID 且 `willNotify: true` 后，只继续不依赖该结果的有效工作；没有独立工作时，简短说明待完成事项并结束当前回复。禁止仅为保持当前轮次活跃而使用 sleep、空循环、反复查询或其他工具调用；正常重试退避、定时测试、服务初始化中的 sleep 仍有效。不增加命令拦截、纠正循环或新调度器。
+
+三种生命周期独立：当前 Agent run 结束可使主对话进入 Idle，后台进程仍为 Running，用户整体任务仍可能 Pending。正常结束回复不会取消后台任务，也不能宣称整体任务已完成；完成通知到达后应继续原任务依赖该结果的工作，而非仅报告后台命令结束。主动 Stop、关闭会话和切换会话树分支仍按下述取消／交付契约处理。
+
 每次转后台和结束都在原生会话写入 custom 条目。快照按会话恢复卡片，异常退出遗留的运行记录显示为已中断。完成结果携带原用户消息条目 ID，在原分支的轮次边界交付，空闲时由 SDK 接续。同一分支后续用户消息不会取消通知；主动读取已完成结果后不重复投递。切换会话树分支、关闭会话或中止该任务后不自动接续。Trace 将后台时段画在独立行中，前台工具耗时只统计工具返回之前的等待。
+
+回归：`node tests/builtin-extensions-test.mjs --background` 使用真实 SDK、本地模拟模型与隔离进程，检查共享指令实际到达模型、Idle 时后台存活且没有额外模型请求、完成后执行依赖工具、后续用户消息与完成事件的两种交错顺序、多任务逐次完成、切换对话后的原会话归属、Stop 与正常 sleep。模拟模型只验证指令传递及 Runtime 契约，不能证明真实模型会遵守 Yield；真实付费验证须单独授权，指标见 [开发指南](development.md#后台主动让出验证)。
 
 ### 聊天中的 Skill 读取标识
 

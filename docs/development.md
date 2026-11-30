@@ -91,6 +91,22 @@ spawn 后记录 `server.pid`，测试收尾（含异常 catch 路径）用 `proc
 
 每改完一版，`npm run check:protocol` + `npm test` → 本地 server（隔离端口+独立 data-dir）→ 对应 `tests/*-test.mjs` 或 `npm run test:smoke` → `npm run typecheck` → 涉及 UI 再用 `playwright` 浏览器测试（chromium 路径见各测试文件 HEADLESS 常量）。
 
+### 后台主动让出验证
+
+零 token 验收：构建服务端后运行 `node tests/builtin-extensions-test.mjs --background`。Yield 生命周期回归也包含在不带参数的默认冒烟中；`--background` 额外检查 30 秒自动转后台、恢复与嵌套 Bash 兼容。脚本使用本地模拟模型，输出 Idle 耗时、纯等待窗口内模型请求增量、工具调用数、完成通知消费次数和依赖读取完成数。请求计数包含模拟 provider 请求，不是实际付费调用。它证明 Runtime 在没有外部事件时不会主动请求模型，但不能证明真实模型不会自行发起空等待工具调用。
+
+真实模型复测需单独获得付费调用授权，与零 token 结果分开记录。使用隔离 data-dir、端口和工作区，记录模型、提示词版本、任务与 trace。场景为“后台准备一个文件，准备完成后读取并生成最终结果”，准备命令至少持续 30 秒，等待期间不给新用户消息或其他事件。
+
+- 记录从后台任务回执到主对话 Idle 的耗时；没有进入 Idle 应明确记为失败。
+- 记录 Idle 到完成通知之间新增 LLM 请求数，期望为 0；从后台回执到完成通知统计纯等待工具调用数，期望为 0。正常独立工作产生的请求单独记录。
+- 记录每个完成事件引发的自动续接次数，期望只消费一次；依赖工具结果后的正常模型请求不算重复唤醒。
+- 核查最终文件与原用户要求是否完成，不能以“安装成功”的报告替代后续工作。
+- 真实模型未运行、失败或通过均如实记录；不能用模拟模型通过代替行为验收。
+
+复测入口：`node dev/background-yield-eval.mjs --allow-paid --model kimi-k3.1-pro`。仅支持本机已配置的 Anthropic 兼容连接；不带 `--allow-paid` 拒绝运行，不纳入零 token 冒烟。使用 60 秒文件准备任务，不在用户测试提示中重复 Yield 指令；loopback 转发器限制最多 10 次上游请求，总观察时限 4 分钟。临时凭据与工作区在退出时清理，报告、原生会话与 trace 留在 `.scratch/background-yield/<时间>/`（不入库），可用 `--out` 指定位置。正常调用次数包含启动任务、让出回复、完成续接和依赖工具结果后的模型请求，不应把这些都算作空等待。
+
+2026-11-30 已授权真实复测通过：仓库 SDK 1.6.0，`kimi-k3.1-pro`，medium thinking；`background-bash.ts` SHA-256 为 `50931a19ed2a3504719bfed83e457ee5b04a386723b61ace064a39d3f21fb120`。收到后台回执后 6349ms 进入 Idle，随后 53748ms 等待窗口内新增模型请求 0、纯等待工具调用 0；完成通知消费 1 次、自动接续 run 1 次。模型实际依次执行 Bash、Read、Write，最终大写文件内容与生成时机均通过校验，原任务归属保留。共 5 次模型请求，usage 为 input 5034 / output 868 / cacheRead 14848 / cacheWrite 0；trace coverage 为 1。原始记录位于 `.scratch/background-yield/2026-11-30T15-10-31-362Z/`。这是一次受控实测，不表示所有模型或所有任务都能保证遵守。
+
 ### 测试家族速查
 
 | 测试组 | 说明 |

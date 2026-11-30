@@ -33,7 +33,7 @@ Playground：修改 Python 代码块运行入口、草稿页运行／用例保�
 
 发送回执：普通聊天与 Wiki 共用持久化请求去重和重连查询；修改发送确认或重试前读 `docs/architecture-core.md`「发送回执」。Wiki 切换与发送准入共用 `wiki-coordinator.ts`，修改时读 `docs/architecture-wiki.md`。
 
-SDK 生命周期：以 `agent_settled` 判定整个任务结束，`agent_end` 只表示一次循环结束。修改队列、纠正、压缩/重试状态、扩展 UI 对话隔离或工具完整输出下载前读 `docs/architecture-core.md`；修改桌面扩展子进程或打包前读 `docs/deployment.md`。
+SDK 生命周期：以 `agent_settled` 判定当前 Agent run 结束，`agent_end` 只表示一次循环结束；run 结束不代表后台进程或用户整体任务完成。后台等待由 Runtime 负责，模型遵循 Yield on Background Tasks 主动让出规则，修改前读 `docs/architecture-extensions.md`「后台命令」。修改队列、纠正、压缩/重试状态、扩展 UI 对话隔离或工具完整输出下载前读 `docs/architecture-core.md`；修改桌面扩展子进程或打包前读 `docs/deployment.md`。
 
 ## 3. 目录结构
 

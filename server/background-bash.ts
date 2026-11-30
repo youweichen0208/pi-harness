@@ -35,11 +35,23 @@ export function stopRequestCommands(session: SessionManager) {
 	const request = currentRequest(session);
 	for (const task of registry.get(session)?.values() ?? []) if (task.request === request) task.stop();
 }
-const backgroundNote = "Running in the background. Completion will be delivered automatically on this conversation branch. Continue other work; do not poll. Silence alone does not indicate a hung command.";
+// Keep tool guidance and running-task receipts on the same continuation contract.
+const backgroundContinuation = [
+	"Yield on Background Tasks (Background Task Continuation): When a background task returns a task ID with `willNotify: true`:",
+	"Continue only with useful work that does not depend on the background result.",
+	"If no independent work remains, briefly explain what is pending and end the current response.",
+	"The background task continues running independently. Its completion notification will trigger continuation automatically.",
+	"Do not use sleep commands, idle loops, repeated status checks, or other tool calls solely to keep the current turn alive while waiting.",
+	"Ending the current response does not mean the overall task is complete.",
+	"Resume dependent work when the completion notification arrives.",
+	"Sleep commands remain valid for legitimate execution requirements, such as retry backoff, timed tests, or service initialization.",
+].join(" ");
+const backgroundNote = `Running in the background. Completion will be delivered automatically on this conversation branch; do not poll. Silence alone does not indicate a hung command. ${backgroundContinuation}`;
 const backgroundPromptGuidelines = [
 	"When asked to wait, monitor, or be notified on completion or failure, run a command that stays alive until that event and set background: true immediately. A one-shot status query is not monitoring.",
 	"For GitHub Actions, use gh run watch <id> --exit-status rather than a one-time gh run view.",
 	"Promise automatic completion notification only after receiving a background task ID and willNotify: true. Giving the user a command to run does not start an agent-managed monitor.",
+	backgroundContinuation,
 ];
 function taskReport(task: Task, cursor?: number) {
 	const v = task.view;

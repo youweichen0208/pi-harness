@@ -33,6 +33,20 @@ const model = createServer(async (req, res) => {
 	res.end("data: [DONE]\n\n");
 });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+function assertBackgroundYield(text) {
+	for (const rule of [
+		/Yield on Background Tasks/,
+		/task ID with `willNotify: true`/,
+		/work that does not depend on the background result/,
+		/no independent work remains.*end the current response/,
+		/completion notification will trigger continuation automatically/,
+		/sleep commands, idle loops, repeated status checks/,
+		/solely to keep the current turn alive/,
+		/Ending the current response does not mean the overall task is complete/,
+		/Resume dependent work when the completion notification arrives/,
+		/Sleep commands remain valid.*retry backoff, timed tests, or service initialization/,
+	]) assert.match(text, rule, "background yield contract reaches the model");
+}
 async function wait(check, label) {
 	for (let i = 0; i < 1000; i++) { if (await check()) return; if (child?.exitCode != null) throw Error(logs); await sleep(50); }
 	throw Error(`Timeout: ${label}\n${logs}`);
@@ -80,6 +94,9 @@ async function verifyBackgroundCommands(a, b) {
 	const report = name => JSON.parse(a.state.messages.findLast(m => m.role === "toolResult" && m.toolName === name).content[0].text);
 	assert.equal(report("bash").willNotify, true);
 	assert.match(report("bash").note, /do not poll/i);
+	assertBackgroundYield(report("bash").note);
+	const yieldRule = report("bash").note.slice(report("bash").note.indexOf("Yield on Background Tasks"));
+	assert(modelRequests.at(-1).messages.some(m => m.role === "system" && m.content.includes(yieldRule)), "tool guidance and receipt share the same yield rule");
 	const recoveryDir = join(root, "recovery");
 	mkdirSync(recoveryDir);
 	// Resume a copy of the on-disk session as it existed before process exit.
@@ -102,6 +119,7 @@ async function verifyBackgroundCommands(a, b) {
 	await wait(() => calls === beforeFollowup + 2 && !a.state.isStreaming && a.state.messages.some(m => m.role === "toolResult" && m.toolName === "bash_task"), "follow-up reads silent command");
 	const progress = report("bash_task");
 	assert.equal(progress.unchanged, true);
+	assertBackgroundYield(progress.note);
 	assert.equal(progress.lastOutputAtMs, null);
 	assert(progress.elapsedMs >= 29900 && progress.willNotify);
 	writeFileSync(join(root, "finish"), "");
@@ -179,6 +197,104 @@ async function verifyBackgroundCommands(a, b) {
 	console.log("PASS automatic and manual background execution, recovery, completion delivery, trace and native Bash compatibility");
 }
 
+async function verifyBackgroundYieldLifecycle(a) {
+	const entries = file => readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
+	const results = file => entries(file).filter(e => e.type === "custom_message" && e.customType === "background-results").flatMap(e => JSON.parse(e.content));
+	const gatedCommand = name => ({ name: "bash", args: {
+		command: `node -e "const fs=require('fs');const t=setInterval(()=>{if(fs.existsSync('${name}.gate')){clearInterval(t);fs.writeFileSync('${name}.result','${name} ready');console.log('${name} complete')}},50)"`,
+		background: true, timeout: 30,
+	} });
+	const complete = name => writeFileSync(join(root, `${name}.gate`), "");
+
+	// Two independent processes survive Idle and a switch to another conversation.
+	// Each completion resumes a read that could not succeed before that process finished.
+	const before = calls, startedAt = Date.now(), names = ["yield-first", "yield-second"];
+	const ids = names.map((_, i) => `bg-${before + i + 1}`);
+	scriptedCalls.push(...names.map(gatedCommand));
+	a.send({ type: "prompt", text: "Start both jobs, then read each result when ready", requestId: "yield-multiple" });
+	await wait(() => calls === before + 3 && !a.state.isStreaming && ids.every(id => a.state.backgroundCommands?.some(t => t.id === id && t.state === "background")), "Idle with two running background jobs");
+	const idleAfterMs = Date.now() - startedAt;
+	const conversationId = a.state.conversationId, sessionFile = a.state.sessionFile;
+	const originatingUserEntryId = entries(sessionFile).findLast(e => e.type === "message" && e.message.role === "user").id;
+	const taskReceipt = JSON.parse(a.state.messages.findLast(m => m.role === "toolResult" && m.toolName === "bash").content[0].text);
+	assertBackgroundYield(taskReceipt.note);
+	const yieldRule = taskReceipt.note.slice(taskReceipt.note.indexOf("Yield on Background Tasks"));
+	assert(modelRequests.at(-1).messages.some(m => m.role === "system" && m.content.includes(yieldRule)), "tool guidance and receipt share the same yield rule");
+	const toolCallCount = () => entries(sessionFile).filter(e => e.type === "message" && e.message.role === "assistant").flatMap(e => e.message.content).filter(c => c.type === "toolCall").length;
+	const idleCalls = calls, idleTools = toolCallCount();
+	await sleep(350);
+	const waitingModelRequests = calls - idleCalls, pureWaitToolCalls = toolCallCount() - idleTools;
+	assert.equal(waitingModelRequests, 0, "pure background waiting makes zero additional model requests");
+	assert.equal(pureWaitToolCalls, 0, "pure background waiting makes zero tool calls");
+	assert(names.every(name => !existsSync(join(root, `${name}.result`))), "jobs remain pending until their gates open");
+	a.send({ type: "new_chat" });
+	await wait(() => a.state.conversationId !== conversationId && !a.state.tree?.verifying, "switch away while jobs run");
+	const otherConversationId = a.state.conversationId;
+	a.send({ type: "prompt", text: "Independent work in another conversation", requestId: "yield-other-conversation" });
+	await wait(() => calls === before + 4 && !a.state.isStreaming && a.state.messages.some(m => m.role === "assistant"), "other conversation remains usable while original jobs run");
+	for (const [i, name] of names.entries()) {
+		scriptedCalls.push({ name: "read", args: { path: `${name}.result` } });
+		complete(name);
+		const expectedCalls = before + 4 + (i + 1) * 2;
+		await wait(() => calls === expectedCalls && entries(sessionFile).some(e => e.type === "message" && e.message.role === "toolResult" && e.message.toolCallId === `bg-${expectedCalls - 1}`), "background completion resumes dependent read in original conversation");
+		await sleep(350);
+		assert.equal(calls, expectedCalls, "one completion continuation plus its dependent tool result, no polling");
+		const delivered = results(sessionFile).filter(t => t.id === ids[i]);
+		assert.equal(delivered.length, 1, "each result is consumed once");
+		assert.equal(delivered[0].originatingUserEntryId, originatingUserEntryId);
+		assert.match(JSON.stringify(modelRequests.at(-1).messages), new RegExp(`${name} ready`));
+		assert.equal(a.state.conversationId, otherConversationId, "completion does not switch the active conversation");
+		assert.equal(a.state.isStreaming, false);
+		assert(!a.state.messages.some(m => JSON.stringify(m.content).includes(`${name} ready`)), "result does not leak into the active conversation");
+	}
+	a.send({ type: "switch_conversation", id: conversationId });
+	await wait(() => a.state.conversationId === conversationId && !a.state.isStreaming && ids.every(id => a.state.backgroundCommands?.some(t => t.id === id && t.state === "done")), "return to completed original jobs");
+	const completionContinuations = results(sessionFile).filter(t => ids.includes(t.id)).length;
+	const dependentReadsCompleted = a.state.messages.filter(m => m.role === "toolResult" && m.toolName === "read" && [`bg-${before + 5}`, `bg-${before + 7}`].includes(m.toolCallId) && !m.isError).length;
+	assert.equal(dependentReadsCompleted, 2);
+	console.log("PASS fixture yield metrics", JSON.stringify({ idleAfterMs, waitingModelRequests, pureWaitToolCalls, completionContinuations, dependentReadsCompleted }));
+
+	// Exercise both event orderings using a held provider response, not a timing race.
+	for (const completionFirst of [false, true]) {
+		const name = `yield-race-${completionFirst}`, start = calls, id = `bg-${start + 1}`;
+		scriptedCalls.push(gatedCommand(name));
+		a.send({ type: "prompt", text: name, requestId: name });
+		await wait(() => calls === start + 2 && !a.state.isStreaming && a.state.backgroundCommands.some(t => t.id === id && t.state === "background"), "race job yielded");
+		const origin = entries(sessionFile).findLast(e => e.type === "message" && e.message.role === "user").id;
+		const followup = `${name} unrelated user request`;
+		holdAt = start + 3;
+		const sendFollowup = () => a.send({ type: "prompt", text: followup, requestId: followup, queue: true });
+		if (completionFirst) complete(name); else sendFollowup();
+		await wait(() => calls === start + 3 && release && a.state.isStreaming, "hold first event's model response");
+		if (completionFirst) sendFollowup(); else complete(name);
+		await wait(() => a.state.backgroundCommands.some(t => t.id === id && t.state === "done") && a.wire.some(m => m.type === "prompt_result" && m.requestId === followup && m.ok), "both completion and new message accepted");
+		release(); release = undefined;
+		await wait(() => calls === start + 4 && !a.state.isStreaming, "new message and completion settle without duplicate continuation");
+		await sleep(350);
+		assert.equal(calls, start + 4);
+		const delivered = results(sessionFile).filter(t => t.id === id);
+		assert.equal(delivered.length, 1);
+		assert.equal(delivered[0].originatingUserEntryId, origin, "new request does not take ownership of old job");
+		const context = JSON.stringify(modelRequests.at(-1).messages);
+		assert(context.includes(followup) && context.includes(`${name} complete`), "both the new request and original result reach the model");
+	}
+
+	// A legitimate timed-test sleep still executes while another task is in the background.
+	const stopStart = calls, stopId = `bg-${stopStart + 1}`;
+	scriptedCalls.push(gatedCommand("yield-stop"), { name: "bash", args: { command: "sleep 0.1 && echo timed-test-complete", timeout: 5 } });
+	a.send({ type: "prompt", text: "Start a job and run a timed test", requestId: "yield-stop" });
+	await wait(() => calls === stopStart + 3 && !a.state.isStreaming && a.state.messages.some(m => m.role === "toolResult" && m.toolCallId === `bg-${stopStart + 2}` && JSON.stringify(m.content).includes("timed-test-complete")), "legitimate sleep completes without cancelling background job");
+	assert.equal(a.state.backgroundCommands.find(t => t.id === stopId)?.state, "background");
+	a.send({ type: "abort" });
+	await wait(() => a.state.backgroundCommands.some(t => t.id === stopId && t.state === "stopped"), "user Stop cancels yielded task");
+	complete("yield-stop");
+	await sleep(350);
+	assert.equal(calls, stopStart + 3, "Stop does not wake the model");
+	assert.equal(results(sessionFile).filter(t => t.id === stopId).length, 0);
+	assert(!existsSync(join(root, "yield-stop.result")), "stopped process never executes dependent work");
+	console.log("PASS background yield, dependent work, multiple completions, conversation ownership, both new-message races, Stop and legitimate sleep");
+}
+
 const supportsDesktop = ["darwin", "win32"].includes(process.platform);
 const inventoryCount = supportsDesktop ? 5 : 4;
 const fakeBin = join(root, "fake-bin"), npxCalls = join(root, "npx-calls");
@@ -209,6 +325,7 @@ try {
 	assert.equal(item(await request(wiki, "builtin-list"), "background-bash"), undefined);
 	assert.equal(item(await request(wiki, "builtin-list"), "embedded-browser"), undefined);
 	if (process.argv.includes("--background")) await verifyBackgroundCommands(a, b);
+	await verifyBackgroundYieldLifecycle(a);
 	assert.equal(item(state, "pi-harness-subagents"), undefined);
 	assert.match((await request(a, "builtin-toggle", { id: "pi-harness-subagents", enabled: true, version: state.documentVersion }, 400)).error, /Invalid/);
 	if (supportsDesktop) {
@@ -275,6 +392,7 @@ try {
 	const baselineRequest = modelRequests.at(-1);
 	const baselineSystem = baselineRequest.messages.find(message => message.role === "system");
 	const baselineSystemText = typeof baselineSystem?.content === "string" ? baselineSystem.content : "";
+	assertBackgroundYield(baselineSystemText);
 	assert.match(baselineSystemText, /load the engineering skill if available/, "normal session prompt carries the routing rule");
 	const baselineBash = baselineRequest.tools.find(tool => tool.function?.name === "bash")?.function;
 	assert(baselineBash, "normal session exposes background Bash");
