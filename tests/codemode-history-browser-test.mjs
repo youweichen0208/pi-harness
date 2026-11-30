@@ -52,7 +52,8 @@ try {
 	await page.goto(`http://127.0.0.1:${harness.port}`);
 	const history = page.locator('.session-item').filter({ hasText: 'Image history fixture' });
 	await history.click();
-	assert(outgoing.some(message => message.type === 'switch_session' && message.path === manager.getSessionFile()), 'history row sends real session switch');
+	// Playwright's click completion does not wait for the WebSocket route callback.
+	await wait(() => outgoing.some(message => message.type === 'switch_session' && message.path === manager.getSessionFile()));
 	await wait(() => state?.sessionFile === manager.getSessionFile() && state.codemode?.history.some(message => message.toolCallId === 'history-cm'));
 	assert(!state.messages.some(message => message.role === 'user'));
 	assert(!JSON.stringify(state.codemode).includes('Original output retained'));
@@ -88,6 +89,7 @@ try {
 	await card.getByRole('tab', { name: 'Output', exact: true }).click();
 	assert.match(await card.innerText(), /Original output retained/);
 	await page.waitForFunction(() => document.querySelector('.codemode-images img')?.naturalWidth === 2);
+	state = undefined;
 	await page.reload();
 	await wait(() => state?.sessionFile === manager.getSessionFile());
 	await page.keyboard.press('ControlOrMeta+Shift+t');

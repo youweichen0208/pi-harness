@@ -149,3 +149,5 @@ Windows/Linux 须在对应系统验证；Windows 后续必须包含 Ctrl+Break�
 本地发布前证据归档于 `.scratch/pi170-review-release/`（不入库）。类型检查、生产构建、设计令牌及 188 文件单测通过：1259 passed、1 skipped（Windows 专属路径用例）。完整 smoke 和包内三平台验证的最终结论以本次运行及 GitHub Actions 为准；不将此前 macOS 通过冒充本次 Windows/Linux 通过。无真实付费生成请求，不重启日常实例。
 
 本次最终源码完整 smoke **121/121 通过，零失败、超时、跳过或中断**；额外 `tool-card-redesign-browser-test.mjs` 通过。4K 基线复测：单消息投影 0.262ms、JSON 序列化 1.978ms、恢复 2346ms、服务 RSS 采样峰值 1,077,072KiB、浏览器 JS heap 103,144,252 字节、23 个带图帧。该次观测不构成与旧运行负载一致的性能对照。后续发布产物从提交源码在 GitHub Actions 重建，不复用前文旧的本地 2.6.1 包。
+
+首次发布 CI（`db7806e`）的 Linux smoke 为 120/121：历史浏览器测试在 `click()` 完成后同步检查 WebSocket 回调，而点击完成不保证该回调已触发。测试改为等待真实 `switch_session` 事件，并在刷新前清除旧快照，避免旧状态满足刷新条件；保留全部历史路径断言。macOS／Windows 桌面、节点工作台及渲染比较在该次 CI 均通过。修复后的提交需重新通过完整 CI 才允许打标签。
