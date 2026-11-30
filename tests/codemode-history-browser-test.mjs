@@ -1,6 +1,6 @@
 /** Persisted native session + real snapshot/tree routes. No prompts or model calls. */
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { scrubHostEnv } from './lib/test-env.mjs';
@@ -26,6 +26,8 @@ manager.appendSessionInfo('Image history fixture');
 const other = SessionManager.create(cwd);
 other.appendMessage({role:'user',content:'Other session fixture',timestamp:Date.now()});
 other.appendMessage({role:'assistant',content:[{type:'text',text:'Other history'}],api:'openai-completions',provider:'fixture',model:'fixture',usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}},stopReason:'stop',timestamp:Date.now()});
+// Native continueRecent sorts by file mtime; fast CI writes can otherwise tie.
+utimesSync(manager.getSessionFile(), new Date(0), new Date(0));
 let harness, browser, upstream, state;
 const wire = [], outgoing = [], errors = [];
 async function wait(predicate) {
@@ -50,6 +52,7 @@ try {
 		});
 	});
 	await page.goto(`http://127.0.0.1:${harness.port}`);
+	await wait(() => state?.sessionFile === other.getSessionFile());
 	const history = page.locator('.session-item').filter({ hasText: 'Image history fixture' });
 	await history.click();
 	// Playwright's click completion does not wait for the WebSocket route callback.
