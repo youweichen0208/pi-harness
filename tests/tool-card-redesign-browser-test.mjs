@@ -68,7 +68,9 @@ try {
 		const tool = page.locator(`[data-tool-call-id="${name}"]`);
 		await tool.waitFor();
 		assert(await tool.evaluate(el => el.classList.contains('thinking') && el.classList.contains('knowledge-tool')), name);
-		assert.match(await tool.innerText(), new RegExp(name));
+		assert.equal(await tool.locator('.thinking-label').getAttribute('title'), name);
+		assert(!/source_|knowledge_/.test(await tool.innerText()), 'shows a readable action instead of an internal tool name');
+		assert.equal(await tool.evaluate(el => getComputedStyle(el).marginBottom), '0px');
 		assert.equal(await tool.getByRole('button').count(), 0, `${name} has no expansion or inspection action`);
 		assert.equal(await tool.locator('.toolcall-parameters,.toolcall-output,.structured-tool-output,.tool-output-download-link,pre').count(), 0, `${name} hides parameters and output`);
 		assert(!(await tool.innerText()).includes('Repository 0'), `${name} does not expose its result`);
@@ -77,5 +79,32 @@ try {
 	await page.screenshot({path:'tests/scratch/knowledge-tool-rows.png'});
 	await page.setViewportSize({width:390,height:844});
 	assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
+	// Separate assistant turns reproduce #203, rather than only testing adjacent blocks.
+	messages.splice(1, messages.length - 1, ...knowledgeCalls.flatMap(([name, args], i) => [
+		{ id: 'a-' + name, role: 'assistant', timestamp: i + 2, content: [{ type: 'toolCall', id: name, name, argumentsText: JSON.stringify(args) }] },
+		{ id: 'r-' + name, role: 'toolResult', toolCallId: name, toolName: name, isError: i === 3, content: [{ type: 'text', text: output }] },
+	]));
+	for (const lang of ['zh', 'en']) {
+		await page.evaluate(lang => localStorage.setItem('pi-harness:lang', lang), lang);
+		await page.reload();
+		await page.locator('.knowledge-tool').first().waitFor();
+		assert.equal(await page.locator('.knowledge-tool').first().locator('.thinking-label').innerText(), lang === 'zh' ? '查看知识来源' : 'View knowledge sources');
+		assert.match(await page.locator('.knowledge-tool.err').innerText(), /Error/);
+		for (const width of [1440, 390]) {
+			await page.setViewportSize({ width, height: 1000 });
+			for (const theme of ['light', 'dark']) {
+				await page.evaluate(theme => document.documentElement.setAttribute('data-appearance', theme), theme);
+				const boxes = await page.locator('.knowledge-tool').evaluateAll(nodes => nodes.map(node => {
+					const rect = node.getBoundingClientRect();
+					return { top: rect.top, bottom: rect.bottom, height: rect.height };
+				}));
+				for (let i = 1; i < boxes.length; i++) {
+					assert(boxes[i].top - boxes[i - 1].bottom <= 10.5, 'knowledge steps do not stack extra margins');
+				}
+				assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+				await page.screenshot({ path: `tests/scratch/knowledge-${lang}-${width}-${theme}.png` });
+			}
+		}
+	}
 	console.log('PASS action, JSON highlight, expansion, raw download, knowledge status rows, dark and mobile');
 } finally {await browser?.close();await fixture.stop();}

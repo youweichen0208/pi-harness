@@ -20,7 +20,7 @@ import { withSessionErrors } from "./session-errors.js";
 import { WikiChatStore } from "./wiki-chat-store.js";
 import { isSelectableProvider } from "./provider-catalog.js";
 import { modelMatchesEndpoint } from "./model-endpoint-availability.js";
-import { reloadSession } from "./session-reload.js";
+import { reloadSession, sessionReloadRevision, waitForSessionReload } from "./session-reload.js";
 import { bumpExtensionModuleCache, registerExtensionModuleScope } from "./extension-module-cache.js";
 import { resolveNativeAttachments } from "./user-attachments.js";
 import { estimateTokens } from "@earendil-works/pi-coding-agent";
@@ -32,7 +32,6 @@ import type { TreeRequest } from "./protocol.js";
 import { createHash, randomUUID } from "node:crypto";
 import { recoveryEvent, isRecovering, recoverySnapshot } from "./recovery-state.js";
 import { RunRecoveryCoordinator } from "./run-recovery.js";
-import { waitForSessionReload } from "./session-reload.js";
 import { Readable } from "node:stream";
 import { openToolOutput, toolOutputManifest, toolOutputId } from "./tool-output.js";
 import { nativeToolDetails, toolExitCode } from "./serialize.js";
@@ -862,7 +861,9 @@ export class ClientSession {
 	}
 
 	/** Broadcast to every connected socket of this client. */
+	private imageCatalogRevision = 0;
 	private emit(msg: ServerMessage): void {
+		if (["models", "models_config", "provider_auth", "reload_status", "native_mcp_result"].includes(msg.type)) this.imageCatalogRevision++;
 		if (this.disposed) return;
 		for (const sink of [...this.sinks]) sink(msg);
 	}
@@ -3484,6 +3485,29 @@ export class ClientSession {
 	}
 
 	/** List models that have valid authentication configured. */
+	async listImageModels(msg: Extract<ClientMessage, { type: "get_image_models" }>): Promise<void> {
+		const conv = this.convs.get(msg.conversationId);
+		const reply = (models: import("./protocol.js").ImageModelInfo[], codemode: boolean, error?: string) => this.emit({ type: "image_models", reqId: msg.reqId, conversationId: msg.conversationId, models, codemode, ...(error ? { error } : {}) });
+		if (!conv || conv.id !== this.activeId || conv.wiki) { reply([], false, "Conversation unavailable"); return; }
+		const runtime = conv.runtime, session = conv.session;
+		const mr = runtime.services.modelRuntime;
+		try {
+			const reloadRevision = sessionReloadRevision(session);
+			await waitForSessionReload(session);
+			await this.sources?.ready(mr);
+			if (reloadRevision !== sessionReloadRevision(session)) {
+				reply([], false, "Image catalog changed; reopen to refresh"); return;
+			}
+			const revision = this.imageCatalogRevision, sourceRevision = this.sources?.catalogRevision;
+			const codemode = session.getActiveToolNames().includes("codemode");
+			const available = await mr.getAvailableOfType("image");
+			if (this.disposed || this.activeId !== conv.id || this.convs.get(conv.id) !== conv || conv.runtime !== runtime || conv.session !== session || revision !== this.imageCatalogRevision || sourceRevision !== this.sources?.catalogRevision || reloadRevision !== sessionReloadRevision(session)) {
+				reply([], false, "Image catalog changed; reopen to refresh"); return;
+			}
+			reply(available.filter(m => this.sources?.visible(m.provider) ?? isSelectableProvider(m.provider)).map(m => ({ provider: m.provider, id: m.id, name: m.name })), codemode);
+		} catch (error) { reply([], false, (error as Error).message); }
+	}
+
 	async listModels(): Promise<void> {
 		try {
 			const mr = this.runtime.services.modelRuntime;

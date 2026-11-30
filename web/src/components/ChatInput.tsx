@@ -1,3 +1,4 @@
+import { ImageRequestPopover } from "./ImageRequestPopover";
 import { copyText } from "../clipboard";
 import { getClientId } from "../use-chat";
 import type { WikiCoordinator } from "../wiki-coordinator";
@@ -104,6 +105,7 @@ interface ChatInputProps {
 	onRestoreAttachments?: (attachments: PromptAttachment[]) => void;
 	/** Opens the custom-model config modal (mobile input row). */
 	onManageModels: () => void;
+	onImageSettings?: () => void;
 }
 
 export const ChatInput = memo(function ChatInput({
@@ -129,7 +131,7 @@ export const ChatInput = memo(function ChatInput({
 	onNotice,
 	onSent,
 	onRestoreAttachments,
-	onManageModels,
+	onManageModels, onImageSettings,
 }: ChatInputProps) {
 	const t = useT();
 	// Per-conversation chip dismissal: closing the chip hides it until the
@@ -828,6 +830,7 @@ export const ChatInput = memo(function ChatInput({
 				<div className="input-tools">
 					<div className="input-tools-left">
 						<button type="button" className="btn composer-attach" title={t("uploadFile")} disabled={!connected} onClick={() => fileInputRef.current?.click()}><FiPlus /></button>
+						{active && wikiReferences === undefined && <ImageRequestPopover conversationId={activeConversationId} sessionId={sessionId} ready={connected} send={send} onSettings={onManageModels} onCodemodeSettings={onImageSettings ?? onManageModels} onApply={value => { setText(current => current.trim() ? `${current}\n\n${value}` : value); requestAnimationFrame(() => taRef.current?.focus()); }} />}
 						<ModelPicker
 							state={modelState}
 							models={models}

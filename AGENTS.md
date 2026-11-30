@@ -24,7 +24,7 @@ Windows 计划任务部署。
 | 终端 | node-pty（服务端 PTY）+ `@xterm/xterm`（浏览器渲染，经 terminal bridge 转发） |
 | 样式 | 单文件 `web/src/styles.css`（浅色/深色/跟随系统，CSS 变量） |
 
-SDK 与 pi-ai 精确锁定 1.6.0，不应用本项目的 SDK 补丁。升级契约与版本差异见 `docs/pi-1.6-upgrade.md`。Codemode 与工具搜索使用原生 defaultTools 默认开启，已有原生配置优先。
+SDK 与 pi-ai 精确锁定 1.7.0，不应用本项目的 SDK 补丁。升级契约与版本差异见 `docs/pi-1.7-upgrade.md`。Codemode 与工具搜索使用原生 defaultTools 默认开启，已有原生配置优先。
 系统提示词：修改分段来源、原生文件编辑或重载时，读取 `docs/architecture-system-prompt.md`。
 Extensions：修改内置扩展清单/状态、包安装、启停、更新、作用域迁移、目录浏览或单文件编辑时，读取 `docs/architecture-extensions.md`。
 Codemode 卡片与 MCP/Codemode 设置遵循 15a/15b 设计；状态、项目覆盖、费用及输出限制读取 `docs/architecture-plugins.md`。

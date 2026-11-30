@@ -114,6 +114,11 @@ jobs:
           ELECTRON_RUN_AS_NODE=1 "$executable" tests/model-sources-test.mjs "$PWD/$root"
           codesign --verify --deep --strict "$app"
 
+      - name: Verify packaged native image generation
+        run: |
+          npx playwright-core install chromium
+          node tests/image-generation-test.mjs release/mac-arm64/pi.app/Contents/MacOS/pi release/mac-arm64/pi.app/Contents/Resources/app
+
       - name: Verify packaged extension worker and rendering
         run: |
           executable="release/mac-arm64/pi.app/Contents/MacOS/pi"
@@ -227,6 +232,9 @@ jobs:
           Remove-Item Env:ELECTRON_RUN_AS_NODE
           $portable = Get-ChildItem release/*win-x64.exe | Select-Object -First 1
           ./tests/portable-relaunch-test.ps1 -PortableExe $portable.FullName
+
+      - name: Verify packaged native image generation
+        run: node tests/image-generation-test.mjs release/win-unpacked/pi.exe release/win-unpacked/resources/app
 
       - name: Verify packaged extension worker and rendering
         shell: pwsh
@@ -343,6 +351,11 @@ jobs:
           ELECTRON_RUN_AS_NODE=1 "$executable" tests/model-sources-test.mjs "$root"
           ELECTRON_RUN_AS_NODE=1 "$executable" tests/extensions-local-test.mjs "$root"
           ELECTRON_RUN_AS_NODE=1 "$executable" tests/extensions-worker-test.mjs "$root"
+
+      - name: Verify packaged native image generation
+        run: |
+          npx playwright-core install chromium
+          node tests/image-generation-test.mjs release/linux-unpacked/pi-harness release/linux-unpacked/resources/app
 
       - name: Verify deb installation and previous-version data
         env:

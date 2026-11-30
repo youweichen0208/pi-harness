@@ -74,3 +74,18 @@ it("node command results expose only bounded terminal navigation metadata", () =
 	expect(nativeToolDetails("remote_command", { details: { terminalId: "term", commandId: "tool", lines: 3, durationMs: 50, secret: "hidden" } })).toEqual({ terminalId: "term", commandId: "tool", lines: 3, durationMs: 50 });
 	expect(nativeToolDetails("remote_command", { details: { terminalId: "x".repeat(257), commandId: {}, lines: -1, durationMs: Infinity } })).toBeUndefined();
 });
+
+it("preserves output-save failures without changing command status or offering a broken download", () => {
+	for (const result of [
+		{ details: { exitCode: 0, fullOutputPath: "/missing", fullOutputError: "disk full" } },
+		{ structuredContent: { exit_code: 0, full_output_path: "/missing", full_output_error: "disk full" } },
+	]) {
+		expect(nativeToolDetails("bash", result)).toMatchObject({ exitCode: 0, fullOutputError: "disk full" });
+		expect(nativeToolDetails("bash", result)).not.toHaveProperty("fullOutputPath");
+	}
+});
+
+it("preserves direct shell save failures without changing successful exit status", () => {
+	const message = serializeMessage({ role: "bashExecution", command: "echo ok", output: "ok", exitCode: 0, cancelled: false, truncated: true, fullOutputError: "disk full", timestamp: 1 }, 1)!;
+	expect(message.content[0]).toMatchObject({ type: "bash", exitCode: 0, fullOutputError: "disk full" });
+});

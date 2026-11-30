@@ -103,6 +103,7 @@ export class ModelSourceSync {
 	private timer?: ReturnType<typeof setInterval>;
 	private debounce?: ReturnType<typeof setTimeout>;
 	private revision = 0;
+	get catalogRevision(): number { return this.revision; }
 	private previous = "";
 	private piFiles = "";
 	private file: string;

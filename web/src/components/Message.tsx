@@ -1066,6 +1066,7 @@ function Block({
 						<span className="bashblock-exit err">{t("cancelled")}</span>
 					)}
 				</div>
+				{bash.fullOutputError && <p role="status">{t("fullOutputSaveFailed")}: {bash.fullOutputError}</p>}
 				{bash.output && <pre className="bashblock-output">{bash.output}</pre>}
 				{bash.truncated && (
 					<div className="trunc-note">{t("outputTruncated")}</div>

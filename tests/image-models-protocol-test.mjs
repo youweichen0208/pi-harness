@@ -1,0 +1,41 @@
+/** Current native image catalog, identity, credential projection and ownership. */
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import WebSocket from "ws";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { scrubHostEnv } from "./lib/test-env.mjs";
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+scrubHostEnv();
+const root = mkdtempSync(join(tmpdir(), "pi170-image-catalog-"));
+const agentDir = join(root, "agent"); mkdirSync(agentDir);
+writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openrouter: { type: "api_key", key: "CATALOG_SECRET" } }));
+const server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: agentDir } });
+let ws;
+try {
+	const messages = []; let state;
+	ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+	ws.on("message", raw => { const m = JSON.parse(raw); messages.push(m); if (m.type === "snapshot") state = m.state; });
+	await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+	const send = m => ws.send(JSON.stringify(m));
+	const wait = async predicate => { for (let i = 0; i < 1000; i++) { if (predicate()) return; await sleep(20); } throw Error(`Timeout: ${server.logs}`); };
+	send({ type: "hello", clientId: "pi170-image-catalog", protocolVersion: PROTOCOL_VERSION });
+	await wait(() => state?.conversationId);
+	const conversationId = state.conversationId;
+	send({ type: "get_image_models", conversationId, reqId: "catalog-1" });
+	await wait(() => messages.some(m => m.type === "image_models" && m.reqId === "catalog-1"));
+	const result = messages.find(m => m.type === "image_models" && m.reqId === "catalog-1");
+	assert.equal(result.error, undefined);
+	assert.equal(result.codemode, true);
+	assert.equal(result.conversationId, conversationId);
+	assert(result.models.length > 0);
+	assert(result.models.every(m => m.provider === "openrouter" && typeof m.id === "string" && typeof m.name === "string"));
+	assert(result.models.every(m => Object.keys(m).sort().join() === "id,name,provider"));
+	assert(!JSON.stringify(result).includes("CATALOG_SECRET"));
+	send({ type: "get_image_models", conversationId: "wrong", reqId: "catalog-2" });
+	await wait(() => messages.some(m => m.type === "image_models" && m.reqId === "catalog-2"));
+	assert(messages.find(m => m.type === "image_models" && m.reqId === "catalog-2").error);
+	console.log("PASS native image catalog: provider/id identity, Codemode, ownership and credential isolation");
+} finally { ws?.close(); await server.stop(); rmSync(root, { recursive: true, force: true }); }

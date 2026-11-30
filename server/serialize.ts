@@ -57,7 +57,9 @@ export function nativeToolDetails(name: string, result: unknown): Record<string,
 		if (typeof d?.firstChangedLine === "number" && Number.isSafeInteger(d.firstChangedLine) && d.firstChangedLine > 0) out.firstChangedLine = d.firstChangedLine;
 	}
 	const path = d?.fullOutputPath ?? (["bash", "powershell"].includes(name) ? r.structuredContent?.full_output_path : undefined);
-	if (typeof path === "string" && path.length <= 4096) out.fullOutputPath = path;
+	const outputError = d?.fullOutputError ?? r.structuredContent?.full_output_error;
+	if (typeof outputError === "string") out.fullOutputError = outputError.slice(0, 4096);
+	else if (typeof path === "string" && path.length <= 4096) out.fullOutputPath = path;
 	if (name === "bash") {
 		out.exitCode = toolExitCode(result, r.isError);
 		if (d?.truncation && typeof d.truncation === "object") {
@@ -221,6 +223,7 @@ export function serializeMessage(
 					{
 						type: "bash",
 						command: m.command,
+						...(m.fullOutputError ? { fullOutputError: m.fullOutputError.slice(0, 4096) } : {}),
 						output: text,
 						exitCode: m.exitCode,
 						cancelled: m.cancelled,

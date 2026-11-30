@@ -3,7 +3,7 @@
 ## 原生上下文边界
 
 
-会话由 pi 1.6.0 原版 SDK 创建。WebUI 只桥接用户输入、原生事件和界面交互；普通本地会话通过可关闭的后台命令扩展复用原生 bash，不注入终端状态消息。原生配置文件、技能、用户扩展和官方 MCP/Codemode/tool_search 由 pi 加载。WebUI 设置支持显示偏好、界面插件可见性及原生配置管理；Extensions 管理用户明确选择的包；系统提示词页编辑用户选择的原生 SYSTEM/APPEND/上下文文件，空闲时原生 reload，下一次请求由 SDK 应用变化；来源、文件校验与运行中保存见 [系统提示词架构](architecture-system-prompt.md)。新会话、切换、恢复和重载共用同一个原生运行时工厂。历史 transcript 不会改写。
+会话由 pi 1.7.0 原版 SDK 创建。WebUI 只桥接用户输入、原生事件和界面交互；普通本地会话通过可关闭的后台命令扩展复用原生 bash，不注入终端状态消息。原生配置文件、技能、用户扩展和官方 MCP/Codemode/tool_search 由 pi 加载。WebUI 设置支持显示偏好、界面插件可见性及原生配置管理；Extensions 管理用户明确选择的包；系统提示词页编辑用户选择的原生 SYSTEM/APPEND/上下文文件，空闲时原生 reload，下一次请求由 SDK 应用变化；来源、文件校验与运行中保存见 [系统提示词架构](architecture-system-prompt.md)。新会话、切换、恢复和重载共用同一个原生运行时工厂。历史 transcript 不会改写。
 
 > 改代码前必读。本文档覆盖快照驱动、协议单源、安全边界、多对话并发等全局架构决策。
 
@@ -150,9 +150,9 @@ SDK `tool_execution_update.partialResult` 是累计输出快照，服务端发�
 
 #145 验证边界：SDK 1.5.0 在同模型、未发生压缩的普通后续请求中回传 thinking；Anthropic 有签名块原样保留，无签名块按适配器规则转换。普通「继续」不会提高预算；模型切换或原生压缩／溢出恢复仍可能改变上下文，WebUI 不绕过原生处理。`tests/output-limit-context-test.mjs` 使用本地 Anthropic 兼容接口验证签名／无签名回传、相同预算反复截断，以及显式提高同步额度后的请求。回归：`tests/output-limit-test.mjs`（真实 SDK、本地模拟接口、中英文浏览器）、任务进度与空消息过滤单测。
 
-### 工具挂死看门狗
+### 长时间工具执行
 
-每个 `tool_execution_start` 都会为 toolCallId arm 一个 `TOOL_WATCHDOG_TIMEOUT_MS`（默认 20 分钟，环境变量 `PI_WEB_TOOL_TIMEOUT_MS`（毫秒）覆盖）的 timer——超时仍在跑就 `session.abort()`（杀进程树）+ warning notice，`tool_execution_end` / `removeConversation` / `dispose` 都会清掉对应 timer。恢复重建 + 重绑会话（同一 conv 记录，UI 不掉线）；旧 runtime 释放后到新会话绑定前标记 `rebuilding`，拒绝提示（issue #65）。重建失败时保持标记、不改用新会话文件，仅放行 `/restart`——它从原会话文件重新打开，不再释放已死的 runtime；看门狗超时也走同一 `interruptRun`。中断仅作用于当前运行。
+当前实现没有通用的 20 分钟工具看门狗，也没有 `PI_WEB_TOOL_TIMEOUT_MS` 执行逻辑。工具期限由原生工具或脚本显式设置；正常长任务不因静默提示自动中止。用户停止继续使用 `interruptRun` 与 abort 超时后的 Runtime 重建机制。
 
 
 ### 扩展 UI 桥
@@ -286,3 +286,7 @@ SDK started/queued 只证明当时接收，**不表示模型完成、transcript 
 ## 移除 Workspace 调查扩展（协议 v61）
 
 内置 Workspace 调查扩展及专属进度、详情／停止消息已移除。历史会话文件不改写，原工具调用与结果由通用工具卡展示；第三方扩展的注册和 ACP 委派展示保留。升级后旧客户端按协议版本提示刷新。构建时清理已删除服务端源码的旧编译产物。
+
+图片设置目录协议 v70：`get_image_models` / `image_models` 仅查询当前普通会话，携带 reqId/conversationId，返回原生 Codemode 状态和 provider/id/name，不传凭据。响应前复核 Runtime、来源版本、重载版本及配置事件版本；前端按当前浮层实例请求匹配。详见 [插件架构](architecture-plugins.md) 与 [1.7 升级记录](pi-1.7-upgrade.md)。
+
+Trace 的 provider_requests_total 是已识别 SDK 请求数，responseAttempts 是原生响应回调记录，不等同于全部 HTTP 请求；相同状态码不去重。无法观察的网络阶段保留 unmeasured/ambiguous。费用只取原生 Usage，reasoning/imageOutput 是子项，不再次累加。

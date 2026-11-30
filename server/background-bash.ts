@@ -179,12 +179,14 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 					task.finished = undefined;
 				};
 				const execution = tool.execute(id, args, controller.signal, result => {
-					view.fullOutputPath = result.details?.fullOutputPath;
+					view.fullOutputError = result.details?.fullOutputError?.slice(0, 4096);
+					view.fullOutputPath = view.fullOutputError ? undefined : result.details?.fullOutputPath;
 					if (view.state === "foreground") update?.(result);
 					else changed();
 				}, ctx).then(result => {
 					view.exitCode = (result.structuredContent as { exit_code?: number })?.exit_code;
-					view.fullOutputPath = result.details?.fullOutputPath;
+					view.fullOutputError = result.details?.fullOutputError?.slice(0, 4096);
+					view.fullOutputPath = view.fullOutputError ? undefined : result.details?.fullOutputPath;
 					finish(!!result.isError);
 					return result;
 				}, error => { finish(true, String(error)); throw error; });

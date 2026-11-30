@@ -3,7 +3,6 @@ import { randomUuid } from "../uuid";
 import {
 	FiCheck,
 	FiChevronDown,
-	FiFolder,
 	FiFolderPlus,
 	FiMenu,
 	FiPlus,
@@ -17,6 +16,7 @@ import { FolderPickerModal } from "./FolderPickerModal";
 import { useT } from "../i18n";
 import { useDialogFocus } from "../use-dialog-focus";
 import { PROJECT_WORKSPACE_SELECTION_EVENT, selectProjectWorkspace, selectedProjectWorkspace } from "../project-workspaces";
+import { ProjectBook } from "./ProjectBook";
 import { WorkspaceBook } from "./WorkspaceBook";
 
 interface TerminalPanelProps {
@@ -301,7 +301,7 @@ export function TerminalPanel({ chat, send, terminal, active, focusRequest }: Te
 						<div className="term-section-heading"><span>{t("workspaceProjects")}</span><button type="button" title={t("workspaceAddProject")} aria-label={t("workspaceAddProject")} disabled={workspaceBusy} onClick={() => { setWorkspaceError(""); setPicking(true); }}><FiFolderPlus /></button></div>
 						<div className="term-project-list">
 							{selectedGroup.paths.map(path => <div className="term-project-group" key={path}>
-								<button type="button" className={`term-project-row ${path === workspaceCwd ? "active" : ""}`} title={path} aria-current={path === workspaceCwd ? "true" : undefined} disabled={!chat.ready || !active} onClick={() => { send({ type: "set_cwd", path, source: "ui" }); setSideOpen(false); }}><FiFolder className="tree-entry-icon tree-icon-folder" aria-hidden="true" /><span><strong>{projectName(path)}</strong><small>{projectPathHint(path)}</small></span>{path === workspaceCwd && <span className="term-project-total" aria-label={t("terminalCount", { n: chat.terminals.length })}>{chat.terminals.length}</span>}</button>
+								<button type="button" className={`term-project-row ${path === workspaceCwd ? "active" : ""}`} title={path} aria-current={path === workspaceCwd ? "true" : undefined} disabled={!chat.ready || !active} onClick={() => { send({ type: "set_cwd", path, source: "ui" }); setSideOpen(false); }}><ProjectBook /><span><strong>{projectName(path)}</strong><small>{projectPathHint(path)}</small></span>{path === workspaceCwd && <span className="term-project-total" aria-label={t("terminalCount", { n: chat.terminals.length })}>{chat.terminals.length}</span>}</button>
 								{path === workspaceCwd && terminalList}
 							</div>)}
 							{!selectedGroup.paths.length && <p className="term-project-empty">{t("workspaceEmpty")}</p>}

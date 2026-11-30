@@ -1,4 +1,4 @@
-/** Shared Workspace symbol for the main navigation and terminal sidebar. */
+/** Shared grouped-notebooks symbol for Workspace selectors. */
 export function WorkspaceBook() {
-	return <svg className="workspace-book" viewBox="0 0 20 24" aria-hidden="true"><rect x="2" y="1.5" width="16" height="21" rx="1.5" /><path d="M6 2v20M11 6h4" /></svg>;
+	return <svg className="workspace-book" viewBox="0 0 24 24" aria-hidden="true"><path className="workspace-book-back" d="M15 3h4a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2l-4-1" /><path className="workspace-book-front" d="m4 3 11-2a2 2 0 0 1 2 2v17a2 2 0 0 1-2 2L4 20a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z" /><path className="workspace-book-label" d="m6 9 7-1M6 13l4-.5" /></svg>;
 }

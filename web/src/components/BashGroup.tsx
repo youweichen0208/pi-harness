@@ -201,7 +201,7 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 		if (measured > 0) setLineBox((prev) => (prev === measured ? prev : measured));
 	});
 	const tailStyle = state === "run" && !all && lineBox ? { minHeight: `${lineBox * 6}px` } : undefined;
-	const details = view.result?.details as { exitCode?: number; fullOutputPath?: string; truncation?: { truncated?: boolean } } | undefined;
+	const details = view.result?.details as { exitCode?: number; fullOutputPath?: string; fullOutputError?: string; truncation?: { truncated?: boolean } } | undefined;
 	const exitCode = task?.exitCode ?? details?.exitCode ?? view.status?.exitCode;
 	// 成功命令不单独占一行报「退出码 0」：0 是默认结果，行首绿灯已经说完了。
 	// `backgroundCommands`／`tool_status`／结果 details 三者不同步时，0 会短暂落在
@@ -238,6 +238,7 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 			{task.state === "background" && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{t("backgroundTask")}{!output && " · " + t("backgroundEmpty")}</button>}
 			{task.state === "stopped" && <span>{t("cancelled")}</span>}
 		</div>}
+		{(task?.fullOutputError || details?.fullOutputError) && <p role="status">{t("fullOutputSaveFailed")}: {task?.fullOutputError || details?.fullOutputError}</p>}
 		{open && !quietFailure && <div className="bash-row-body">
 			{feedback && <div className="bash-output-feedback"><span className={shimmer}>{feedback}</span></div>}
 			{display.directory && <div className="bash-row-directory">{t("bashGroupCwd", { path: display.directory })}</div>}

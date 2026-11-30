@@ -98,6 +98,11 @@ try {
 		try {
 			const target = victim.conv; seed(target, `SKILL_RECOVERY_${kind}`);
 			const before = target.runtime, file = target.session.sessionFile;
+			const subscribe = target.session.subscribe.bind(target.session);
+			let staleListener;
+			target.session.subscribe = listener => { staleListener = listener; return subscribe(listener); };
+			await victim.bindSession(target);
+			const late = staleListener;
 			target.session.abort = async () => {}; // Return without agent_settled.
 			await victim.abort();
 			assert.notEqual(target.runtime, before, "public Stop really rebuilt the runtime");
@@ -106,6 +111,10 @@ try {
 			assert.equal(target.session.sessionFile, file, "persistent history stays in its original scope");
 			assert.match(text(target), new RegExp(`SKILL_RECOVERY_${kind}`));
 			assert.equal(target.rebuilding, false);
+			late({ type: "tool_execution_start", toolCallId: "late-image", toolName: "codemode", args: {} });
+			late({ type: "tool_execution_end", toolCallId: "late-image", toolName: "codemode", result: { content: [{ type: "image", data: "late", mimeType: "image/png" }] }, isError: false });
+			assert(!target.runningToolNames.has("codemode"), "old runtime cannot reactivate the image card");
+			assert(!JSON.stringify(target.session.messages).includes('"data":"late"'), "late output cannot enter rebuilt history");
 		} finally { await victim.dispose(); }
 	}
 	for (const mode of ["delete", "dispose"]) {

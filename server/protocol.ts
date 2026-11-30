@@ -38,6 +38,7 @@ export interface UiImageBlock {
 
 /** Live bash execution (the `!` command / bashExecution transcript message). */
 export interface UiBashBlock {
+	fullOutputError?: string;
 	type: "bash";
 	command: string;
 	output: string;
@@ -309,6 +310,7 @@ export type TraceResult = { type: "trace_result"; reqId: string; conversationId:
 export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" };
 
 export interface BackgroundCommand {
+	fullOutputError?: string;
 	lastOutputAtMs?: number;
 	id: string;
 	state: "foreground" | "background" | "stopped" | "failed" | "done" | "interrupted";
@@ -624,6 +626,7 @@ export type ClientMessage =
 	/** Save text edited in the file preview panel. */
 	| { type: "write_file"; path: string; text: string; requestId?: string; cwd?: string; expectedVersion?: string; force?: boolean }
 	| { type: "list_models" }
+	| { type: "get_image_models"; reqId: string; conversationId: string }
 	| { type: "set_model"; modelId: string }
 	| { type: "set_thinking"; level: string }
 	| { type: "set_cwd"; path: string; requestId?: string; source?: "ui" }
@@ -1134,7 +1137,11 @@ export interface UiSettingsState {
 	skills: UiSkillInfo[];
 	extensions: UiExtensionInfo[];
 }
+export interface ImageModelInfo { provider: string; id: string; name: string }
+export type ImageModelsResult = { type: "image_models"; reqId: string; conversationId: string; codemode: boolean; models: ImageModelInfo[]; error?: string };
+
 export type ServerMessage =
+	| ImageModelsResult
 	| PlaygroundChatEvent
 	| TraceResult
 	| SessionExportResult

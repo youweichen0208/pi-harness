@@ -299,7 +299,16 @@ type ToolCallBlockProps = {
 	wrap?: boolean;
 };
 
-const KNOWLEDGE_TOOL_NAMES = new Set(["knowledge_sources", "source_list", "source_search", "source_read", "knowledge_investigate", "knowledge_write", "source_report"]);
+const KNOWLEDGE_TOOL_LABELS = {
+	knowledge_sources: "knowledgeToolSources",
+	source_list: "knowledgeToolList",
+	source_search: "knowledgeToolSearch",
+	source_read: "knowledgeToolRead",
+	knowledge_investigate: "knowledgeToolInvestigate",
+	knowledge_write: "knowledgeToolWrite",
+	source_report: "knowledgeToolReport",
+} as const;
+const KNOWLEDGE_TOOL_NAMES = new Set(Object.keys(KNOWLEDGE_TOOL_LABELS));
 
 function KnowledgeToolBlock({ block, view }: ToolCallBlockProps) {
 	const t = useChatT();
@@ -312,8 +321,8 @@ function KnowledgeToolBlock({ block, view }: ToolCallBlockProps) {
 	return <div className={`thinking knowledge-tool ${state}`} data-tool-call-id={block.id} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
 		<div className="thinking-toggle">
 			<span className="thinking-status">
-				{running && <RunningIndicator />}
-				<span className={`thinking-label${running ? " streaming-color" : ""}`} title={block.name}>{block.name}</span>
+				{running ? <RunningIndicator /> : <span className="knowledge-tool-icon" aria-hidden="true"><UiIcon name={failed ? "warning" : block.name === "source_search" ? "search" : block.name === "knowledge_write" ? "edit" : "file"} /></span>}
+				<span className={`thinking-label${running ? " streaming-color" : ""}`} title={block.name}>{t(KNOWLEDGE_TOOL_LABELS[block.name as keyof typeof KNOWLEDGE_TOOL_LABELS])}</span>
 			</span>
 			<span className="knowledge-tool-state">{status}</span>
 		</div>
@@ -532,8 +541,10 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 					)}
 				</div>
 	) : null;
+	const fullOutputError = (view.result?.details as { fullOutputError?: string } | undefined)?.fullOutputError;
 	const bodyRest = (
 		<>
+			{fullOutputError && <p role="status">{t("fullOutputSaveFailed")}: {fullOutputError}</p>}
 			{nestedCalls && <details className="tool-nested-calls" open>
 				<summary>{t("nestedToolCalls", { n: nestedCalls.calls.length })}</summary>
 				{nestedCalls.calls.map(call => <details key={call.id} className="tool-nested-call">

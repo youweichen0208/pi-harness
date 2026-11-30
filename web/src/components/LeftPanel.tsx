@@ -34,6 +34,7 @@ import type { ConnStatus } from "../use-chat";
 import { skillAwarePreview } from "../skill-block";
 import { conversationDisplayTitle } from "../conversation-display-title";
 import { useI18n } from "../i18n";
+import { ProjectBook } from "./ProjectBook";
 import { WorkspaceBook } from "./WorkspaceBook";
 
 /** 行内「更多」菜单。侧栏的滚动容器（workspace-directory / workspace-list）
@@ -533,6 +534,7 @@ export const LeftPanel = memo(function LeftPanel({
 									}}
 								>
 									{expanded ? <FiChevronDown className="project-chevron" /> : <FiChevronRight className="project-chevron" />}
+									<ProjectBook />
 									<span className="project-info">
 										<span className="project-name">{projectName(p.path)}</span>
 										<span className="project-count">· {count}</span>

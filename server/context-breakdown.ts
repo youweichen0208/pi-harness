@@ -22,7 +22,7 @@ export function estimateContextParts(messages: readonly AgentMessage[], systemPr
 	for (const message of messages) {
 		if (message.role === "assistant" || message.role === "user") content(message.content, "conversation");
 		else if (message.role === "toolResult" || message.role === "custom") content(message.content, "tools");
-		else if (message.role === "bashExecution") raw.tools += (message.command.length + message.output.length) / 4;
+		else if (message.role === "bashExecution" && !message.excludeFromContext) raw.tools += (message.command.length + message.output.length) / 4;
 		else if (message.role === "branchSummary" || message.role === "compactionSummary") raw.conversation += message.summary.length / 4;
 	}
 	const keys = ["system", "tools", "conversation", "attachments"] as const;

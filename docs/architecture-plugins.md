@@ -120,7 +120,7 @@ App 按 chat.plugins 动态 import 各插件的 client bundle（`/* @vite-ignore
 
 持久投影按 SessionManager、leafId 和条目数量缓存，不依赖 plan 是否开启；快照只携带本轮调用元数据，不包含脚本、输出正文或图片。每个运行中外层调用的最新有界原生详情保存在对话内，快照重连时覆盖旧的浏览器详情，结果持久化后清除。聊天卡片使用独立的 `runActive` 判断生命周期，连接状态只控制本地计时，断线不产生结束状态。
 
-运行中分组默认展开、仅显示最后 8 条已收到记录，手动折叠和结束时的展开状态保留；历史已结束分组初始折叠。点击记录跳到聊天中的外层卡片并展开调用页签；目标已被压缩时，通过 `tree_content.codemodeToolCallId` 按需读取并在只读弹窗复用卡片，不导航分支或恢复模型上下文。顶栏任务入口在仅剩持久 Codemode 记录时仍保留。内部失败保留，外层成功仍显示 Completed · contains failed calls；明确取消显示 Cancelled，外层已结束但内部缺少终态显示 Unfinished。传输省略与界面折叠分别提示，旧历史不完整时只报告已收到数量，不推断未收到调用成功。仅增加展示协议字段，不添加模型消息或额外模型调用。完整决策见 [Codemode 执行记录设计](codemode-task-records-design.md)。
+运行中分组默认展开、仅显示最后 8 条已收到记录，手动折叠和结束时的展开状态保留；历史已结束分组初始折叠。点击记录跳到聊天中的外层卡片并展开调用页签；目标已被压缩时，通过 `tree_content.codemodeToolCallId` 按需读取并在只读弹窗复用卡片，不导航分支或恢复模型上下文。当前历史入口为左栏会话选择与会话树内容预览；旧顶栏任务入口已移除，历史浏览器回归不依赖该入口。内部失败保留，外层成功仍显示 Completed · contains failed calls；明确取消显示 Cancelled，外层已结束但内部缺少终态显示 Unfinished。传输省略与界面折叠分别提示，旧历史不完整时只报告已收到数量，不推断未收到调用成功。仅增加展示协议字段，不添加模型消息或额外模型调用。完整决策见 [Codemode 执行记录设计](codemode-task-records-design.md)。
 
 卡片提供调用／脚本／输出页签，费用仅汇总 SDK 实际报告的值；没有费用时不显示虚构的 $0。脚本错误保留输出及调用列表，并提示已执行调用不会撤销。1.0.1 在输出超过 16 Mi 字符或 100,000 项时失败；界面原样呈现 SDK 错误。`max_output_tokens` 导致文本截断时，仅展示 SDK 实际提供的 `fullOutputPath`，不假定每种失败都有完整输出文件。
 
@@ -147,3 +147,11 @@ Codemode 压缩回归：`tests/unit/codemode-history.test.ts` 使用真实 SDK �
 ### ChatGPT / Kimi 账号模型入口
 
 共用模型菜单在滚动区顶部显示 ChatGPT（openai）与 Kimi Code（kimi-coding）。账号状态来自原生 SDK 认证类型与不含敏感信息的凭据元数据，API Key 不标为账号登录。登录成功不切换模型、不发送聊天请求；目录不代表逐项验证订阅权限。已保存原生密钥时先确认替换，服务端再次检查；来源停用时提供管理入口。协议 v56 的 models 携带 accounts 状态摘要，login_provider 支持 confirmReplaceKey。
+
+## 普通聊天图片设置（Pi 1.7）
+
+输入栏的 ImageRequestPopover 查询当前会话公开 getAvailableOfType("image")，沿用模型来源可见性。每次打开和模型/认证/重载事件都重查；关闭、切换会话或 Runtime 替换使旧查询失效。provider + id 唯一标识模型。图片请求由 image-request.ts 生成可编辑文本并追加草稿，附件保留；默认比例/尺寸省略参数。它是用户请求意图，不是强制工具路由，不增加系统提示词、独立服务或图片专用 prompt 参数。
+
+执行仍由原生 Codemode/认证/供应商完成；默认无脚本期限，用户停止与 Runtime 重建复用现有机制。费用只显示已经返回的原生记录，取消不承诺免费。图片以原生内容块保存在历史中，不依赖临时路径；只读 CodemodeCard 保留预览、隐藏工作区写入/附加操作，损坏或缺失图片显示占位且不重新生成。
+
+验证：image-models-protocol-test、image-request-browser-test、image-generation-test、codemode-image-preview-test；目录失效与静默状态见 image-models-race.test.ts。

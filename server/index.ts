@@ -863,6 +863,9 @@ wss.on("connection", (ws) => {
 			case "write_file":
 				void cs.writeFile(msg.path, msg.text, msg);
 				break;
+			case "get_image_models":
+				void cs.listImageModels(msg);
+				break;
 			case "list_models":
 				void cs.listModels();
 				break;

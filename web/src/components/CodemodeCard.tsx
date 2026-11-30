@@ -4,6 +4,7 @@ import { browserAction } from "../browser-progress";
 import { codemodeRecords } from "../codemode-records";
 import { copyText } from "../clipboard";
 import { ToolOutputDownload } from "./ToolOutputDownload";
+import type { ReactNode } from "react";
 import { useContext, useEffect, useRef, useState } from "react";
 import type { UiToolCallBlock } from "../types";
 import { toolDuration, type ToolView } from "./ToolCallBlock";
@@ -40,7 +41,7 @@ export function CodemodeCard({ block, view, wrap = true, readOnly = false }: { b
 	const status = failed ? "error" : done && !view.result && (!view.status || view.status.running) ? "cmUnfinished" : done ? "done" : running ? "running" : "toolQueued";
 	const output = view.result?.content.map(part => part.type === "text" ? part.text : "").join("\n") ?? view.liveOutput ?? "";
 	const script = codemodeScript(block.argumentsText);
-	const images = view.result?.content.flatMap(part => part.type === "image" && typeof part.dataUrl === "string" && /^data:image\/(png|jpeg|gif|webp);base64,/.test(part.dataUrl) ? [part.dataUrl] : []) ?? [];
+	const images = view.result?.content.filter(part => part.type === "image").map(part => "dataUrl" in part && typeof part.dataUrl === "string" && /^data:image\/(png|jpeg|gif|webp);base64,/.test(part.dataUrl) ? part.dataUrl : undefined) ?? [];
 	const priced = calls.filter(call => call.cost !== undefined);
 	const cost = priced.reduce((sum, call) => sum + (call.cost ?? 0), 0);
 	const recorded = toolDuration(view);
@@ -101,8 +102,14 @@ export function CodemodeCard({ block, view, wrap = true, readOnly = false }: { b
 				{tab === "output" && <><pre>{output || t(running ? "cmWaitingOutput" : "cmNoOutput")}</pre>{view.result?.content.some(part => part.type === "text" && part.truncated) && <p>{t("cmTruncated")}</p>}{details?.fullOutputPath && <div className="codemode-full-output">{t("cmFullOutput")} <code>{details.fullOutputPath}</code><button onClick={event => void copy(details.fullOutputPath!, event.currentTarget.ownerDocument)}>{t("copy")}</button></div>}</>}
 			</div>
 			{failed && <p className="codemode-error-note">{t("cmFailureNote")}</p>}
-			{!readOnly && images.length > 0 && <div className="codemode-images">{images.map((url, index) => <figure key={index}><a href={url} target="_blank" rel="noreferrer"><img src={url} alt={t("toolResultImage")} loading="lazy" /></a><figcaption><button disabled={saving} onClick={() => void imageAction(url, false, index)}>{t("cmSaveImage")}</button><button disabled={saving} onClick={() => void imageAction(url, true, index)}>{t("cmAttachImage")}</button></figcaption></figure>)}</div>}
+			{images.length > 0 && <div className="codemode-images">{images.map((url, index) => <CodemodeImage key={index} url={url}>{!readOnly && url && <figcaption><button disabled={saving} onClick={() => void imageAction(url, false, index)}>{t("cmSaveImage")}</button><button disabled={saving} onClick={() => void imageAction(url, true, index)}>{t("cmAttachImage")}</button></figcaption>}</CodemodeImage>)}</div>}
 			{feedback && <p className="codemode-feedback" role="status">{feedback}</p>}
 		</>}
 	</section>;
+}
+
+function CodemodeImage({ url, children }: { url?: string; children: ReactNode }) {
+	const t = useChatT();
+	const [failedUrl, setFailedUrl] = useState<string>();
+	return <figure>{!url || failedUrl === url ? <p role="status">{t("cmImageUnavailable")}</p> : <><a href={url} target="_blank" rel="noreferrer"><img src={url} alt={t("toolResultImage")} loading="lazy" onError={() => setFailedUrl(url)} /></a>{children}</>}</figure>;
 }

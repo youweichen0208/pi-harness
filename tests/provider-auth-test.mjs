@@ -16,6 +16,7 @@ try {
 	const wire = [];
 	runtime.registerNativeProvider({ ...base, id: 'desktop-auth-fixture', name: 'Fixture', auth: { oauth: { ...base.auth.oauth, login: async (interaction, options) => {
 		assert.match(options.getDeviceId(), /^[0-9a-f-]{36}$/);
+		if (scenario === 'invalid') throw new Error('Fixture authorization expired');
 		const method = await interaction.prompt({ type: 'select', message: 'Fixture login method', options: [{id:'copy-code',label:'Copy code'},{id:'browser',label:'Browser'}], signal: interaction.signal });
 		assert.equal(method, 'copy-code');
 		for (const flags of [{}, {openBrowserOnConfirm:false,copyCodeOnConfirm:false}, {openBrowserOnConfirm:false,copyCodeOnConfirm:true}, {openBrowserOnConfirm:true,copyCodeOnConfirm:false}, {openBrowserOnConfirm:true,copyCodeOnConfirm:true}]) {
@@ -46,6 +47,10 @@ try {
 	assert.equal(JSON.parse(readFileSync(join(directory, 'auth.json')))['desktop-auth-fixture'].access, 'FIXTURE_ACCESS_SECRET');
 	assert(!JSON.stringify(wire).includes('FIXTURE_ACCESS_SECRET')); assert(!JSON.stringify(wire).includes('FIXTURE_REFRESH_SECRET'));
 	const deviceId = settings.getOrCreateDeviceId(); assert.equal(settings.getOrCreateDeviceId(), deviceId);
+	scenario = 'invalid'; await service.login('desktop-auth-fixture');
+	assert.equal(wire.at(-1).state.phase, 'error');
+	assert.equal(changed, 1);
+	assert.equal(JSON.parse(readFileSync(join(directory, 'auth.json')))['desktop-auth-fixture'].access, 'FIXTURE_ACCESS_SECRET');
 	scenario = 'cancel'; await service.login('desktop-auth-fixture');
 	assert.equal(wire.at(-1).state.phase, 'cancelled'); assert.equal(changed, 1);
 	service.respond(response.requestId, response.prompt.id, 'stale-code');

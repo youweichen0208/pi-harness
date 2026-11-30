@@ -1,6 +1,6 @@
 {
   "name": "@youweichen/pi-harness",
-  "version": "2.6.1",
+  "version": "2.7.0",
   "description": "Web chat interface for the pi coding agent, powered by the pi SDK (@earendil-works/pi-coding-agent) — one-command run, Docker/systemd/launchd deployable",
   "license": "MIT",
   "author": {
@@ -83,8 +83,8 @@
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
     "@lezer/highlight": "^1.2.5",
     "@lezer/python": "1.1.19",
     "@vscode/ripgrep": "1.18.0",

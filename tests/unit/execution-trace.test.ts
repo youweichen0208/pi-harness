@@ -231,3 +231,15 @@ describe("trace intervals", () => {
 		expect(intervalDuration(intervals)).toBe(225);
 	});
 });
+
+it("keeps repeated response callbacks with the same status", () => {
+	const trace = new ExecutionTraceSession("session", () => 1);
+	trace.promptAccepted("conversation", "host", "started");
+	emit(trace, "agent_start");
+	trace.beforeProviderRequest();
+	trace.afterProviderResponse(200);
+	trace.afterProviderResponse(200);
+	const report = trace.report() as any;
+	expect(report.runs[0].requests[0].responseAttempts).toHaveLength(2);
+	expect(report.coverage.provider_requests_total).toBe(1);
+});

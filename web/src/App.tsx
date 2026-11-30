@@ -1,3 +1,4 @@
+import { LoadingIndicator } from "./components/LoadingIndicator";
 import { CodeWorkspace } from "./components/CodeWorkspace";
 import { langFromPath } from "./hljs-lite";
 import { PI_CLI_INSTALL_COMMAND } from "./pi-cli-install";
@@ -961,7 +962,7 @@ export function App() {
 	const [manageModelsOpen, setManageModelsOpen] = useState(false);
 	// Settings panel (system prompt / skills / extensions / presets).
 	const [settingsOpen, setSettingsOpen] = useState(false);
-	const [settingsInitialTab, setSettingsInitialTab] = useState<"prompt" | "extensions">("prompt");
+	const [settingsInitialTab, setSettingsInitialTab] = useState<"prompt" | "extensions" | "native-mcp">("prompt");
 	const openExtensionSettings = () => { setSettingsInitialTab("extensions"); setSettingsOpen(true); };
 	// Background-task panel (AI-started servers — stop individually or all).
 	// Global search panel (sessions / projects / workspace files).
@@ -1563,7 +1564,7 @@ export function App() {
 								/></BackgroundContext.Provider></WorkspacePathContext.Provider>
 							) : (
 								<div className="boot-wait">
-									{chat.ready ? t("loadingSession") : t("connectingServer")}
+									<LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} />
 								</div>
 							)}
 
@@ -1612,6 +1613,7 @@ export function App() {
 								onAddLocalFiles={addLocalFilesCb}
 								onNotice={pushNotice}
 								onManageModels={openManageModels}
+								onImageSettings={() => { setSettingsInitialTab("native-mcp"); setSettingsOpen(true); }}
 								onSent={clearAttachments}
 								onRestoreAttachments={restoreAttachments}
 							/>
@@ -1640,12 +1642,12 @@ export function App() {
 							onClose={exitWiki}
 							chatHost={setWikiChatHost}
 						>
-							{wikiFileRequest.cwd === chat.state?.cwd && wikiFileRequest.conversationId === chat.activeConversationId ? <WikiWorkbench coordinator={wikiCoordinator} key={wikiFileRequest.cwd} cwd={wikiFileRequest.cwd} conversationId={wikiFileRequest.conversationId} fileRequest={wikiFileRequest} streaming={!!conversationState?.isStreaming} active={view === "wiki"} ready={chat.ready && !switching} writingBlocked={!!switching || !!conversationState?.isStreaming} openDocument={openWikiDocument} onOpenFolder={() => { setWikiFolderError(undefined); setWikiFolderPicker(true); }} folderBusy={!chat.ready || !!switching || !!wikiFolderPending || wikiBusy} connected={chat.ready} guard={wikiGuard} saveBeforePrompt={wikiSave} contextReader={wikiContextReader} contextSaver={wikiContextSaver} onContextChange={setWikiCurrentFile} onReference={receiveWikiReference} /> : <div className="boot-wait">{chat.ready ? t("loadingSession") : t("connectingServer")}</div>}
-						</WikiWindowShell> : <WikiWindowShell notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onOpenExtensions={openExtensionSettings} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>} documentPath={wikiWindowParams().doc ?? ""} loading chatOpen={false} chatWidth={wikiChatWidth} onChatOpen={setWikiChatOpen} onChatResize={resizeWikiChat} onClose={exitWiki} chatHost={setWikiChatHost}><div className="boot-wait" role="status">{chat.ready ? t("loadingSession") : t("connectingServer")}</div></WikiWindowShell>)}
+							{wikiFileRequest.cwd === chat.state?.cwd && wikiFileRequest.conversationId === chat.activeConversationId ? <WikiWorkbench coordinator={wikiCoordinator} key={wikiFileRequest.cwd} cwd={wikiFileRequest.cwd} conversationId={wikiFileRequest.conversationId} fileRequest={wikiFileRequest} streaming={!!conversationState?.isStreaming} active={view === "wiki"} ready={chat.ready && !switching} writingBlocked={!!switching || !!conversationState?.isStreaming} openDocument={openWikiDocument} onOpenFolder={() => { setWikiFolderError(undefined); setWikiFolderPicker(true); }} folderBusy={!chat.ready || !!switching || !!wikiFolderPending || wikiBusy} connected={chat.ready} guard={wikiGuard} saveBeforePrompt={wikiSave} contextReader={wikiContextReader} contextSaver={wikiContextSaver} onContextChange={setWikiCurrentFile} onReference={receiveWikiReference} /> : <div className="boot-wait"><LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} /></div>}
+						</WikiWindowShell> : <WikiWindowShell notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onOpenExtensions={openExtensionSettings} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>} documentPath={wikiWindowParams().doc ?? ""} loading chatOpen={false} chatWidth={wikiChatWidth} onChatOpen={setWikiChatOpen} onChatResize={resizeWikiChat} onClose={exitWiki} chatHost={setWikiChatHost}><div className="boot-wait"><LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} /></div></WikiWindowShell>)}
 					</div>
 					<div className={`view-pane ${view === "terminal" ? "" : "hidden"}`}>
 						<TerminalViewBoundary onBack={() => setView("chat")}>
-						<Suspense fallback={<div className="boot-wait" role="status">{t("loading")}</div>}>
+						<Suspense fallback={<div className="boot-wait"><LoadingIndicator /></div>}>
 							{visited.current.has("terminal") && <TerminalPanel focusRequest={terminalFocus} active={view === "terminal" && !switching} chat={chat} send={send} terminal={terminal} />}
 						</Suspense>
 						</TerminalViewBoundary>

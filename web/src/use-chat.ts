@@ -1076,6 +1076,7 @@ export function useChat() {
 					dispatch({ type: "agent_silence", event: msg });
 					break;
 				case "reload_status":
+					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					dispatch({ type: "reload_status", event: msg });
 					break;
 				case "sessions":
@@ -1135,16 +1136,23 @@ export function useChat() {
 					if (msg.evidence && msg.conversationId !== authoritative.current.activeConversationId) break;
 					dispatch({ type: "file_content", content: msg });
 					break;
+				case "image_models":
+					window.dispatchEvent(new CustomEvent("pi-image-models", { detail: msg }));
+					break;
 				case "models":
+					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					dispatch({ type: "models", models: msg.models, accounts: msg.accounts, loading: false });
 					break;
 				case "models_config":
+					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					dispatch({ type: "models_config", providers: msg.providers, sources: msg.sources });
 					break;
 				case "native_mcp_result":
+					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					window.dispatchEvent(new CustomEvent("pi-native-mcp-event", { detail: msg }));
 					break;
 				case "provider_auth":
+					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					if (msg.state.phase === "success") { const channel = new BroadcastChannel("pi-account-updates"); channel.postMessage("changed"); channel.close(); }
 					dispatch({ type: "provider_auth", state: msg.state });
 					break;

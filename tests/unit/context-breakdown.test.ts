@@ -14,3 +14,10 @@ test("estimated context categories conserve the SDK total and treat image bytes 
 	expect(parts.tools).toBeGreaterThan(0);
 	expect(estimateContextParts(messages, "", null)).toBeNull();
 });
+
+test("excluded shell output does not distort context allocation", () => {
+	const command = { role: "bashExecution", command: "echo test", output: "x".repeat(100000), exitCode: 0, cancelled: false, truncated: false, timestamp: 1 } as const;
+	const baseline = estimateContextParts([], "system", 100);
+	expect(estimateContextParts([{ ...command, excludeFromContext: true }], "system", 100)).toEqual(baseline);
+	expect(estimateContextParts([command], "system", 100)?.tools).toBeGreaterThan(0);
+});

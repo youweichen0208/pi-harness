@@ -12441,8 +12441,11 @@ pre.wiki-mermaid-source-hidden > .fp-mermaid-preview { padding-bottom: 0; }
 .process-list .read-group.err .read-group-status { color: var(--red); }
 :root .design-workspace .thinking.live .thinking-toggle { flex-direction: column; align-items: flex-start; gap: 2px; min-height: 0; line-height: 20px; }
 .thinking-status { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--text-faint); font: 400 13px/20px var(--sans); font-style: normal; }
-:root .design-workspace .knowledge-tool .thinking-toggle { flex-direction: row; align-items: center; width: 100%; min-height: 22px; padding: 2px 0; cursor: default; }
-.design-workspace .knowledge-tool .thinking-label { font-family: var(--mono); font-size: 12.5px; }
+:root .design-workspace .thinking.knowledge-tool { margin: 0; }
+:root .design-workspace .knowledge-tool .thinking-toggle { flex-direction: row; align-items: center; width: 100%; min-height: 28px; padding: 4px 0; cursor: default; }
+.design-workspace .knowledge-tool .thinking-label { font: 400 13px/20px var(--sans); color: var(--text-dim); }
+.knowledge-tool-icon { display: flex; flex: none; color: var(--text-faint); }
+.knowledge-tool-icon svg { width: 14px; height: 14px; }
 .knowledge-tool-state { margin-left: auto; padding-left: 12px; color: var(--text-faint); font: 12px/20px var(--sans); white-space: nowrap; }
 .knowledge-tool.err .knowledge-tool-state { color: var(--red); }
 @media (prefers-reduced-motion: reduce) { .knowledge-tool .thinking-spinner { animation: none; } }
@@ -13183,8 +13186,12 @@ html.pi-desktop .wiki-window-header .desktop-window-controls { -webkit-app-regio
 /* Workspace directory: library header, compact actions and nested conversations. */
 .design-workspace .panel-left { background: var(--bg-elev); }
 .design-workspace .workspace-groups { padding: 0 12px 12px; }
-.workspace-book { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 34px; border: 1px solid var(--accent); border-radius: var(--r-sm); background: var(--accent-soft); color: var(--accent); }
-.workspace-book svg { width: 22px; height: 22px; stroke-width: 1.6; }
+.workspace-book { display: block; flex: none; width: 22px; height: 24px; stroke: var(--workspace-group-outline); stroke-width: 1.2; fill: var(--workspace-group-fill); stroke-linejoin: round; }
+.workspace-book-front { fill: var(--bg-elev); }
+.workspace-book-label { fill: none; stroke: var(--workspace-group-label); stroke-linecap: round; }
+.project-book, .term-project-row > .project-book { display: block; flex: none; width: 18px; height: 22px; stroke: var(--navigation-book); stroke-width: 1.2; fill: var(--navigation-book-fill); }
+.project-book-spine { fill: var(--navigation-book); fill-opacity: .45; stroke: none; }
+.project-book-detail { fill: none; stroke-linecap: round; }
 .design-workspace .workspace-groups .workspace-add { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; flex: none; padding: 0; border: 0; border-radius: var(--r-lg); background: var(--action); color: var(--action-fg); }
 .design-workspace .workspace-groups .workspace-add:hover:not(:disabled) { background: color-mix(in srgb, var(--action) 88%, var(--heading)); }
 .workspace-add svg { width: 22px; height: 22px; }
@@ -13581,7 +13588,7 @@ html.pi-desktop .wiki-window-header .desktop-window-controls { -webkit-app-regio
 .workspace-selected-check { width: 14px; height: 14px; margin-left: auto; flex: none; color: var(--green); }
 .workspace-picker-create { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 36px; padding: 10px; border: 0; border-top: 1px solid var(--border-soft); color: var(--text-dim); background: transparent; font: inherit; cursor: pointer; }
 .workspace-picker-create:hover, .compact-workspace-trigger:hover { background: var(--row-hover); }
-.compact-navigation .workspace-book, .terminal-view .workspace-book { display: block; flex: none; width: 14px; height: 18px; border: 0; border-radius: 0; background: none; stroke: var(--navigation-book); fill: var(--navigation-book-fill); stroke-width: 1.2; }
+.compact-navigation .workspace-book, .terminal-view .workspace-book { width: 22px; height: 24px; border: 0; border-radius: 0; background: none; }
 .compact-navigation .workspace-list-row .lp-menu-zone { visibility: hidden; pointer-events: none; }
 .compact-navigation .workspace-list-row:hover .lp-menu-zone, .compact-navigation .workspace-list-row:focus-within .lp-menu-zone, .compact-navigation .workspace-list-row .lp-menu-zone.is-open { visibility: visible; pointer-events: auto; }
 .compact-navigation .navigation-search { display: flex; align-items: center; gap: 8px; flex: none; height: 30px; margin: 0 4px 12px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--r-switch); color: var(--text-faint); background: var(--bg); }
@@ -14880,7 +14887,8 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .process-list .thinking-body { padding: 2px 0 10px 34px; }
 :root .design-workspace .process-list .bash-row, :root .design-workspace .process-list .bash-group-items > .bash-row:first-child { border-top: 0; }
 :root .design-workspace .process-list .bash-group-head { background: transparent; }
-:root .design-workspace .process-group { margin: 6px 0 12px; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+/* Following messages already own the 10px gap; avoid stacking a trailing group margin. */
+:root .design-workspace .process-group { margin: 6px 0 0; border: 0; border-radius: 0; background: transparent; overflow: visible; }
 :root .design-workspace .process-group > .process-group-head, :root .design-workspace .process-group.ok > .process-group-head { padding: 2px 0; min-height: 26px; gap: 8px; background: transparent; border: 0; }
 :root .design-workspace .process-group > .process-group-rows { margin: 0; padding: 2px 0; border-top: 0; }
 /* Codex 式展开：行列表挂在组头图标下方的竖引导线右侧。 */
@@ -15151,6 +15159,9 @@ span.rich-math { display: inline-block; }
    段内间距也收到 10px，让整列只有一种节奏。 */
 :root .design-workspace .view-pane:not(.wiki-view) .main .msg-assistant .msg-text .md > p,
 :root .design-workspace .view-pane:not(.wiki-view) .main .msg-user .msg-text .md > p { margin-block: 10px; }
+/* Outer text edges belong to the message rhythm, not an extra paragraph gap. */
+:root .design-workspace .view-pane:not(.wiki-view) .main .msg-assistant .msg-text .md > p:first-child { margin-block-start: 0; }
+:root .design-workspace .view-pane:not(.wiki-view) .main .msg-assistant .msg-text .md > p:last-child { margin-block-end: 0; }
 
 /* 命令行的展开箭头紧跟命令与耗时，不被 flex 排列推到容器最右。
    箭头只在展开、悬停或键盘聚焦时出现，隐藏仍保留原位置。 */
@@ -17115,3 +17126,48 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 /* 卡片自身的 1px 边框会把行首再推右 1px（图标与文字都比命令组头多 1px）。
    用负外边距抵消，让「运行了命令」与 Edit/Write 行落在同一条竖线上。 */
 :root .design-workspace .msg-body > .change-card { margin-left: -1px; }
+
+.image-request-anchor { position: relative; flex-shrink: 0; }
+.image-request-popover { position: absolute; z-index: 100; bottom: calc(100% + 12px); left: 0; width: min(430px, calc(100vw - 36px)); max-height: min(640px, calc(100dvh - 130px)); overflow: auto; padding: 16px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: var(--r-lg); box-shadow: 0 8px 28px color-mix(in srgb, var(--shadow-color) 15%, transparent); }
+.image-request-popover header, .image-request-popover footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.image-request-popover label { display: grid; gap: 6px; margin: 12px 0; font-size: 13px; }
+.image-request-popover textarea, .image-request-popover select { width: 100%; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--bg); color: var(--text); font: inherit; }
+.image-request-popover textarea { resize: vertical; }
+.image-request-popover fieldset { border: 0; margin: 12px 0; padding: 0; min-width: 0; }
+.image-request-popover legend { font-size: 13px; margin-bottom: 6px; }
+.image-request-options { display: flex; gap: 4px; }
+.image-request-options button { display: flex; flex: 1; align-items: center; justify-content: center; flex-direction: column; min-width: 0; min-height: 36px; padding: 5px; border: 1px solid var(--border); border-radius: var(--r-sm); color: var(--text); background: var(--bg); font-size: 12px; }
+.image-request-options button[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--bg)); }
+.image-request-options svg rect { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.image-request-popover p { font-size: 12px; line-height: 1.5; color: var(--text-dim); margin: 12px 0; }
+.image-request-popover :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 600px) { .image-request-popover { position: fixed; left: 12px; right: 12px; width: auto; bottom: 96px; } }
+.design-workspace .input-tools .image-request-popover .btn { width: auto; height: auto; min-height: 32px; padding: 6px 10px; border-radius: var(--r-sm); white-space: nowrap; font: 13px var(--sans); }
+.design-workspace .input-tools .image-request-popover .btn.primary { background: var(--green); color: var(--accent-fg); }
+.design-workspace .input-tools .image-request-popover textarea { padding: 8px; min-height: 76px; color: var(--text); font: 14px/1.5 var(--sans); }
+
+/* Four blue dots shared by page boot and Wiki document loading. */
+:root { --loading-dot: #2678df; }
+:root[data-appearance="dark"] { --loading-dot: #70a9ee; }
+.loading-indicator { display: inline-flex; align-items: center; justify-content: center; width: 64px; height: 64px; vertical-align: middle; }
+.loading-indicator.compact { width: 24px; height: 24px; }
+.loading-dots { position: relative; display: block; width: 75%; height: 75%; transform: rotate(45deg); }
+.loading-dots > i { position: absolute; width: 30%; height: 30%; border-radius: 50%; background: var(--loading-dot); }
+.loading-dots > i:nth-child(1) { top: 0; left: 0; opacity: .45; }
+.loading-dots > i:nth-child(2) { top: 0; right: 0; opacity: .7; }
+.loading-dots > i:nth-child(3) { right: 0; bottom: 0; opacity: 1; }
+.loading-dots > i:nth-child(4) { bottom: 0; left: 0; opacity: .3; }
+.wiki-loading { display: flex; justify-content: center; align-items: center; min-height: 240px; }
+@media (prefers-reduced-motion: no-preference) {
+	.loading-dots { animation: loading-dots-turn 1.6s linear infinite; }
+	.loading-dots > i { animation: loading-dots-glow 1.6s ease-in-out infinite; }
+	.loading-dots > i:nth-child(1) { animation-delay: -.8s; }
+	.loading-dots > i:nth-child(2) { animation-delay: -.4s; }
+	.loading-dots > i:nth-child(4) { animation-delay: -1.2s; }
+}
+@keyframes loading-dots-turn { from { transform: rotate(45deg); } to { transform: rotate(405deg); } }
+@keyframes loading-dots-glow { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+
+:root { --workspace-group-outline: #997344; --workspace-group-fill: #f9ecd5; --workspace-group-label: #d5a527; }
+:root[data-appearance="dark"] { --workspace-group-outline: #cba574; --workspace-group-fill: #493c29; --workspace-group-label: #e2bd5c; }
+.wiki-project-list h3 { display: flex; align-items: center; gap: 8px; }
