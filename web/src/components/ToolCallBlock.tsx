@@ -637,7 +637,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const bodyContent = (<>{argsBlock}{bodyRest}</>);
 
 	return (
-		<div data-tool-call-id={browser ? block.id : undefined} className={browser ? "change-card browser-progress" : `toolcall ${block.name === "read" ? "toolcall-read" : ""} ${generic ? "toolcall-generic" : ""} ${structured ? "toolcall-structured" : ""} ${statusClass} ${block.name === "bash" ? "toolcall-bash" : ""} ${bashRun ? "toolcall-steps" : ""} ${bashDiagnostics.length ? "toolcall-diagnostics" : ""} ${quietDelegate ? "toolcall-delegate-quiet" : ""}`} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
+		<div data-tool-call-id={browser ? block.id : undefined} className={browser ? "change-card browser-progress" : `toolcall ${block.name === "read" ? `toolcall-read${block.skill ? " toolcall-skill" : ""}` : ""} ${generic ? "toolcall-generic" : ""} ${structured ? "toolcall-structured" : ""} ${statusClass} ${block.name === "bash" ? "toolcall-bash" : ""} ${bashRun ? "toolcall-steps" : ""} ${bashDiagnostics.length ? "toolcall-diagnostics" : ""} ${quietDelegate ? "toolcall-delegate-quiet" : ""}`} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
 			{browser ? <>
 				<button type="button" className="tool-step-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
 					<FiGlobe className="browser-step-icon" aria-hidden="true" />
@@ -659,12 +659,12 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 			</> : commandDisplay ? <BashCommandHeader command={commandDisplay.command} original={command!} directory={commandDisplay.directory ?? differentCommandDirectory(block.argumentsText, cwd)} running={isBashRunning} elapsed={elapsed} status={bashHeadStatus} full={fullCommand} onFull={() => { setFullCommand((value) => !value); setOpen(true); }}>
 				{bashRun && <span className="bash-view-switch"><button type="button" className={bashView === "steps" ? "active" : ""} onClick={() => setBashView("steps")}>{t("bashSteps")}</button><button type="button" className={bashView === "raw" ? "active" : ""} onClick={() => setBashView("raw")}>{t("bashRaw")}</button></span>}
 			</BashCommandHeader> : targetPath ? (
-			<button type="button" className="toolcall-head toolcall-read-head" aria-expanded={open} aria-label={`${t("readVerb")} ${displayReadPath(targetPath)}`} onClick={() => setOpen((v) => !v)}>
+			<button type="button" className="toolcall-head toolcall-read-head" aria-expanded={open} aria-label={block.skill ? `${t("skillRead")} ${block.skill.name}` : `${t("readVerb")} ${displayReadPath(targetPath)}`} onClick={() => setOpen((v) => !v)}>
 				<span className={`toolcall-read-state ${statusClass}`} aria-hidden="true">
 					{statusClass === "run" ? <RunningIndicator /> : statusClass === "err" ? "✗" : readNotExecuted ? "−" : "✓"}
 				</span>
 				<span className="toolcall-read-icon" aria-hidden="true"><UiIcon name={imageReadNotice ? "image" : "file"} /></span>
-				<span className="toolcall-read-title"><span>{block.skill ? t("skillRead") : t("readVerb")}</span><code title={targetPath}><span>{block.skill ? `◇ ${block.skill.name}` : displayReadPath(targetPath)}</span></code></span>
+				<span className="toolcall-read-title"><span>{block.skill ? t("skillRead") : t("readVerb")}</span><code title={block.skill?.name ?? targetPath}>{block.skill && <FiSquare className="skill-badge-icon" aria-hidden="true" />}<span>{block.skill ? block.skill.name : displayReadPath(targetPath)}</span></code></span>
 				{readStats && <span className="toolcall-read-stats">{readStats}</span>}
 			</button>
 			) : (

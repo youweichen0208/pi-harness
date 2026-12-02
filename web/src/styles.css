@@ -17385,3 +17385,36 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .remote-node-picker label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .remote-node-picker select { min-width: 0; max-width: 220px; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); }
 .remote-node-hint { color: var(--text-dim); }
+
+/* Reference activity rows: aligned icons, readable skill badges, quiet disclosure. */
+:root .design-workspace .msg .toolcall-skill > .toolcall-read-head,
+:root .design-workspace .msg .process-group > .process-group-head {
+	box-sizing: border-box;
+	min-height: 44px;
+	width: calc(100% + 16px);
+	margin-inline: -8px;
+	padding: 8px;
+	gap: 12px;
+	flex-wrap: nowrap;
+	border-radius: var(--r-lg);
+	background: transparent;
+	color: var(--text-dim);
+	font: 500 14px/20px var(--sans);
+}
+:root .design-workspace .msg .toolcall-skill > .toolcall-read-head:is(:hover, :focus-visible),
+:root .design-workspace .msg .process-group > .process-group-head:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }
+:root .design-workspace .msg .toolcall-skill > .toolcall-read-head:active,
+:root .design-workspace .msg .process-group > .process-group-head:active { background: var(--row-active); }
+:root .design-workspace .msg .process-group > .process-group-head > .process-group-chevron { margin-left: auto; width: 16px; height: 16px; }
+:root .design-workspace .msg .process-group .process-group-icon svg { width: 18px; height: 18px; stroke-width: 1.5; }
+:root .design-workspace .msg .toolcall-skill .toolcall-read-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 22px; height: 22px; }
+:root .design-workspace .msg .toolcall-skill .toolcall-read-icon svg { width: 18px; height: 18px; stroke-width: 1.5; }
+:root .design-workspace .msg .toolcall-skill .toolcall-read-title { flex: 0 1 auto; align-items: center; gap: 16px; }
+:root .design-workspace .msg .toolcall-skill .toolcall-read-title > span { font: 500 14px/20px var(--sans); color: var(--text); }
+:root .design-workspace .msg .toolcall-skill .toolcall-read-title > code { gap: 8px; padding: 4px 10px; border-radius: var(--r-md); background: color-mix(in srgb, var(--tool-pill-fg) 10%, var(--bg)); color: var(--tool-pill-fg); font: 600 14px/20px var(--sans); }
+:root .design-workspace .msg .toolcall-skill .skill-badge-icon { width: 12px; height: 12px; margin-inline: 2px; transform: rotate(45deg); stroke-width: 1.5; }
+:root .design-workspace .msg .toolcall-skill [aria-expanded="true"] .toolcall-read-title > code > span { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+	:root .design-workspace .msg .toolcall-skill .toolcall-read-title { gap: 10px; }
+	:root .design-workspace .msg .toolcall-skill .toolcall-read-title > code { padding-inline: 8px; }
+}
