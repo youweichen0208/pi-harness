@@ -41,10 +41,11 @@ describe("command groups", () => {
 		expect(groups.owners.get("b")).toBe("a");
 		expect(groups.projected.get("a")?.content.map(block => block.type === "toolCall" ? block.id : undefined)).toEqual(["tool-a", "tool-t", "tool-b"]);
 	});
-	it("adds the streaming message without re-projecting settled owners", () => {
+	it("keeps live thinking in its original message until thinking ends", () => {
 		const settled = groupBashMessages([call("a"), result("a")]);
 		const live = withStreamingMessage(settled, [call("a"), result("a")], { id: "s", role: "assistant", content: [{ type: "thinking", thinking: "…" }] });
-		expect(live.owners.get("s")).toBe("a");
+		expect(live.owners.has("s")).toBe(false);
+		expect(live).toBe(settled);
 		expect(settled.owners.has("s")).toBe(false);
 		expect(withStreamingMessage(settled, [], null)).toBe(settled);
 	});
@@ -77,4 +78,21 @@ it("does not absorb a length-limited thinking reply into a successful tool group
 	const groups = groupBashMessages([call("a"), result("a"), limited]);
 	expect(groups.owners.has("limited")).toBe(false);
 	expect(groups.owner).toBeUndefined();
+});
+
+describe("knowledge groups", () => {
+	const knowledge = (id: string): UiMessage => ({ id, role: "assistant", content: [{ type: "toolCall", id: `tool-${id}`, name: "source_read", argumentsText: "{}" }] });
+	it("keeps consecutive knowledge calls together across results and streaming", () => {
+		const history = [knowledge("a"), result("a")];
+		const groups = withStreamingMessage(groupBashMessages(history), history, knowledge("b"));
+		expect(groups.owners.get("b")).toBe("a");
+		expect(groups.sources.get("tool-b")).toBe("b");
+		expect(groups.projected.get("a")?.content).toHaveLength(2);
+	});
+	it("does not cross prose, user, thinking or other tools", () => {
+		for (const boundary of [call("shell"), { id: "text", role: "assistant", content: [{ type: "text", text: "answer" }] }, { id: "user", role: "user", content: [] }, { id: "thought", role: "assistant", content: [{ type: "thinking", thinking: "next" }] }] as UiMessage[]) {
+			expect(groupBashMessages([knowledge("a"), boundary, knowledge("b")]).owners.has("b")).toBe(false);
+		}
+		expect(groupBashMessages([call("a"), knowledge("b")]).owners.has("b")).toBe(false);
+	});
 });

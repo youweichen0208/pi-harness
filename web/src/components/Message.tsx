@@ -1,3 +1,5 @@
+import { KNOWLEDGE_TOOLS } from "../bash-groups";
+import { KnowledgeGroup } from "./KnowledgeGroup";
 import { appendComposerText } from "../composer-text";
 import { UiIcon } from "./UiIcon";
 import { DelegateNotification } from "./DelegateNotification";
@@ -421,6 +423,16 @@ export const Message = memo(function Message({
 			const block = message.content[i];
 			if (skipText && block.type === "text") continue;
 			const first = asToolCall(block);
+			if (first && KNOWLEDGE_TOOLS.has(first.name)) {
+				const calls = [first];
+				while (i + 1 < message.content.length) {
+					const next = asToolCall(message.content[i + 1]);
+					if (!next || !KNOWLEDGE_TOOLS.has(next.name)) break;
+					calls.push(next); i++;
+				}
+				push(<KnowledgeGroup key={first.id} items={calls.map(block => ({ block, view: viewFor(block) }))} />);
+				continue;
+			}
 			if (first?.name === "write" || first?.name === "edit") {
 				const changes: UiToolCallBlock[] = [first];
 				while (i + 1 < message.content.length) {
@@ -500,7 +512,7 @@ export const Message = memo(function Message({
 			}
 			const thinking = message.role === "assistant" ? asThinking(block) : null;
 			if (thinking && !thinking.thinking.trim()) continue;
-			push(<Block key={`${message.id}-${i}`} suppressLeak={!!incident} block={block} user={message.role === "user"} toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming} runActive={toolsRunning ?? streaming} abandoned={abandoned} isLast={isLast && i === message.content.length - 1} onKillBash={onKillBash} toolsWrap={toolsWrap} thinkingWrap={thinkingWrap} answerKey={answerKey} conversationId={conversationId} />, !!thinking, thinking ? stats => {
+			push(<Block key={`${message.id}-${i}`} suppressLeak={!!incident} thinkingVisible={streaming || connected === false && !!toolsRunning} thinkingPaused={connected === false} block={block} user={message.role === "user"} toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming} runActive={toolsRunning ?? streaming} abandoned={abandoned} isLast={isLast && i === message.content.length - 1} onKillBash={onKillBash} toolsWrap={toolsWrap} thinkingWrap={thinkingWrap} answerKey={answerKey} conversationId={conversationId} />, !!thinking, thinking ? stats => {
 				stats.thinking++;
 				stats.thoughtMs += thinking.durationMs ?? 0;
 				if (streaming && isLast && i === message.content.length - 1) stats.running = true;
@@ -942,6 +954,8 @@ function SkillCard({ block }: { block: SkillBlock }) {
 }
 
 function Block({
+	thinkingVisible,
+	thinkingPaused,
 	suppressLeak,
 	block,
 	user,
@@ -959,6 +973,8 @@ function Block({
 	conversationId,
 }: {
 	block: UiContentBlock;
+	thinkingVisible?: boolean;
+	thinkingPaused?: boolean;
 	suppressLeak?: boolean;
 	user?: boolean;
 	toolResults: ReadonlyMap<string, UiMessage>;
@@ -1014,7 +1030,8 @@ function Block({
 		return (
 			<ThinkingBlock
 				thinking={thinking.thinking}
-				streaming={streaming && isLast}
+				streaming={(thinkingVisible ?? streaming) && isLast}
+				paused={thinkingPaused}
 				wrap={thinkingWrap}
 			/>
 		);

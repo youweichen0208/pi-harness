@@ -1,5 +1,12 @@
 import type { UiContentBlock, UiMessage } from "../../server/protocol.js";
 
+export const KNOWLEDGE_TOOLS = new Set(["knowledge_sources", "source_list", "source_search", "source_read", "knowledge_investigate", "knowledge_write", "source_report"]);
+
+function groupKind(block: UiContentBlock): string | undefined {
+	if (block.type === "toolCall" && typeof block.name === "string" && KNOWLEDGE_TOOLS.has(block.name)) return "knowledge";
+	return isProcessBlock(block) ? "process" : undefined;
+}
+
 /** Tools rendered as rows of the shared process list (3a): commands and searches.
  * `bash_task` controls background commands and reads as a command row, not a generic card. */
 export const PROCESS_TOOLS = new Set(["bash", "bash_task", "grep"]);
@@ -30,7 +37,8 @@ function step(groups: ProcessGroups, byId: Map<string, UiMessage>, message: UiMe
 	const settled = message.role === "assistant" && !message.errorMessage && message.stopReason !== "aborted" && message.stopReason !== "error" && message.stopReason !== "length";
 	const owner = groups.owner ? projected.get(groups.owner) ?? byId.get(groups.owner) : undefined;
 	let lead = 0;
-	if (settled) while (lead < message.content.length && isProcessBlock(message.content[lead])) lead++;
+	const kind = owner?.content.at(-1) && groupKind(owner.content.at(-1)!);
+	if (settled && kind) while (lead < message.content.length && groupKind(message.content[lead]) === kind) lead++;
 	if (owner && lead > 0) {
 		projected.set(owner.id, { ...owner, content: [...owner.content, ...message.content.slice(0, lead)] });
 		if (lead === message.content.length) { owners.set(message.id, owner.id); return; }
@@ -38,7 +46,7 @@ function step(groups: ProcessGroups, byId: Map<string, UiMessage>, message: UiMe
 		projected.set(message.id, { ...message, content: message.content.slice(lead) });
 	}
 	const last = message.content.at(-1);
-	groups.owner = settled && last && isProcessBlock(last) ? message.id : undefined;
+	groups.owner = settled && last && groupKind(last) ? message.id : undefined;
 	byId.set(message.id, message);
 }
 
@@ -60,6 +68,10 @@ export function groupBashMessages(messages: UiMessage[], start = 0, barriers = n
 /** Add the streaming message without re-projecting history, so settled owners keep identity. */
 export function withStreamingMessage(groups: ProcessGroups, messages: UiMessage[], streaming: UiMessage | null | undefined): ProcessGroups {
 	if (!streaming) return groups;
+	// A live thought owns local expansion and elapsed-time state. Moving it into
+	// a history Message remounts it when that history changes during streaming.
+	// Defer projection until thinking ends; command/knowledge calls still merge.
+	if (streaming.content.at(-1)?.type === "thinking") return groups;
 	const next: ProcessGroups = { projected: new Map(groups.projected), owners: new Map(groups.owners), sources: new Map(groups.sources), owner: groups.owner };
 	const owner = groups.owner ? messages.find(message => message.id === groups.owner) : undefined;
 	step(next, new Map(owner ? [[owner.id, owner]] : []), streaming);

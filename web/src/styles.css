@@ -11558,7 +11558,7 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 /* 31a: a single, quiet text indicator after the last visible response. */
 .waiting-indicator { display: flex; align-items: center; gap: 10px; min-height: 20px; padding-left: 2px; margin-top: 8px; white-space: nowrap; color: var(--text-faint); font-size: 13px; }
 :root { --thinking-text-gradient: linear-gradient(90deg, var(--thinking-text) 32%, color-mix(in srgb, var(--bg) 85%, var(--text)) 49%, color-mix(in srgb, var(--bg) 85%, var(--text)) 51%, var(--thinking-text) 68%); }
-.waiting-label { font-weight: 500; background: var(--thinking-text-gradient); background-size: 200% 100%; background-clip: text; -webkit-background-clip: text; color: transparent; animation: waiting-text-shimmer 1.4s linear infinite; }
+.waiting-label { font-weight: 500; background: none; color: var(--text-faint); }
 .waiting-duration { color: oklch(0.62 0.01 80); font-size: 12px; font-variant-numeric: tabular-nums; }
 .waiting-stop { padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; cursor: pointer; }
 .waiting-stop:hover { color: var(--red); }
@@ -16484,7 +16484,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root .design-workspace .streaming-color,
 :root .design-workspace .process-group .bash-row.run .streaming-color,
 :root .design-workspace .process-group.run .streaming-color,
-:root .design-workspace .process-list .thinking.live .streaming-color { background: var(--thinking-text-gradient); background-size: 200% 100%; background-clip: text; -webkit-background-clip: text; color: transparent; animation: waiting-text-shimmer 1.4s linear infinite; }
+:root .design-workspace .process-list .thinking.live .streaming-color { background: none; color: var(--text-faint); }
 @media (prefers-reduced-motion: reduce) {
 	:root .design-workspace .process-group .current-command-step,
 :root .design-workspace .streaming-color,
@@ -17371,3 +17371,17 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 
 /* Session actions use the row context menu; timestamps stay visible on hover/focus. */
 .compact-navigation .lp-row > .session-item .session-time { visibility: visible; }
+
+/* Keep running status symbols and text separated, including narrow headers. */
+.toolcall-status { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; white-space: nowrap; }
+
+.knowledge-group > .thinking-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; }
+.knowledge-group > .thinking-toggle > .thinking-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.knowledge-group > .thinking-toggle > .toolcall-status { margin-left: auto; }
+.knowledge-group > .thinking-toggle > svg { flex-shrink: 0; }
+.knowledge-group > .thinking-toggle[aria-expanded="true"] > svg { transform: rotate(90deg); }
+
+.remote-node-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 4px 16px; font-size: 12px; }
+.remote-node-picker label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.remote-node-picker select { min-width: 0; max-width: 220px; color: inherit; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-sm); }
+.remote-node-hint { color: var(--text-dim); }

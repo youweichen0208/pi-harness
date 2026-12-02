@@ -11,8 +11,8 @@ try {
 	const output = JSON.stringify({workspace:{id:'fixture',name:'pi-harness'},sources:Array.from({length:8},(_,i)=>({id:`repo:${i}`,name:`Repository ${i}`}))});
 	// Retired host tools remain readable as generic cards in old transcripts.
 	const messages = [{id:'u',role:'user',timestamp:1,content:[{type:'text',text:'分析项目来源'}]},{id:'a',role:'assistant',timestamp:2,content:[{type:'toolCall',id:'sources',name:'subagent',argumentsText:'{"action":"sources"}'}]},{id:'r',role:'toolResult',toolCallId:'sources',toolName:'subagent',timestamp:3,durationMs:50,content:[{type:'text',text:output}]}];
-	let base;
-	await page.routeWebSocket(/\/ws(?:\?|$)/,route=>{const upstream=route.connectToServer();route.onMessage(w=>upstream.send(w));upstream.onMessage(w=>{const m=JSON.parse(String(w));if(m.type==='snapshot'||m.type==='snapshot_delta'){base={...base,...m.state};route.send(JSON.stringify({type:'snapshot',state:{...base,piConfigured:true,isStreaming:false,messages,streamingMessage:null,taskProgress:null}}));}else route.send(w);});});
+	let base, running = false;
+	await page.routeWebSocket(/\/ws(?:\?|$)/,route=>{const upstream=route.connectToServer();route.onMessage(w=>upstream.send(w));upstream.onMessage(w=>{const m=JSON.parse(String(w));if(m.type==='snapshot'||m.type==='snapshot_delta'){base={...base,...m.state};route.send(JSON.stringify({type:'snapshot',state:{...base,piConfigured:true,isStreaming:running,messages,streamingMessage:null,taskProgress:null}}));}else route.send(w);});});
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
 	const card=page.locator('.toolcall-structured');
 	await card.waitFor();
@@ -61,6 +61,11 @@ try {
 	}
 	await page.setViewportSize({width:1440,height:1000});
 	await page.reload();
+	await page.locator('.knowledge-group').waitFor();
+	assert.equal(await page.locator('.knowledge-group').count(), 1);
+	assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'false');
+	assert.equal(await page.locator('.knowledge-tool').first().isVisible(), false);
+	await page.locator('.knowledge-group > button').click();
 	await page.locator('.knowledge-tool').first().waitFor();
 	assert.equal(await page.locator('.knowledge-tool').count(), knowledgeCalls.length);
 	assert.equal(await page.locator('.toolcall-structured').count(), 1, 'non-knowledge generic tools keep their cards');
@@ -87,9 +92,19 @@ try {
 	for (const lang of ['zh', 'en']) {
 		await page.evaluate(lang => localStorage.setItem('pi-harness:lang', lang), lang);
 		await page.reload();
-		await page.locator('.knowledge-tool').first().waitFor();
+		await page.locator('.knowledge-group').waitFor();
+	assert.equal(await page.locator('.knowledge-group').count(), 1);
+	assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'false');
+	assert.equal(await page.locator('.knowledge-tool').first().isVisible(), false);
+	await page.locator('.knowledge-group > button').click();
+	await page.locator('.knowledge-tool').first().waitFor();
 		assert.equal(await page.locator('.knowledge-tool').first().locator('.thinking-label').innerText(), lang === 'zh' ? '查看知识来源' : 'View knowledge sources');
 		assert.match(await page.locator('.knowledge-tool.err').innerText(), /Error/);
+		await page.locator('.knowledge-group > button').click();
+		assert.match(await page.locator('.knowledge-group > button').innerText(), /Error/);
+		await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool', { detail: { toolCallId: 'source_search' } })));
+		await page.locator('.knowledge-tool.err').waitFor();
+		assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'true');
 		for (const width of [1440, 390]) {
 			await page.setViewportSize({ width, height: 1000 });
 			for (const theme of ['light', 'dark']) {
@@ -104,6 +119,20 @@ try {
 				assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 				await page.screenshot({ path: `tests/scratch/knowledge-${lang}-${width}-${theme}.png` });
 			}
+		}
+	}
+	running = true;
+	messages.splice(0, messages.length, {id:'running-user',role:'user',content:[{type:'text',text:'Check status layout'}]}, {id:'running-tool',role:'assistant',content:[{type:'toolCall',id:'long-name',name:'diagnostic_'.repeat(20),argumentsText:'{}'}]});
+	for (const lang of ['zh', 'en']) {
+		await page.evaluate(lang => localStorage.setItem('pi-harness:lang', lang), lang);
+		await page.reload();
+		const status = page.locator('.toolcall-status');
+		await status.waitFor();
+		for (const width of [1440, 390]) {
+			await page.setViewportSize({width,height:900});
+			const layout = await status.evaluate(el => ({display:getComputedStyle(el).display,gap:getComputedStyle(el).gap,width:el.getBoundingClientRect().width}));
+			assert(['flex', 'inline-flex'].includes(layout.display)); assert.equal(layout.gap, '6px'); assert(layout.width > 20);
+			assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 		}
 	}
 	console.log('PASS action, JSON highlight, expansion, raw download, knowledge status rows, dark and mobile');
