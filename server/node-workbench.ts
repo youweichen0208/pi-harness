@@ -104,6 +104,9 @@ export class NodeWorkbench {
 		if (!(node.localUsername ?? node.username) || unsupportedOptions(node).length) return "missing";
 		return node.sourceCredential || (node.auth === "key" && node.keyPath) ? "source" : "missing";
 	}
+	remoteNodeChoices() {
+		return this.nodes.filter(node => !node.sourceMissing).map(({ id, name, host, defaultDir }) => ({ id, name, host, defaultDir }));
+	}
 	private state(clientId: string): Record<string, unknown> {
 		return { sources: this.sources,   nodes: this.nodes.map((node) => ({ ...node, username: node.localUsername ?? node.username, authStatus: this.authStatus(clientId, node), auth: node.localAuth ?? node.auth, unsupported: unsupportedOptions(node), hasSecret: this.secrets.has(`node:${node.id}:secret`) || this.transientSecrets.has(identity(clientId, node.id)), fingerprint: node.fingerprint })), connections: [...this.connections.values()].filter((c) => c.clientId === clientId).map((c) => ({ nodeId: c.nodeId, connectedAt: c.connectedAt, latencyMs: c.connectedAt ? c.connectedAt - c.startedAt : undefined, status: c.ready ? "connected" : "connecting", agent: c.agent?.snapshot(), terminals: [...c.terminals.values()].map((t) => ({ id: t.id, conversationId: t.conversationId, busy: t.busy || t.initializing, output: t.buffer, welcome: t.welcome })) })) };
 	}
@@ -480,7 +483,21 @@ export class NodeWorkbench {
 		if (count) this.save();
 		return { count };
 	}
-	private async connect(clientId: string, node: Node, overrideSecret?: string, req?: Request): Promise<void> {
+	/** Ordinary-chat lease: reuse authentication and trust, without creating a node Agent. */
+	async acquireExecConnection(clientId: string, nodeId: string, authorized: () => boolean): Promise<{ client: Client; cwd: string; assertCurrent(): void }> {
+		if (this.disposed || !authorized()) throw new Error("Remote authorization unavailable");
+		const node = this.node(nodeId);
+		if (!this.connections.get(identity(clientId, nodeId))?.ready) await this.connect(clientId, node, undefined, undefined, false);
+		const connection = this.connection(clientId, nodeId);
+		const assertCurrent = () => {
+			if (this.disposed || !authorized()) throw new Error("Remote authorization expired");
+			this.ensureCurrent(connection);
+		};
+		assertCurrent();
+		return { client: connection.client, cwd: node.defaultDir || "/", assertCurrent };
+	}
+
+	private async connect(clientId: string, node: Node, overrideSecret?: string, req?: Request, prepareAgent = true): Promise<void> {
 		const auth = node.localAuth ?? node.auth;
 		const unsupported = unsupportedOptions(node);
 		if (node.sourceMissing || unsupported.some(reason => !["key", "authentication", "authentication-profile"].includes(reason))) throw new Error("来源已移除或配置包含暂不支持的选项，请检查节点详情");
@@ -536,7 +553,7 @@ export class NodeWorkbench {
 			c.ready = true; c.connectedAt = Date.now(); node.lastConnected = c.connectedAt; this.save(); this.broadcastState();
 			// Preparing the local SDK session performs no model request. An Agent
 			// configuration failure must leave SSH and the manual terminal usable.
-			try { await this.startAgent(clientId, { type: "node_request", action: "agent_start", requestId: randomUUID(), nodeId: node.id }); }
+			try { if (prepareAgent) await this.startAgent(clientId, { type: "node_request", action: "agent_start", requestId: randomUUID(), nodeId: node.id }); }
 			catch (error) { this.ensureCurrent(c); this.emit(clientId, "failure", { action: "agent_start", message: (error as Error).message }, { nodeId: node.id }); }
 		} catch (e) { this.drop(c); client.end(); if (keyChanged) throw new Error("主机密钥已变化，连接已阻止；请核实节点身份"); if ((e as { level?: string }).level === "client-authentication") throw new NodeCredentialError("身份验证失败，请检查用户名、密码或用户密钥。"); throw e; }
 	}

@@ -352,6 +352,8 @@ export function TraceWaterfall({ run, details }: { run: UiTraceRun; details: boo
 								<span role="status">{feedback}</span>
 								<div className="wf-footnotes">
 									<span><FiInfo aria-hidden="true" />{t("wfOutputHint")} · {request.firstOutputKind ?? t("wfUnknownKind")}</span>
+									<span>{t("traceNativeUsage")}: input {request.usage?.input ?? "—"} · output {request.usage?.output ?? "—"} · cacheRead {request.usage?.cacheRead ?? "—"} · cacheWrite {request.usage?.cacheWrite ?? "—"}</span>
+									<span>{t("traceContextEstimate")}: {request.contextTokens ?? "—"} · {request.contextTokenSource ?? "—"}</span>
 									<span>{t("traceToolGap")} · {ms(request.toolToProviderGapMs)}</span>
 								</div>
 							</details>

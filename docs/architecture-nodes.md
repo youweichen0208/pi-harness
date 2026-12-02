@@ -104,3 +104,13 @@ Xshell 显式 PrivateKey／PublicKeyFile 路径优先于 UserKey 密钥名称；
 自动发现回归：`tests/unit/node-discovery.test.ts` 使用临时 SSH / Xshell 来源验证自动接入、并发去重、增量同步、暂停与重启、既有选择范围和销毁隔离；`tests/node-discovery-browser-test.mjs` 使用本地 WebSocket 夹具验证打开、定时、焦点刷新及切页停止发现。
 
 #201：自动回报识别扩展至已请求的主／次设备属性（DA）和设备状态（DSR），沿用一次性匹配、5 秒过期、16 项上限及真实输入清理。未请求回报仍视作输入；真实 Bash PTY 回归验证设备查询完成后 AI 可以接管。
+
+## 普通聊天关联节点（协议 v71）
+
+输入框上方可关联一个已保存 SSH 节点，或解除关联。`POST /api/remote-node` 使用 protocol.ts 的 RemoteNodeRequest/RemoteNodeState，校验同源、clientId、cwd、活动 conversationId、sessionId 与 quiesce；Wiki 拒绝访问。运行中的 Agent 或后台任务结束前不能改变关联。授权仅驻留内存，绑定客户端、对话与运行实例；切换对话不转移，新会话、扩展重载和服务重启后重新选择。
+
+remote_exec 不接受主机或凭据参数，使用已关联节点的认证、主机指纹与连接管理，打开独立 exec 通道，不占手动终端、不创建节点 Agent。每条命令使用绝对 cwd（缺省为节点 defaultDir 或 /），不保存 shell 状态。写操作和不能判定为只读的命令通过当前对话扩展确认，确认后再次检查连接和授权。首次认证、主密码解锁和指纹确认仍在 SSH 工作台完成。
+
+节点必须提供 POSIX Python 3 与进程组信号能力；探测失败拒绝执行。Python supervisor 在节点上执行期限和停止，保留部分输出并回传终态。收到停止回执才报告 stopped；缺回执、断线或截止后观测超时报告 interrupted，不把关闭通道当成远程进程已结束，也不重放命令。常规子进程组受监督，不承诺约束主动逃离进程组的程序。
+
+remote_task 提供 list/read/wait/stop，只列出当前会话远程任务；bash_task 可管理该会话全部后台任务。任务回执包含 nodeId、cwd、deadlineAt。通知、分支归属、一次消费与重启中断沿用后台命令契约。连接复用与超时夹具见 tests/remote-execution-test.mjs；不以本机夹具替代生产网络延迟实测。

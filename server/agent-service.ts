@@ -219,6 +219,7 @@ export { workspacePath };
  */
 
 export class ClientSession {
+	private readonly snapshotStats = new WeakMap<AgentSession, { messages: AgentMessage[]; length: number; model: unknown; prompt: string; revision: unknown; stats: UiState["stats"] }>();
 	readonly clientId: string;
 	/** Bounded snapshot sampler; per-message byte scans require detail mode. */
 	readonly timings = new SnapshotTimings();
@@ -679,7 +680,7 @@ export class ClientSession {
 					recordEvidence: evidence => sessionManager.appendCustomEntry(KNOWLEDGE_EVIDENCE_ENTRY, { sessionId: sessionManager.getSessionId(), evidence }),
 					wiki: this.knowledgeWiki,
 				}));
-				extensionFactories.push({ name: "background-bash", replaceable: true, factory: backgroundBash(sessionManager, settings, () => this.scheduleSnapshot(), view => executionTrace?.backgroundCommand(view)) });
+				extensionFactories.push({ name: "background-bash", replaceable: true, factory: backgroundBash(sessionManager, settings, () => this.scheduleSnapshot(), view => executionTrace?.backgroundCommand(view), { clientId: this.clientId, conversationId: () => [...this.convs.values()].find(item => item.session.sessionManager === sessionManager && !item.wiki)?.id }) });
 				if (process.env.PI_EMBEDDED_BROWSER === "1" && process.send) extensionFactories.push({
 					name: "pi-harness-browser", factory: embeddedBrowser(this.clientId, global => {
 						const conv = [...this.convs.values()].find(item => item.session.sessionManager === sessionManager && !item.wiki);
@@ -934,12 +935,14 @@ export class ClientSession {
 			const session = conv.session;
 			const reload = session.reload.bind(session);
 			session.reload = async options => {
+				this.snapshotStats.delete(session);
 				conv.webUi.dispose();
 				conv.webUi = new WebUIContext(msg => this.emit(msg), conv.id, () => `${conv.cwd} · ${conv.title}`);
 				await reload({ ...options, beforeSessionStart: async () => {
 					session.extensionRunner.setUIContext(conv.webUi, "rpc");
 					await options?.beforeSessionStart?.();
 				} });
+				this.snapshotStats.delete(session);
 				this.notifyExtensionDiagnostics(conv);
 			};
 		}
@@ -981,9 +984,9 @@ export class ClientSession {
 		});
 		const unsubscribe = conv.session.subscribe((event) => {
 			if (conv.session !== session || conv.runtime !== runtime) return;
-			const traceStart = this.executionTraces.enabled ? performance.now() : 0;
+			const finishTrace = event.type === "agent_settled" ? () => {} : this.executionTraces.beginHost(session.sessionId, "onEvent");
 			try { this.onEvent(conv, event); }
-			finally { if (traceStart) this.executionTraces.measureHost(session.sessionId, "onEvent", traceStart); }
+			finally { finishTrace(); }
 		});
 		conv.unsubscribe = unsubscribe;
 		this.scheduleSnapshot();
@@ -1027,6 +1030,8 @@ export class ClientSession {
 	/** Cancel every watchdog of a conversation (removeConversation / dispose). */
 
 	private onEvent(conv: Conversation, event: AgentSessionEvent): void {
+		if (event.type !== "message_update") this.snapshotStats.delete(conv.session);
+		if (event.type === "compaction_start") this.executionTraces.forSession(conv.session.sessionId)?.recordCompactionConfig(conv.session.settingsManager.getCompactionSettings(conv.session.model));
 		if (event.type === "agent_start" || event.type === "compaction_start" || event.type === "compaction_end") this.executionTraces.forSession(conv.session.sessionId)?.observe(event, conv.id);
 		const contextTokens = event.type === "compaction_start" ? conv.session.getContextUsage()?.tokens ?? undefined : event.type === "compaction_end" && event.result ? conv.session.messages.reduce((total, message) => total + estimateTokens(message), 0) : undefined;
 		conv.recovery = recoveryEvent(conv.recovery, event, Date.now(), contextTokens);
@@ -1408,21 +1413,29 @@ export class ClientSession {
 		};
 		try {
 			const ts = this.timings.enabled ? performance.now() : -1;
-			const s = this.session.getSessionStats();
-			stats = {
-				totalMessages: s.totalMessages,
-				tokens: s.tokens,
-				cost: s.cost,
-				cacheWarming: cacheWarmingView(this.session),
-				contextUsage: s.contextUsage
-					? {
-							tokens: s.contextUsage.tokens,
-							contextWindow: s.contextUsage.contextWindow,
-							percent: s.contextUsage.percent,
-						}
-					: stats.contextUsage,
-				contextParts: estimateContextParts(this.session.messages, this.session.systemPrompt, s.contextUsage?.tokens ?? null),
-			};
+			const session = conv.session;
+			const cached = this.snapshotStats.get(session);
+			const revision = conv.treeProjectionRevision;
+			if (cached && cached.messages === state.messages && cached.length === state.messages.length && cached.model === model && cached.prompt === session.systemPrompt && cached.revision === revision) {
+				stats = { ...cached.stats, cacheWarming: cacheWarmingView(session) };
+			} else {
+				const s = session.getSessionStats();
+				stats = {
+					totalMessages: s.totalMessages,
+					tokens: s.tokens,
+					cost: s.cost,
+					cacheWarming: cacheWarmingView(this.session),
+					contextUsage: s.contextUsage
+						? {
+								tokens: s.contextUsage.tokens,
+								contextWindow: s.contextUsage.contextWindow,
+								percent: s.contextUsage.percent,
+							}
+						: stats.contextUsage,
+					contextParts: estimateContextParts(this.session.messages, this.session.systemPrompt, s.contextUsage?.tokens ?? null),
+				};
+				this.snapshotStats.set(session, { messages: state.messages, length: state.messages.length, model, prompt: session.systemPrompt, revision, stats });
+			}
 			if (ts >= 0) {
 				// Named as the remainder of light_state minus the two children the
 				// report subtracts; a separate per-block name would silently fall
@@ -1518,7 +1531,7 @@ export class ClientSession {
 	private emitSnapshotNow(forceFull = false): void {
 		if (this.disposed) return;
 		const tsnap = this.timings.enabled ? performance.now() : -1;
-		const traceStart = this.executionTraces.enabled ? performance.now() : 0;
+		const finishTrace = this.executionTraces.beginHost(this.session.sessionId, "snapshot_build");
 		const cur = this.currentMessages();
 		const prev = this.emittedMessages;
 		let incremental =
@@ -1567,7 +1580,7 @@ export class ClientSession {
 			this.timings.add(`snapshot_total:${kind}`, elapsed);
 			this.timings.count(`snapshot_generated:${kind}`);
 		}
-		if (traceStart) this.executionTraces.measureHost(this.session.sessionId, "snapshot_build", traceStart);
+		finishTrace();
 		this.emit(msg);
 	}
 
@@ -1760,7 +1773,7 @@ export class ClientSession {
 		}, interval);
 	}
 
-	private async exportSession(context: { conversationId: string; requestId: string }, format: SessionExportFormat): Promise<void> {
+	private async exportSession(context: { conversationId: string; requestId: string }, format: SessionExportFormat, original = false): Promise<void> {
 		const conv = this.convs.get(context.conversationId);
 		if (this.disposed || !conv || this.activeId !== conv.id) {
 			this.emit({ type: "notice", conversationId: context.conversationId, level: "error", text: "导出对话不可用" });
@@ -1770,13 +1783,12 @@ export class ClientSession {
 		const sessionId = session.sessionId;
 		try {
 			const download = await this.sessionExports.create(this.clientId, conv.id, session, format, () =>
-				!this.disposed && this.activeId === conv.id && this.convs.get(conv.id) === conv && conv.session === session && session.sessionId === sessionId);
+				!this.disposed && this.activeId === conv.id && this.convs.get(conv.id) === conv && conv.session === session && session.sessionId === sessionId,
+				original ? summary => conv.webUi.confirm("导出原文 / Export original", `原文可能包含凭据。仅确认本次内容，60 秒后失效。 / Original may contain credentials. This confirmation expires in 60 seconds.\n${JSON.stringify(summary.counts)}`, { timeout: 60_000 }) : undefined);
 			this.emit({ type: "session_export", conversationId: conv.id, sessionId, token: download.token, name: download.name, format });
 			this.emit({
 				type: "notice", conversationId: conv.id, level: "info",
-				text: format === "html"
-					? "原生 HTML 包含完整会话树、系统提示词与工具内容，可能包含其他分支和敏感信息，请妥善保管。"
-					: "已生成当前分支的原生 JSONL 下载。",
+				text: `${original ? "原文导出 / Original export" : "脱敏导出 / Redacted export"} · ${JSON.stringify(download.redaction.counts)} · ${download.redaction.replacements} 处 / occurrences. ${format === "html" ? "包含完整会话树 / Includes the full session tree." : "仅当前分支 / Current branch only."}`,
 			});
 		} catch (error) {
 			this.emit({ type: "notice", conversationId: conv.id, level: "error", text: `导出会话失败：${(error as Error).message}` });
@@ -1805,7 +1817,7 @@ export class ClientSession {
 		startNewSession: () => this.startNewSession(),
 		restartSession: (conversationId) => this.restartSession(conversationId),
 		traceCommand: (context, format) => this.traceRequest({ type: "trace_get", reqId: `command-${context.requestId}`, conversationId: context.conversationId, open: true, ...(format ? { export: format } : {}) }),
-		exportCommand: (context, format) => this.exportSession(context, format),
+		exportCommand: (context, format, original) => this.exportSession(context, format, original),
 		treeCommand: async (name, args, context) => {
 				const conv = this.conv;
 				if (conv.id !== context.conversationId) return;

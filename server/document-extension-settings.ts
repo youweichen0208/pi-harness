@@ -5,6 +5,8 @@ import { join, resolve } from "node:path";
 
 export interface DocumentExtensionSettings {
 	backgroundEnabled: boolean;
+	/** User configured lifetime in seconds; zero explicitly permits persistent tasks. */
+	backgroundMaxSeconds?: number;
 	/** Authorize provisional desktop-control sessions while allowing explicit per-session choices to override it. */
 	desktopDefaultEnabled: boolean;
 	/** Allow ordinary conversations of the Desktop client to use background browser text and navigation actions. */
@@ -33,6 +35,10 @@ function validate(value: Record<string, unknown>): DocumentExtensionSettings {
 			if (typeof value[key] !== "boolean") throw new Error(`${key} must be a boolean`);
 			result[key] = value[key];
 		}
+	}
+	if (value.backgroundMaxSeconds !== undefined) {
+		if (typeof value.backgroundMaxSeconds !== "number" || !Number.isSafeInteger(value.backgroundMaxSeconds) || value.backgroundMaxSeconds < 0 || value.backgroundMaxSeconds > 604800) throw new Error("backgroundMaxSeconds must be 0..604800 seconds");
+		result.backgroundMaxSeconds = value.backgroundMaxSeconds;
 	}
 	return result;
 }

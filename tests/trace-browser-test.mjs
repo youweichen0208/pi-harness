@@ -52,7 +52,7 @@ async function send(page, text) {
 	await page.locator(".composer-action.send").click();
 }
 async function openTrace(page) {
-	await page.getByRole("button", { name: "执行 Trace", exact: true }).click();
+	await send(page, "/trace");
 	await page.locator(".trace-workbench").waitFor();
 }
 async function reload(page, port) {
@@ -70,7 +70,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1440, height: 960 }, acceptDownloads: true });
 	const errors = []; page.on("pageerror", error => errors.push(error.message));
 	await reload(page, port);
-	await send(page, "Run the trace tool fixture.");
+	await send(page, "Run the trace tool fixture. CODEHUB_TOKEN=fake-browser-secret");
 	await page.locator(".msg-assistant").filter({ hasText: "TRACE_DONE" }).waitFor();
 	await openTrace(page);
 	await page.locator(".trace-run-list > button").waitFor();
@@ -124,6 +124,7 @@ try {
 	const htmlDownload = await htmlEvent;
 	const htmlPath = await htmlDownload.path();
 	const html = readFileSync(htmlPath, "utf8");
+	assert(!html.includes("fake-browser-secret"));
 	assert(html.includes(escapedAttack));
 	for (const raw of ["<script", "<iframe", "<img", "<meta http-equiv=\"refresh\"", 'href="javascript:']) assert(!html.includes(raw), `raw active markup: ${raw}`);
 	assert(html.includes("Execution trace"));
@@ -189,12 +190,25 @@ try {
 	assert(nativeHtmlDownload.suggestedFilename().endsWith(".html"));
 	assert(nativeHtml.includes("<html"));
 	assert(!nativeHtml.includes("pi-harness session export"));
+	assert(!nativeHtml.includes("fake-browser-secret"));
+	const nativePayload = Buffer.from(nativeHtml.match(/<script id="session-data" type="application\/json">([^<]+)<\/script>/)[1], "base64").toString();
+	assert(!nativePayload.includes("fake-browser-secret"));
+	const nativePath = join(root, "native-redacted.html");
+	copyFileSync(await nativeHtmlDownload.path(), nativePath);
+	const nativePage = await browser.newPage();
+	const nativeErrors = []; nativePage.on("pageerror", error => nativeErrors.push(error.message));
+	await nativePage.goto(pathToFileURL(nativePath).href);
+	await nativePage.getByText("TRACE_DONE", { exact: false }).first().waitFor();
+	assert.deepEqual(nativeErrors, []);
+	await nativePage.close();
 	const nativeJsonlEvent = page.waitForEvent("download");
 	await send(page, "/export jsonl");
 	const nativeJsonlDownload = await nativeJsonlEvent;
 	const nativeJsonl = readFileSync(await nativeJsonlDownload.path(), "utf8");
 	assert(nativeJsonlDownload.suggestedFilename().endsWith(".jsonl"));
 	assert(nativeJsonl.includes('"type":"message"'));
+	assert(!nativeJsonl.includes("fake-browser-secret"));
+	for (const line of nativeJsonl.trim().split("\n")) JSON.parse(line);
 	await send(page, "/export ../outside");
 	await page.locator(".notice").filter({ hasText: "仅支持受控下载" }).waitFor();
 	assert.equal(modelRequests, requestsBeforeExports, "native and trace exports never call the model");

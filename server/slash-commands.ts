@@ -24,7 +24,7 @@ export interface SlashHost {
 	isModelVisible?: (provider: string) => boolean;
 	treeCommand?: (name: string, args: string, context: { conversationId: string; requestId: string }) => Promise<void>;
 	traceCommand?: (context: { conversationId: string; requestId: string }, format?: "html" | "json") => void;
-	exportCommand?: (context: { conversationId: string; requestId: string }, format: "html" | "jsonl") => Promise<void>;
+	exportCommand?: (context: { conversationId: string; requestId: string }, format: "html" | "jsonl", original?: boolean) => Promise<void>;
 	emit: (msg: ServerMessage) => void;
 	/** 当前工作目录（/cwd 无参数时回显）。 */
 	cwd: () => string;
@@ -164,13 +164,16 @@ export class SlashCommandsService {
 				this.host.traceCommand?.(context, args.toLowerCase() === "json" ? "json" : "html");
 				return true;
 			case "export": {
-				const format = !args || args === "html" ? "html" : args === "jsonl" ? "jsonl" : undefined;
+				const parts = args.trim().split(/\s+/).filter(Boolean);
+				const original = parts.at(-1) === "--original";
+				if (original) parts.pop();
+				const format = !parts.length || parts.length === 1 && parts[0] === "html" ? "html" : parts.length === 1 && parts[0] === "jsonl" ? "jsonl" : undefined;
 				if (!format) {
-					this.host.emit({ type: "notice", conversationId: context.conversationId, level: "error", text: "用法：/export [html|jsonl]。Web 导出仅支持受控下载，不接受文件路径。" });
+					this.host.emit({ type: "notice", conversationId: context.conversationId, level: "error", text: "用法：/export [html|jsonl] [--original]。Web 导出仅支持受控下载，不接受文件路径。" });
 					return true;
 				}
 				if (!this.host.exportCommand) throw new Error("Session export unavailable");
-				await this.host.exportCommand(context, format);
+				await this.host.exportCommand(context, format, original);
 				return true;
 			}
 			case "tree": case "clone": case "fork": case "name":

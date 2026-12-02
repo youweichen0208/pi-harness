@@ -158,7 +158,7 @@ async function verifyBackgroundCommands(a, b) {
 	assert.equal(calls, beforeStop, "stopped process does not wake model");
 	scriptedCalls.push({ name: "bash", args: { command: longCommand, background: true, timeout: 1 } });
 	a.send({ type: "prompt", text: "Timeout in background", requestId: "background-timeout" });
-	await wait(() => a.state.backgroundCommands.some(t => t.state === "failed" && /timed out/.test(t.error)) && !a.state.isStreaming && calls === beforeStop + 3, "explicit background timeout");
+	await wait(() => a.state.backgroundCommands.some(t => t.state === "timed_out" && /deadline/.test(t.error)) && !a.state.isStreaming && calls === beforeStop + 3, "explicit background timeout");
 	const stopStart = calls;
 	const stopId = `bg-${stopStart + 1}`;
 	scriptedCalls.push({ name: "bash", args: { command: longCommand, background: true, timeout: 15 } },

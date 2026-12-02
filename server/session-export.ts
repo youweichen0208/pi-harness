@@ -1,5 +1,7 @@
-import { randomUUID } from "node:crypto";
-import { chmod, mkdir, rm, stat } from "node:fs/promises";
+import { redactNativeHtml, redactNativeJsonl } from "./native-export-redaction.js";
+import type { RedactionSummary } from "./export-redaction.js";
+import { randomUUID, createHash } from "node:crypto";
+import { chmod, mkdir, rm, stat, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 
@@ -12,6 +14,7 @@ export interface SessionExportDownload {
 	path: string;
 	name: string;
 	format: SessionExportFormat;
+	redaction: RedactionSummary;
 }
 interface ExportRecord extends SessionExportDownload {
 	expiresAt: number;
@@ -47,12 +50,15 @@ export class SessionExportService {
 		session: AgentSession,
 		format: SessionExportFormat,
 		owned: () => boolean,
+		confirmOriginal?: (summary: RedactionSummary) => Promise<boolean>,
 	): Promise<SessionExportDownload> {
 		if (this.disposed || !owned()) throw new Error("Export conversation unavailable");
 		if (this.activeClients.has(clientId)) throw new Error("Another session export is already being prepared");
 		this.activeClients.add(clientId);
 		let outputPath: string | undefined;
 		try {
+			const revision = () => createHash("sha256").update(JSON.stringify({ entries: session.sessionManager.getEntries(), systemPrompt: session.systemPrompt, tools: session.getAllTools?.() })).digest("hex");
+			const preparedRevision = revision();
 			const entries = session.sessionManager.getEntries().length;
 			if (entries > this.limits.entries) throw new Error(`Session has too many entries to export (${entries})`);
 			const sessionFile = session.sessionFile;
@@ -76,18 +82,29 @@ export class SessionExportService {
 			const output = await stat(outputPath);
 			if (!output.isFile() || output.size > this.limits.outputBytes) throw new Error("Exported file is too large to download");
 			if (this.disposed || !owned()) throw new Error("Export conversation unavailable");
+			const original = await readFile(outputPath, "utf8");
+			const redacted = format === "html" ? redactNativeHtml(original) : redactNativeJsonl(original);
+			if (Buffer.byteLength(redacted.value) > this.limits.outputBytes) throw new Error("Exported file is too large to download");
+			if (confirmOriginal) {
+				const digest = createHash("sha256").update(original).digest("hex");
+				const confirmationStarted = performance.now();
+				if (!await confirmOriginal(redacted.summary)) throw new Error("Original export cancelled");
+				if (performance.now() - confirmationStarted > 60_000 || !owned() || this.disposed || revision() !== preparedRevision) throw new Error("Export content changed or confirmation expired; prepare a new export");
+				if (createHash("sha256").update(await readFile(outputPath)).digest("hex") !== digest) throw new Error("Export content changed; prepare a new export");
+			} else await writeFile(outputPath, redacted.value, { mode: 0o600 });
+			if (this.disposed || !owned()) throw new Error("Export conversation unavailable");
 			const safeSession = sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "session";
 			const token = randomUUID();
 			const record: ExportRecord = {
 				token, clientId, conversationId, sessionId, path: outputPath,
-				name: `pi-session-${safeSession}.${format}`, format,
+				name: `pi-session-${safeSession}.${format}`, format, redaction: redacted.summary,
 				expiresAt: Date.now() + this.limits.ttlMs, used: false,
 				timer: setTimeout(() => { void this.expire(token); }, this.limits.ttlMs),
 			};
 			record.timer.unref();
 			this.records.set(token, record);
 			const { token: downloadToken, clientId: owner, conversationId: conversation, sessionId: id, path, name, format: kind } = record;
-			return { token: downloadToken, clientId: owner, conversationId: conversation, sessionId: id, path, name, format: kind };
+			return { token: downloadToken, clientId: owner, conversationId: conversation, sessionId: id, path, name, format: kind, redaction: record.redaction };
 		} catch (error) {
 			if (outputPath) await rm(outputPath, { force: true }).catch(() => {});
 			throw error;
@@ -105,7 +122,7 @@ export class SessionExportService {
 		record.used = true;
 		clearTimeout(record.timer);
 		const { token: downloadToken, clientId: owner, conversationId: conversation, sessionId: id, path, name, format } = record;
-		return { token: downloadToken, clientId: owner, conversationId: conversation, sessionId: id, path, name, format };
+		return { token: downloadToken, clientId: owner, conversationId: conversation, sessionId: id, path, name, format, redaction: record.redaction };
 	}
 
 	async finish(token: string): Promise<void> {

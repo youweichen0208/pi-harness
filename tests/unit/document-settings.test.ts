@@ -35,3 +35,13 @@ describe("document extension settings", () => {
 		expect(() => getDocumentSettings()).toThrow(/browserGlobalEnabled must be a boolean/);
 	});
 });
+
+it("persists user task lifetimes including explicit persistent permission", () => {
+	settingsFile();
+	updateDocumentSettings({ backgroundMaxSeconds: 3600 });
+	expect(getDocumentSettings().backgroundMaxSeconds).toBe(3600);
+	updateDocumentSettings({ backgroundMaxSeconds: 0 });
+	expect(getDocumentSettings().backgroundMaxSeconds).toBe(0);
+	for (const value of [-1, 604801, 1.5, Infinity]) expect(() => updateDocumentSettings({ backgroundMaxSeconds: value })).toThrow();
+	expect(getDocumentSettings().backgroundMaxSeconds).toBe(0);
+});

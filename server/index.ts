@@ -1,3 +1,5 @@
+import { configureRemoteConnections } from "./remote-context.js";
+import { installRemoteRoutes } from "./remote-routes.js";
 import { controlCommand } from "./background-bash.js";
 import { scmOperation } from "./scm-operation.js";
 import { installNoteAssets } from "./note-assets.js";
@@ -511,6 +513,8 @@ const service = new AgentService(
 );
 
 const nodeWorkbench = new NodeWorkbench(DATA_DIR);
+configureRemoteConnections(nodeWorkbench);
+installRemoteRoutes(app, service, nodeWorkbench, originAllowed);
 // The desktop app points this at the CLI's file so both list the same workspaces.
 const localWorkspacesFile = join(DATA_DIR, "project-workspaces.json");
 const workspacesFile = resolve(process.env.PI_WEB_WORKSPACES_FILE || localWorkspacesFile);
@@ -661,7 +665,7 @@ wss.on("connection", (ws) => {
 		// another tab already did (multi-tab share). Byte scans are detail-only.
 		const attached = clientId ? service.get(clientId) : undefined;
 		const timings = attached?.timings;
-		const traceSerializeStart = attached?.executionTraces.enabled ? performance.now() : 0;
+		const finishSerializeTrace = attached?.executionTraces.beginHost(attached.session.sessionId, "ws_serialize");
 		const sampled = timings?.enabled ? timings : undefined;
 		const detailed = timings?.detailed ? timings : undefined;
 		const bufferedBefore = sampled ? ws.bufferedAmount : 0;
@@ -674,7 +678,7 @@ wss.on("connection", (ws) => {
 			sampled.count("ws_buffered_amount_total", bufferedBefore);
 			sampled.count(`snapshot_kind:${msg.type}`);
 		}
-		if (attached && traceSerializeStart) attached.executionTraces.measureHost(attached.session.sessionId, "ws_serialize", traceSerializeStart);
+		finishSerializeTrace?.();
 		const tb = detailed ? performance.now() : 0;
 		const wireBytes = detailed ? Buffer.byteLength(wire, "utf8") : 0;
 		if (detailed && tb) {
@@ -686,9 +690,9 @@ wss.on("connection", (ws) => {
 		}
 		if (msg.type === "snapshot") lastSnapshotBytes = wire.length * 2;
 		const tsend = sampled ? performance.now() : 0;
-		const traceSendStart = attached?.executionTraces.enabled ? performance.now() : 0;
+		const finishSendTrace = attached?.executionTraces.beginHost(attached.session.sessionId, "ws_send");
 		ws.send(wire);
-		if (attached && traceSendStart) attached.executionTraces.measureHost(attached.session.sessionId, "ws_send", traceSendStart);
+		finishSendTrace?.();
 		if (sampled && tsend) {
 			sampled.add("ws_send", performance.now() - tsend);
 			sampled.count(`snapshot_sent:${msg.type}`);

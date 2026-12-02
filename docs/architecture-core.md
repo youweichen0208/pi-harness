@@ -106,7 +106,7 @@ SDK `tool_execution_update.partialResult` 是累计输出快照，服务端发�
 
 `server/execution-trace.ts` 默认通过原生 inline extension 的 `before_provider_request`、`after_provider_response`、`provider_stream_event` 与 SDK 生命周期事件记录执行 trace；`PI_TASK_TIMINGS=off/0/false` 停止新采集。Trace 不进入模型上下文，不保存提示词、工具参数、header 值或响应正文，但 session/run/request/tool/model 标识和时间仍属于非匿名 metadata。宿主 prompt accepted 使用独立 hostRequestId，SDK agent_start 使用随机 runId，并由宿主 `onEvent` 注入 conversationId，因此排队或自动续接的 run 也保留会话归属；host request 的映射仍可单独标记为 ambiguous。provider request、assistant timestamp、toolCallId/parentToolCallId 分层关联。response 只在同 session 唯一活动请求下归属，stream 另校验 provider/api/model；SDK 1.6.0 的 message 事件对象身份不稳定，使用经契约测试验证的 assistant timestamp 回退。并发、乱序或缺 hook 写 `ambiguous`/`unmeasured`，不猜测归属。
 
-所有耗时使用单调 wall clock；model/tool/host 采用分层区间并集，不把并行工具或嵌套宿主处理重复累加，也不把 wall time 称 CPU。`task_e2e`、`agent_active`、`queue_wait` 分开，模型与工具之间的空档只称 gap。trace 同时报告已识别请求覆盖率；完全不可见的内部请求不在分母中。首次助手输出事件为 SDK 报告的非空 delta（文本、思考或工具参数）或 toolcall_start，新记录通过 firstOutputKind 指明具体类别。根工具缺少结束时间时，工具并集及依赖该区间的未归因时间均标记未测量。每个 session 最多保留 50 个内存 run，registry 最多 32 个 session；每 run 最多 2048 个 host span、512 个 request、1024 个 tool 和 32 个 response attempt；run 外的 request/tool 分别最多保留 512/256 条，宿主请求最多 256 条。任何截断、请求归属歧义或请求区间不完整都会把受影响的精确聚合降级为 `null + unmeasured/ambiguous`，同时保留 observed lower bound，不能显示成 0。
+所有耗时使用单调 wall clock；model/tool/host 采用分层区间并集，不把并行工具或嵌套宿主处理重复累加，也不把 wall time 称 CPU。`task_e2e`、`agent_active`、`queue_wait` 分开，模型与工具之间的空档只称 gap。trace 同时报告已识别请求覆盖率；完全不可见的内部请求不在分母中。首次助手输出事件为 SDK 报告的非空 delta（文本、思考或工具参数）或 toolcall_start，新记录通过 firstOutputKind 指明具体类别。根工具缺少结束时间时，工具并集及依赖该区间的未归因时间均标记未测量。每个 session 最多保留 50 个内存 run，registry 最多 32 个 session；每 run 的 Host 在线聚合保留每类最慢 10 个样本（旧 measureHost 路径最多 2048 条）、512 个 request、1024 个 tool 和 32 个 response attempt；run 外的 request/tool 分别最多保留 512/256 条，宿主请求最多 256 条。请求／工具截断、旧 Host 记录截断、请求归属歧义或请求区间不完整会把受影响的精确聚合降级；新 Host 在线聚合的样本裁剪不影响完整区间并集。受影响的指标降级为 `null + unmeasured/ambiguous`，同时保留 observed lower bound，不能显示成 0。
 
 `server/trace-store.ts` 将 run_start、provider_request、tool_end、run_settled 以 JSONL 写入 `<dataDir>/traces/`，文件名是 sessionId 的 SHA-256 前缀，权限为私有目录/文件，不提供任意路径读取。重启后未闭合 run 显示 `interrupted`；合法末尾截断可恢复，中间损坏转为 quarantine，原文件不删除。完整旧 run（包括历史 interrupted）原子压缩，活跃 run 不压缩；2MiB 是单文件压缩触发阈值而非严格字节保证，全局超过 64MiB 时优先删除最旧的非当前 session 文件。写盘失败只降级 trace 并发送一次 warning，不进入 Agent/SDK 事件链。`persistence` 中的 appendAttempts/appendedRecords/compactions/prunedFiles 是纯数值计数器，供容量与开销验收使用，不包含正文。
 
@@ -292,3 +292,17 @@ SDK started/queued 只证明当时接收，**不表示模型完成、transcript 
 图片设置目录协议 v70：`get_image_models` / `image_models` 仅查询当前普通会话，携带 reqId/conversationId，返回原生 Codemode 状态和 provider/id/name，不传凭据。响应前复核 Runtime、来源版本、重载版本及配置事件版本；前端按当前浮层实例请求匹配。详见 [插件架构](architecture-plugins.md) 与 [1.7 升级记录](pi-1.7-upgrade.md)。
 
 Trace 的 provider_requests_total 是已识别 SDK 请求数，responseAttempts 是原生响应回调记录，不等同于全部 HTTP 请求；相同状态码不去重。无法观察的网络阶段保留 unmeasured/ambiguous。费用只取原生 Usage，reasoning/imageOutput 是子项，不再次累加。
+
+导出脱敏：Trace HTML 与原生 HTML／JSONL 默认生成脱敏副本，扫描密码、命名 token、Bearer、连接串与私钥，并替换已识别值的重复位置。原生 HTML 按 SDK 1.7 的单一 base64 session-data 契约解码，连同所有分支、系统提示、工具定义及预渲染内容处理；结构不匹配即拒绝并清理临时文件。原会话文件不改写。命中计数只包含类别和数量，不包含秘密值。
+
+原生原文导出使用 `/export [html|jsonl] --original`，通过当前客户端／对话的 WebUI 确认桥显示类别计数，60 秒超时。确认后复核会话条目修订、导出文件摘要和归属；变化或取消即清理并要求重新准备。每次导出独立确认，不复用下载 token。Trace 工作台的「导出原文」同样逐次确认，绑定当前窗口的会话与准备内容并检查 60 秒有效期；默认 HTML 仍脱敏，JSON 入口只导出 metadata。
+
+Trace 请求保存原生 message_end 的 input/output/cacheRead/cacheWrite，缺失字段不补零；这是 SDK 返回的用量口径，不额外计费。重复结束事件不覆盖已记录用量。预算推导的 contextTokens 标记为 sdk_estimate，不能与原生输入用量混称。
+
+原生压缩阈值可在 pi settings.json 的 compaction.modelOverrides 中按完整 provider/model-id 设置 reserveTokens 与 keepRecentTokens，例如 `{"compaction":{"modelOverrides":{"provider/model-id":{"reserveTokens":16384,"keepRecentTokens":12000}}}}`。每项依次采用模型覆盖、普通 compaction 设置、SDK 默认值；这些值不由 Trace 修改。原生 prompt compaction 会改变模型上下文；TraceStore 的日志压缩只整理本地诊断文件，两者互不替代。
+
+Trace 的 processObservation 使用每进程共享的事件循环延迟直方图（20ms 分辨率），报告采集起点、PID、样本数及 p99/max/mean；未采样时为 null。它包含该进程所有客户端和会话的影响，不属于单个 run 的精确归因。快照历史统计与上下文拆分按会话、消息数组及长度、模型、系统提示和树投影修订缓存；非 message_update 事件使缓存失效，缓存预热状态仍单独刷新。
+
+Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 run 聚合、每类 Host 统计、压缩与逐请求 token 来源；详细诊断 JSON 按需下载，保留逐请求时序和最慢 Host 样本。两种 JSON 均不含正文并执行已知凭据脱敏。edit 失败只对 SDK 已返回的诊断分类 exact_match / overlap / other，摘要计数；原生 edit 精确匹配和重叠保护不变。匹配失败先重新读取文件，以最新原文重试；相邻或重叠替换应合并为一次替换。宿主不提供模糊匹配，也不宣称已达到真实 edit 失败率 <5%。
+
+SDK 1.7 的自动压缩判定为 contextTokens > contextWindow - reserveTokens，keepRecentTokens 控制压缩后保留的最近原文预算。若用户希望某个模型约 100k 时触发，应根据该模型实际 contextWindow 设置对应 reserveTokens，并用下一次请求的遥测验证；这不是硬性峰值保证，估算误差和单轮新增内容仍可能超过触发点。本次改动保持 SDK 默认设置，不把 Trace 中的 token 用量相加作为再次计费。

@@ -61,6 +61,7 @@ function commandIndicatorState(view: ToolView, state: ReturnType<typeof stateOf>
 		case "done": return "success";
 		case "stopped": return "cancelled";
 		case "failed":
+		case "timed_out":
 		case "interrupted": return "failed";
 	}
 	if (view.result) return view.result.isError ? "failed" : "success";

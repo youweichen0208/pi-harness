@@ -2,7 +2,7 @@ import { toggleDesktop } from "./desktop-control.js";
 import { piCliStatus } from "./pi-cli-status.js";
 import { extensionToolFailure } from "./extension-tools.js";
 import { nativeSkills } from "./skills-service.js";
-import { builtinExtensionsState, documentSettingsVersion, toggleBuiltinDocument } from "./builtin-extensions.js";
+import { builtinExtensionsState, documentSettingsVersion, toggleBuiltinDocument, updateTaskLifetime } from "./builtin-extensions.js";
 import { mkdirSync, readFileSync, writeFileSync, renameSync, statSync, realpathSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { killPidTree } from "./process-utils.js";
@@ -91,11 +91,15 @@ export function installExtensionsRoutes(app: Express, service: () => AgentServic
 		if (!cs || cs.cwd !== cwd || cs.switchingWorkspace || service().quiesceInfo().quiesced) { res.status(409).json({ error: "Workspace unavailable" }); return; }
 		const agentDir = getAgentDir();
 		try {
-			if (["builtin-list", "builtin-toggle"].includes(action)) {
+			if (["builtin-list", "builtin-toggle", "builtin-task-limit"].includes(action)) {
 				const desktopClient = process.env.PI_EMBEDDED_BROWSER === "1" && !!process.send && cs.clientId === process.env.PI_WEB_DESKTOP_CLIENT_ID;
 				const conversationId = req.body.conversationId;
 				const valid = () => cs.cwd === cwd && !cs.switchingWorkspace && cs.conversationId === conversationId && !service().quiesceInfo().quiesced;
 				if (!valid()) throw Error("Conversation changed; refresh and retry");
+				if (action === "builtin-task-limit") {
+					if (mutation || cs.activeIsWiki) throw Error("Task lifetime settings require ordinary chat");
+					updateTaskLifetime(req.body.seconds, req.body.version);
+				}
 				if (action === "builtin-toggle") {
 					if (mutation) throw Error("Extension manager busy");
 					if (req.body.id === "embedded-browser" && (!desktopClient || cs.activeIsWiki)) throw Error("Browser global authorization requires Desktop ordinary chat");

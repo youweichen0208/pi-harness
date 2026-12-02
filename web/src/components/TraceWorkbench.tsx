@@ -1,3 +1,4 @@
+import { redactExport } from "../../../server/export-redaction.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FiBox, FiClock, FiInfo, FiLayers, FiMonitor, FiTool, FiActivity, FiDownload, FiRefreshCw, FiSearch, FiX } from "react-icons/fi";
 import type { ClientMessage, TraceResult, UiState } from "../types";
@@ -7,9 +8,10 @@ import { randomUuid } from "../uuid";
 import { formatTraceMs, traceMetric, traceShare, traceRunsFilter } from "../trace-presentation";
 import { TraceWaterfall } from "./TraceWaterfall";
 import { renderTraceExportHtml, traceExportFileName } from "../trace-export";
+import { summarizeTrace } from "../trace-summary";
 
-function downloadTrace(format: "html" | "json", trace: NonNullable<TraceResult["trace"]>, state: UiState | null) {
-	const content = format === "html" ? renderTraceExportHtml(state, trace) : JSON.stringify(trace, null, 2);
+function downloadTrace(format: "html" | "json", trace: NonNullable<TraceResult["trace"]>, state: UiState | null, original = false, detailed = false) {
+	const content = format === "html" ? renderTraceExportHtml(state, trace, undefined, original) : JSON.stringify(redactExport(detailed ? trace : summarizeTrace(trace)).value);
 	const url = URL.createObjectURL(new Blob([content], { type: format === "html" ? "text/html;charset=utf-8" : "application/json;charset=utf-8" }));
 	const anchor = document.createElement("a");
 	anchor.href = url;
@@ -81,6 +83,20 @@ export function TraceWorkbench({ state, connected, send }: { state: UiState | nu
 		return () => window.clearInterval(timer);
 	}, [open, traceRunning, requestTrace]);
 
+
+	const exportSummary = useMemo(() => open && trace ? redactExport({ messages: state?.messages ?? [], trace }).summary : undefined, [open, trace, state?.messages]);
+	const downloadOriginal = () => {
+		if (!trace || !state) return;
+		const currentTrace = trace;
+		const currentState = state;
+		const content = JSON.stringify({ conversationId: state.conversationId, messages: state.messages, trace });
+		const preparedAt = Date.now();
+		if (!window.confirm(t("traceOriginalConfirm"))) return;
+		if (Date.now() - preparedAt > 60_000 || JSON.stringify({ conversationId: stateRef.current?.conversationId, messages: stateRef.current?.messages, trace: currentTrace }) !== content) {
+			setError(t("traceExportChanged")); return;
+		}
+		downloadTrace("html", currentTrace, currentState, true);
+	};
 	const runs = useMemo(() => traceRunsFilter(trace?.runs ?? [], query), [trace, query]);
 	const selected = runs.find(run => run.runId === selectedRunId) ?? runs.at(-1);
 	if (!open) return null;
@@ -94,9 +110,11 @@ export function TraceWorkbench({ state, connected, send }: { state: UiState | nu
 	];
 	return <div className="trace-modal-backdrop">
 		<section className="trace-workbench" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("traceTitle")} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setOpen(false); } }}>
-			<header className="trace-header"><div><FiActivity /><strong>{t("traceTitle")}</strong><span>{state?.conversationId}</span></div><div><button className="icon-button trace-download" aria-label={t("traceExportHtml")} title={t("traceExportHtml")} disabled={!trace} onClick={() => trace && downloadTrace("html", trace, state)}><FiDownload /><span>{t("traceDownload")} HTML</span></button><button className="icon-button trace-download" aria-label={t("traceExportJson")} title={t("traceExportJson")} disabled={!trace} onClick={() => trace && downloadTrace("json", trace, state)}><FiDownload /><span>{t("traceDownload")} JSON</span></button><button className="icon-button" aria-label={t("refresh")} title={t("refresh")} disabled={!connected || loading} onClick={requestTrace}><FiRefreshCw /><span>{t("refresh")}</span></button><button className="icon-button" aria-label={t("close")} title={t("close")} onClick={() => setOpen(false)}><FiX /><span>{t("close")}</span></button></div></header>
+			<header className="trace-header"><div><FiActivity /><strong>{t("traceTitle")}</strong><span>{state?.conversationId}</span></div><div><button className="icon-button trace-download" aria-label={t("traceExportHtml")} title={t("traceExportHtml")} disabled={!trace} onClick={() => trace && downloadTrace("html", trace, state)}><FiDownload /><span>{t("traceDownload")} HTML</span></button><button className="icon-button trace-download" aria-label={t("traceExportJson")} title={t("traceExportJson")} disabled={!trace} onClick={() => trace && downloadTrace("json", trace, state)}><FiDownload /><span>{t("traceDownload")} JSON</span></button><button className="icon-button trace-download" disabled={!trace} onClick={() => trace && downloadTrace("json", trace, state, false, true)}>{t("traceExportDetailed")}</button><button className="icon-button trace-download" disabled={!trace} onClick={downloadOriginal}>{t("traceExportOriginal")}</button><button className="icon-button" aria-label={t("refresh")} title={t("refresh")} disabled={!connected || loading} onClick={requestTrace}><FiRefreshCw /><span>{t("refresh")}</span></button><button className="icon-button" aria-label={t("close")} title={t("close")} onClick={() => setOpen(false)}><FiX /><span>{t("close")}</span></button></div></header>
 			{trace?.persistence.state === "degraded" && <div className="trace-warning" role="status">{t("tracePersistenceDegraded")}: {trace.persistence.error}</div>}
 			{trace && <div className="trace-privacy"><FiInfo aria-hidden="true" />{t("traceMetadataNotice")}</div>}
+			{trace?.processObservation && <div className="trace-privacy">{t("traceProcessDelay")} · p99 {formatTraceMs(trace.processObservation.p99Ms)} · max {formatTraceMs(trace.processObservation.maxMs)} · PID {trace.processObservation.processId}</div>}
+			{exportSummary && <div className="trace-privacy" role="status">{t("traceRedactionSummary", { n: exportSummary.replacements })} {Object.entries(exportSummary.counts).map(([category, count]) => `${t(({ password: "exportSecretPassword", token: "exportSecretToken", bearer: "exportSecretBearer", connection: "exportSecretConnection", private_key: "exportSecretPrivateKey" } as const)[category as "password"])}: ${count}`).join(" · ")}</div>}
 			<div className="trace-toolbar"><label><FiSearch /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t("traceSearch")} aria-label={t("traceSearch")} /></label><span>{runs.length} / {trace?.runs.length ?? 0} {t("traceRuns")}</span></div>
 			{error && <div className="trace-error" role="alert">{error}</div>}
 			{!error && !trace?.runs.length && <div className="trace-empty">{loading ? t("loading") : t("traceNoRuns")}</div>}

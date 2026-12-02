@@ -1,3 +1,8 @@
+import { acquireRemoteExecution, registerRemoteContext } from "./remote-context.js";
+import { startRemoteExecution, type RemoteExecutionResult } from "./remote-execution.js";
+import { commandPolicy } from "./node-command-policy.js";
+import { taskDeadline, enforceTaskDeadline } from "./task-deadline.js";
+import { waitForTask } from "./task-wait.js";
 import { StringDecoder } from "node:string_decoder";
 import { Type } from "typebox";
 import { createBashToolDefinition, createLocalBashOperations, type ExtensionFactory, type SessionManager, type SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -68,9 +73,10 @@ function taskReport(task: Task, cursor?: number) {
 }
 const reply = (value: unknown) => ({ content: [{ type: "text" as const, text: JSON.stringify(value) }], details: undefined });
 
-export function backgroundBash(session: SessionManager, settings: SettingsManager, changed: () => void, trace: (view: BackgroundCommand) => void): ExtensionFactory {
+export function backgroundBash(session: SessionManager, settings: SettingsManager, changed: () => void, trace: (view: BackgroundCommand) => void, remote?: { clientId: string; conversationId: () => string | undefined }): ExtensionFactory {
 	return pi => {
 		const tasks = new Map<string, Task>();
+		const revokeRemote = remote ? registerRemoteContext(session, remote.clientId, remote.conversationId) : undefined;
 		let closed = false;
 		let notify: ReturnType<typeof setTimeout> | undefined;
 		pi.on("session_start", () => {
@@ -79,11 +85,12 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 				if (entry.type !== "custom" || entry.customType !== recordType) continue;
 				const view = entry.data as BackgroundCommand;
 				if (!view?.id) continue;
-				tasks.set(view.id, { view: { ...view, state: view.state === "background" ? "interrupted" : view.state }, pending: false, detach() {}, stop() {} });
+				tasks.set(view.id, { view: { ...view, state: ["foreground", "background"].includes(view.state) ? "interrupted" : view.state }, pending: false, detach() {}, stop() {} });
 			}
 		});
 		pi.on("session_shutdown", async () => {
 			closed = true;
+			revokeRemote?.();
 			clearTimeout(notify);
 			for (const task of tasks.values()) task.stop();
 			await Promise.allSettled([...tasks.values()].map(task => task.finished));
@@ -128,20 +135,30 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 		});
 		const options = { shellPath: settings.getShellPath(), commandPrefix: settings.getShellCommandPrefix() };
 		const native = createBashToolDefinition(session.getCwd(), options);
-		pi.registerTool({
+		for (const isRemote of remote ? [false, true] : [false]) pi.registerTool({
 			...native,
-			description: `${native.description} Set background: true for long-running commands to return a task ID immediately; background completion is delivered automatically. Commands still running after 30 seconds move to the background automatically.`,
-			promptGuidelines: [...(native.promptGuidelines ?? []), ...backgroundPromptGuidelines],
+			name: isRemote ? "remote_exec" : "bash",
+			label: isRemote ? "Remote execution" : native.label,
+			description: `${isRemote ? "Execute on the user's associated saved SSH node, using an independent shell with explicit absolute cwd (default: node directory). No shell state is retained between commands. Write or unknown commands require user confirmation. Requires POSIX Python 3 on the node." : native.description} Set background: true for long-running commands to return a task ID immediately; background completion is delivered automatically. Commands still running after 30 seconds move to the background automatically. Tasks expire after the user-configured lifetime (default two hours); timeout can only shorten it.`,
+			promptGuidelines: [...(isRemote ? [] : native.promptGuidelines ?? []), ...backgroundPromptGuidelines],
 			// Inherit the native Bash loadout, including configurations that omit Bash.
-			defaultActive: false,
-			parameters: Type.Object({ ...native.parameters.properties, background: Type.Optional(Type.Boolean({ description: "Run in the background and return a task ID immediately. Completion is delivered automatically; do not poll." })) }),
+			defaultActive: isRemote,
+			parameters: Type.Object({ ...native.parameters.properties, cwd: Type.Optional(Type.String({ description: "Remote absolute working directory; defaults to the associated node directory." })), background: Type.Optional(Type.Boolean({ description: "Run in the background and return a task ID immediately. Completion is delivered automatically; do not poll." })) }),
 			async execute(id, args, signal, update, ctx) {
-				if (id.includes("/")) return native.execute(id, args, signal, update, ctx);
+				const nested = id.includes("/");
+				const lease = isRemote ? await acquireRemoteExecution(session) : undefined;
+				if (lease && !commandPolicy(args.command).readOnly && !await ctx.ui.confirm("远程执行确认 / Confirm remote execution", args.command, { signal })) throw new Error("Remote command denied");
+				lease?.assertCurrent();
 				const controller = new AbortController();
 				const abort = () => controller.abort();
 				if (signal?.aborted) abort();
 				else signal?.addEventListener("abort", abort, { once: true });
-				const view: BackgroundCommand = { id, state: "foreground", startedAt: Date.now(), output: "", cursor: 0 };
+				const startedAt = Date.now();
+				const deadlineAt = taskDeadline(startedAt, getDocumentSettings().backgroundMaxSeconds, args.timeout);
+				const view: BackgroundCommand = { id, state: "foreground", startedAt, deadlineAt, output: "", cursor: 0, ...(lease ? { nodeId: lease.nodeId, cwd: args.cwd ?? lease.cwd } : {}) };
+				let timedOut = false;
+				let remoteResult: RemoteExecutionResult | undefined;
+				const clearDeadline = enforceTaskDeadline(isRemote ? undefined : deadlineAt, () => { timedOut = true; controller.abort(); });
 				let release!: () => void;
 				const detached = new Promise<void>(resolve => { release = resolve; });
 				const task: Task = {
@@ -160,7 +177,7 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 				};
 				tasks.set(id, task);
 				changed();
-				const timer = setTimeout(task.detach, 30_000);
+				const timer = nested ? undefined : setTimeout(task.detach, 30_000);
 				const decoder = new StringDecoder("utf8");
 				const ops = createLocalBashOperations(options);
 				const tool = createBashToolDefinition(ctx.cwd, { ...options, operations: {
@@ -174,28 +191,38 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 				} });
 				const finish = (failed: boolean, error?: string) => {
 					clearTimeout(timer);
+					clearDeadline();
 					signal?.removeEventListener("abort", abort);
 					const detached = view.state === "background";
 					view.endedAt = Date.now();
-					view.state = controller.signal.aborted ? "stopped" : failed ? "failed" : "done";
+					view.state = remoteResult?.state ?? (timedOut ? "timed_out" : controller.signal.aborted ? "stopped" : failed ? "failed" : "done");
 					if (!detached) tasks.delete(id);
 					else {
-						if (error && !closed) view.error = error.slice(-1024);
+						if (timedOut) view.error = "Task deadline exceeded";
+						else if (error && !closed) view.error = error.slice(-1024);
 						trace(view);
 						const onBranch = session.getBranch().some(entry => entry.id === task.marker);
 						if (onBranch) session.appendCustomEntry(recordType, { ...view });
-						task.pending = onBranch && !closed && !controller.signal.aborted && !task.suppressDelivery;
+						task.pending = onBranch && !closed && (timedOut || !controller.signal.aborted) && !task.suppressDelivery;
 						if (task.pending) scheduleIdleDelivery(ctx);
 					}
 					if (!closed) changed();
 					task.finished = undefined;
 				};
-				const execution = tool.execute(id, args, controller.signal, result => {
+				const executeLocal = () => tool.execute(id, args, controller.signal, result => {
 					view.fullOutputError = result.details?.fullOutputError?.slice(0, 4096);
 					view.fullOutputPath = view.fullOutputError ? undefined : result.details?.fullOutputPath;
 					if (view.state === "foreground") update?.(result);
 					else changed();
-				}, ctx).then(result => {
+				}, ctx);
+				const executeRemote = async () => {
+					const execution = await startRemoteExecution(lease!, args.cwd ?? lease!.cwd, args.command, deadlineAt === undefined ? undefined : Math.max(0.001, (deadlineAt - Date.now()) / 1000), (output, cursor) => { view.output = output; view.cursor = cursor; view.lastOutputAtMs = Date.now(); changed(); }, controller.signal);
+					remoteResult = await execution.finished;
+					view.output = remoteResult.output; view.cursor = remoteResult.cursor; view.error = remoteResult.error;
+					timedOut = remoteResult.state === "timed_out";
+					return { content: [{ type: "text" as const, text: JSON.stringify(remoteResult) }], details: undefined, structuredContent: remoteResult.exitCode === undefined ? undefined : { exit_code: remoteResult.exitCode }, isError: remoteResult.state !== "done" };
+				};
+				const execution = (isRemote ? executeRemote() : executeLocal()).then(result => {
 					view.exitCode = (result.structuredContent as { exit_code?: number })?.exit_code;
 					view.fullOutputError = result.details?.fullOutputError?.slice(0, 4096);
 					view.fullOutputPath = view.fullOutputError ? undefined : result.details?.fullOutputPath;
@@ -203,21 +230,22 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 					return result;
 				}, error => { finish(true, String(error)); throw error; });
 				task.finished = execution.then(() => undefined, () => undefined);
-				if (args.background) task.detach();
+				if (args.background && !nested) task.detach();
 				return Promise.race([execution, detached.then(() => reply(taskReport(task)))]);
 			},
 		});
-		pi.registerTool({
-			name: "bash_task", label: "Background commands", description: "Background commands report completion automatically. Do not poll. Read only when intermediate output is needed; pass the previous cursor for changes. Stop only when cancellation is intended.",
-			parameters: Type.Object({ action: Type.Union([Type.Literal("list"), Type.Literal("read"), Type.Literal("stop")]), id: Type.Optional(Type.String()), cursor: Type.Optional(Type.Integer({minimum: 0})) }),
-			async execute(_id, args) {
-				if (args.action === "list") return reply([...tasks.values()].map(({view}) => ({ id: view.id, state: view.state })));
+		for (const taskName of remote ? ["bash_task", "remote_task"] : ["bash_task"]) pi.registerTool({
+			name: taskName, label: "Background commands", description: "Background commands report completion automatically. Do not poll. Read only when intermediate output is needed; pass the previous cursor for changes. Stop only when cancellation is intended. wait waits for an existing task for up to 30 seconds and returns incremental output; prefer automatic notification and yielding.",
+			parameters: Type.Object({ action: Type.Union([Type.Literal("list"), Type.Literal("read"), Type.Literal("wait"), Type.Literal("stop")]), id: Type.Optional(Type.String()), cursor: Type.Optional(Type.Integer({minimum: 0})), seconds: Type.Optional(Type.Number({ minimum: 0, maximum: 30, description: "Wait at most 30 seconds for this existing task; default 30." })) }),
+			async execute(_id, args, signal) {
+				if (args.action === "list") return reply([...tasks.values()].filter(({view}) => taskName !== "remote_task" || view.nodeId).map(({view}) => ({ id: view.id, state: view.state, nodeId: view.nodeId, deadlineAt: view.deadlineAt })));
 				const task = tasks.get(args.id ?? "");
-				if (!task) throw Error("Unknown command");
+				if (!task || (taskName === "remote_task" && !task.view.nodeId)) throw Error("Unknown command");
 				if (args.action === "stop") {
 					task.stop();
 					await task.finished;
 				}
+				if (args.action === "wait") await waitForTask(task.finished, args.seconds, signal);
 				// An explicit read of the completed result already delivers it to the model.
 				if (task.view.endedAt !== undefined) task.pending = false;
 				return reply(taskReport(task, args.cursor));

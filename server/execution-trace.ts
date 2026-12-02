@@ -1,4 +1,7 @@
-import type { BackgroundCommand, BackgroundSpan } from "./protocol.js";
+import { startEventLoopObservation, eventLoopObservation } from "./event-loop-observation.js";
+import { HostSpanStats } from "./host-span-stats.js";
+import { editFailureCategory } from "./edit-failure.js";
+import type { BackgroundCommand, BackgroundSpan, UiTraceCompaction } from "./protocol.js";
 import type { OutputBudgetDecision, OutputLimitSource } from "./model-output-floor.js";
 import { randomUUID } from "node:crypto";
 import { TraceStore, type TraceStoreStatus } from "./trace-store.js";
@@ -14,6 +17,8 @@ export interface TraceMetric {
 }
 
 export interface ProviderRequestTrace {
+	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; source: "native_message" };
+	contextTokenSource?: "sdk_estimate";
 	requestId: string;
 	runId?: string;
 	turnIndex?: number;
@@ -41,6 +46,7 @@ export interface ProviderRequestTrace {
 }
 
 export interface ToolExecutionTrace {
+	failureCategory?: "exact_match" | "overlap" | "other";
 	toolCallId: string;
 	parentToolCallId?: string;
 	runId?: string;
@@ -61,6 +67,9 @@ export interface HostSpan {
 }
 
 interface RunState {
+	compactions?: UiTraceCompaction[];
+	hostStats?: HostSpanStats;
+	onlineHostStats: HostSpanStats;
 	backgroundSpans?: BackgroundSpan[];
 	runId: string;
 	runSeq: number;
@@ -175,6 +184,9 @@ export class ExecutionTraceSession {
 	private readonly hostRequests = new Map<string, HostRequestState>();
 	private readonly messages = new WeakMap<object, ProviderRequestTrace>();
 	private readonly messagesByTimestamp = new Map<number, ProviderRequestTrace>();
+	private compactionConfig?: UiTraceCompaction["config"];
+	private activeCompaction?: UiTraceCompaction;
+	private pendingCompaction?: UiTraceCompaction;
 	private readonly pendingBudgets: OutputBudgetDecision[] = [];
 	private readonly backgroundRequestIds: string[] = [];
 	private readonly backgroundToolIds: string[] = [];
@@ -206,6 +218,10 @@ export class ExecutionTraceSession {
 		}
 	}
 
+	recordCompactionConfig(config: NonNullable<UiTraceCompaction["config"]>): void {
+		this.compactionConfig = { ...config };
+	}
+
 	recordOutputBudget(decision: OutputBudgetDecision): void {
 		this.pendingBudgets.push({ ...decision });
 	}
@@ -228,15 +244,25 @@ export class ExecutionTraceSession {
 			reasons: run ? unresolved.length ? ["overlapping_provider_requests"] : [] : ["no_active_agent_run"],
 			hookStartMs: at,
 			responseAttempts: [],
-			...(budget ? { resolvedBudget: budget.resolvedBudget, sdkBudget: budget.sdkBudget, outputLimitSource: budget.source, outputBudgetOverride: budget.override, outputBudgetFallback: budget.fallback, contextTokens: budget.contextTokens } : {}),
+			...(budget ? { resolvedBudget: budget.resolvedBudget, sdkBudget: budget.sdkBudget, outputLimitSource: budget.source, outputBudgetOverride: budget.override, outputBudgetFallback: budget.fallback, contextTokens: budget.contextTokens, contextTokenSource: "sdk_estimate" as const } : {}),
 		};
 		for (const previous of unresolved) this.markRequest(previous, "ambiguous", "overlapping_provider_requests");
 		if (run) {
 			run.requestIds.push(requestId);
+			run.onlineHostStats.scope("model", requestId, true, at);
 			if (run.lastToolEndMs !== undefined) {
 				request.toolToProviderGapMs = Math.max(0, at - run.lastToolEndMs);
 				run.lastToolEndMs = undefined;
 			}
+		}
+
+		if (run && this.pendingCompaction && !this.currentCompaction) {
+			const compaction = this.pendingCompaction;
+			compaction.nextRequestId = requestId;
+			compaction.nextContextTokens = request.contextTokens;
+			compaction.nextContextTokenSource = request.contextTokenSource;
+			if (!run.compactions?.includes(compaction)) (run.compactions ??= []).push(compaction);
+			this.pendingCompaction = undefined;
 		}
 		this.requests.set(requestId, request);
 		if (!run) this.retainBackground(this.backgroundRequestIds, this.requests, requestId, MAX_BACKGROUND_REQUESTS);
@@ -300,7 +326,7 @@ export class ExecutionTraceSession {
 				const runId = randomUUID();
 				const run: RunState = {
 					runId, runSeq, bootId: this.bootId, processId: process.pid, startedAt: new Date().toISOString(),
-					sessionId: this.sessionId, conversationId, agentStartMs: at, requestIds: [], toolCallIds: [], hostSpans: [],
+					sessionId: this.sessionId, conversationId, agentStartMs: at, onlineHostStats: new HostSpanStats(), requestIds: [], toolCallIds: [], hostSpans: [],
 					requestsTruncated: false, toolsTruncated: false, storeSeq: 0,
 				};
 				this.runs.push(run);
@@ -350,6 +376,7 @@ export class ExecutionTraceSession {
 				};
 				this.tools.set(event.toolCallId, tool);
 				run?.toolCallIds.push(event.toolCallId);
+				if (!event.parentToolCallId) run?.onlineHostStats.scope("tool", event.toolCallId, true, at);
 				if (!run) this.retainBackground(this.backgroundToolIds, this.tools, event.toolCallId, MAX_BACKGROUND_TOOLS);
 				break;
 			}
@@ -359,19 +386,34 @@ export class ExecutionTraceSession {
 				tool.endMs = at;
 				tool.durationMs = event.durationMs;
 				tool.isError = event.isError;
+				if (event.isError && tool.toolName === "edit") tool.failureCategory = editFailureCategory(event.result);
 				tool.status = event.isError ? "failed" : "measured";
 				if (!event.isError && tool.toolName === "embedded_browser" && event.result?.details?.browserStatus === "stale_snapshot") tool.status = "stale_snapshot";
 				const run = this.currentRun;
 				if (run) run.lastToolEndMs = Math.max(run.lastToolEndMs ?? at, at);
 				const owner = tool.runId ? this.runs.find(candidate => candidate.runId === tool.runId) : undefined;
+				if (owner && !tool.parentToolCallId) owner.onlineHostStats.scope("tool", event.toolCallId, false, at);
 				if (owner) this.emitRunEvent(owner, "tool_end", { tool: { ...tool } });
 				break;
 			}
 			case "compaction_start":
 				this.currentCompaction = true;
+				this.activeCompaction = { id: randomUUID(), kind: "prompt_compaction", reason: event.reason, startMs: at, config: this.compactionConfig };
+				if (this.currentRun) {
+					const items = this.currentRun.compactions ??= [];
+					items.push(this.activeCompaction);
+					if (items.length > 32) items.shift();
+					this.emitRunEvent(this.currentRun, "prompt_compaction", { compactions: items.map(item => ({ ...item })) });
+				}
 				break;
 			case "compaction_end":
 				this.currentCompaction = false;
+				if (this.activeCompaction) {
+					Object.assign(this.activeCompaction, { endMs: at, aborted: event.aborted, tokensBefore: event.result?.tokensBefore, estimatedTokensAfter: event.result?.estimatedTokensAfter });
+					if (!event.aborted && event.result) this.pendingCompaction = this.activeCompaction;
+					this.activeCompaction = undefined;
+					if (this.currentRun) this.emitRunEvent(this.currentRun, "prompt_compaction", { compactions: this.currentRun.compactions?.map(item => ({ ...item })) });
+				}
 				break;
 			case "agent_settled": {
 				const run = this.currentRun;
@@ -382,6 +424,18 @@ export class ExecutionTraceSession {
 				break;
 			}
 		}
+	}
+
+	beginHost(kind: HostSpan["kind"]): () => void {
+		const run = this.currentRun;
+		if (!run || run.agentSettledMs !== undefined) return () => {};
+		const stats = run.hostStats ??= run.onlineHostStats;
+		const id = stats.begin(kind, this.now());
+		return () => {
+			stats.end(id, this.now());
+			// Detailed rows are samples; never use them as the complete union.
+			run.hostSpans = Object.values(stats.report().byKind).flatMap(value => value.slowest);
+		};
 	}
 
 	measureHost(kind: HostSpan["kind"], startMs: number): void {
@@ -411,7 +465,7 @@ export class ExecutionTraceSession {
 		const ambiguous = requests.filter(request => request.status === "ambiguous").length;
 		const unmeasured = requests.filter(request => request.status === "unmeasured").length;
 		return {
-			schemaVersion: 1,
+			schemaVersion: 2,
 			sessionId: this.sessionId,
 			runs: this.runs.map(run => this.reportRun(run)),
 			hostRequests: [...this.hostRequests.values()].map(request => this.reportHostRequest(request)),
@@ -516,11 +570,28 @@ export class ExecutionTraceSession {
 		const request = this.requestForMessage(message);
 		if (request) {
 			this.pendingBudgets.length = 0;
+			if (request.messageEndMs !== undefined) return;
+			if (message.role === "assistant" && message.usage) {
+				const usage: NonNullable<ProviderRequestTrace["usage"]> = { source: "native_message" };
+				for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) {
+					const value = message.usage[key];
+					if (typeof value === "number" && Number.isFinite(value) && value >= 0) usage[key] = value;
+				}
+				request.usage = usage;
+			}
 			request.messageEndMs = at;
+			if (request.hookStartMs !== undefined && request.runId === this.currentRun?.runId) this.currentRun?.onlineHostStats.scope("model", request.requestId, false, at);
 			if (request.status === "open") request.status = "measured";
 			if (typeof message.timestamp === "number" && this.messagesByTimestamp.get(message.timestamp) === request) this.messagesByTimestamp.delete(message.timestamp);
 			const owner = request.runId ? this.runs.find(run => run.runId === request.runId) : undefined;
-			if (owner) this.emitRunEvent(owner, "provider_request", { request: this.reportRequest(request) });
+			if (owner) {
+				const compaction = owner.compactions?.find(item => item.nextRequestId === request.requestId);
+				if (compaction) {
+					compaction.nextNativeInput = request.usage?.input;
+					this.emitRunEvent(owner, "prompt_compaction", { compactions: owner.compactions?.map(item => ({ ...item })) });
+				}
+				this.emitRunEvent(owner, "provider_request", { request: this.reportRequest(request) });
+			}
 		}
 		const run = this.currentRun;
 		if (run) run.lastAssistantEndMs = at;
@@ -578,13 +649,14 @@ export class ExecutionTraceSession {
 			return clipped ? [clipped] : [];
 		}) : [];
 		const combined = unionIntervals([...modelIntervals, ...toolIntervals, ...hostIntervals]);
-		const hostExact = !!root && !run.hostSpanOverflow;
+		const hostStats = run.hostStats?.report();
+		const hostExact = !!root && (hostStats ? hostStats.status === "measured" && hostStats.overlapComplete : !run.hostSpanOverflow);
 		const modelIssue = providerRequestIssue(requests, run.requestsTruncated);
 		const modelExact = !!root && !modelIssue;
 		const toolIssue = run.toolsTruncated ? "tools_truncated" : tools.some(tool => !tool.parentToolCallId && tool.endMs === undefined) ? "tool_end_missing" : undefined;
 		const toolExact = !!root && !toolIssue;
 		const allExact = hostExact && modelExact && toolExact;
-		const aggregateIssue: TraceIssue | undefined = run.hostSpanOverflow
+		const aggregateIssue: TraceIssue | undefined = hostStats && !hostStats.overlapComplete ? { status: "unmeasured", reason: "host_events_incomplete" } : run.hostSpanOverflow
 			? { status: "unmeasured", reason: "host_spans_truncated" }
 			: modelIssue ?? (toolIssue ? { status: "unmeasured", reason: toolIssue } : undefined);
 		return {
@@ -595,6 +667,8 @@ export class ExecutionTraceSession {
 			requests,
 			tools,
 			hostSpans: run.hostSpans,
+			hostStats,
+			compactions: run.compactions?.map(item => ({ ...item })),
 			backgroundSpans: run.backgroundSpans?.map(span => ({ ...span, observedMs: span.endMs ?? this.now() })),
 			hostSpanOverflow: run.hostSpanOverflow,
 			requestsTruncated: run.requestsTruncated,
@@ -605,12 +679,12 @@ export class ExecutionTraceSession {
 				model_observed_lower_bound_ms: metric(intervalDuration(modelIntervals), root ? "measured" : "unmeasured"),
 				tool_wall_union_ms: toolExact ? metric(intervalDuration(toolIntervals), "measured") : metric(null, "unmeasured", toolIssue ?? "run_open"),
 				tool_observed_lower_bound_ms: metric(intervalDuration(toolIntervals), root ? "measured" : "unmeasured"),
-				host_wall_union_ms: hostExact ? metric(intervalDuration(hostIntervals), "measured") : metric(null, "unmeasured", run.hostSpanOverflow ? "host_spans_truncated" : "run_open"),
-				host_observed_lower_bound_ms: metric(intervalDuration(hostIntervals), root ? "measured" : "unmeasured"),
-				host_inside_model_ms: allExact ? metric(intersectDuration(hostIntervals, modelIntervals), "measured") : metric(null, aggregateIssue?.status ?? "unmeasured", aggregateIssue?.reason ?? "run_open"),
-				host_inside_tool_ms: allExact ? metric(intersectDuration(hostIntervals, toolIntervals), "measured") : metric(null, aggregateIssue?.status ?? "unmeasured", aggregateIssue?.reason ?? "run_open"),
-				host_outside_model_tool_ms: allExact ? metric(intervalDuration(hostIntervals) - intersectDuration(hostIntervals, [...modelIntervals, ...toolIntervals]), "measured") : metric(null, aggregateIssue?.status ?? "unmeasured", aggregateIssue?.reason ?? "run_open"),
-				unclassified_wall_ms: allExact && root ? metric(Math.max(0, root.endMs - root.startMs - intervalDuration(combined)), "measured") : metric(null, aggregateIssue?.status ?? "unmeasured", aggregateIssue?.reason ?? "run_open"),
+				host_wall_union_ms: hostStats && root ? metric(hostStats.unionMs, hostStats.status) : hostExact ? metric(intervalDuration(hostIntervals), "measured") : metric(null, "unmeasured", run.hostSpanOverflow ? "host_spans_truncated" : "run_open"),
+				host_observed_lower_bound_ms: metric(hostStats?.observedMs ?? intervalDuration(hostIntervals), root ? "measured" : "unmeasured"),
+				host_inside_model_ms: allExact ? metric(hostStats?.insideModelMs ?? intersectDuration(hostIntervals, modelIntervals), "measured") : metric(null, aggregateIssue?.status ?? "unmeasured", aggregateIssue?.reason ?? "run_open"),
+				host_inside_tool_ms: allExact ? metric(hostStats?.insideToolMs ?? intersectDuration(hostIntervals, toolIntervals), "measured") : metric(null, aggregateIssue?.status ?? "unmeasured", aggregateIssue?.reason ?? "run_open"),
+				host_outside_model_tool_ms: allExact ? metric(hostStats?.outsideModelToolMs ?? (intervalDuration(hostIntervals) - intersectDuration(hostIntervals, [...modelIntervals, ...toolIntervals])), "measured") : metric(null, aggregateIssue?.status ?? "unmeasured", aggregateIssue?.reason ?? "run_open"),
+				unclassified_wall_ms: allExact && root ? metric(Math.max(0, root.endMs - root.startMs - (hostStats?.combinedMs ?? intervalDuration(combined))), "measured") : metric(null, aggregateIssue?.status ?? "unmeasured", aggregateIssue?.reason ?? "run_open"),
 				host_process_cpu_time_ms: metric(null, "unmeasured", "process_cpu_not_isolated"),
 			},
 		};
@@ -636,7 +710,11 @@ export class ExecutionTraceSession {
 		const end = request.settledMs;
 		const root = end !== undefined ? { startMs: request.acceptedMs, endMs: end } : null;
 		let unclassified: TraceMetric = metric(null, request.mappingStatus === "ambiguous" ? "ambiguous" : "unmeasured");
-		if (root && run && request.mappingStatus === "measured" && !run.hostSpanOverflow && !run.toolsTruncated) {
+		if (root && run?.hostStats && request.mappingStatus === "measured") {
+			const report = this.reportRun(run) as { aggregates: Record<string, TraceMetric> };
+			unclassified = report.aggregates.unclassified_wall_ms;
+		}
+		if (root && run && request.mappingStatus === "measured" && !run.hostSpanOverflow && !run.hostStats && !run.toolsTruncated) {
 			const requests = run.requestIds.map(id => this.requests.get(id)).filter((value): value is ProviderRequestTrace => !!value);
 			const modelIssue = providerRequestIssue(requests, run.requestsTruncated);
 			const tools = run.toolCallIds.map(id => this.tools.get(id)).filter((value): value is ToolExecutionTrace => !!value);
@@ -676,6 +754,7 @@ export class ExecutionTraceRegistry {
 	private static readonly MAX_SESSIONS = 32;
 
 	constructor(directory?: string, onDegraded?: (error: string) => void) {
+		if (this.enabled) startEventLoopObservation();
 		if (directory) this.store = new TraceStore(directory, { onDegraded });
 	}
 
@@ -688,7 +767,7 @@ export class ExecutionTraceRegistry {
 			return trace;
 		}
 		trace = new ExecutionTraceSession(sessionId, () => performance.now(), this.bootId, (session, runId, seq, type, payload) => {
-			this.store?.append({ schemaVersion: 1, sessionId: session, runId, seq, type: type as "background_command" | "run_start" | "provider_request" | "tool_end" | "run_settled", recordedAt: new Date().toISOString(), payload });
+			this.store?.append({ schemaVersion: 2, sessionId: session, runId, seq, type: type as "prompt_compaction" | "background_command" | "run_start" | "provider_request" | "tool_end" | "run_settled", recordedAt: new Date().toISOString(), payload });
 		});
 		this.sessions.set(sessionId, trace);
 		if (this.sessions.size > ExecutionTraceRegistry.MAX_SESSIONS) {
@@ -700,6 +779,10 @@ export class ExecutionTraceRegistry {
 
 	promptAccepted(sessionId: string, conversationId: string, hostRequestId: string, disposition: "started" | "queued" | "handled"): void {
 		this.forSession(sessionId)?.promptAccepted(conversationId, hostRequestId, disposition);
+	}
+
+	beginHost(sessionId: string, kind: HostSpan["kind"]): () => void {
+		return this.sessions.get(sessionId)?.beginHost(kind) ?? (() => {});
 	}
 
 	measureHost(sessionId: string, kind: HostSpan["kind"], startMs: number): void {
@@ -719,12 +802,13 @@ export class ExecutionTraceRegistry {
 		const matches = (run: Record<string, unknown>) => !conversationId || run.conversationId === conversationId;
 		const runs = [...runsById.values()].filter(matches).sort((a, b) => Number(a.agentStartMs ?? 0) - Number(b.agentStartMs ?? 0));
 		return {
-			schemaVersion: 1,
+			schemaVersion: 2,
 			sessionId,
 			runs,
 			hostRequests: (live?.hostRequests ?? []).filter(request => matches({ conversationId: request.conversationId })),
 			coverage: live?.coverage ?? { provider_requests_total: 0, provider_requests_matched: 0, trace_coverage: null, scope: "identified_requests_only" },
 			persistence: this.persistenceStatus(),
+			processObservation: eventLoopObservation(),
 			privacy: { containsMessageContent: false, anonymous: false, notice: "Metadata-only trace; identifiers and timing are not anonymized." },
 		};
 	}

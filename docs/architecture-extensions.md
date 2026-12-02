@@ -140,3 +140,9 @@ Bash 的工具描述和 `promptGuidelines` 明确覆盖持续监控请求：等�
 普通会话序列化 read 调用时，用当前 resourceLoader 的有效 skills 目录按入口绝对路径识别，名称来自目录元数据；支持相对路径和 `~/`。旧入口无法匹配时，仅标准 `SKILL.md` 回退到父目录名。参考文件不标记。标识通过可选 `skill: { name, path }` 随工具块、嵌套调用和嵌套开始状态发送，不修改模型上下文。序列化缓存包含目录签名，资源重载后重新识别，消息身份不变。
 
 #200：read/find 在隔离世界遍历可见的同源 iframe/frame，最多 64 个 frame，合并读取继续受 24000 字符与 180 元素上限约束。元素带 frame 编号并保留原节点归属，嵌套输入操作沿用确认及失效检查。跨域、未加载或不可读取 frame 以来源 URL（省略查询与片段）和 unread 状态列出，并明确提示空结果不等于空页面；超过遍历上限标记 framesTruncated。跨域正文不绕过同源限制。
+
+`bash_task wait` 只等待已有任务，seconds 默认 30、上限 30 秒；到期返回当前状态、cursor 增量输出和既有自动通知承诺。取消 wait 只结束等待，不停止任务，不消费尚未交付的结果。任务已结束时按显式读取规则消费一次结果。正常路径仍优先自动通知并让出，wait 不用于反复轮询。
+
+后台任务期限：普通本地任务默认两小时，回执的 deadlineAt 为绝对截止时间。document-extensions.json 的 backgroundMaxSeconds 可保存用户期限（0 明确允许常驻，其他值为 1..604800 秒）；工具 timeout 只能缩短该值。到期中止原执行器，保留尾部输出，终态 timed_out 与主动 stopped、failed、interrupted 区分；超时仍沿原分支投递完成通知。服务重启恢复的 foreground/background 记录均标记 interrupted，不重放命令。
+
+Codemode 嵌套命令也受用户期限约束，但保持等待最终结果，不自动或显式转后台。普通聊天的 remote_exec/remote_task 由同一后台命令扩展注册；关闭扩展时远程工具同样停用，重载后生效。关联节点与执行边界见 architecture-nodes.md。

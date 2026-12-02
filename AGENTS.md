@@ -35,6 +35,8 @@ Playground：修改 Python 代码块运行入口、草稿页运行／用例保�
 
 SDK 生命周期：以 `agent_settled` 判定当前 Agent run 结束，`agent_end` 只表示一次循环结束；run 结束不代表后台进程或用户整体任务完成。后台等待由 Runtime 负责，模型遵循 Yield on Background Tasks 主动让出规则，修改前读 `docs/architecture-extensions.md`「后台命令」。修改队列、纠正、压缩/重试状态、扩展 UI 对话隔离或工具完整输出下载前读 `docs/architecture-core.md`；修改桌面扩展子进程或打包前读 `docs/deployment.md`。
 
+普通聊天关联 SSH 节点、remote_exec/remote_task 或节点侧期限变更前读 `docs/architecture-nodes.md`「普通聊天关联节点」；关联授权仅驻留当前客户端／对话／运行实例，复用连接但每条命令独立 cwd。后台期限与 wait 契约见 `docs/architecture-extensions.md`。导出脱敏、原文确认、在线 Host 聚合、prompt compaction 遥测及精简诊断导出见 `docs/architecture-core.md`；固定负载验收使用 `tests/trace-performance-test.mjs`，不以夹具指标替代真实模型效果。
+
 ## 3. 目录结构
 
 详细逐文件目录树和组件职责见 `docs/project-map.md`；它是源码导航，不替代实际代码与架构契约。

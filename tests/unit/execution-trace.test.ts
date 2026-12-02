@@ -243,3 +243,78 @@ it("keeps repeated response callbacks with the same status", () => {
 	expect(report.runs[0].requests[0].responseAttempts).toHaveLength(2);
 	expect(report.coverage.provider_requests_total).toBe(1);
 });
+
+it("reports complete online host union while retaining only slow samples", () => {
+	let clock = 0;
+	const trace = new ExecutionTraceSession("online", () => clock);
+	emit(trace, "agent_start");
+	for (let i = 0; i < 5000; i++) {
+		clock = i * 10;
+		const finishOuter = trace.beginHost("onEvent");
+		clock++;
+		const finishInner = trace.beginHost("snapshot_build");
+		clock += 2; finishInner();
+		clock += 2; finishOuter();
+	}
+	clock += 10; emit(trace, "agent_settled", { aborted: false });
+	const run = (trace.report() as any).runs[0];
+	expect(run.aggregates.host_wall_union_ms).toMatchObject({ value: 25000, status: "measured" });
+	expect(run.hostSpans).toHaveLength(20);
+	expect(run.hostStats.byKind.onEvent.count).toBe(5000);
+	expect(run.hostStats.byKind.snapshot_build.totalMs).toBe(10000);
+	expect(run.aggregates.host_inside_model_ms).toMatchObject({ status: "measured", value: 0 });
+});
+it("attributes online host overlap to observed model requests and root tools", () => {
+	let clock = 0;
+	const trace = new ExecutionTraceSession("overlap", () => clock);
+	emit(trace, "agent_start");
+	trace.beforeProviderRequest();
+	const message = assistant(100);
+	emit(trace, "message_start", { message });
+	clock = 2; const done = trace.beginHost("onEvent");
+	clock = 4; emit(trace, "message_end", { message });
+	clock = 5; emit(trace, "tool_execution_start", { toolCallId: "tool", toolName: "read" });
+	clock = 7; emit(trace, "tool_execution_end", { toolCallId: "tool", toolName: "read", isError: false, durationMs: 2 });
+	clock = 8; done();
+	clock = 10; emit(trace, "agent_settled", { aborted: false });
+	const run = (trace.report() as any).runs[0];
+	expect(run.aggregates.host_inside_model_ms).toMatchObject({ value: 2, status: "measured" });
+	expect(run.aggregates.host_inside_tool_ms).toMatchObject({ value: 2, status: "measured" });
+	expect(run.aggregates.host_outside_model_tool_ms.value).toBe(2);
+	expect(run.aggregates.unclassified_wall_ms.value).toBe(2);
+});
+
+it("records native cache usage separately and leaves absent fields unknown", () => {
+	let clock = 0;
+	const trace = new ExecutionTraceSession("usage", () => clock);
+	emit(trace, "agent_start");
+	trace.beforeProviderRequest();
+	const message = { ...assistant(200), usage: { input: 10, output: 20, cacheRead: 30 } };
+	emit(trace, "message_start", { message });
+	clock = 2; emit(trace, "message_end", { message });
+	clock = 3; emit(trace, "message_end", { message: { ...message, usage: { input: 999 } } });
+	clock = 4; emit(trace, "agent_settled", { aborted: false });
+	const request = (trace.report() as any).runs[0].requests[0];
+	expect(request.usage).toEqual({ source: "native_message", input: 10, output: 20, cacheRead: 30 });
+	expect(request.messageEndMs).toBe(2);
+	expect(request.usage.cacheWrite).toBeUndefined();
+});
+
+it("separates prompt compaction estimates from the next request's native usage", () => {
+	let clock = 0;
+	const trace = new ExecutionTraceSession("compaction", () => clock);
+	trace.recordCompactionConfig({ enabled: true, reserveTokens: 4096, keepRecentTokens: 2048 });
+	emit(trace, "agent_start");
+	emit(trace, "compaction_start", { reason: "threshold" });
+	clock = 1;
+	emit(trace, "compaction_end", { reason: "threshold", aborted: false, result: { tokensBefore: 50000, estimatedTokensAfter: 2000 } });
+	trace.recordOutputBudget({ resolvedBudget: 8192, sdkBudget: 8192, source: "provider", contextTokens: 2300 });
+	clock = 2; trace.beforeProviderRequest();
+	const message = { ...assistant(300), usage: { input: 1000, output: 10, cacheRead: 1300, cacheWrite: 0 } };
+	emit(trace, "message_start", { message });
+	clock = 3; emit(trace, "message_end", { message });
+	clock = 4; emit(trace, "agent_settled", { aborted: false });
+	const run = (trace.report() as any).runs[0];
+	expect(run.compactions).toHaveLength(1);
+	expect(run.compactions[0]).toMatchObject({ kind: "prompt_compaction", reason: "threshold", config: { reserveTokens: 4096, keepRecentTokens: 2048 }, tokensBefore: 50000, estimatedTokensAfter: 2000, nextContextTokens: 2300, nextContextTokenSource: "sdk_estimate", nextNativeInput: 1000, nextRequestId: run.requests[0].requestId });
+});

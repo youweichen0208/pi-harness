@@ -250,6 +250,9 @@ export interface UiTraceMetric {
 	reason?: string;
 }
 export interface UiTraceRequest {
+	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; source: "native_message" };
+	contextTokens?: number;
+	contextTokenSource?: "sdk_estimate";
 	requestId: string;
 	turnIndex?: number;
 	status: string;
@@ -266,6 +269,7 @@ export interface UiTraceRequest {
 	metrics: Record<string, UiTraceMetric>;
 }
 export interface UiTraceTool {
+	failureCategory?: "exact_match" | "overlap" | "other";
 	turnIndex?: number;
 	toolCallId: string;
 	parentToolCallId?: string;
@@ -278,7 +282,23 @@ export interface UiTraceTool {
 	status: string;
 }
 export interface BackgroundSpan { observedMs?: number; id: string; startMs: number; endMs?: number; state: BackgroundCommand["state"] }
+export interface UiTraceCompaction {
+	id: string;
+	kind: "prompt_compaction";
+	reason: "manual" | "threshold" | "overflow";
+	startMs: number;
+	endMs?: number;
+	aborted?: boolean;
+	config?: { enabled: boolean; reserveTokens: number; keepRecentTokens: number };
+	tokensBefore?: number;
+	estimatedTokensAfter?: number;
+	nextRequestId?: string;
+	nextContextTokens?: number;
+	nextContextTokenSource?: "sdk_estimate";
+	nextNativeInput?: number;
+}
 export interface UiTraceRun {
+	compactions?: UiTraceCompaction[];
 	backgroundSpans?: BackgroundSpan[];
 	runId: string;
 	sessionId: string;
@@ -292,12 +312,25 @@ export interface UiTraceRun {
 	requests: UiTraceRequest[];
 	tools: UiTraceTool[];
 	hostSpans: { kind: string; startMs: number; endMs: number }[];
+	hostStats?: {
+		unionMs: number | null;
+		status: "measured" | "unmeasured";
+		observedMs: number;
+		quantileMethod: string;
+		overlapComplete: boolean;
+		insideModelMs: number;
+		insideToolMs: number;
+		outsideModelToolMs: number;
+		combinedMs: number;
+		byKind: Record<string, { count: number; totalMs: number; maxMs: number; p50Ms: number | null; p95Ms: number | null; p99Ms: number | null; slowest: { kind: string; startMs: number; endMs: number }[] }>;
+	};
 	hostSpanOverflow?: { count: number; totalMs: number; maxMs: number };
 	requestsTruncated?: boolean;
 	toolsTruncated?: boolean;
 	aggregates: Record<string, UiTraceMetric>;
 }
 export interface UiTraceSnapshot {
+	processObservation?: { scope: "process"; processId: number; startedAt?: string; resolutionMs: number; samples: number; p99Ms: number | null; maxMs: number | null; meanMs: number | null };
 	schemaVersion: number;
 	sessionId: string;
 	runs: UiTraceRun[];
@@ -310,10 +343,13 @@ export type TraceResult = { type: "trace_result"; reqId: string; conversationId:
 export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" };
 
 export interface BackgroundCommand {
+	nodeId?: string;
+	cwd?: string;
 	fullOutputError?: string;
 	lastOutputAtMs?: number;
 	id: string;
-	state: "foreground" | "background" | "stopped" | "failed" | "done" | "interrupted";
+	state: "foreground" | "background" | "stopped" | "failed" | "done" | "interrupted" | "timed_out";
+	deadlineAt?: number;
 	startedAt: number;
 	detachedAt?: number;
 	endedAt?: number;
@@ -322,6 +358,18 @@ export interface BackgroundCommand {
 	fullOutputPath?: string;
 	output: string;
 	cursor: number;
+}
+export interface RemoteNodeRequest {
+	clientId: string;
+	conversationId: string;
+	sessionId: string;
+	cwd: string;
+	action: "state" | "associate";
+	nodeId?: string;
+}
+export interface RemoteNodeState {
+	nodes: { id: string; name: string; host: string; defaultDir?: string }[];
+	nodeId?: string;
 }
 export interface UiState {
 	backgroundCommands?: BackgroundCommand[];
@@ -1598,6 +1646,7 @@ export interface BuiltinExtensionState {
 	helperInstalled?: boolean;
 }
 export interface BuiltinExtensionsState {
+	backgroundMaxSeconds?: number;
 	conversationId: string;
 	items: BuiltinExtensionState[];
 	documentVersion?: string;
@@ -1605,6 +1654,7 @@ export interface BuiltinExtensionsState {
 }
 export type BuiltinExtensionsRequest =
 	| { action: "builtin-list"; conversationId: string }
+	| { action: "builtin-task-limit"; conversationId: string; seconds: number; version: string }
 	| { action: "builtin-toggle"; conversationId: string; id: "background-bash" | "desktop-control" | "embedded-browser"; enabled: boolean; version: string };
 export interface ExtensionCatalogItem { name: string; description: string; descriptionZh?: string; version?: string; author?: string; downloads?: number; date?: number; types: string[]; image?: string; url: string; repository?: string; }
 export interface ExtensionCatalog { items: ExtensionCatalogItem[]; page: number; pages: number; total?: number; }

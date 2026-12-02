@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { generateKeyPairSync } from "node:crypto";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { scrubHostEnv } from "./lib/test-env.mjs";
+import ssh2 from "ssh2";
+import { listenIsolated } from "./lib/isolated-server.mjs";
+import { startRemoteExecution } from "../dist/server/remote-execution.js";
+import { SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { backgroundBash } from "../dist/server/background-bash.js";
+import { configureRemoteConnections, associateRemoteNode } from "../dist/server/remote-context.js";
+scrubHostEnv();
+const root = mkdtempSync(join(tmpdir(), "pi-remote-execution-"));
+process.env.PI_WEB_DATA_DIR = root;
+const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const server = new ssh2.Server({ hostKeys: [privateKey.export({ type: "pkcs1", format: "pem" })] });
+const clients = new Set(), children = new Set();
+let connections = 0, channels = 0;
+server.on("connection", client => {
+	clients.add(client); connections++;
+	client.on("authentication", ctx => ctx.accept());
+	client.on("ready", () => client.on("session", accept => {
+		const session = accept();
+		let child;
+		session.on("signal", (accept, _reject, info) => { child?.kill(info.name === "TERM" ? "SIGTERM" : "SIGKILL"); accept?.(); });
+		session.on("exec", (accept, _reject, info) => {
+			channels++;
+			const stream = accept();
+			child = spawn("sh", ["-c", info.command], { stdio: ["ignore", "pipe", "pipe"] });
+			children.add(child);
+			child.stdout.on("data", data => stream.write(data));
+			child.stderr.on("data", data => stream.stderr.write(data));
+			child.on("close", code => { children.delete(child); stream.exit(code ?? 1); stream.end(); });
+		});
+	}));
+});
+const client = new ssh2.Client();
+try {
+	const port = await listenIsolated(server);
+	await new Promise((resolve, reject) => { client.once("ready", resolve); client.once("error", reject); client.connect({ host: "127.0.0.1", port, username: "fixture", password: "fake" }); });
+	const lease = { client, assertCurrent() {} };
+	const updates = [];
+	const first = await startRemoteExecution(lease, "/tmp", "printf first; sleep 10", 0.15, output => updates.push(output));
+	const result = await first.finished;
+	assert.equal(result.state, "timed_out"); assert.match(result.output, /first/);
+	assert.equal(result.cursor, result.output.length);
+	assert(updates.every(output => !output.includes("pi-result-")), "internal receipt never enters streamed output");
+	const second = await startRemoteExecution(lease, "/", "pwd", 5, () => {});
+	assert.equal((await second.finished).output.trim(), "/");
+	assert.equal(connections, 1); assert.equal(channels, 3, "one capability probe and two independent exec channels");
+	let ready;
+	const started = new Promise(resolve => { ready = resolve; });
+	const third = await startRemoteExecution(lease, "/tmp", "printf ready; sleep 10", 5, () => ready());
+	await started; third.stop();
+	assert.equal((await third.finished).state, "stopped");
+	const session = SessionManager.inMemory("/tmp");
+	session.appendMessage({ role: "user", content: "fixture", timestamp: Date.now() });
+	const registered = new Map(), handlers = new Map();
+	let notifications = 0, confirms = 0;
+	const context = { cwd: "/tmp", isIdle: () => true, ui: { confirm: async () => { confirms++; return false; } } };
+	configureRemoteConnections({ remoteNodeChoices: () => [{ id: "saved" }], acquireExecConnection: async (_client, _node, authorized) => ({ ...lease, cwd: "/tmp", assertCurrent() { assert(authorized()); } }) });
+	backgroundBash(session, SettingsManager.inMemory(), () => {}, () => {}, { clientId: "owner", conversationId: () => "conversation" })({
+		registerTool: tool => registered.set(tool.name, tool), on: (event, handler) => handlers.set(event, handler), sendMessage: () => { notifications++; },
+	});
+	await handlers.get("session_start")();
+	const exec = registered.get("remote_exec"), control = registered.get("remote_task");
+	await assert.rejects(exec.execute("unbound", { command: "pwd" }, undefined, undefined, context), /Associate/);
+	associateRemoteNode(session, "saved");
+	const deniedChannels = channels;
+	await assert.rejects(exec.execute("denied", { command: "echo changed > /tmp/pi-must-not-write" }, undefined, undefined, context), /denied/);
+	assert.equal(confirms, 1); assert.equal(channels, deniedChannels);
+	context.ui.confirm = async () => { confirms++; return true; };
+	const receipt = await exec.execute("background", { command: "sleep 0.1; printf complete", background: true }, undefined, undefined, context);
+	assert.equal(JSON.parse(receipt.content[0].text).willNotify, true);
+	const completed = JSON.parse((await control.execute("wait", { action: "wait", id: "background", seconds: 1 }, undefined)).content[0].text);
+	assert.equal(completed.state, "done"); assert.equal(completed.output, "complete");
+	await new Promise(resolve => setTimeout(resolve, 50));
+	assert.equal(notifications, 0, "explicit completed wait consumes the pending notification once");
+	await handlers.get("session_shutdown")();
+	const beforeDenied = channels;
+	await assert.rejects(startRemoteExecution({ client, assertCurrent() { throw Error("expired"); } }, "/", "echo denied", 1, () => {}), /expired/);
+	assert.equal(channels, beforeDenied, "expired grants cannot open exec channels");
+	const fourth = await startRemoteExecution(lease, "/", "sleep 1", 0.2, () => {});
+	const beforeDisconnect = channels;
+	client.end();
+	assert.equal((await fourth.finished).state, "interrupted");
+	assert.equal(channels, beforeDisconnect, "disconnect never replays a command");
+	console.log("PASS SSH reuse, channels, deadlines, cursors, stop, authorization, write denial, task wait once-only consumption and disconnect without replay");
+} finally {
+	client.end();
+	for (const child of children) child.kill("SIGTERM");
+	for (const connection of clients) connection.end();
+	await new Promise(resolve => server.close(resolve));
+	rmSync(root, { recursive: true, force: true });
+}

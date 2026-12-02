@@ -39,6 +39,12 @@ export function toggleBuiltinDocument(id: unknown, enabled: unknown, version: un
 	updateDocumentSettings({ backgroundEnabled: enabled });
 }
 
+export function updateTaskLifetime(seconds: unknown, version: unknown): void {
+	if (version !== documentSettingsVersion()) throw Error("Document settings changed; refresh and retry");
+	if (typeof seconds !== "number" || !Number.isSafeInteger(seconds) || seconds < 0 || seconds > 604800) throw Error("Task lifetime must be 0..604800 seconds");
+	updateDocumentSettings({ backgroundMaxSeconds: seconds });
+}
+
 /** Inventory reads existing session resources; it never runs factories or reloads. */
 export function builtinExtensionsState(session: AgentSession, conversationId: string, canReload: boolean, wiki = false, desktopClient = false): BuiltinExtensionsState {
 	const resources = session.resourceLoader.getExtensions();
@@ -88,5 +94,5 @@ export function builtinExtensionsState(session: AgentSession, conversationId: st
 		else if (!callable.has("embedded_browser")) items.push({ ...item, status: "disabled", reason: "filtered" });
 		else items.push(item);
 	}
-	return { conversationId, items, documentVersion, canReload };
+	return { conversationId, items, documentVersion, canReload, backgroundMaxSeconds: documentSettings?.backgroundMaxSeconds ?? 7200 };
 }

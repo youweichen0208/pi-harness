@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { summarizeTrace } from "../../web/src/trace-summary.js";
 import type { UiState, UiTraceSnapshot } from "../../server/protocol.js";
 import { escapeTraceHtml, renderTraceExportHtml, traceExportFileName, traceTranscript } from "../../web/src/trace-export.js";
 
@@ -11,6 +12,15 @@ const state = { conversationId: "conversation-<script>", messages: [
 	{ id: "message-1", role: "user", content: [{ type: "text" as const, text: attack }] },
 	{ id: "message-2", role: "custom<script>", provider: "extension<iframe>", model: "model</code>", content: [{ type: "custom", text: attack }], errorMessage: attack },
 ] } as unknown as UiState;
+
+it("keeps a fixed 21-run diagnostic summary below 1 MB without individual host spans", () => {
+	const fixture = { ...trace, runs: Array.from({ length: 21 }, (_, index) => ({ ...trace.runs[0], runId: `run-${index}`, requests: Array.from({ length: 16 }, (_, n) => ({ ...trace.runs[0].requests[0], requestId: `request-${n}`, usage: { input: 100000, output: 1000, cacheRead: 90000, cacheWrite: 0, source: "native_message" as const } })), hostSpans: Array.from({ length: 2048 }, (_, n) => ({ kind: "snapshot_build", startMs: n, endMs: n + 1 })) })) };
+	const summary = JSON.stringify(summarizeTrace(fixture));
+	expect(Buffer.byteLength(summary)).toBeLessThan(1_000_000);
+	expect(summary.length).toBeLessThan(JSON.stringify(fixture).length / 10);
+	expect(summary).not.toContain("hostSpans");
+	expect(summary).toContain("native_message");
+});
 
 describe("trace export", () => {
 	it("escapes transcript, extension, tool, model and identifier fields in every HTML context", () => {
@@ -40,4 +50,15 @@ describe("trace export", () => {
 			expect(name.endsWith(format === "html" ? "-session.html" : "-trace.json")).toBe(true);
 		}
 	});
+});
+
+it("redacts transcript credentials by default and retains them only in explicit original rendering", () => {
+	const privateState = { ...state, messages: [{ id: "secret", role: "user", content: [{ type: "text", text: "password=fake-trace-secret\nRepeated: fake-trace-secret" }] }] } as UiState;
+	const safe = renderTraceExportHtml(privateState, trace);
+	expect(safe).not.toContain("fake-trace-secret");
+	expect(safe).toContain("[REDACTED]");
+	const original = renderTraceExportHtml(privateState, trace, undefined, true);
+	expect(original).toContain("fake-trace-secret");
+	expect(original).toContain("credentials have not been redacted");
+	expect(privateState.messages[0].content[0]).toMatchObject({ text: "password=fake-trace-secret\nRepeated: fake-trace-secret" });
 });

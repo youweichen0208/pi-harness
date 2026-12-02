@@ -3,11 +3,11 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renam
 import { join } from "node:path";
 
 export interface TraceStoreRecord {
-	schemaVersion: 1;
+	schemaVersion: 1 | 2;
 	sessionId: string;
 	runId: string;
 	seq: number;
-	type: "run_start" | "provider_request" | "tool_end" | "background_command" | "run_settled";
+	type: "prompt_compaction" | "run_start" | "provider_request" | "tool_end" | "background_command" | "run_settled";
 	recordedAt: string;
 	payload: Record<string, unknown>;
 }
@@ -106,7 +106,7 @@ export class TraceStore {
 		const sequences = new Map<string, number>();
 		const incomplete = new Set<string>();
 		for (const record of records) {
-			if (record.schemaVersion !== 1 || !record.runId || !Number.isInteger(record.seq)) continue;
+			if ((record.schemaVersion !== 1 && record.schemaVersion !== 2) || !record.runId || !Number.isInteger(record.seq)) continue;
 			const previous = sequences.get(record.runId) ?? 0;
 			if (record.seq <= previous) continue;
 			if (record.seq !== previous + 1) incomplete.add(record.runId);
@@ -123,6 +123,9 @@ export class TraceStore {
 					if (index >= 0) requests[index] = request as Record<string, unknown>;
 					else requests.push(request as Record<string, unknown>);
 				}
+			} else if (record.type === "prompt_compaction") {
+				const run = runs.get(record.runId);
+				if (run) run.compactions = record.payload.compactions;
 			} else if (record.type === "background_command") {
 				const run = runs.get(record.runId);
 				if (run) run.backgroundSpans = record.payload.backgroundSpans;
@@ -166,8 +169,8 @@ export class TraceStore {
 			const runId = String(run.runId);
 			const session = String(run.sessionId ?? sessionId);
 			const recordedAt = new Date().toISOString();
-			compacted.push({ schemaVersion: 1, sessionId: session, runId, seq: 1, type: "run_start", recordedAt, payload: { run: { runId, sessionId: session } } });
-			compacted.push({ schemaVersion: 1, sessionId: session, runId, seq: 2, type: "run_settled", recordedAt, payload: { run } });
+			compacted.push({ schemaVersion: 2, sessionId: session, runId, seq: 1, type: "run_start", recordedAt, payload: { run: { runId, sessionId: session } } });
+			compacted.push({ schemaVersion: 2, sessionId: session, runId, seq: 2, type: "run_settled", recordedAt, payload: { run } });
 		}
 		const temporary = `${file}.${process.pid}.tmp`;
 		writeFileSync(temporary, compacted.map(record => JSON.stringify(record)).join("\n") + "\n", { encoding: "utf8", mode: 0o600 });

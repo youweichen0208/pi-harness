@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -21,13 +21,21 @@ function fixture(limits?: Partial<SessionExportLimits>) {
 		sessionId: "session-one",
 		sessionFile: join(root, "source.jsonl"),
 		sessionManager: manager,
-		exportToHtml: async (path: string) => { writeFileSync(path, "<html>full tree</html>"); return path; },
+		exportToHtml: async (path: string) => { writeFileSync(path, '<html>full tree<script id="session-data" type="application/json">' + Buffer.from(JSON.stringify({ header: { type: "session" }, entries: [] })).toString("base64") + '</script></html>'); return path; },
 		exportToJsonl: (path: string) => { writeFileSync(path, '{"type":"message"}\n'); return path; },
 	} as unknown as AgentSession;
 	return { root, service, session };
 }
 
 describe("session export downloads", () => {
+	it("rejects an expired original confirmation even if the UI returns approval", async () => {
+		const { root, service, session } = fixture();
+		const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+		try {
+			await expect(service.create("c", "conv", session, "jsonl", () => true, async () => { clock.mockReturnValue(60_001); return true; })).rejects.toThrow(/expired/);
+			expect(readdirSync(join(root, "exports"))).toEqual([]);
+		} finally { clock.mockRestore(); }
+	});
 	it("binds a single-use token to client, conversation and session, then cleans the file", async () => {
 		const { root, service, session } = fixture();
 		const download = await service.create("client", "conversation", session, "html", () => true);
@@ -44,6 +52,41 @@ describe("session export downloads", () => {
 		expect(first?.path).toBe(download.path); expect(replay).toBeUndefined();
 		await service.finish(download.token);
 		expect(existsSync(download.path)).toBe(false);
+	});
+
+	it("exports only a redacted copy and cleans unsupported HTML", async () => {
+		const { root, service, session } = fixture();
+		writeFileSync(session.sessionFile!, '{"password":"fake-export-password"}');
+		session.exportToJsonl = (path: string) => { writeFileSync(path, '{"password":"fake-export-password"}\n{"text":"fake-export-password"}\n'); return path; };
+		const download = await service.create("client", "conversation", session, "jsonl", () => true);
+		expect(readFileSync(download.path, "utf8")).not.toContain("fake-export-password");
+		expect(readFileSync(session.sessionFile!, "utf8")).toContain("fake-export-password");
+		expect(download.redaction.counts.password).toBe(1);
+		await service.finish(download.token);
+		session.exportToHtml = async (path: string) => { writeFileSync(path, "<html>password=fake-export-password</html>"); return path; };
+		await expect(service.create("client", "conversation", session, "html", () => true)).rejects.toThrow(/Unsupported/);
+		expect(readdirSync(join(root, "exports"))).toEqual([]);
+	});
+
+	it("requires fresh original confirmation and rejects changed content or ownership", async () => {
+		const { root, service, session } = fixture();
+		session.exportToJsonl = (path: string) => { writeFileSync(path, '{"password":"fake-original"}\n'); return path; };
+		await expect(service.create("c", "conv", session, "jsonl", () => true, async () => false)).rejects.toThrow(/cancelled/);
+		expect(readdirSync(join(root, "exports"))).toEqual([]);
+		let allowed = true;
+		await expect(service.create("c", "conv", session, "jsonl", () => allowed, async () => { allowed = false; return true; })).rejects.toThrow(/changed/);
+		await expect(service.create("c", "conv", session, "jsonl", () => true, async () => {
+			session.sessionManager.appendMessage({ role: "user", content: "changed", timestamp: Date.now() });
+			return true;
+		})).rejects.toThrow(/changed/);
+		let confirmations = 0;
+		const confirm = async () => { confirmations++; return true; };
+		const download = await service.create("c", "conv", session, "jsonl", () => true, confirm);
+		expect(readFileSync(download.path, "utf8")).toContain("fake-original");
+		await service.finish(download.token);
+		const second = await service.create("c", "conv", session, "jsonl", () => true, confirm);
+		expect(confirmations).toBe(2);
+		expect(second.token).not.toBe(download.token);
 	});
 
 	it("expires undownloaded files and invalidates replaced conversations", async () => {
