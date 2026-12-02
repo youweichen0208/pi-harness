@@ -14,6 +14,7 @@
 | `PATH`（macOS 自动补全） | 追加 `/opt/homebrew/bin`、`/opt/homebrew/sbin`、`/usr/local/bin`、`/usr/local/sbin` | 桌面版从 Dock / Spotlight / launchd 启动时不经过登录 shell，`~/.zprofile` 的 `brew shellenv` 不执行，PATH 只剩 `/usr/bin:/bin:/usr/sbin:/sbin`，终端里 `npm`/`node`/`git` 全是 command not found。服务启动时**追加**（不前置、不重复、不存在的目录跳过）这几个系统标准目录；用户自己配的目录始终优先。nvm / volta / asdf / fnm 等版本管理器**不猜**，仍需用户在 `~/.zshenv` 里导出。见 `server/shell-path.ts` |
 | `PI_MAX_TOKENS` | 未设置 | 默认保留模型声明；显式设置只降低模型输出上限，受已知上下文窗口限制；不覆盖压缩等内部请求的显式额度。设为 `0` 关闭覆盖。 |
 | `PI_MAX_TOKENS_FLOOR` | 不再默认启用 | 兼容旧部署的输出下限；仅在显式设置且未设置 `PI_MAX_TOKENS` 时生效。 |
+| `PI_WEB_CONTEXT_LIMIT` | `100000` | 普通会话/Wiki 共用模型 Runtime 的请求上下文估算上限，包含系统提示和工具定义；超过时请求不发送、原消息保留。未配置原生 token 阈值时，默认约 40k 触发压缩、保留约 4k 最近原文；更低上限按比例下调。设置正整数调整上限，`0` 恢复原生阈值默认值并关闭此准入限制。迁移已有超大历史可由用户显式提高后执行原生压缩；不是 provider 精确 tokenizer 的硬保证，也不改变模型输出额度。 |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | pi 配置目录（auth.json / models.json / skills） |
 | `PI_WEB_HOST` | `127.0.0.1` | 监听地址。**默认只绑 loopback**（本地个人工具，不暴露到网络）；局域网/容器访问需显式 `0.0.0.0`（docker-compose 已内置，并同时设置 `PI_WEB_ALLOW_HOSTS`） |
 | `PI_WEB_ALLOW_ORIGINS` | 空 | 逗号分隔的额外 Origin 白名单（如 `http://localhost:5173` dev 代理、反代场景），用于绕过 WS 的 Origin/Host 同权威校验 |

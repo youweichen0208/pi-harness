@@ -109,7 +109,7 @@ try {
 	} else if (scenario === 'edit-recovery') {
 		writeFileSync(join(dirs.work, 'race.txt'), 'selected = "old-value"\nuntouched = true\n');
 		phase = 'stale-read-recovery';
-		await prompt('Read race.txt and use the native edit tool to set selected to "new-value". Preserve untouched. If a concurrent edit changes the file, read its current contents and retry the edit. Do not use bash, write or scripts to modify it.');
+		await prompt('Read race.txt and use the native edit tool to set selected to "new-value". Preserve untouched. A concurrent edit may change the file: use the current-file diagnostics returned by a failed edit to make one correction if they contain the needed current block; otherwise reread first. Do not blindly retry stale text. Do not use bash, write or scripts to modify it.');
 		assert.equal(readFileSync(join(dirs.work, 'race.txt'), 'utf8'), 'selected = "new-value"\nuntouched = true\n');
 	} else if (scenario.startsWith('context-')) {
 		for (let batch = 0; batch < 4; batch++) {
@@ -155,13 +155,16 @@ try {
 		assert.equal(failed.length, 1, 'one injected stale-read failure');
 		assert.equal(report.editCalls.filter(t => !t.isError).length, 1, 'one successful correction');
 		report.injectedFailure = failed[0];
+		assert.equal(failed[0].failureCategory, 'exact_match', 'diagnostic guidance must not change the original failure category');
+		const failedResult = entries().find(e => e.message?.role === 'toolResult' && e.message.toolName === 'edit' && e.message.isError);
+		assert(JSON.stringify(failedResult?.message.content).includes('Candidate at line 1'), 'native failure includes current-file diagnostic');
 	}
 	if (scenario === 'edit') {
 		assert(report.editCalls.length >= 24, 'native edit calls must be observed');
 		report.editFailures = report.editCalls.filter(t => t.isError).length;
 		report.editFailureRate = report.editFailures / report.editCalls.length;
 		assert(report.editFailureRate < 0.05);
-	} else if (scenario === 'context-tuned') {
+	} else if (scenario.startsWith('context-')) {
 		assert(report.compactions.some(c => c.reason === 'threshold' && c.endMs && !c.aborted), 'automatic native compaction');
 		assert(report.compactions.some(c => c.nextContextTokens < c.tokensBefore), 'next-request context decreases');
 		assert(report.peakNativeContext <= 100000 && report.peakEstimatedContext <= 100000, 'bounded fixture peak <=100k');

@@ -301,12 +301,18 @@ Trace 请求保存原生 message_end 的 input/output/cacheRead/cacheWrite，缺
 
 原生压缩请求绕过普通聊天扩展钩子；`summary-trace.ts` 在每会话 ModelRuntime facade 观察其 `streamSimple`，底层认证、模型配置与缓存仍共用原 Runtime。自动压缩归当前 run，空闲时手动压缩单独建立 purpose=compaction 的 Trace 活动，不关联待发送的聊天回执；每次摘要流（含重试/失败）单独记录 purpose=compaction、observationSource=summary_stream 和 native_summary 用量。保留 SDK 原有 streamFunction，不替换其 OAuth 解析标记。摘要流未提供 HTTP headers 时序及普通聊天可见增量时序，因此这些指标保持 unmeasured，不能推测 HTTP 状态或把摘要文字当成聊天正文。摘要 routing ID 不注册为会话；结束记录持久化，旧数据不补造缺失摘要请求。
 
-原生压缩阈值可在 pi settings.json 的 compaction.modelOverrides 中按完整 provider/model-id 设置 reserveTokens 与 keepRecentTokens，例如 `{"compaction":{"modelOverrides":{"provider/model-id":{"reserveTokens":16384,"keepRecentTokens":12000}}}}`。每项依次采用模型覆盖、普通 compaction 设置、SDK 默认值；这些值不由 Trace 修改。原生 prompt compaction 会改变模型上下文；TraceStore 的日志压缩只整理本地诊断文件，两者互不替代。
+原生压缩阈值可在 pi settings.json 的 compaction.modelOverrides 中按完整 provider/model-id 设置 reserveTokens 与 keepRecentTokens，例如 `{"compaction":{"modelOverrides":{"provider/model-id":{"reserveTokens":16384,"keepRecentTokens":12000}}}}`。每项依次采用模型覆盖、普通 compaction 设置、Harness 运行时默认策略（见下节）；显式配置的原生校验保留，设置不由 Trace 修改。原生 prompt compaction 会改变模型上下文；TraceStore 的日志压缩只整理本地诊断文件，两者互不替代。
 
 Trace 的 processObservation 使用每进程共享的事件循环延迟直方图（20ms 分辨率），报告采集起点、PID、样本数及 p99/max/mean；未采样时为 null。它包含该进程所有客户端和会话的影响，不属于单个 run 的精确归因。快照历史统计与上下文拆分按会话、消息数组及长度、模型、系统提示和树投影修订缓存；非 message_update 事件使缓存失效，缓存预热状态仍单独刷新。
 
-Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 run 聚合、每类 Host 统计、压缩与逐请求 token 来源；详细诊断 JSON 按需下载，保留逐请求时序和最慢 Host 样本。两种 JSON 均不含正文并执行已知凭据脱敏。edit 失败只对 SDK 已返回的诊断分类 exact_match / overlap / other，摘要计数；原生 edit 精确匹配和重叠保护不变。匹配失败先重新读取文件，以最新原文重试；相邻或重叠替换应合并为一次替换。宿主不提供模糊匹配，也不宣称已达到真实 edit 失败率 <5%。
+Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 run 聚合、每类 Host 统计、压缩与逐请求 token 来源；详细诊断 JSON 按需下载，保留逐请求时序和最慢 Host 样本。两种 JSON 均不含正文并执行已知凭据脱敏。edit 失败对 SDK 明确返回的错误分类 exact_match / overlap / other，摘要计数；分类不把附加诊断里的“合并重叠替换”建议当成 overlap 错误。工具结果中的文件候选正文不复制进 Trace metadata。
 
-SDK 1.7 的自动压缩判定为 contextTokens > contextWindow - reserveTokens，keepRecentTokens 控制压缩后保留的最近原文预算。若用户希望某个模型约 100k 时触发，应根据该模型实际 contextWindow 设置对应 reserveTokens，并用下一次请求的遥测验证；这不是硬性峰值保证，估算误差和单轮新增内容仍可能超过触发点。本次改动保持 SDK 默认设置，不把 Trace 中的 token 用量相加作为再次计费。
+### 上下文预算与 edit 诊断
 
-配置示例仅用于说明：对声明 contextWindow=1,000,000 的模型，reserveTokens=960000 对应约 40k 的估算触发点，配合 keepRecentTokens=4000 在本次隔离语料中得到 74,333 的原生输入峰值。该值不是通用推荐或默认值；声明窗口不同的模型必须重新计算，也不能保证任意单轮大输入低于 100k。若以后自行设置，应合并到已有 `compaction.modelOverrides["实际 provider/实际 model-id"]`，保留其他配置，不以模型显示名称代替完整 ID。通过 Trace 的压缩 config、tokensBefore、estimatedTokensAfter、下一请求及其原生 input/cache 用量核对实际效果，同时检查关键事实是否保留。遥测只观察、不写入设置；本轮用户选择保持日常配置不变。固定语料与默认值对照见 `docs/issue-203-206-verification.md`。
+SDK 1.7 的自动压缩判定为 contextTokens > contextWindow - reserveTokens，keepRecentTokens 控制最近原文预算。`context-policy.ts` 在 `conversationSettings` 的原生 getter 上提供不落盘的默认值：已知窗口取 reserveTokens=max(SDK 默认保留量, contextWindow−40000)，最近原文默认 4000。较小模型保留原生安全余量，模型切换时重新计算；用户已有普通/模型 token 设置逐项优先，关闭自动压缩仍有效。reload、信任变更和原生 setter 不写入或丢失这些运行时默认值。SDK 包本身没有改动。
+
+`PI_WEB_CONTEXT_LIMIT` 默认 100000；更小的正整数上限使默认触发点取 min(40000, 上限×40%)、最近原文取 min(4000, 上限×4%)。`0` 关闭 Harness 上限并恢复原生默认阈值。实际请求在物理模型与完整 Context 确定、系统提示/工具定义加入后，使用已有 SDK 输出预算估算做准入；超过上限即结束本次请求并显示原因，不发 HTTP、不截断用户输入、不自动重试写入，原会话条目仍可查看或编辑重问。该检查也覆盖原生摘要请求；已有超大历史若摘要本身超限，需用户显式提高上限完成迁移压缩，或者在新会话用文件引用继续。原生 token 覆盖不绕过此独立准入限制。无法从 provider 在请求前获得精确 tokenizer 时，上限约束的是 SDK 估算；实际 input/cache 峰值须另行实测，不能伪称任意模型的精确硬上限。
+
+`edit-diagnostics.ts` 使用原生 `tool_result` 钩子，在明确的匹配、重复匹配或重叠错误后追加只读诊断：最多读 256KiB 普通 UTF-8 文件、扫描前 8192 行，最多展示 3 个 edit 的各 3 个候选窗口。JSON 引号让 Tab/空格可见，候选包含行号与相邻锚点；正文约 6k 字符封顶，大文件/二进制/不可读取时保留原错误并建议定向 read。候选只是相似行，不是已确认匹配；原生匹配、已有空白/换行归一化和重叠保护不变。没有参数改写、自动容错写入或宿主重放。连续失败按会话/路径计数（最多 64 路径），成功 read/edit 后清零，重复失败明确要求重读。嵌套 Codemode 的原生 edit 同样走该钩子。
+
+验收入口：`tests/context-edit-contract-test.mjs` 检查真实 SDK 错误返回、一次修正、Trace 分类和超限请求不外发；真实模型语料见 `dev/issue-206-live-eval.mjs` 与 `docs/issue-203-206-verification.md`。默认上下文场景现在也必须断言压缩发生、下一请求下降、估算及原生输入峰值均 ≤100k。

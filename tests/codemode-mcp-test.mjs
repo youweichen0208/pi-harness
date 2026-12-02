@@ -33,7 +33,9 @@ const mock = createServer(async (req, res) => {
  res.end('data: [DONE]\n\n');
 });
 await new Promise(r => mock.listen(port + 1, '127.0.0.1', r));
-writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'fixture', defaultTools: ['+codemode', '+tool_search'], retry: { enabled: false } }));
+// This fixture inspects completed tool cards, including a large output-limit error.
+// Compaction has separate coverage; do not let it retire those cards before inspection.
+writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'fixture', defaultTools: ['+codemode', '+tool_search'], retry: { enabled: false }, compaction: { enabled: false } }));
 writeFileSync(join(agent, 'auth.json'), JSON.stringify({fixture:{type:'api_key',key:'local'}}));
 writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: `http://127.0.0.1:${port + 1}`, apiKey: 'local', models: [{ id: 'fixture', name: 'Fixture', input: ['text', 'image'], contextWindow: 32000, maxTokens: 4096 }] } } }));
 writeFileSync(join(agent, 'mcp.json'), '\uFEFF' + JSON.stringify({ extra: 'preserve', mcpServers: { echo: { command: process.execPath, args: [resolve('tests/fixtures/mcp-echo-server.mjs')], env: { PRIVATE: 'secret-value' }, exposure: 'codemode' }, disabled: { command: 'not-a-command', enabled: false } } }));

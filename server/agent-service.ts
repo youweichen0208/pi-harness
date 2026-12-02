@@ -1,4 +1,6 @@
 import { withSummaryTrace } from "./summary-trace.js";
+import { editDiagnostics } from "./edit-diagnostics.js";
+import { enforceContextLimit } from "./context-policy.js";
 import { identifySkillRead } from "./skill-read.js";
 import { backgroundBash, commandViews, hasRunningCommand, stopRequestCommands } from "./background-bash.js";
 import { getDocumentSettings } from "./document-extension-settings.js";
@@ -666,6 +668,7 @@ export class ClientSession {
 			const settings = conversationSettings(cwd, this.agentDir);
 			const executionTrace = this.executionTraces.forSession(sessionManager.getSessionId());
 			const extensionFactories = nativeToolExtensions();
+			extensionFactories.push({ name: "pi-harness-edit-diagnostics", replaceable: false, factory: editDiagnostics });
 			if (executionTrace) extensionFactories.push({ name: "pi-harness-execution-trace", replaceable: false, factory: createExecutionTraceExtension(executionTrace) });
 			if (!wiki) {
 				const owner = () => [...this.convs.values()].find(item => item.session.sessionManager === sessionManager);
@@ -704,7 +707,10 @@ export class ClientSession {
 			});
 			services.modelRuntime = withReasoningEnabled(withOutputTokenFloor(services.modelRuntime, process.env, {
 				metadata: model => this.sources?.outputBudgetMetadata(model.provider, model.id),
-				onBudget: (_model, decision, options) => { if (options?.sessionId) this.executionTraces.recordOutputBudget(options.sessionId, decision); },
+				onBudget: (_model, decision, options) => {
+					enforceContextLimit(decision.contextTokens);
+					if (options?.sessionId) this.executionTraces.recordOutputBudget(options.sessionId, decision);
+				},
 				reserveAutomaticAction: (_model, options) => {
 					const conv = [...this.convs.values()].find(item => item.session.sessionId === options?.sessionId);
 					return conv?.runRecovery?.reserveAutomaticAction("invalid-budget") ?? false;

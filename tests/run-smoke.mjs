@@ -60,6 +60,7 @@ const ALL = [
 	"run-recovery-test",
 	"embedded-browser-frames-test",
 	"execution-trace-test",
+	"context-edit-contract-test",
 	"clear-provider-key-test",
 	"provider-catalog-test",
 	"component-updates-test",
