@@ -59,7 +59,6 @@ import { LeftPanel } from "./components/LeftPanel";
 import { RightPanel } from "./components/RightPanel";
 import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
-import { RemoteNodePicker } from "./components/RemoteNodePicker";
 import { AgentSilenceStatus } from "./components/AgentSilenceStatus";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "./current-file";
 
@@ -1588,8 +1587,8 @@ export function App() {
 							{view !== "wiki" && chat.notices.length > 0 && <div className="notices">
 								{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onOpenExtensions={openExtensionSettings} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
 							</div>}
-							{view === "chat" && !wikiFileRequest && chat.state?.sessionId && chat.activeConversationId && <RemoteNodePicker ready={chat.ready} revision={chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp} key={`${chat.activeConversationId}:${chat.state.sessionId}`} cwd={chat.state.cwd} conversationId={chat.activeConversationId} sessionId={chat.state.sessionId} />}
 							<ChatInput
+								remoteNode={view === "chat" && !wikiFileRequest && chat.state?.sessionId && chat.activeConversationId ? { revision: chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp, onOpenWorkbench: () => setView("nodes") } : undefined}
 								key={wikiFileRequest ? chat.state?.sessionId : "main"}
 								wikiReferences={wikiFileRequest ? [] : undefined}
 								wikiProject={wikiFileRequest ? wikiProject : null}

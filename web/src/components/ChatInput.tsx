@@ -1,3 +1,4 @@
+import { RemoteNodePicker } from "./RemoteNodePicker";
 import { ImageRequestPopover } from "./ImageRequestPopover";
 import { copyText } from "../clipboard";
 import { getClientId } from "../use-chat";
@@ -28,6 +29,7 @@ import { composeAnswers, isAnswered } from "../question-cards";
  *  by the server when the persisted set is unchanged), so the shallow-compared
  *  memo() below skips this input bar on every text delta. */
 interface ChatInputProps {
+	remoteNode?: { revision?: number; onOpenWorkbench: () => void };
 	coordinator?: WikiCoordinator;
 	sessionId?: string;
 	wikiReferences?: string[];
@@ -109,7 +111,7 @@ interface ChatInputProps {
 }
 
 export const ChatInput = memo(function ChatInput({
-	active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
+	remoteNode, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
 	stats,
 	ready, promptResult, verifying, pendingCount = 0, queue, workingStatus,
@@ -829,8 +831,12 @@ export const ChatInput = memo(function ChatInput({
 				{modelUnavailable && <p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("modelUnavailableSelectAnother")}</p>}
 				<div className="input-tools">
 					<div className="input-tools-left">
+						{remoteNode && sessionId ? <RemoteNodePicker key={`${activeConversationId}:${sessionId}`} cwd={cwd} conversationId={activeConversationId} sessionId={sessionId} ready={connected} revision={remoteNode.revision} onOpenWorkbench={remoteNode.onOpenWorkbench} onUpload={() => fileInputRef.current?.click()}>
+							{active && <ImageRequestPopover conversationId={activeConversationId} sessionId={sessionId} ready={connected} send={send} onSettings={onManageModels} onCodemodeSettings={onImageSettings ?? onManageModels} onApply={value => { setText(current => current.trim() ? `${current}\n\n${value}` : value); requestAnimationFrame(() => taRef.current?.focus()); }} />}
+						</RemoteNodePicker> : <>
 						<button type="button" className="btn composer-attach" title={t("uploadFile")} disabled={!connected} onClick={() => fileInputRef.current?.click()}><FiPlus /></button>
 						{active && wikiReferences === undefined && <ImageRequestPopover conversationId={activeConversationId} sessionId={sessionId} ready={connected} send={send} onSettings={onManageModels} onCodemodeSettings={onImageSettings ?? onManageModels} onApply={value => { setText(current => current.trim() ? `${current}\n\n${value}` : value); requestAnimationFrame(() => taRef.current?.focus()); }} />}
+						</>}
 						<ModelPicker
 							state={modelState}
 							models={models}

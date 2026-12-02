@@ -107,7 +107,7 @@ Xshell 显式 PrivateKey／PublicKeyFile 路径优先于 UserKey 密钥名称；
 
 ## 普通聊天关联节点（协议 v71）
 
-输入框上方可关联一个已保存 SSH 节点，或解除关联。`POST /api/remote-node` 使用 protocol.ts 的 RemoteNodeRequest/RemoteNodeState，校验同源、clientId、cwd、活动 conversationId、sessionId 与 quiesce；Wiki 拒绝访问。运行中的 Agent 或后台任务结束前不能改变关联。授权仅驻留内存，绑定客户端、对话与运行实例；切换对话不转移，新会话、扩展重载和服务重启后重新选择。
+输入框「＋」工具菜单可关联一个已保存 SSH 节点；已关联时显示节点标签，可切换或解除。选择弹窗提供刷新、空状态、错误反馈及 SSH 工作台入口，认证与指纹仍在工作台配置。`POST /api/remote-node` 使用 protocol.ts 的 RemoteNodeRequest/RemoteNodeState，校验同源、clientId、cwd、活动 conversationId、sessionId 与 quiesce；Wiki 拒绝访问。运行中的 Agent 或后台任务结束前不能改变关联。授权仅驻留内存，绑定客户端、对话与运行实例；切换对话不转移，新会话、扩展重载和服务重启后重新选择。
 
 remote_exec 不接受主机或凭据参数，使用已关联节点的认证、主机指纹与连接管理，打开独立 exec 通道，不占手动终端、不创建节点 Agent。每条命令使用绝对 cwd（缺省为节点 defaultDir 或 /），不保存 shell 状态。写操作和不能判定为只读的命令通过当前对话扩展确认，确认后再次检查连接和授权。首次认证、主密码解锁和指纹确认仍在 SSH 工作台完成。
 

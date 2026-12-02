@@ -17,10 +17,22 @@ const STORAGE_KEY = "pi-harness:lang";
 /* ------------------------------------------------------------------ */
 
 const zh = {
+	composerTools: "添加与工具",
+	remoteUploadFile: "上传文件",
+	remoteNodeSwitch: "切换节点",
+	remoteNodeRemove: "解除关联",
+	remoteNodeDescription: "在当前对话中执行远程任务。",
+	remoteNodeConfirm: "关联",
+	remoteNodeSearch: "搜索名称或地址",
+	remoteNodeNoMatch: "没有匹配的节点",
+	remoteNodeSelect: "选择节点",
+	remoteNodeEmpty: "暂无已保存节点，请先在 SSH 工作台添加。",
+	remoteNodeOffline: "连接已断开，请重连后再试。",
+	remoteNodeWorkbench: "打开 SSH 工作台",
 	remoteNodeAssociate: "关联 SSH 节点",
 	traceExportDetailed: "详细诊断 JSON",
 	remoteNodeNone: "未关联",
-	remoteNodeHint: "仅当前对话；节点认证和指纹请先在 SSH 工作台配置。",
+	remoteNodeHint: "关联仅对当前对话生效。认证与指纹在 SSH 工作台配置。",
 	snapKey: "关键元素",
 	snapSummary: "摘要",
 	snapElements: "元素",
@@ -2643,6 +2655,18 @@ const zh = {
 /* ------------------------------------------------------------------ */
 
 const en: Record<keyof typeof zh, string> = {
+	composerTools: "Add and tools",
+	remoteUploadFile: "Upload file",
+	remoteNodeSwitch: "Switch node",
+	remoteNodeRemove: "Remove association",
+	remoteNodeDescription: "Run remote tasks in this conversation.",
+	remoteNodeConfirm: "Associate",
+	remoteNodeSearch: "Search name or address",
+	remoteNodeNoMatch: "No matching nodes",
+	remoteNodeSelect: "Select a node",
+	remoteNodeEmpty: "No saved nodes. Add one in the SSH workbench first.",
+	remoteNodeOffline: "Disconnected. Reconnect to try again.",
+	remoteNodeWorkbench: "Open SSH workbench",
 	remoteNodeAssociate: "Associate SSH node",
 	traceExportDetailed: "Detailed diagnostics JSON",
 	remoteNodeNone: "Not associated",
