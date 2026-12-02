@@ -300,6 +300,7 @@ export interface UiTraceCompaction {
 	nextNativeInput?: number;
 }
 export interface UiTraceRun {
+	purpose?: "compaction";
 	compactions?: UiTraceCompaction[];
 	backgroundSpans?: BackgroundSpan[];
 	runId: string;

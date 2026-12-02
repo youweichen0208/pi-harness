@@ -46,3 +46,18 @@ it("does not fill missing summary usage with zeros and closes an aborted standal
 	expect(run.requests[0].usage).toBeUndefined();
 	expect(run.requests[0].status).toBe("failed");
 });
+
+it("does not attach a pending chat receipt to standalone compaction", () => {
+	const trace = new ExecutionTraceSession("session");
+	trace.promptAccepted("conversation", "queued-user", "started");
+	emit(trace, { type: "compaction_start", reason: "manual" });
+	const id = trace.beginSummaryRequest(model);
+	trace.endSummaryRequest(id, { input: 11 }, false);
+	emit(trace, { type: "compaction_end", reason: "manual", aborted: false });
+	let report = trace.report() as any;
+	expect(report.runs[0].purpose).toBe("compaction");
+	expect(report.hostRequests[0].runId).toBeUndefined();
+	emit(trace, { type: "agent_start" });
+	report = trace.report() as any;
+	expect(report.hostRequests[0].runId).toBe(report.runs[1].runId);
+});

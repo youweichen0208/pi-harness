@@ -299,7 +299,7 @@ Trace 的 provider_requests_total 是已识别 SDK 请求数，responseAttempts 
 
 Trace 请求保存原生 message_end 的 input/output/cacheRead/cacheWrite，缺失字段不补零；这是 SDK 返回的用量口径，不额外计费。重复结束事件不覆盖已记录用量。预算推导的 contextTokens 标记为 sdk_estimate，不能与原生输入用量混称。
 
-原生压缩请求绕过普通聊天扩展钩子；`summary-trace.ts` 在每会话 ModelRuntime facade 观察其 `streamSimple`，底层认证、模型配置与缓存仍共用原 Runtime。自动压缩归当前 run，空闲时手动压缩单独建立 Trace 活动；每次摘要流（含重试/失败）单独记录 purpose=compaction、observationSource=summary_stream 和 native_summary 用量。保留 SDK 原有 streamFunction，不替换其 OAuth 解析标记。摘要流未提供 HTTP headers 时序及普通聊天可见增量时序，因此这些指标保持 unmeasured，不能推测 HTTP 状态或把摘要文字当成聊天正文。摘要 routing ID 不注册为会话；结束记录持久化，旧数据不补造缺失摘要请求。
+原生压缩请求绕过普通聊天扩展钩子；`summary-trace.ts` 在每会话 ModelRuntime facade 观察其 `streamSimple`，底层认证、模型配置与缓存仍共用原 Runtime。自动压缩归当前 run，空闲时手动压缩单独建立 purpose=compaction 的 Trace 活动，不关联待发送的聊天回执；每次摘要流（含重试/失败）单独记录 purpose=compaction、observationSource=summary_stream 和 native_summary 用量。保留 SDK 原有 streamFunction，不替换其 OAuth 解析标记。摘要流未提供 HTTP headers 时序及普通聊天可见增量时序，因此这些指标保持 unmeasured，不能推测 HTTP 状态或把摘要文字当成聊天正文。摘要 routing ID 不注册为会话；结束记录持久化，旧数据不补造缺失摘要请求。
 
 原生压缩阈值可在 pi settings.json 的 compaction.modelOverrides 中按完整 provider/model-id 设置 reserveTokens 与 keepRecentTokens，例如 `{"compaction":{"modelOverrides":{"provider/model-id":{"reserveTokens":16384,"keepRecentTokens":12000}}}}`。每项依次采用模型覆盖、普通 compaction 设置、SDK 默认值；这些值不由 Trace 修改。原生 prompt compaction 会改变模型上下文；TraceStore 的日志压缩只整理本地诊断文件，两者互不替代。
 

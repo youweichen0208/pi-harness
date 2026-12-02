@@ -69,6 +69,7 @@ export interface HostSpan {
 }
 
 interface RunState {
+	purpose?: "compaction";
 	compactions?: UiTraceCompaction[];
 	hostStats?: HostSpanStats;
 	onlineHostStats: HostSpanStats;
@@ -359,22 +360,9 @@ export class ExecutionTraceSession {
 	observe(event: AgentSessionEvent, conversationId?: string): void {
 		const at = this.now();
 		switch (event.type) {
-			case "agent_start": {
-				if (this.currentRun && this.currentRun.agentSettledMs === undefined) this.closeRun(this.currentRun, at, "ambiguous");
-				const runSeq = ++this.runSeq;
-				const runId = randomUUID();
-				const run: RunState = {
-					runId, runSeq, bootId: this.bootId, processId: process.pid, startedAt: new Date().toISOString(),
-					sessionId: this.sessionId, conversationId, agentStartMs: at, onlineHostStats: new HostSpanStats(), requestIds: [], toolCallIds: [], hostSpans: [],
-					requestsTruncated: false, toolsTruncated: false, storeSeq: 0,
-				};
-				this.runs.push(run);
-				this.pruneRuns();
-				this.currentRun = run;
-				this.mapHostRequests(run);
-				this.emitRunEvent(run, "run_start", { run: this.runMetadata(run) });
+			case "agent_start":
+				this.startRun(at, conversationId);
 				break;
-			}
 			case "turn_start":
 				if (this.currentRun) {
 					const value = (event as unknown as { turnIndex?: unknown }).turnIndex;
@@ -437,7 +425,7 @@ export class ExecutionTraceSession {
 			}
 			case "compaction_start":
 				this.compactionOwnsRun = !this.currentRun;
-				if (this.compactionOwnsRun) this.observe({ type: "agent_start" }, conversationId);
+				if (this.compactionOwnsRun) this.startRun(at, conversationId, "compaction");
 				this.currentCompaction = true;
 				this.activeCompaction = { id: randomUUID(), kind: "prompt_compaction", reason: event.reason, startMs: at, config: this.compactionConfig };
 				if (this.currentRun) {
@@ -526,9 +514,23 @@ export class ExecutionTraceSession {
 		};
 	}
 
+	private startRun(at: number, conversationId?: string, purpose?: "compaction"): void {
+		if (this.currentRun && this.currentRun.agentSettledMs === undefined) this.closeRun(this.currentRun, at, "ambiguous");
+		const run: RunState = {
+			runId: randomUUID(), runSeq: ++this.runSeq, bootId: this.bootId, processId: process.pid, startedAt: new Date().toISOString(),
+			sessionId: this.sessionId, conversationId, purpose, agentStartMs: at, onlineHostStats: new HostSpanStats(), requestIds: [], toolCallIds: [], hostSpans: [],
+			requestsTruncated: false, toolsTruncated: false, storeSeq: 0,
+		};
+		this.runs.push(run);
+		this.pruneRuns();
+		this.currentRun = run;
+		if (!purpose) this.mapHostRequests(run);
+		this.emitRunEvent(run, "run_start", { run: this.runMetadata(run) });
+	}
+
 	private runMetadata(run: RunState): Record<string, unknown> {
 		return {
-			runId: run.runId, runSeq: run.runSeq, bootId: run.bootId, processId: run.processId,
+			runId: run.runId, purpose: run.purpose, runSeq: run.runSeq, bootId: run.bootId, processId: run.processId,
 			startedAt: run.startedAt, sessionId: run.sessionId, conversationId: run.conversationId,
 			agentStartMs: run.agentStartMs,
 		};

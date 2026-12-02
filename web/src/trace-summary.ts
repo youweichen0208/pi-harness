@@ -7,7 +7,7 @@ export function summarizeTrace(trace: UiTraceSnapshot) {
 		coverage: trace.coverage, persistence: trace.persistence, privacy: trace.privacy,
 		processObservation: trace.processObservation,
 		runs: trace.runs.map(run => ({
-			runId: run.runId, conversationId: run.conversationId, sessionId: run.sessionId, status: run.status, startedAt: run.startedAt,
+			runId: run.runId, purpose: run.purpose, conversationId: run.conversationId, sessionId: run.sessionId, status: run.status, startedAt: run.startedAt,
 			agentStartMs: run.agentStartMs, agentSettledMs: run.agentSettledMs,
 			aggregates: run.aggregates, hostStats: run.hostStats,
 			requestCount: run.requests.length, toolCount: run.tools.length,
@@ -16,7 +16,7 @@ export function summarizeTrace(trace: UiTraceSnapshot) {
 				const category = tool.failureCategory ?? "unknown";
 				counts[category] = (counts[category] ?? 0) + 1; return counts;
 			}, {}),
-			usage: run.requests.map(request => ({ requestId: request.requestId, usage: request.usage, contextTokens: request.contextTokens, contextTokenSource: request.contextTokenSource })),
+			usage: run.requests.map(request => ({ requestId: request.requestId, purpose: request.purpose, observationSource: request.observationSource, usage: request.usage, contextTokens: request.contextTokens, contextTokenSource: request.contextTokenSource })),
 		})),
 	};
 }
