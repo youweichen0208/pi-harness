@@ -386,6 +386,10 @@ try {
 		assert(commands.some(command => command.name === name));
 		assert(!wikiCommands.some(command => command.name === name));
 	}
+	const wikiBefore = calls;
+	wiki.send({ type: "prompt", text: "Wiki source isolation", requestId: "wiki-source-isolation" });
+	await wait(() => calls === wikiBefore + 1 && !wiki.state.isStreaming, "Wiki source isolation");
+	assert(!JSON.stringify(modelRequests.at(-1)).includes("session_request_history"), "Wiki excludes normal request provenance");
 	let before = calls;
 	a.send({ type: "prompt", text: "Native baseline", requestId: "native-baseline" });
 	await wait(() => calls === before + 1 && !a.state.isStreaming, "native baseline request");
@@ -393,6 +397,8 @@ try {
 	const baselineSystem = baselineRequest.messages.find(message => message.role === "system");
 	const baselineSystemText = typeof baselineSystem?.content === "string" ? baselineSystem.content : "";
 	assertBackgroundYield(baselineSystemText);
+	assert.match(baselineSystemText, /Historical|historical Goal/);
+	assert(baselineRequest.tools.some(tool => tool.function?.name === "session_request_history"), "normal session exposes request source tool");
 	assert.match(baselineSystemText, /load the engineering skill if available/, "normal session prompt carries the routing rule");
 	const baselineBash = baselineRequest.tools.find(tool => tool.function?.name === "bash")?.function;
 	assert(baselineBash, "normal session exposes background Bash");

@@ -36,3 +36,5 @@ POST `/api/system-prompt` 位于已有鉴权之后，校验同源、JSON、clien
 - 其他独立 Pi/WebUI 进程遵循各自的原生 reload 生命周期，不承诺跨进程实时重载。
 
 验证：`tests/unit/system-prompt.test.ts`、`tests/system-prompt-test.mjs --browser`，另跑 `new-chat-context-test.mjs --protocol-only` 确认原生上下文一致。
+
+普通会话的请求来源规则来自内置 `pi-harness-request-history` 扩展，在公开 `before_agent_start` 钩子写入 `request_sources` section，不修改 APPEND_SYSTEM.md 文件。压缩后的临时来源参考属于单次 context 消息，不属于持久化提示词文件；详情见 [当前分支请求来源核对](architecture-core.md#当前分支请求来源核对)。

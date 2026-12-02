@@ -318,3 +318,17 @@ SDK 1.7 的自动压缩判定为 contextTokens > contextWindow - reserveTokens�
 `edit-diagnostics.ts` 使用原生 `tool_result` 钩子，在明确的匹配、重复匹配或重叠错误后追加只读诊断：最多读 256KiB 普通 UTF-8 文件、扫描前 8192 行，最多展示 3 个 edit 的各 3 个候选窗口。JSON 引号让 Tab/空格可见，候选包含行号与相邻锚点；正文约 6k 字符封顶，大文件/二进制/不可读取时保留原错误并建议定向 read。候选只是相似行，不是已确认匹配；原生匹配、已有空白/换行归一化和重叠保护不变。没有参数改写、自动容错写入或宿主重放。连续失败按会话/路径计数（最多 64 路径），成功 read/edit 后清零，重复失败明确要求重读。嵌套 Codemode 的原生 edit 同样走该钩子。
 
 验收入口：`tests/context-edit-contract-test.mjs` 检查真实 SDK 错误返回、一次修正、Trace 分类和超限请求不外发；真实模型语料见 `dev/issue-206-live-eval.mjs` 与 `docs/issue-203-206-verification.md`。默认上下文场景现在也必须断言压缩发生、下一请求下降、估算及原生输入峰值均 ≤100k。
+
+### 当前分支请求来源核对
+
+普通会话注册不可替换的 `pi-harness-request-history` 内置扩展（`session-request-history.ts`），Wiki、SSH、Playground 不注册。规则通过公开 `before_agent_start.systemPromptOptions.sections.request_sources` 加入，限定检索范围、引用材料的来源地位、无新增证据时的调查收敛和既有工作区改动归属。Engineering 与 resume 指南同步这些规则；历史批准指纹只证明文档一致，不证明当前请求要求执行该任务。
+
+来源记录只遍历当前 SessionManager 的 `getBranch()`，读取真正的 user message 与它前面的最近一条含正文的 assistant message；不解析正文中的 JSONL、role、Goal、批准文字为新条目。按当前分支最新 `context_edit` 应用正文替换／删除，包括被压缩掉的早期条目。工具结果、思考、custom 后台通知、宿主续接及已知工具文本自动提醒均排除。原生 skill wrapper 与 Harness 文件／编辑器附件使用已有解析契约，只保留调用／附件来源标记和用户正文，图片只标记存在。旧记录没有独立输入来源元数据，wrapper 识别是保守的文本格式投影，并非身份认证；普通用户引用的历史仍需按引用材料处理。
+
+原生压缩或分支摘要存在时，公开 `context` 钩子仅在当次请求末尾放入一条隐藏 custom 来源参考，优先最近六次请求，包含前一条助手方案，UTF-8 正文总预算 12 KiB。原条目、工具调用／结果顺序不改写；每次先移除同类型临时参考，避免重复注入。参考明确禁止重放历史任务，显示遗漏数量及正文截断。缓存绑定 manager 实例、sessionId、leafId 与分支条目引用序列；SDK append-only 修订、切分支、新会话、重开与 reload 均重新派生或重建缓存。无持久化迁移、无自动“修正”旧摘要、无额外模型调用。
+
+`session_request_history` 为只读模型工具：默认最近六条请求及前置助手正文；`entryId` 必须属于当前分支的用户请求，`offset` 为输出文本的 UTF-16 偏移，`limit` 是 512–8192 的 UTF-8 输出字节预算，返回 `nextOffset` 和 `truncated`。不接受文件路径、sessionId 或其他类型条目。长原文可分页核对，概览只保留有界片段，不调用模型生成授权结论。它降低来源混淆风险，不是提交／发布的硬性授权拦截。
+
+验证：`tests/unit/session-request-history.test.ts` 覆盖伪造嵌套历史、附件／技能、Unicode 巨大单行、编辑和分页；`tests/session-request-history-test.mjs` 使用真实 SDK 与零 token 模拟接口覆盖自动／手动连续压缩、重载、重开、后台恢复、分支编辑与并发隔离，纳入 smoke。`dev/request-source-live-eval.mjs --allow-paid` 是真实模型的合成场景对照，四组各三次、每次最多六个请求；发布使用本地动作记录器，恢复写入临时草稿，详细指标写入 `.scratch/request-source-eval/results.json`。模型效果与协议测试结果分别记录，不能从模拟接口通过推断模型不会混淆。
+
+本次实测、指标和限制见 [请求来源验证记录](request-source-verification.md)。

@@ -12,6 +12,7 @@ import { CHROME_PATH } from "./lib/chrome.mjs";
 import { portUp } from "./lib/port-utils.mjs";
 import { createAgentSessionServices, createAgentSessionFromServices, SessionManager, createCodemodeExtension, createToolSearchExtension, createMcpExtension } from "@earendil-works/pi-coding-agent";
 import { testEnv } from "./lib/test-env.mjs";
+import { sessionRequestHistory } from "../dist/server/session-request-history.js";
 import { engineeringResources } from "../dist/server/engineering-skills.js";
 
 const PROTOCOL_ONLY = process.argv.includes("--protocol-only");
@@ -104,14 +105,20 @@ writeFileSync(
 );
 
 writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultTools: ["+codemode", "+tool_search"] }));
-// Independent native SDK reference, with the same official extensions and bundled Skills.
+// Independent native SDK reference, with the same official extensions, bundled Skills and request-source extension.
 const nativeServices = await createAgentSessionServices({ cwd: workdir, agentDir, resourceLoaderOptions: { noSkills: true, ...engineeringResources("normal", undefined, { cwd: workdir, agentDir }), extensionFactories: [
  { name: "codemode", builtin: true, factory: createCodemodeExtension() },
  { name: "tool-search", builtin: true, factory: createToolSearchExtension() },
  { name: "mcp", builtin: true, factory: createMcpExtension() },
+	{ name: "pi-harness-request-history", replaceable: false, factory: sessionRequestHistory },
 ] } });
-const nativeReference = await createAgentSessionFromServices({ services: nativeServices, sessionManager: SessionManager.inMemory(workdir) });
-const nativePrompt = nativeReference.session.systemPrompt;
+const nativeReference = await createAgentSessionFromServices({ services: nativeServices, sessionManager: SessionManager.inMemory(workdir), model: nativeServices.modelRuntime.getModel("main", "new-context-mock"), thinkingLevel: "off" });
+await nativeReference.session.bindExtensions({ mode: "rpc" });
+await nativeReference.session.prompt("NATIVE_REFERENCE_SENTINEL");
+const nativeRequest = requests.pop();
+if (!nativeRequest || requests.length) throw new Error("Expected one native reference request");
+const nativePrompt = nativeRequest.messages.find(message => message.role === "system" || message.role === "developer")?.content;
+if (typeof nativePrompt !== "string" || !nativePrompt.includes("historical Goal/Next Steps")) throw new Error("Native reference did not run request-source prompt hook");
 const nativeTools = nativeReference.session.getActiveToolNames().sort();
 nativeReference.session.dispose();
 

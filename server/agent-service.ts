@@ -1,3 +1,4 @@
+import { sessionRequestHistory } from "./session-request-history.js";
 import { withSummaryTrace } from "./summary-trace.js";
 import { editDiagnostics } from "./edit-diagnostics.js";
 import { enforceContextLimit } from "./context-policy.js";
@@ -671,6 +672,7 @@ export class ClientSession {
 			extensionFactories.push({ name: "pi-harness-edit-diagnostics", replaceable: false, factory: editDiagnostics });
 			if (executionTrace) extensionFactories.push({ name: "pi-harness-execution-trace", replaceable: false, factory: createExecutionTraceExtension(executionTrace) });
 			if (!wiki) {
+				extensionFactories.push({ name: "pi-harness-request-history", replaceable: false, factory: sessionRequestHistory });
 				const owner = () => [...this.convs.values()].find(item => item.session.sessionManager === sessionManager);
 				extensionFactories.push(knowledgeExtension({
 					getContext: () => owner()?.knowledge.active,

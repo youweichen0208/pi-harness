@@ -146,3 +146,5 @@ Bash 的工具描述和 `promptGuidelines` 明确覆盖持续监控请求：等�
 后台任务期限：普通本地任务默认两小时，回执的 deadlineAt 为绝对截止时间。document-extensions.json 的 backgroundMaxSeconds 可保存用户期限（0 明确允许常驻，其他值为 1..604800 秒）；工具 timeout 只能缩短该值。到期中止原执行器，保留尾部输出，终态 timed_out 与主动 stopped、failed、interrupted 区分；超时仍沿原分支投递完成通知。服务重启恢复的 foreground/background 记录均标记 interrupted，不重放命令。
 
 Codemode 嵌套命令也受用户期限约束，但保持等待最终结果，不自动或显式转后台。普通聊天的 remote_exec/remote_task 由同一后台命令扩展注册；关闭扩展时远程工具同样停用，重载后生效。关联节点与执行边界见 architecture-nodes.md。
+
+普通会话另注册 `pi-harness-request-history`，通过公开 context 钩子提供当前分支的有界请求来源参考及只读 `session_request_history` 工具；无独立设置、无 SDK 补丁、不注册到 Wiki／SSH／Playground。运行时来源规则不依赖 Engineering Skill 是否被用户覆盖或评测开关是否关闭。恢复阶段应先确认当前用户要求的任务，再使用既有审批指纹核对文档内容。来源、缓存、字节预算和验证契约见 [当前分支请求来源核对](architecture-core.md#当前分支请求来源核对)。

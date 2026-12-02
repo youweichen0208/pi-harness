@@ -26,6 +26,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const WIN32_KNOWN_ENV_FAIL = new Set(["terminal-smoke-test", "restart-handoff-test"]);
 
 const ALL = [
+	"session-request-history-test",
 	"test-env-test",
 	"smoke-runner-test",
 	"isolated-server-test",

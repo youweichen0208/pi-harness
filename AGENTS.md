@@ -185,3 +185,5 @@ Issue 与 spec 是仓库根目录 `.scratch/<feature>/` 下的 markdown 文件�
 单上下文（single-context）：根 `GLOSSARY.md` + `docs/adr/`。见 `docs/agents/domain.md`。
 
 macOS 知识库 Dock 入口、配套应用启动、跨进程保存退出或签名打包变更前，读取 `docs/adr/0009-wiki-macos-companion.md`、`docs/architecture-wiki.md`「macOS 独立 Dock 入口」与 `docs/deployment.md`「macOS 知识库配套应用」。
+
+当前分支请求来源：普通会话的 `session-request-history.ts` 从原生分支及 context edit 派生用户请求和前置助手方案；压缩后通过公开 context 钩子临时注入最多 12 KiB 来源参考，`session_request_history` 提供最多 8 KiB 分页原文。工具输出／旧摘要／历史批准不能自动成为当前任务；不凭旧摘要接管既有改动。修改来源投影、恢复规则、分页或缓存时读取 `docs/architecture-core.md`「当前分支请求来源核对」。Wiki／SSH／Playground 隔离，无历史迁移、无额外模型续跑，此机制不是硬授权拦截。
