@@ -121,7 +121,7 @@ try {
 		}
 		const brand = page.locator('.compact-brand').getByRole('img', { name: 'pi-harness', exact: true });
 		const brandBox = await brand.boundingBox();
-		assert(brandBox && Math.abs(brandBox.width / brandBox.height - 1384 / 205) < 0.1, 'full sidebar wordmark keeps its proportions');
+		assert(brandBox && Math.abs(brandBox.width / brandBox.height - 1404 / 230) < 0.1, 'full sidebar wordmark keeps its proportions');
 		const ui = {};
 		const sampleControl = async (name, selector, size = false) => {
 			const el = page.locator(selector).first();
@@ -336,7 +336,7 @@ try {
 		socketRoute.send(JSON.stringify({ type: 'terminal_list', workspaceId, terminals: [
 			{ id: 'render-terminal', title: 'Rendering', cwd, cols: 80, rows: 24, running: true, exitCode: null },
 		] }));
-		await page.getByRole('tab', { name: '终端', exact: true }).click();
+		await page.locator('.unified-nav [data-nav-id=terminal]').click();
 		const rows = page.locator('.term-xterm:not(.hidden) .xterm-rows > div');
 		const terminalRow = rows.filter({ hasText: 'Render' }).first();
 		await terminalRow.waitFor();
@@ -351,7 +351,7 @@ try {
 		});
 		await page.screenshot({ path: join(output, `${prefix}-terminal.png`) });
 
-		await page.getByRole('tab', { name: '对话', exact: true }).click();
+		await page.locator('.unified-nav [data-nav-id=chat]').click();
 		await page.getByRole('button', { name: '小记', exact: true }).click();
 		await page.getByRole('button', { name: '新建小记', exact: true }).first().click();
 		const noteEditor = page.locator('.notes-editor .fp-rich-document');
