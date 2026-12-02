@@ -221,6 +221,14 @@ try {
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.locator('.read-card-head .toolcall-md-toggle').click();
 	assert.match(await page.locator('.toolcall-read-card > pre').innerText(), /# Resume approval/);
+	// 纯文本回退（Markdown 源码、.ps1/.log 等无高亮扩展名的读取）铺在卡片底上，
+	// 不继承命令输出的深色「终端岛」，否则白卡里会挖出一块黑底。
+	const rawSource = await page.locator('.toolcall-read-card > pre').evaluate(el => {
+		const style = getComputedStyle(el);
+		return { background: style.backgroundColor, surface: getComputedStyle(el.closest('.tool-card')).backgroundColor };
+	});
+	assert.deepEqual(rawSource, { background: 'rgba(0, 0, 0, 0)', surface: 'rgb(255, 255, 255)' }, 'raw source sits on the card surface, not the dark command island');
+	await page.locator('.toolcall-read-card').screenshot({ path: '/tmp/pi-read-raw-source.png' });
 
 	assert.deepEqual(errors, []);
 	console.log('PASS unified Tool Card: Read source/copy/fullscreen, Markdown, hanging indents, dark and narrow layouts');

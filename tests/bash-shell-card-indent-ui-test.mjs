@@ -90,22 +90,28 @@ try {
 	await page.locator('.process-group-head').first().click();
 	await page.locator('.process-group.open .bash-row-head').first().waitFor();
 	// 层级：行列表缩进在组头之下，挂在 1px 左竖引导线右侧（ui-design 4.2）。
+	// 组头为整行悬停区用负外边距向外撑 8px，左侧锚点取组头内容盒（图标左缘），不是底色边缘。
 	const group = await page.evaluate(() => {
 		const head = document.querySelector('.process-group.open .process-group-head');
+		const icon = document.querySelector('.process-group.open .process-group-head .process-group-icon');
 		const rows = document.querySelector('.process-group.open .process-group-rows');
 		const state = document.querySelector('.process-group.open .bash-row.ok .command-status-dot.success');
 		const text = document.querySelector('.process-group.open .bash-row.ok .bash-row-subtitle');
+		const headBox = head.getBoundingClientRect();
+		const iconBox = icon.getBoundingClientRect();
 		const rowsBox = rows.getBoundingClientRect();
 		return {
 			borderLeftWidth: getComputedStyle(rows).borderLeftWidth,
-			rowsVsHead: rowsBox.left - head.getBoundingClientRect().left,
+			rowsVsHead: Math.round(rowsBox.left - (headBox.left + parseFloat(getComputedStyle(head).paddingLeft))),
+			guideVsIconCenter: Math.round(rowsBox.left - (iconBox.left + iconBox.width / 2)),
 			stateDisplay: getComputedStyle(state).display,
 			stateWidth: getComputedStyle(state).width,
 			lineToText: Math.round(text.getBoundingClientRect().left - (rowsBox.left + 1)),
 		};
 	});
 	assert.equal(group.borderLeftWidth, '1px', 'expanded list hangs on a left guide line');
-	assert(group.rowsVsHead >= 8 && group.rowsVsHead <= 12, `rows indent under the header (got ${group.rowsVsHead})`);
+	assert(group.rowsVsHead >= 8 && group.rowsVsHead <= 12, `rows indent under the header icon (got ${group.rowsVsHead})`);
+	assert(Math.abs(group.guideVsIconCenter) <= 1, `guide line hangs under the header icon centre (got ${group.guideVsIconCenter})`);
 	assert.equal(group.stateDisplay, 'block', 'the absolutely positioned status light remains visible');
 	assert.equal(group.stateWidth, '6px', 'the status light keeps its specified size');
 	assert(group.lineToText >= 26 && group.lineToText <= 34, `guide line to command text gap (got ${group.lineToText})`);

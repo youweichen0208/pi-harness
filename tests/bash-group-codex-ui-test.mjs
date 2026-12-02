@@ -108,7 +108,10 @@ try {
 	assert.equal(await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'none');
 	await send(pureTranscript(), { isStreaming: true, streamingMessage: assistant('reply', { type: 'text', text: '这个' }) });
 	await summary.locator('.streaming-color').waitFor();
-	assert.equal(await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
+	// 运行中只有状态灯表达执行，文案是静态可读文字（docs/ui-design.md 114 行）。
+	assert.equal(await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'none', 'running header text stays static');
+	assert.equal(await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).backgroundImage), 'none', 'running header text has no gradient sweep');
+	assert.equal(await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).webkitTextFillColor), await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).color), 'running header text is painted in its own color, not a clipped gradient');
 	await send(pureTranscript());
 	await summary.locator('.streaming-color').waitFor({ state: 'detached' });
 	const quietColor = await summary.locator('.process-group-summary').evaluate(el => getComputedStyle(el).color);
@@ -296,12 +299,12 @@ try {
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
 
 	await send([user('u-fast', '快速命令'), assistant('a-first', pure[0]), result(pure[0]), assistant('a-next', {type:'text', text:'Checking diff'}, single), result(single)], {isStreaming:true});
-	// 命令组默认收起：当前步骤在收起行里不可见，需要先点开组头再看流光。
+	// 命令组默认收起：当前步骤在收起行里不可见，需要先点开组头再看文字。
 	const current = page.locator('[data-tool-call-id="s0"] .current-command-step');
 	const fastGroup = page.locator('.process-group', { has: page.locator('[data-tool-call-id="s0"]') }).last();
 	await fastGroup.locator('.process-group-head').click();
 	await current.waitFor();
-	assert.equal(await current.evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
+	assert.equal(await current.evaluate(el => getComputedStyle(el).animationName), 'none', 'the current step reads as static gray text while running');
 	assert.equal(await page.locator('[data-tool-call-id="p0"] .bash-row-subtitle > span').evaluate(el => getComputedStyle(el).animationName), 'none');
 
 	await send(pureTranscript(), { isStreaming: true });
@@ -312,18 +315,16 @@ try {
 	await labels.last().waitFor();
 	assert.equal(await labels.count(), pure.length);
 	assert.deepEqual(await labels.evaluateAll(nodes => nodes.map(el => getComputedStyle(el).animationName)),
-		pure.map((_, i) => i === pure.length - 1 ? 'waiting-text-shimmer' : 'none'));
+		pure.map(() => 'none'));
 
 	await group.locator(".process-group-head").click();
 	await group.locator(".process-group-head").waitFor();
 
-	const shimmerFrame = async (label, fraction) => {
-		await label.evaluate((el, fraction) => {
-			const animation = el.getAnimations()[0];
-			animation.pause();
-			animation.currentTime = animation.effect.getTiming().duration * fraction;
-		}, fraction);
-		return label.screenshot();
+	// 文案不再循环流光：同一元素隔一段时间两次截图必须逐像素一致（docs/ui-design.md 114 行）。
+	const staticFrames = async label => {
+		const first = await label.screenshot();
+		await page.waitForTimeout(220);
+		return { first, second: await label.screenshot() };
 	};
 
 	// An invisible failed attempt after a long command must not steal its highlight.
@@ -333,11 +334,12 @@ try {
 	await group.locator('.process-group-head').click();
 	const lastVisible = group.locator('.bash-row-subtitle > span').last();
 	assert.equal(await group.locator('.bash-row').count(), 8);
-	assert.equal(await group.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
-	assert.equal(await lastVisible.evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
-	assert(await lastVisible.evaluate(el => el.scrollWidth > el.clientWidth && el.clientWidth > 0 && el.clientWidth <= el.parentElement.clientWidth), 'text shimmer fits the visible portion of the truncated command');
+	assert.equal(await group.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'none');
+	assert.equal(await lastVisible.evaluate(el => getComputedStyle(el).animationName), 'none');
+	assert(await lastVisible.evaluate(el => el.scrollWidth > el.clientWidth && el.clientWidth > 0 && el.clientWidth <= el.parentElement.clientWidth), 'the truncated running command still ellipsizes to the visible portion');
 	for (const label of [group.locator('.process-group-summary'), lastVisible]) {
-		assert(!(await shimmerFrame(label, 0)).equals(await shimmerFrame(label, 0.5)), 'visible glyphs change during the sweep');
+		const frames = await staticFrames(label);
+		assert(frames.first.equals(frames.second), 'running text holds still instead of sweeping');
 	}
 
 	// G) Running group auto-expands; pending, running and success use real command status lights.
@@ -348,15 +350,13 @@ try {
 	await runHead.waitFor();
 	const completedTitle = page.locator('.process-group-head .process-group-summary').first();
 	assert.equal(await completedTitle.evaluate(el => getComputedStyle(el).animationName), 'none', 'earlier commands stay static while the next group runs');
-	const shimmerTitle = runHead.locator('.process-group-summary');
-	const firstFrame = await shimmerFrame(shimmerTitle, 0);
-	const middleFrame = await shimmerFrame(shimmerTitle, 0.5);
-	assert(!firstFrame.equals(middleFrame), 'running summary changes painted glyphs during the sweep');
+	const staticTitle = await staticFrames(runHead.locator('.process-group-summary'));
+	assert(staticTitle.first.equals(staticTitle.second), 'running summary holds still instead of sweeping');
 	assert.match(await runHead.innerText(), /运行了命令/);
 	assert.equal(await runHead.getAttribute('aria-expanded'), 'true');
 	assert.equal(await runHead.locator('.process-group-status').count(), 0);
-	assert.equal(await runHead.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer', 'command group title shimmers while running');
-	assert.equal(await runHead.locator('.process-group-thought').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer', 'thought suffix shimmers while running');
+	assert.equal(await runHead.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'none', 'command group title stays static while running');
+	assert.equal(await runHead.locator('.process-group-thought').evaluate(el => getComputedStyle(el).animationName), 'none', 'thought suffix stays static while running');
 	await page.locator('.bash-row.run').first().waitFor();
 	const liveDot = page.locator('[data-tool-call-id="live"] .command-status-dot');
 	await liveDot.waitFor();
@@ -379,16 +379,19 @@ try {
 	const breatheOpacity = await runningDot.evaluate(el => { const animation = el.getAnimations()[0]; animation.pause(); animation.currentTime = 800; return getComputedStyle(el).opacity; });
 	assert(Number(breatheOpacity) <= 0.56, `running light breathes without changing size (opacity ${breatheOpacity})`);
 	assert.equal(await runningDot.evaluate(el => getComputedStyle(el).width), '6px');
-	const alignedCommandX = await page.locator('.process-group.run .bash-row.ok .bash-row-subtitle').first().evaluate(el => el.getBoundingClientRect().x);
-	const runningCommandX = await page.locator('.process-group.run .bash-row.run .bash-row-subtitle').first().evaluate(el => el.getBoundingClientRect().x);
+	// 单条已完成命令与正在跑的命令各成一组（分组按运行批次拆开），所以先展开 r0 的组头再量对齐。
+	await page.locator('.process-group', { has: page.locator('[data-tool-call-id="r0"]') }).last().locator('.process-group-head').click();
+	await page.locator('[data-tool-call-id="r0"] .bash-row-subtitle').waitFor();
+	const alignedCommandX = await page.locator('[data-tool-call-id="r0"] .bash-row-subtitle').evaluate(el => el.getBoundingClientRect().x);
+	const runningCommandX = await page.locator('[data-tool-call-id="live"] .bash-row-subtitle').evaluate(el => el.getBoundingClientRect().x);
 	assert(Math.abs(runningCommandX - alignedCommandX) <= 1, `running and settled commands share one text alignment (${runningCommandX} vs ${alignedCommandX})`);
 	assert.equal(await page.locator('.bash-row.run .bash-row-icon').count(), 0, 'running rows use a status light, not another terminal icon');
 	assert.equal(await page.locator('.process-group .running-indicator').count(), 0, 'no legacy running indicator remains in the command group');
-	assert.equal(await page.locator('.bash-row.run .bash-row-stats').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
+	assert.equal(await page.locator('.bash-row.run .bash-row-stats').evaluate(el => getComputedStyle(el).animationName), 'none', 'the running timer never shimmers');
 	const liveThought = page.locator('.thinking.live').first();
 	await liveThought.waitFor();
 	assert.equal(await liveThought.locator('.running-indicator').count(), 0);
-	assert.equal(await liveThought.locator('.thinking-label').evaluate(el => getComputedStyle(el).animationName), 'waiting-text-shimmer');
+	assert.equal(await liveThought.locator('.thinking-label').evaluate(el => getComputedStyle(el).animationName), 'none', 'the live thought label stays static');
 	assert.match(await liveThought.locator('.thinking-status').innerText(), /^用时 \d+ 秒/);
 	const liveStatus = liveThought.locator('.thinking-status');
 	const liveSummary = liveThought.locator('.thinking-summary');

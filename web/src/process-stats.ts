@@ -5,7 +5,7 @@ export interface ProcessStats {
 	failed: number;
 	running: boolean;
 	/** A backgrounded command still runs after the turn settled: it keeps the
-	 *  group open and its own row live, but never the header/Thought shimmer. */
+	 *  group open and its own row live, but never the header/Thought text. */
 	backgroundRunning: boolean;
 	/** The turn is still working on this stretch (no prose after it yet). */
 	live: boolean;
@@ -22,7 +22,7 @@ export interface ProcessStats {
 
 /** A run-state command counts toward the group's live header only while the
  *  turn is still working; a background task that outlives the turn (dev server,
- *  watcher) must not keep the settled group's title and Thought shimmering. */
+ *  watcher) must not keep the settled group's title and Thought reading as live. */
 export function tallyRunningCommand(stats: ProcessStats, background: boolean, turnLive: boolean) {
 	if (background && !turnLive) stats.backgroundRunning = true;
 	else stats.running = true;

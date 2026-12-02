@@ -11557,12 +11557,10 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 
 /* 31a: a single, quiet text indicator after the last visible response. */
 .waiting-indicator { display: flex; align-items: center; gap: 10px; min-height: 20px; padding-left: 2px; margin-top: 8px; white-space: nowrap; color: var(--text-faint); font-size: 13px; }
-:root { --thinking-text-gradient: linear-gradient(90deg, var(--thinking-text) 32%, color-mix(in srgb, var(--bg) 85%, var(--text)) 49%, color-mix(in srgb, var(--bg) 85%, var(--text)) 51%, var(--thinking-text) 68%); }
 .waiting-label { font-weight: 500; background: none; color: var(--text-faint); }
 .waiting-duration { color: oklch(0.62 0.01 80); font-size: 12px; font-variant-numeric: tabular-nums; }
 .waiting-stop { padding: 0; border: 0; background: none; color: var(--text-dim); font: inherit; cursor: pointer; }
 .waiting-stop:hover { color: var(--red); }
-@keyframes waiting-text-shimmer { from { background-position: 135% 0; } to { background-position: -35% 0; } }
 @media (prefers-reduced-motion: reduce) {
 	.waiting-label { animation: none; background: none; color: var(--text-faint); }
 }
@@ -16472,7 +16470,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .bash-detail-card .bash-row-actions { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-soft); }
 @media (max-width: 560px) { .bash-detail-card { padding: 2px 0; } }
 
-/* 文本流光与命令状态灯分离：文字保持中性灰，灯色只表达执行状态。 */
+/* 运行文案保持中性灰静态文字，灯色只表达执行状态（静态可读文字，无循环流光）。 */
 .bash-row-subtitle > :is(.streaming-color, .current-command-step, .bash-syntax) {
 	display: inline-block;
 	max-width: 100%;
@@ -16950,6 +16948,14 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .read-card-zoom svg { width: 13px; height: 13px; }
 .toolcall-read-card .toolcall-code, .toolcall-read-card .toolcall-markdown, .toolcall-read-card > pre { margin: 0 12px; }
 .toolcall-read-card .toolcall-markdown { border: 0; border-radius: 0; background: transparent; }
+/* Plain-text fallback (Markdown source view, `.ps1`/`.log`/extensionless reads
+   without an hljs mapping) is a direct `> pre` of the read card. It used to
+   inherit the dark command island
+   (`:root .design-workspace .toolcall-output pre`, below: oklch(0.21 …)), which
+   punched a black rectangle into the white Tool Card. Same rule as Markdown
+   content: transparent, on the card surface. Command output keeps its island. */
+:root .design-workspace .toolcall-read-card > pre { padding: 4px 0 8px; border: 0; border-radius: 0; background: transparent; color: var(--code-fg); }
+:root .design-workspace .toolcall.err .toolcall-read-card > pre { color: var(--red); }
 .toolcall-read-card .toolcall-output-more { display: flex; width: 100%; align-items: center; justify-content: center; gap: 4px; margin: 6px 0 0; padding: 7px 12px; border: 0; border-top: 1px solid var(--border-soft); border-radius: 0; background: none; color: var(--text-dim); font: 12px var(--sans); cursor: pointer; }
 .toolcall-read-card .toolcall-output-more:hover { color: var(--text); }
 

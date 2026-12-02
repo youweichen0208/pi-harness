@@ -182,7 +182,7 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 				: !view.liveOutput && liveSeconds >= 30 ? t("bashWaitingFirstOutput")
 				: view.lastOutputAt === undefined || !view.liveOutput ? t("waitingOutput") : ""
 		: !view.result && view.status && !view.status.running ? t("bashCommandFinished") : "";
-	const shimmer = executing && view.connected !== false ? "streaming-color" : undefined;
+	const liveText = executing && view.connected !== false ? "streaming-color" : undefined; // 只用来命中静态灰样式，本身不带动画
 	const runningStats = indicator === "pending" ? t("toolQueued") : view.connected === false ? t("bashConnectionLost") : liveSeconds > 0 ? `${t("processRunning")} ${elapsedLabel(liveSeconds)}` : t("processRunning");
 	// 「只显示最新一行」是按运行时状态定的，不是按展开状态：组收起时行也是收起的，
 	// 那时这行 textContent 正是组头要镜像的进展；行自己展开时不再重复。
@@ -217,14 +217,14 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 	return <div className={`bash-row ${state}`} data-tool-call-id={block.id} data-msg-id={messageId} data-bash-live={feedback || undefined} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
 		<button type="button" className="bash-row-head" title={command} aria-expanded={open && !quietFailure} disabled={quietFailure} onClick={() => setOpen(!open)}>
 			<span className={`command-status-dot ${indicator}`} role="img" aria-label={indicatorLabel} title={indicatorLabel} />
-			<span className="bash-row-subtitle" title={command}>{state === "ok" && !currentStep ? <span className="bash-syntax" dangerouslySetInnerHTML={{ __html: subtitleHtml }} /> : <span className={shimmer ?? (state === "ok" && currentStep ? "current-command-step" : undefined)}>{subtitle}</span>}</span>
+			<span className="bash-row-subtitle" title={command}>{state === "ok" && !currentStep ? <span className="bash-syntax" dangerouslySetInnerHTML={{ __html: subtitleHtml }} /> : <span className={liveText ?? (state === "ok" && currentStep ? "current-command-step" : undefined)}>{subtitle}</span>}</span>
 			{state !== "ok" && <>
 				{attempts && <span className="bash-attempt-count">{t("commandAttempts", { n: attempts })}</span>}
 				{commandLines.length > 1 && <span className="bash-extra-lines">{t("bashExtraLines", { n: commandLines.length - 1 })}</span>}
-				{!open && feedback && <span className="bash-live-line"><span className={shimmer}>{feedback}</span></span>}
+				{!open && feedback && <span className="bash-live-line"><span className={liveText}>{feedback}</span></span>}
 				{!feedback && liveLine && !open && <span className="bash-live-line" title={liveLine}>{liveLine}</span>}
 				{notableExitCode !== undefined && !compact && <span className="bash-row-exit">{t("bashExitCode", { n: notableExitCode })}</span>}
-				{compact ? <span className={`bash-row-stats${shimmer ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && notableExitCode !== undefined ? `exit ${notableExitCode}` : (toolDuration(view) ?? 0) >= 100 ? commandDuration(toolDuration(view)!) : t("toolLineCount", { n: lines.length })}</span> : <span className={`bash-row-stats${shimmer ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && notableExitCode !== undefined ? t("bashExitCode", { n: notableExitCode }) : t("toolLineCount", { n: lines.length })}{toolDuration(view) !== undefined && seconds(toolDuration(view)!) ? ` · ${seconds(toolDuration(view)!)}` : ""}</span>}
+				{compact ? <span className={`bash-row-stats${liveText ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && notableExitCode !== undefined ? `exit ${notableExitCode}` : (toolDuration(view) ?? 0) >= 100 ? commandDuration(toolDuration(view)!) : t("toolLineCount", { n: lines.length })}</span> : <span className={`bash-row-stats${liveText ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && notableExitCode !== undefined ? t("bashExitCode", { n: notableExitCode }) : t("toolLineCount", { n: lines.length })}{toolDuration(view) !== undefined && seconds(toolDuration(view)!) ? ` · ${seconds(toolDuration(view)!)}` : ""}</span>}
 			</>}
 			{/* GPT-style rows reserve the chevron slot on every state and fade it in on hover/focus/expand, so revealing it never nudges the command.
 			    Quiet failures keep the slot but hide the glyph: there is nothing to expand. */}
@@ -241,7 +241,7 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 		</div>}
 		{(task?.fullOutputError || details?.fullOutputError) && <p role="status">{t("fullOutputSaveFailed")}: {task?.fullOutputError || details?.fullOutputError}</p>}
 		{open && !quietFailure && <div className="bash-row-body">
-			{feedback && <div className="bash-output-feedback"><span className={shimmer}>{feedback}</span></div>}
+			{feedback && <div className="bash-output-feedback"><span className={liveText}>{feedback}</span></div>}
 			{display.directory && <div className="bash-row-directory">{t("bashGroupCwd", { path: display.directory })}</div>}
 			<section className="bash-detail-card bash-shell-card tool-card">
 				<header className="bash-detail-heading bash-shell-heading tool-card-head"><strong>Shell</strong><div className="bash-detail-controls tool-card-actions">
