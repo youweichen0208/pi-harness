@@ -57,7 +57,8 @@ try {
 	await page.locator(`.project-item.active[title=${JSON.stringify(projects[1])}]`).waitFor();
 	await wait(() => state?.cwd === projects[1], "project-2 authoritative snapshot");
 	const oldConversation = state.conversationId;
-	await page.locator(".lp-project-new").click();
+	await page.locator(`.project-item[title=${JSON.stringify(projects[1])}]`).click({ button: "right" });
+	await page.locator(".workspace-project-menu").getByRole("menuitem", { name: "新对话", exact: true }).click();
 	await wait(() => outgoing.some(m => m.type === "new_chat"), "new-chat request");
 	await wait(() => state.conversationId !== oldConversation, "new conversation committed");
 	assert.deepEqual(outgoing.filter(m => m.type === "set_cwd").map(m => m.path), [projects[1]], "Browser must not navigate back to project-1");
@@ -65,7 +66,8 @@ try {
 	assert.equal(state.sessionFile?.includes("project-2"), true, `New session file must belong to project-2: ${state.sessionFile}`);
 	const newConversation = state.conversationId;
 	const before = snapshots;
-	await page.locator(".global-new-chat").click();
+	await page.locator(`.project-item[title=${JSON.stringify(projects[1])}]`).click({ button: "right" });
+	await page.locator(".workspace-project-menu").getByRole("menuitem", { name: "新对话", exact: true }).click();
 	await wait(() => snapshots > before, "repeated new-chat snapshot");
 	assert.equal(state.cwd, projects[1]);
 	assert.equal(state.conversationId, newConversation, "Repeated new chat reuses the current project's blank");
