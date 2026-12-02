@@ -11,7 +11,9 @@ export function registerSourceAliases(runtime: ModelRuntime, aliases: { provider
 		const targets = new Map(aliases.filter(a => a.provider === provider).map(a => [a.target.id, a.target]));
 		const original = runtime.getProvider(provider);
 		const nativeConfigured = runtime.hasConfiguredAuth(provider);
-		const available = new Set(runtime.getAvailableSnapshot().filter(m => m.provider === provider).map(m => m.id));
+		// Registration refreshes can leave an older availability snapshot visible.
+		// The alias marker must never turn that snapshot into credentials for siblings.
+		const available = new Set(nativeConfigured ? runtime.getAvailableSnapshot().filter(m => m.provider === provider).map(m => m.id) : []);
 		originals.set(provider, runtime.getRegisteredNativeProvider(provider));
 		const models = [...(original?.getModels() ?? []).filter(m => !targets.has(m.id)), ...[...targets.values()].map(m => ({ ...m, provider }))];
 		const auth = original?.auth.apiKey;
