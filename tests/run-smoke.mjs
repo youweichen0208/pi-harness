@@ -54,6 +54,7 @@ const ALL = [
 	"pi-native-review-repro",
 	"long-history-cache-test",
 	"long-history-browser-test",
+	"thinking-layout-stability-test",
 	"changes-panel-ui-test",
 	"edit-write-state-style-test",
 	"tool-text-continue-test",

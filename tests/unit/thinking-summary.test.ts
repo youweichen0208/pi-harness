@@ -16,7 +16,17 @@ describe("readableThinkingSummary", () => {
 		}
 	});
 
-	it("does not fall back to an older line when the latest line is technical", () => {
-		expect(readableThinkingSummary("已完成策略分析。\nrg -n timing server")).toBeNull();
+	it("keeps the latest readable summary across partial tokens and technical lines", () => {
+		let thinking = "已完成策略分析。";
+		for (const chunk of ["\nWait", "\nrg -n timing server", "\n", "{\"state\":\"checking\"}", "\nNext"]) {
+			thinking += chunk;
+			expect(readableThinkingSummary(thinking)).toBe("已完成策略分析。");
+		}
+		expect(readableThinkingSummary(thinking + " I will verify the result.")).toBe("Next I will verify the result.");
+	});
+
+	it("does not retain a summary from a different thinking block", () => {
+		expect(readableThinkingSummary("Checking the previous response.")).toBeTruthy();
+		expect(readableThinkingSummary("npm run build\nconst elapsed = 6;\nWait")).toBeNull();
 	});
 });
