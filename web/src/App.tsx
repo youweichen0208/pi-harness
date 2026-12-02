@@ -210,15 +210,25 @@ const EMPTY_MESSAGES: UiMessage[] = [];
 
 // ---- 可拖拽面板宽度（桌面端；≤768px 抽屉模式固定宽度不受影响）----
 const PANEL_MIN = 180;
+const LEFT_PANEL_MIN = 220;
 const PANEL_MAX = 520;
-const PANEL_DEFAULT = 240;
+const PANEL_DEFAULT = 232;
 // Keep the file tree docked on compact desktop windows (e.g. 960px).
 const MIN_WORKSPACE_CHAT_WIDTH = 360;
 const browserDefaultWidth = () => Math.round(Math.min(720, Math.max(320, window.innerWidth * 0.38)));
 type PanelSide = "browser" | "left" | "right" | "editor";
 const panelWidthKey = (side: PanelSide) => `pi-harness:${side}-panel-width`;
 function readPanelWidth(side: PanelSide): number {
-	const v = Number(localStorage.getItem(panelWidthKey(side)));
+	let v = Number(localStorage.getItem(panelWidthKey(side)));
+	if (side === "left" && !localStorage.getItem("pi-harness:balanced-sidebar-width-v1")) {
+		// Adopt the balanced default once; preserve other user-resized widths.
+		if (v === 204 || v === 240 || v === 256) {
+			v = PANEL_DEFAULT;
+			localStorage.setItem(panelWidthKey(side), String(v));
+		}
+		localStorage.setItem("pi-harness:balanced-sidebar-width-v1", "1");
+	}
+	if (side === "left" && Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX) return Math.max(LEFT_PANEL_MIN, v);
 	if (side === "browser") return Number.isFinite(v) && v >= PANEL_MIN ? v : browserDefaultWidth();
 	return Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX ? v : side === "editor" ? 480 : side === "right" ? 300 : PANEL_DEFAULT;
 }
@@ -258,7 +268,7 @@ function ResizeHandle({
 				if (ev.pointerId !== e.pointerId) return;
 				// 左侧手柄向右拖变宽，右侧相反
 				const delta = side === "left" ? ev.clientX - startX : startX - ev.clientX;
-				last = Math.min(maxWidth, Math.max(PANEL_MIN, Math.round(startW + delta)));
+				last = Math.min(maxWidth, Math.max(side === "left" ? LEFT_PANEL_MIN : PANEL_MIN, Math.round(startW + delta)));
 				onResize(last);
 			};
 			const up = (event?: PointerEvent) => {
@@ -286,13 +296,13 @@ function ResizeHandle({
 			className={`resize-handle resize-${side === "editor" ? "right" : side}`}
 			title={t("dragToResize")}
 			role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t("dragToResize")}
-			aria-valuenow={width} aria-valuemin={PANEL_MIN}
+			aria-valuenow={width} aria-valuemin={side === "left" ? LEFT_PANEL_MIN : PANEL_MIN}
 			onKeyDown={event => {
 				if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
 				event.preventDefault();
 				const { current, maximum } = dimensions(event.currentTarget);
 				const delta = (event.key === "ArrowRight" ? 16 : -16) * (side === "left" ? 1 : -1);
-				const next = Math.max(PANEL_MIN, Math.min(maximum, current + delta));
+				const next = Math.max(side === "left" ? LEFT_PANEL_MIN : PANEL_MIN, Math.min(maximum, current + delta));
 				onResize(next); localStorage.setItem(panelWidthKey(side), String(next));
 			}}
 			onPointerDown={onPointerDown}
@@ -426,8 +436,9 @@ export function App() {
 		window.addEventListener("pi-configure-radius", configure);
 		return () => window.removeEventListener("pi-configure-radius", configure);
 	}, [chat.state?.cwd, send]);
-	const [notesOpen, setNotesOpen] = useState(false);
-	const [scratchOpen, setScratchOpen] = useState(false);
+	const [contentMode, setContentMode] = useState<"workspace" | "notes" | "playground">("workspace");
+	const notesOpen = contentMode === "notes";
+	const scratchOpen = contentMode === "playground";
 	const notes = useNotes(notesOpen, chat.status === "open");
 	// Where execution is allowed is a server answer, so it is fetched once and
 	// refreshed on focus/online/reconnect rather than derived from local state.
@@ -688,7 +699,7 @@ export function App() {
 	};
 	const desktopCloseApproved = useRef(false);
 	beforeClose.current = async () => {
-		if (!isWikiWindow) return flushWindowSaves();
+		if (!isWikiWindow || (isKnowledgeLibraryWindow && !libraryReady && !wikiFileRequest)) return flushWindowSaves();
 		if (desktopCloseApproved.current) { desktopCloseApproved.current = false; return true; }
 		const operation = wikiCoordinator.begin();
 		if (!operation) return false;
@@ -843,9 +854,8 @@ export function App() {
 		window.addEventListener("resize", onResize);
 		return () => window.removeEventListener("resize", onResize);
 	}, []);
-	// In a three-column chat, let navigation yield space before hiding files.
-	const compactChat = view === "chat" && !inlinePreview && !isNarrow;
-	const visibleLeftWidth = compactChat ? Math.min(leftWidth, Math.max(180, viewportWidth * 0.16)) : leftWidth;
+	// Preserve readable navigation; the file column becomes an overlay when space runs out.
+	const visibleLeftWidth = leftWidth;
 	// Every view now docks the file column, so every view yields width to it the
 	// same way the conversation does.
 	const compactRight = !inlinePreview && !isNarrow;
@@ -1438,9 +1448,9 @@ export function App() {
 					notesOpen={notesOpen}
 					scratchOpen={scratchOpen}
 					notesList={<NotesList notes={notes} />}
-					onNavigate={target => { if (target === "knowledge") { enterWikiMode(); return; } setNotesOpen(target === "notes"); setScratchOpen(target === "playground"); setLeftCollapsed(false); if (target === "chat") setView("chat"); }}
+					onNavigate={target => { if (target === "knowledge") { enterWikiMode(); return; } setContentMode(target === "notes" ? "notes" : target === "playground" ? "playground" : "workspace"); setLeftCollapsed(false); setView("chat"); }}
 					onOpenSettings={() => { setSettingsInitialTab("prompt"); setSettingsOpen(true); }}
-					onNewChat={() => { setNotesOpen(false); setScratchOpen(false); setView("chat"); panelSend({ type: "new_chat" }); }}
+					onNewChat={() => { setContentMode("workspace"); setView("chat"); panelSend({ type: "new_chat" }); }}
 					send={panelSend}
 					active={!isMobile || drawer === "left"}
 					ready={chat.ready && !!conversationState && (!wikiFileRequest?.path || wikiMediaPreview || (wikiCurrentFile?.id === wikiFileRequest.token && wikiContextSession === chat.state?.sessionId))}
@@ -1462,7 +1472,10 @@ export function App() {
 
 			<div className="workspace-column">
 				{view !== "wiki" && <TopBar
+					contentMode={contentMode}
+					onNavigate={target => { if (target === "knowledge") { enterWikiMode(); return; } setContentMode(target); setView("chat"); setLeftCollapsed(false); setDrawer(null); }}
 					onBrowser={window.electronAPI?.browser && activeBrowserOwner ? () => {
+						setContentMode("workspace");
 						setDrawer(null);
 						if (browserOpen) setBrowserOwner(undefined);
 						else { setBrowserOwner(activeBrowserOwner); if (view !== "chat") setView("chat"); }
@@ -1480,8 +1493,7 @@ export function App() {
 					onViewChange={(v: ViewName) => {
 						collapseNavigationForTab();
 						setLeftCollapsed(v !== "chat");
-						setNotesOpen(false);
-						setScratchOpen(false);
+						setContentMode("workspace");
 						// The terminal panel stays mounted while hidden. Create the first
 						// shell on the user's terminal-view click, not on initial mount.
 						terminalOpenRequested.current =
@@ -1494,6 +1506,7 @@ export function App() {
 						changeView();
 					}}
 					onOpenPanel={(side) => {
+						if (side === "right") { setContentMode("workspace"); setView("chat"); }
 						if (side === "right" && browserOpen) {
 							setBrowserOwner(undefined);
 							setFilesCollapsed(false);

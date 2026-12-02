@@ -9,8 +9,12 @@ import {
 	FiMessageSquare,
 	FiCheck,
 	FiChevronDown,
-	FiChevronRight,
 	FiMoreHorizontal,
+	FiFolder,
+	FiFolderMinus,
+	FiFolderPlus,
+	FiEdit2,
+	FiTrash2,
 	FiList,
 	FiPlus,
 	FiSettings,
@@ -40,30 +44,43 @@ import { WorkspaceBook } from "./WorkspaceBook";
 /** 行内「更多」菜单。侧栏的滚动容器（workspace-directory / workspace-list）
  *  会把比面板宽的菜单裁掉（左半边被剪），所以用 portal 挂到 app 根节点，
  *  按触发按钮的视口坐标 fixed 定位，并在视口内收边/上下翻转。 */
-function LpMenuPopover({ menuKey, className = "", children }: { menuKey: string; className?: string; children: ReactNode }) {
+function LpMenuPopover({ menuKey, className = "", children, point }: { menuKey: string; className?: string; children: ReactNode; point?: { x: number; y: number } }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 	useLayoutEffect(() => {
 		const place = () => {
 			const anchor = document.querySelector<HTMLElement>(`.lp-menu-zone[data-menu-key="${CSS.escape(menuKey)}"] .lp-menu-trigger`);
 			const el = ref.current;
-			if (!anchor || !el) return;
-			const rect = anchor.getBoundingClientRect();
+			if ((!anchor && !point) || !el) return;
+			const rect = anchor?.getBoundingClientRect();
 			const width = el.offsetWidth;
 			const height = el.offsetHeight;
-			const left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8));
-			let top = rect.bottom + 4;
-			if (top + height > window.innerHeight - 8) top = Math.max(8, rect.top - height - 4);
+			const left = Math.max(8, Math.min(point ? point.x : rect!.right - width, window.innerWidth - width - 8));
+			let top = point ? point.y : rect!.bottom + 4;
+			if (top + height > window.innerHeight - 8) top = Math.max(8, (point ? point.y : rect!.top) - height - 4);
 			setPos(prev => prev && prev.left === left && prev.top === top ? prev : { left, top });
 		};
 		place();
 		window.addEventListener("resize", place);
 		return () => window.removeEventListener("resize", place);
 	}); // 每次渲染都重算：删除二次确认后菜单变宽，需要重新收边。
+	useEffect(() => {
+		if (!className.split(" ").includes("lp-action-menu") || !pos) return;
+		if (!ref.current?.contains(document.activeElement)) ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+	}, [className, !!pos]);
 	return createPortal(
 		<div
 			ref={ref}
 			role="menu"
+			onKeyDown={event => {
+				if (!className.split(" ").includes("lp-action-menu")) return;
+				const buttons = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
+				if (!buttons.length || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+				event.preventDefault();
+				const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+				const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : (index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
+				buttons[next].focus();
+			}}
 			className={`lp-menu-popover lp-menu-floating${className ? ` ${className}` : ""}`}
 			style={{ left: pos?.left ?? 0, top: pos?.top ?? 0, visibility: pos ? undefined : "hidden" }}
 		>
@@ -151,10 +168,11 @@ export const LeftPanel = memo(function LeftPanel({
 		document.addEventListener("pointerdown", outside);
 		return () => document.removeEventListener("pointerdown", outside);
 	}, [workspaceOpen]);
+	const [projectRename, setProjectRename] = useState<{ id: string; path: string; name: string } | null>(null);
+	const projectRenameDialog = useDialogFocus<HTMLFormElement>(!!projectRename);
 	const workspaceDialog = useDialogFocus<HTMLFormElement>(!!workspaceForm);
 	const [workspaceName, setWorkspaceName] = useState("");
 	const previousWorkspaceName = useRef({ id: "", name: "" });
-	const [workspaceQuery, setWorkspaceQuery] = useState("");
 	const [workspaceError, setWorkspaceError] = useState("");
 	const [workspacePending, setWorkspacePending] = useState<{ requestId: string; kind: ProjectWorkspaceAction["kind"] } | null>(null);
 	const selectedGroup = projectWorkspaces?.workspaces.find((group) => group.id === selectedWorkspace);
@@ -162,7 +180,7 @@ export const LeftPanel = memo(function LeftPanel({
 	/** An empty catalog offers creation without inventing a default group. */
 
 	const chooseWorkspace = (id: string) => {
-		setSelectedWorkspace(id); setWorkspaceQuery(""); setWorkspaceError(""); setWorkspaceOpen(false);
+		setSelectedWorkspace(id);  setWorkspaceError(""); setWorkspaceOpen(false);
 		selectProjectWorkspace(id);
 	};
 	useEffect(() => {
@@ -187,6 +205,7 @@ export const LeftPanel = memo(function LeftPanel({
 			if (workspacePending.kind === "create") { chooseWorkspace(projectWorkspaceResult.workspaceId ?? ""); onNavigate("chat"); }
 			if (workspacePending.kind === "add") setPicking(false);
 			setWorkspaceForm(null);
+			setProjectRename(null);
 			setWorkspaceError("");
 		} else setWorkspaceError(projectWorkspaceResult.error ?? t("workspaceSaveFailed"));
 		setWorkspacePending(null);
@@ -214,9 +233,10 @@ export const LeftPanel = memo(function LeftPanel({
 	// draft text. Empty draft clears the name (list falls back to first message).
 	const [renaming, setRenaming] = useState<string | null>(null);
 	const [renameDraft, setRenameDraft] = useState("");
+	const [contextMenuPoint, setContextMenuPoint] = useState<{ x: number; y: number } | undefined>();
 	const [openMenu, setOpenMenu] = useState<string | null>(null);
 	const [collapsedActive, setCollapsedActive] = useState(false);
-	useEffect(() => setCollapsedActive(false), [cwd]);
+	useEffect(() => setCollapsedActive(false), [cwd, selectedWorkspace, activeConversationId]);
 	useEffect(() => {
 		if (!openMenu) return;
 		const closeOutside = (event: PointerEvent) => {
@@ -225,7 +245,12 @@ export const LeftPanel = memo(function LeftPanel({
 			const zone = event.target instanceof Element ? event.target.closest<HTMLElement>(".lp-menu-zone") : null;
 			if (zone?.dataset.menuKey !== openMenu) setOpenMenu(null);
 		};
-		const closeEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setOpenMenu(null); };
+		const closeEscape = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				setOpenMenu(null);
+				document.querySelector<HTMLElement>(`[data-context-menu-key="${CSS.escape(openMenu)}"], .lp-menu-zone[data-menu-key="${CSS.escape(openMenu)}"] .lp-menu-trigger`)?.focus();
+			}
+		};
 		// fixed 定位不跟随侧栏滚动：任何容器滚动时直接收起菜单。
 		const closeScroll = (event: Event) => {
 			if (event.target instanceof Element && event.target.closest(".lp-menu-popover")) return;
@@ -298,6 +323,7 @@ export const LeftPanel = memo(function LeftPanel({
 	);
 
 	const projectName = (path: string): string => {
+		if (selectedGroup?.projectNames?.[path]) return selectedGroup.projectNames[path];
 		const normalized = path.replace(/\\/g, "/").replace(/\/$/, "") || "/";
 		if (normalized === "/" || /^[A-Za-z]:$/.test(normalized)) return t("rootDir");
 		if (/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\/Users\/[^/]+)$/.test(normalized)) return "~";
@@ -308,7 +334,7 @@ export const LeftPanel = memo(function LeftPanel({
 		project.lastConversationAt ?? 0,
 		project.path === currentCwd && sessions.length ? Math.max(...sessions.map((session) => session.modified)) : 0,
 	);
-	const sortedProjects = workspaceProjects(projects, projectWorkspaces, selectedWorkspace, workspaceQuery).sort((a, b) =>
+	const sortedProjects = workspaceProjects(projects, projectWorkspaces, selectedWorkspace, "").sort((a, b) =>
 		Number(b.path === currentCwd) - Number(a.path === currentCwd) ||
 		projectActivity(b) - projectActivity(a) || a.path.localeCompare(b.path),
 	);
@@ -403,6 +429,11 @@ export const LeftPanel = memo(function LeftPanel({
 								<button
 									type="button"
 									className={`session-item ${active ? "active" : ""}`}
+									data-context-menu-key={`sess:${s.path}`}
+									aria-haspopup="menu"
+									aria-expanded={openMenu === `sess:${s.path}`}
+									onContextMenu={event => { event.preventDefault(); event.stopPropagation(); setConfirmDel(null); setContextMenuPoint({ x: event.clientX, y: event.clientY }); setOpenMenu(`sess:${s.path}`); }}
+									onKeyDown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); setConfirmDel(null); setContextMenuPoint({ x: rect.left, y: rect.bottom }); setOpenMenu(`sess:${s.path}`); } }}
 									title={`${s.path}\n${
 										active
 											? t("current")
@@ -437,13 +468,13 @@ export const LeftPanel = memo(function LeftPanel({
 									</span>
 								</button>
 								<div className={`lp-menu-zone${openMenu === `sess:${s.path}` ? " is-open" : ""}`} data-menu-key={`sess:${s.path}`}>
-									<button type="button" className="lp-menu-trigger" aria-label={`${displayName(s)} · ${t("more")}`} aria-haspopup="menu" aria-expanded={openMenu === `sess:${s.path}`} onClick={() => setOpenMenu((key) => key === `sess:${s.path}` ? null : `sess:${s.path}`)}><FiMoreHorizontal /></button>
-									{openMenu === `sess:${s.path}` && <LpMenuPopover menuKey={`sess:${s.path}`}>
-										<button type="button" role="menuitem" onClick={() => { setRenameDraft(s.name ?? displayName(s)); setRenaming(s.path); setOpenMenu(null); }}>{t("renameSession")}</button>
-										<button type="button" role="menuitem" className={confirmDel === `sess:${s.path}` ? "danger" : ""} onClick={() => {
+									{openMenu === `sess:${s.path}` && <LpMenuPopover menuKey={`sess:${s.path}`} point={contextMenuPoint} className="session-action-menu lp-action-menu">
+										<button type="button" role="menuitem" onClick={() => { setRenameDraft(s.name ?? displayName(s)); setRenaming(s.path); setOpenMenu(null); }}><FiEdit2 aria-hidden="true" /><span>{t("sessionMenuRename")}</span></button>
+										<div className="project-menu-divider" role="separator" />
+										<button type="button" role="menuitem" className="danger" onClick={() => {
 											if (confirmDel === `sess:${s.path}`) { send({ type: "delete_session", path: s.path }); setConfirmDel(null); setOpenMenu(null); }
 											else setConfirmDel(`sess:${s.path}`);
-										}}>{confirmDel === `sess:${s.path}` ? t("deleteSessionConfirm") : t("deleteSession")}</button>
+										}}><FiTrash2 aria-hidden="true" /><span className="session-menu-delete-copy"><span>{confirmDel === `sess:${s.path}` ? t("deleteSessionConfirm") : t("sessionMenuDelete")}</span><small>{t("sessionMenuDeleteHint")}</small></span></button>
 									</LpMenuPopover>}
 								</div>
 							</div>
@@ -483,29 +514,39 @@ export const LeftPanel = memo(function LeftPanel({
 						<button className="workspace-picker-create" disabled={workspaceBusy} onClick={() => { setWorkspaceName(""); setWorkspaceForm("create"); setWorkspaceOpen(false); }}><FiPlus />{t("workspaceNew")}</button>
 					</div>}
 				</div>
-				{!notesOpen && selectedGroup && <label className="navigation-search"><FiSearch aria-hidden="true" /><input className="workspace-project-search" type="search" aria-label={t("workspaceSearch")} placeholder={t("workspaceSearchShort")} title={t("workspaceSearch")} value={workspaceQuery} onChange={event => setWorkspaceQuery(event.target.value)} /></label>}
-				<nav className="global-entries">
-					<div className="global-chat-entry"><button title={t("notesChat")} className={!notesOpen && !scratchOpen ? "active" : ""} onClick={() => onNavigate("chat")}><FiMessageSquare /><span>{t("notesChat")}</span></button><button type="button" className="global-new-chat" title={t("newChat")} aria-label={t("newChat")} disabled={!ready} onClick={onNewChat}><FiPlus /></button></div>
-					<button title={t("knowledgeLibrary")} onClick={() => onNavigate("knowledge")}><FiBookOpen /><span>{t("knowledgeLibrary")}</span></button>
-					<button title={t("notesPlayground")} className={scratchOpen ? "active" : ""} onClick={() => onNavigate("playground")}><FiCode /><span>{t("notesPlayground")}</span></button>
-					<button title={t("notesTitle")} className={notesOpen ? "active" : ""} onClick={() => { onNavigate("notes"); }}><FiFeather /><span>{t("notesTitle")}</span></button>
-				</nav>
 				{workspaceError && <p className="workspace-group-error" role="alert">{workspaceError}</p>}
 
-			<button className="compact-project-shortcut" title={t("workspaceProjects")} aria-label={t("workspaceProjects")} onClick={() => onNavigate("chat")}><FiList /></button>
+			<button className="compact-project-shortcut" title={t("workspaceProjects")} aria-label={t("workspaceProjects")} onClick={() => onNavigate("chat")}><FiFolder aria-hidden="true" /></button>
 			<div className="workspace-directory">
 			{notesOpen ? notesList : <>
-			{!selectedGroup && <button className="compact-empty-create" disabled={workspaceBusy} onClick={() => { setWorkspaceName(""); setWorkspaceForm("create"); }}>{t("workspaceNew")}</button>}
+			{!selectedGroup && <section className="workspace-welcome" aria-label={t("workspaceStartTitle")}>
+				<div className="workspace-welcome-icon"><FiList aria-hidden="true" /></div>
+				<h2>{t("workspaceStartTitle")}</h2>
+				<p>{t("workspaceStartHint")}</p>
+				<button className="workspace-start-create" disabled={workspaceBusy} onClick={() => { setWorkspaceName(""); setWorkspaceForm("create"); }}><FiPlus aria-hidden="true" />{t("workspaceNew")}</button>
+				{!!projectWorkspaces?.workspaces.length && <button className="workspace-start-select" onClick={() => { setGroupQuery(""); setWorkspaceOpen(true); }}>{t("workspaceSelect")}</button>}
+				<ol className="workspace-start-steps">
+					<li><span>1</span><div><strong>{t("workspaceStepOne")}</strong><small>{t("workspaceStepOneHint")}</small></div></li>
+					<li><span>2</span><div><strong>{t("workspaceStepTwo")}</strong><small>{t("workspaceStepTwoHint")}</small></div></li>
+					<li><span>3</span><div><strong>{t("workspaceStepThree")}</strong><small>{t("workspaceStepThreeHint")}</small></div></li>
+				</ol>
+			</section>}
 
 			{selectedGroup && <div className="panel-projects">
 				{/* 加项目收进分组标题行：它是个偶尔用一次的动作，不值得在列表
 				    最上面常驻一整行。 */}
 				<div className="panel-section-title">
-					<span className="workspace-directory-label"><FiList aria-hidden="true" />{t("workspaceProjects")}</span>
+					<span className="workspace-directory-label"><FiFolder aria-hidden="true" />{t("workspaceProjects")}</span>
 					<button className="lp-add-project" aria-label={t("workspaceAddProject")} title={t("workspaceAddProject")} disabled={workspaceBusy} onClick={() => setPicking(true)}><FiPlus /></button>
 				</div>
 				<div className="projects-scroll">
-					{sortedProjects.length === 0 && <div className="panel-empty">{t(workspaceQuery ? "workspaceNoMatches" : "workspaceEmpty")}</div>}
+					{sortedProjects.length === 0 && <section className="workspace-welcome project-welcome">
+						<div className="workspace-welcome-icon"><FiFolderPlus aria-hidden="true" /></div>
+						<h2>{t("projectStartTitle")}</h2>
+						<p>{t("projectStartHint")}</p>
+						<button className="workspace-start-create" disabled={workspaceBusy} onClick={() => setPicking(true)}><FiPlus aria-hidden="true" />{t("workspaceStepTwo")}</button>
+						<div className="project-start-next"><FiMessageSquare aria-hidden="true" /><div><strong>{t("workspaceStepThree")}</strong><small>{t("projectStartNext")}</small></div></div>
+					</section>}
 					{sortedProjects.map((p) => {
 						const active = currentCwd === p.path;
 						const pending = !active && pendingCwd === p.path;
@@ -523,9 +564,13 @@ export const LeftPanel = memo(function LeftPanel({
 									type="button"
 									className={`project-item ${active ? "active" : ""} ${pending ? "pending" : ""}`}
 									aria-expanded={expanded}
+									data-context-menu-key={`proj:${p.path}`}
+									aria-haspopup="menu"
+									onContextMenu={event => { event.preventDefault(); event.stopPropagation(); setConfirmDel(null); setContextMenuPoint({ x: event.clientX, y: event.clientY }); setOpenMenu(`proj:${p.path}`); }}
+									onKeyDown={event => { if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) { event.preventDefault(); const rect = event.currentTarget.getBoundingClientRect(); setConfirmDel(null); setContextMenuPoint({ x: rect.left, y: rect.bottom }); setOpenMenu(`proj:${p.path}`); } }}
 									title={p.path}
 									onClick={() => {
-										if (active) setCollapsedActive((value) => !value);
+										if (active) setCollapsedActive(value => !value);
 										else {
 											setCollapsedActive(false);
 											setPendingCwd(p.path);
@@ -533,8 +578,7 @@ export const LeftPanel = memo(function LeftPanel({
 										}
 									}}
 								>
-									{expanded ? <FiChevronDown className="project-chevron" /> : <FiChevronRight className="project-chevron" />}
-									<ProjectBook />
+									<span className="project-book-badge"><ProjectBook /></span>
 									<span className="project-info">
 										<span className="project-name">{projectName(p.path)}</span>
 										<span className="project-count">· {count}</span>
@@ -548,14 +592,14 @@ export const LeftPanel = memo(function LeftPanel({
 									)}
 								</button>
 								<div className={`lp-menu-zone${openMenu === `proj:${p.path}` ? " is-open" : ""}`} data-menu-key={`proj:${p.path}`}>
-									{active && <button type="button" className="lp-project-new" title={t("newChat")} aria-label={`${projectName(p.path)} · ${t("newChat")}`} disabled={!ready} onClick={onNewChat}><FiPlus /></button>}
-									<button type="button" className="lp-menu-trigger" aria-label={`${projectName(p.path)} · ${t("more")}`} aria-haspopup="menu" aria-expanded={openMenu === `proj:${p.path}`} onClick={() => setOpenMenu((key) => key === `proj:${p.path}` ? null : `proj:${p.path}`)}><FiMoreHorizontal /></button>
-									{openMenu === `proj:${p.path}` && <LpMenuPopover menuKey={`proj:${p.path}`} className="workspace-project-menu">
-										{active && <button type="button" role="menuitem" disabled={!ready} onClick={() => { setOpenMenu(null); onNewChat(); }}>{t("newChat")}</button>}
-										<button type="button" role="menuitem" disabled={workspaceBusy} className={confirmDel === `proj:${p.path}` ? "danger" : ""} onClick={() => {
+									{openMenu === `proj:${p.path}` && <LpMenuPopover menuKey={`proj:${p.path}`} point={contextMenuPoint} className="workspace-project-menu lp-action-menu">
+										{active && <button type="button" role="menuitem" disabled={!ready} onClick={() => { setOpenMenu(null); onNewChat(); }}><FiPlus aria-hidden="true" /><span>{t("newChat")}</span></button>}
+										<button type="button" role="menuitem" disabled={workspaceBusy} onClick={() => { setOpenMenu(null); setWorkspaceError(""); setProjectRename({ id: selectedGroup.id, path: p.path, name: projectName(p.path) }); }}><FiEdit2 aria-hidden="true" /><span>{t("workspaceRename")}</span></button>
+										<div className="project-menu-divider" role="separator" />
+										<button type="button" role="menuitem" disabled={workspaceBusy} className="danger" onClick={() => {
 											if (confirmDel === `proj:${p.path}`) { changeWorkspace({ kind: "remove", id: selectedGroup.id, path: p.path }); setConfirmDel(null); setOpenMenu(null); }
 											else setConfirmDel(`proj:${p.path}`);
-										}}>{confirmDel === `proj:${p.path}` ? t("deleteProjectConfirm") : t("workspaceRemoveProject")}</button>
+										}}><FiFolderMinus aria-hidden="true" /><span>{confirmDel === `proj:${p.path}` ? t("deleteProjectConfirm") : t("workspaceRemoveProject")}</span></button>
 									</LpMenuPopover>}
 								</div>
 								{expanded && history}
@@ -568,6 +612,13 @@ export const LeftPanel = memo(function LeftPanel({
 			</div>
 				<div className="sidebar-footer"><span className="sidebar-connection"><i className={ready ? "ok" : "busy"} />{t(ready ? "connected" : "connecting")}</span><span id="sidebar-settings-slot"><button type="button" title={t("settings")} onClick={onOpenSettings}><FiSettings /><span>{t("settings")}</span></button></span></div>
 			</div>
+			{projectRename && <div className="wiki-modal-backdrop"><form ref={projectRenameDialog} className="wiki-confirm workspace-name-dialog" role="dialog" aria-modal="true" aria-label={t("projectRenameTitle")} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setProjectRename(null); } }} onSubmit={event => { event.preventDefault(); changeWorkspace({ kind: "rename_project", ...projectRename }); }}>
+				<h2>{t("projectRenameTitle")}</h2>
+				<label className="workspace-name-field"><span>{t("projectDisplayName")}</span><input autoFocus value={projectRename.name} maxLength={80} onFocus={event => event.currentTarget.select()} onChange={event => setProjectRename({ ...projectRename, name: event.target.value })} /></label>
+				<p>{t("projectRenameHint")}</p>
+				{workspaceError && <p role="alert">{workspaceError}</p>}
+				<div className="workspace-name-actions"><button type="button" onClick={() => setProjectRename(null)}>{t("cancel")}</button><button disabled={workspaceBusy || !projectRename.name.trim()}>{t("workspaceRename")}</button></div>
+			</form></div>}
 			{workspaceForm && <div className="wiki-modal-backdrop"><form ref={workspaceDialog} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setWorkspaceForm(null); } }} className="wiki-confirm workspace-name-dialog" role="dialog" aria-modal="true" aria-label={t(workspaceForm === "create" ? "workspaceNew" : "workspaceRename")} onSubmit={event => { event.preventDefault(); changeWorkspace(workspaceForm === "create" ? { kind: "create", name: workspaceName } : { kind: "rename", id: workspaceForm, name: workspaceName }); }}>
 				<h2>{t(workspaceForm === "create" ? "workspaceNew" : "workspaceRename")}</h2>
 				<label className="workspace-name-field"><span>{t("workspaceName")}</span><input autoFocus placeholder={t("workspaceName")} aria-label={t("workspaceName")} value={workspaceName} maxLength={80} onChange={event => setWorkspaceName(event.target.value)} /></label>

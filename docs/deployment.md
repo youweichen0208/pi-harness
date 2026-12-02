@@ -101,6 +101,7 @@ npm run publish:electron       # 同 build，但 --publish always——本地跑
 
 架构（`electron/main.mjs`）：
 
+- 主窗口默认以 1585 × 1060 逻辑像素在主显示器工作区居中打开；工作区不足时，宽高分别收敛到工作区尺寸减 32px，四周至少留 16px。最小窗口尺寸通常为 800 × 600，极小工作区下随初始尺寸降低。Wiki 独立窗口仍为 1100 × 800。
 - 主进程 `fork()` 一个隐藏子进程跑 `dist/server/index.js`（`ELECTRON_RUN_AS_NODE=1`，
   即用 Electron 自带的 Node 运行时跑纯 Node 代码，不是渲染进程）。
 - 桌面 Pi SDK 精确锁定为 1.7.0；终端 `pi update` 只更新外部 CLI。
@@ -221,3 +222,18 @@ Vercel 静态部署只提供前端资源，不运行本项目的常驻 WebSocket
 ### Windows 窗口控件恢复（2026-11-18）
 
 Windows／Linux 恢复右上角最小化、最大化／还原、关闭按钮及主窗口、Wiki、改动面板的右侧避让；macOS 保留原生红绿灯。此规则取代此前跨平台统一红绿灯的说明，字体仍共用原有令牌。
+
+
+### 统一顶部导航（2026-12-01）
+
+对话、知识库、Playground、小记与开发工具共用单行顶栏；知识库仍打开独立窗口。左栏移除全局入口和项目搜索，保留 Workspace 搜索。小记与 Playground 使用互斥内容模式，返回对话不新建会话。顶部按实际宽度将次要入口收进更多菜单，当前功能保留。
+
+### macOS 知识库配套应用
+
+`build/afterPack.cjs` 在签名前调用 `build/wiki-companion.cjs`，生成 `pi.app/Contents/Helpers/pi 知识库.app`。配套应用具有独立 bundle ID `com.youweichen.pi-harness.wiki`，使用 `build/wiki-icon.icns`（wiki 方块字标，沿用 pi 的方形笔画与蓝／珊瑚红／黄色）。它包含窗口入口与 Electron 运行时，后端、SDK、Web 资源和 Python 继续由主包提供。不要单独移动、发布或更新配套应用。
+
+从保留的知识库 Dock 入口启动时，先连接当前用户私有 socket；主应用未运行则后台启动所属的 pi.app，然后恢复知识库配置。关闭知识库不退出主应用。主应用退出与更新安装都需要两边完成保存检查。Windows/Linux 打包路径不变。
+
+本地验证构建：`npm run build` 后执行 `npx electron-builder --mac --dir --publish never --config.directories.output=release/wiki-dock-delivery`，再运行 `node tests/wiki-companion-test.mjs`。Dock、⌘Tab、最小化和全屏恢复必须在该 `.app` 上验证，不能仅运行 `electron .`。
+
+macOS 发布工作流在上传附件前执行配套应用和冷启动回归及深度签名验证。配套应用版本与主包同步；重建配套应用后必须重新签名外层应用。启动使用所属 bundle 的固定可执行文件，避免 LaunchServices 将相同 bundle ID 路由至另一份已安装版本；Electron 单实例锁负责重复启动。显式 `--user-data-dir` 同时隔离应用锁和浏览器数据，供测试与受管部署使用。

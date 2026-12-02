@@ -14,6 +14,22 @@ function fixture() {
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("persistent project workspaces", () => {
+	it("persists project aliases without changing paths, rejects stale renames, and clears removed aliases", () => {
+		const { root, file, store } = fixture();
+		const id = store.apply(0, { kind: "create", name: "Team" }).workspaceId;
+		store.apply(1, { kind: "add", id, path: root });
+		store.apply(2, { kind: "rename_project", id, path: root, name: "  开发项目  " });
+		const group = new ProjectWorkspaceStore(file).read().workspaces[0];
+		expect(group.projectNames?.[root]).toBe("开发项目");
+		expect(group.paths).toEqual([root]);
+		expect(existsSync(root)).toBe(true);
+		expect(() => store.apply(2, { kind: "rename_project", id, path: root, name: "Stale" })).toThrow(/another window/);
+		expect(() => store.apply(3, { kind: "rename_project", id, path: root, name: " " })).toThrow();
+		expect(() => store.apply(3, { kind: "rename_project", id, path: join(root, "missing"), name: "Other" })).toThrow();
+		store.apply(3, { kind: "remove", id, path: root });
+		expect(store.read().workspaces[0].projectNames?.[root]).toBeUndefined();
+	});
+
 	it("keeps older members, permits shared membership, and deletes groups without touching evidence", () => {
 		const { root, file, store } = fixture();
 		const a = store.apply(0, { kind: "create", name: "  Work  " }).workspaceId;

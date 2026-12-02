@@ -2,8 +2,9 @@ import { BrandWordmark } from "./BrandWordmark";
 import { openSessionTree } from "../tree-events";
 import { openTrace } from "../trace-events";
 import { createPortal } from "react-dom";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
+	FiBookOpen, FiCode, FiFeather,
 	FiSidebar,
 	FiFolder,
 	FiChevronDown,
@@ -29,6 +30,8 @@ import type { SoundKind, SoundSettings } from "../sounds";
 import { useI18n, type Locale } from "../i18n";
 
 interface TopBarProps {
+	contentMode: "workspace" | "notes" | "playground";
+	onNavigate: (target: "notes" | "playground" | "knowledge") => void;
 	onBrowser?: () => void;
 	browserOpen?: boolean;
 	leftCollapsed?: boolean;
@@ -73,6 +76,7 @@ interface TopBarProps {
 }
 
 export function TopBar({
+	contentMode, onNavigate,
 	onBrowser,
 	browserOpen = false,
 	leftCollapsed = false,
@@ -114,6 +118,47 @@ export function TopBar({
 			: t("connecting");
 	const connClass = chat.ready ? "ok" : "busy";
 
+	const [navOpen, setNavOpen] = useState(false);
+	const [hidden, setHidden] = useState<string[]>([]);
+	const navRef = useRef<HTMLElement>(null);
+	const entries = [
+		{ id: "chat", label: t("chat"), icon: <FiMessageSquare />, active: contentMode === "workspace" && view === "chat", action: () => onViewChange("chat") },
+		{ id: "knowledge", label: t("knowledgeLibrary"), icon: <FiBookOpen />, active: false, action: () => onNavigate("knowledge") },
+		{ id: "playground", label: t("notesPlayground"), icon: <FiCode />, active: contentMode === "playground", action: () => onNavigate("playground") },
+		{ id: "notes", label: t("notesTitle"), icon: <FiFeather />, active: contentMode === "notes", action: () => onNavigate("notes") },
+		{ id: "terminal", label: t("terminal"), icon: <FiTerminal />, active: contentMode === "workspace" && view === "terminal", action: () => onViewChange("terminal") },
+		{ id: "git", label: t("scmTab"), icon: <FiGitBranch />, active: contentMode === "workspace" && view === "git", action: () => { if (!notGitRepo) onViewChange("git"); } },
+		{ id: "trace", label: "Trace", icon: <FiActivity />, active: false, action: openTrace },
+		{ id: "nodes", label: t("nodes"), icon: <FiShare2 />, active: contentMode === "workspace" && view === "nodes", action: () => onViewChange("nodes") },
+		...(onBrowser ? [{ id: "browser", label: t("embeddedBrowser"), icon: <FiGlobe />, active: browserOpen, action: onBrowser }] : []),
+		...plugins.map(p => ({ id: `plugin:${p.id}`, label: p.name, icon: <span>{p.icon}</span>, active: contentMode === "workspace" && view === `plugin:${p.id}`, action: () => onViewChange(`plugin:${p.id}`) })),
+	];
+	useLayoutEffect(() => {
+		const nav = navRef.current;
+		if (!nav) return;
+		const measure = () => {
+			const buttons = Array.from(nav.querySelectorAll<HTMLButtonElement>(":scope > [data-nav-id]"));
+			buttons.forEach(button => { button.hidden = false; });
+			const widths = new Map(buttons.map(button => [button.dataset.navId!, button.getBoundingClientRect().width + 4]));
+			let total = Array.from(widths.values()).reduce((a, b) => a + b, 0) + 76;
+			const removed: string[] = [];
+			const priority = [...plugins.map(p => `plugin:${p.id}`), "trace", "nodes", "browser", "git", "terminal", "knowledge", "playground", "notes"];
+			for (const id of priority) {
+				if (total <= (nav.parentElement?.clientWidth ?? nav.clientWidth) - 8) break;
+				if (entries.find(e => e.id === id)?.active || buttons.find(b => b.dataset.navId === id) === document.activeElement) continue;
+				if (!widths.has(id)) continue;
+				if (!removed.length) total += 80;
+				total -= widths.get(id)!;
+				removed.push(id);
+			}
+			buttons.forEach(button => { button.hidden = removed.includes(button.dataset.navId!); });
+			setHidden(previous => previous.join() === removed.join() ? previous : removed);
+		};
+		const observer = new ResizeObserver(measure);
+		observer.observe(nav.parentElement!);
+		measure();
+		return () => observer.disconnect();
+	}, [locale, view, contentMode, gitChangeCount, plugins, onBrowser]);
 	const settingsMenu = (
 				<div className="topbar-more">
 					<Dropdown
@@ -186,21 +231,14 @@ export function TopBar({
 			</div>
 
 			{view !== "nodes" && view !== "terminal" && view !== "git" && <button type="button" className="project-panel-toggle" title={t(leftCollapsed ? "expandProjects" : "collapseProjects")} aria-label={t(leftCollapsed ? "expandProjects" : "collapseProjects")} aria-expanded={!leftCollapsed} onClick={() => onOpenPanel("left")}><FiSidebar /></button>}
-			<div className="header-location"><button type="button" className="conversation-title-button" title={t("treeTitle")} aria-label={`${t("currentConversation")} · ${t("treeTitle")}`} onClick={() => openSessionTree()}><strong>{t("currentConversation")}</strong><FiChevronDown className="conversation-title-chevron" aria-hidden="true" /></button></div>
+			<div className="header-location">{contentMode === "workspace" && view === "chat" ? <button type="button" className="conversation-title-button" title={t("treeTitle")} aria-label={`${t("currentConversation")} · ${t("treeTitle")}`} onClick={() => openSessionTree()}><strong>{t("currentConversation")}</strong><FiChevronDown className="conversation-title-chevron" aria-hidden="true" /></button> : <strong>{entries.find(e => e.active)?.label}</strong>}</div>
 			<div className="topbar-actions">
 				<div className="panel-tab-bar">
-				<div className="view-switch" role="tablist" aria-label={t("viewSwitch")}>
-					{([
-						["chat", t("chat"), <FiMessageSquare />],
-						["terminal", t("terminal"), <FiTerminal />],
-						["git", t("scmTab"), <FiGitBranch />],
-					] as const).map(([id, label, icon]) => <button key={String(id)} type="button" role="tab" aria-label={String(label)} title={id === "git" && notGitRepo ? t("notGitRepoShort") : String(label)} aria-selected={view === id} aria-disabled={id === "git" && notGitRepo} className={view === id ? "active" : ""} onClick={() => { if (id !== "git" || !notGitRepo) onViewChange(id as TopBarProps["view"]); }}>{icon}<span>{label}</span>{id === "git" && !notGitRepo && gitChangeCount > 0 && <em className="tab-change-count">{gitChangeCount}</em>}</button>)}
-					<button type="button" aria-label={t("traceTitle")} title={t("traceTitle")} onClick={openTrace}><FiActivity /><span>Trace</span></button>
-					<button type="button" role="tab" aria-label={t("nodes")} title={t("nodes")} aria-selected={view === "nodes"} className={view === "nodes" ? "active" : ""} onClick={() => onViewChange("nodes")}><FiShare2 /><span>{t("nodes")}</span></button>
-					{onBrowser && <button type="button" aria-label={t("embeddedBrowser")} title={t("embeddedBrowser")} aria-expanded={browserOpen} onClick={onBrowser}><FiGlobe aria-hidden="true" /><span>{t("embeddedBrowser")}</span></button>}
-					<button type="button" className="workspace-files-toggle" aria-label={t("openFiles")} title={t("openFiles")} aria-expanded={filesOpen} onClick={() => onOpenPanel("right")}><FiFolder aria-hidden="true" /><span>{t("workspaceFiles")}</span></button>
-					{plugins.map(p => <button type="button" role="tab" key={p.id} aria-selected={view === `plugin:${p.id}`} className={view === `plugin:${p.id}` ? "active" : ""} title={p.error ? `${p.name}: ${p.error}` : p.description} onClick={() => onViewChange(`plugin:${p.id}`)}><span>{p.icon}</span><span>{p.name}{p.error ? " ⚠" : ""}</span></button>)}
-				</div>
+				<nav className="unified-nav" ref={navRef} aria-label={t("viewSwitch")}>
+					{entries.map(entry => <button key={entry.id} data-nav-id={entry.id} hidden={hidden.includes(entry.id)} type="button" aria-label={entry.label} title={entry.label} aria-current={entry.active ? "page" : undefined} className={entry.active ? "active" : ""} onClick={entry.action}>{entry.icon}<span>{entry.label}</span>{entry.id === "git" && !notGitRepo && gitChangeCount > 0 && <em className="tab-change-count">{gitChangeCount}</em>}</button>)}
+					{hidden.length > 0 && <Dropdown keyboardNavigation trigger={<span>{locale === "zh" ? "更多" : "More"}</span>} open={navOpen} onOpenChange={setNavOpen}>{entries.filter(entry => hidden.includes(entry.id)).map(entry => <DropdownItem key={entry.id} onClick={() => { setNavOpen(false); entry.action(); }}>{entry.icon}{entry.label}</DropdownItem>)}</Dropdown>}
+					<button type="button" className="workspace-files-toggle" aria-label={t("openFiles")} title={t("openFiles")} aria-expanded={filesOpen} onClick={() => onOpenPanel("right")}><FiFolder /><span>{t("workspaceFiles")}</span></button>
+				</nav>
 				</div>
 				{/* Desktop toolbar — hidden on mobile (model controls move into the
 				    input row; sound/lang fold into "⋯" below). Update-check and

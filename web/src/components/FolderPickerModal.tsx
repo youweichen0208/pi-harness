@@ -1,5 +1,5 @@
 import { useDialogFocus } from "../use-dialog-focus";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
 	FiCheck,
 	FiChevronRight,
@@ -43,6 +43,7 @@ export function FolderPickerModal({
 	const t = useT();
 	const dialogRef = useDialogFocus();
 	const [manual, setManual] = useState("");
+	const pathInput = useRef<HTMLInputElement>(null);
 
 	// Start in the caller’s directory, or the server’s home directory.
 	useEffect(() => {
@@ -111,9 +112,10 @@ export function FolderPickerModal({
 					>
 						<FiCornerLeftUp />
 					</button>
-					<code className="fpk-path" title={here}>
-						{here || "…"}
-					</code>
+					<button type="button" className="fpk-path" title={here} aria-label={t("folderEditPath") + ": " + here} onClick={() => { setManual(here); pathInput.current?.focus(); pathInput.current?.select(); }}>
+						<strong>{here.split(/[\\/]/).filter(Boolean).at(-1) || here || "…"}</strong>
+						<span>{here || "…"}</span>
+					</button>
 				</div>
 
 				{drives.length > 0 && (
@@ -134,7 +136,7 @@ export function FolderPickerModal({
 
 				<div className="fpk-list">
 					{dirBrowse && dirBrowse.dirs.length === 0 && (
-						<div className="panel-empty">{t("noSubfolders")}</div>
+						<div className="fpk-empty"><FiFolder aria-hidden="true" /><strong>{t("noSubfolders")}</strong><p>{t("folderEmptyHint")}</p></div>
 					)}
 					{dirBrowse?.dirs.map((name) => (
 						<button
@@ -162,16 +164,19 @@ export function FolderPickerModal({
 						if (path && !busy) onPick(path);
 					}}
 				>
-					<input
+					<label className="fpk-path-field"><span>{t("folderAbsolutePath")}</span><input
+						ref={pathInput}
 						className="lp-inline-input"
 						placeholder={t("openFolderPlaceholder")}
 						value={manual}
 						onChange={(e) => setManual(e.target.value)}
-					/>
+					/></label>
+					<div className="fpk-footer-actions"><button type="button" className="fpk-browse-btn" disabled={busy || !manual.trim()} onClick={() => { onBrowse(manual.trim()); setManual(""); }}>{t("folderBrowsePath")}</button><span className="toolcall-spacer" /><button type="button" className="fpk-browse-btn" onClick={onClose}>{t("cancel")}</button>
 					<button type="submit" className="fpk-open-btn" disabled={busy || (!here && !manual.trim())}>
 						<FiCheck />
 						<span>{pickLabel ?? (manual.trim() ? t("openTypedPath") : t("openThisFolder"))}</span>
 					</button>
+					</div>
 				</form>
 			</div>
 		</div>

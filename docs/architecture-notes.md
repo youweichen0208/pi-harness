@@ -32,3 +32,8 @@
 `rich-commands.ts` 集中格式命令目录、参数选项、可编辑检查、选区捕获／恢复顺序和主题颜色解析。WikiToolbar 与 RichFormattingToolbar 是两种展示 adapter，各自保留布局与 Wiki 专有入口，通过同一个 RichCommands 执行操作；RichMarkdownEditor 保留现有 DOM 编辑、原生撤销和序列化实现。格式字号与行距白名单和序列化共用同一份定义。
 
 `tests/unit/rich-commands.test.ts` 验证命令可用性、非法参数拒绝及执行顺序；`wiki-format-editor-test.mjs` 和 `rich-notes-test.mjs` 验证真实 DOM、选区、保存与撤销。
+
+
+### 统一顶部导航（2026-12-01）
+
+对话、知识库、Playground、小记与开发工具共用单行顶栏；知识库仍打开独立窗口。左栏移除全局入口和项目搜索，保留 Workspace 搜索。小记与 Playground 使用互斥内容模式，返回对话不新建会话。顶部按实际宽度将次要入口收进更多菜单，当前功能保留。

@@ -47,7 +47,7 @@ export class ProjectWorkspaceStore {
 				for (const path of group.paths) if (!same.paths.includes(path) && same.paths.length < 1000) { same.paths.push(path); changed = true; }
 			} else if (next.workspaces.length < 100) {
 				const id = next.workspaces.some((entry) => entry.id === group.id) ? randomUUID() : group.id;
-				next.workspaces.push({ id, name: group.name, paths: [...group.paths] });
+				next.workspaces.push({ id, name: group.name, paths: [...group.paths], ...(group.projectNames ? { projectNames: { ...group.projectNames } } : {}) });
 				changed = true;
 			}
 		}
@@ -88,10 +88,18 @@ export class ProjectWorkspaceStore {
 					}
 					break;
 				}
+				case "rename_project": {
+					if (typeof action.path !== "string" || !isAbsolute(action.path)) throw new Error("Project path must be absolute");
+					const path = resolve(action.path);
+					if (!group.paths.includes(path)) throw new Error("Project no longer belongs to this workspace");
+					group.projectNames = { ...group.projectNames, [path]: checkedName(action.name) };
+					break;
+				}
 				case "remove": {
 					if (typeof action.path !== "string" || !isAbsolute(action.path)) throw new Error("Project path must be absolute");
 					// Missing directories can still be removed from a group.
 					group.paths = group.paths.filter((path) => path !== resolve(action.path));
+					if (group.projectNames) delete group.projectNames[resolve(action.path)];
 					break;
 				}
 				default: throw new Error("Invalid workspace action");
@@ -155,6 +163,10 @@ function validCatalog(value: unknown): value is ProjectWorkspaceCatalog {
 		if (!group || typeof group.id !== "string" || !group.id || ids.has(group.id)) return false;
 		try { if (checkedName(group.name) !== group.name || names.has(group.name.toLowerCase())) return false; } catch { return false; }
 		ids.add(group.id); names.add(group.name.toLowerCase());
+		if (group.projectNames !== undefined) {
+			if (!group.projectNames || typeof group.projectNames !== "object" || Array.isArray(group.projectNames)) return false;
+			try { if (Object.entries(group.projectNames).some(([path, name]) => !group.paths?.includes(path) || checkedName(name) !== name)) return false; } catch { return false; }
+		}
 		return Array.isArray(group.paths) && group.paths.length <= 1000 && group.paths.every((path) => typeof path === "string" && isAbsolute(path)) && new Set(group.paths).size === group.paths.length;
 	});
 }

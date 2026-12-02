@@ -4,6 +4,21 @@ import { FOLLOW_KEY, LEGACY_KEY, THEME_KEY, readAppearanceState, resolveAppearan
 export { THEMES, lightThemeOf, type AppearanceState, type Theme } from "./appearance-model";
 export const APPEARANCE_EVENT = "pi-harness:appearance";
 
+export const BUBBLE_COLORS = ["lavender", "blue", "mint", "rose", "gray"] as const;
+export type BubbleColor = (typeof BUBBLE_COLORS)[number];
+const BUBBLE_KEY = "pi-harness:bubble-color";
+export function getBubbleColor(): BubbleColor {
+	try {
+		const value = localStorage.getItem(BUBBLE_KEY);
+		return BUBBLE_COLORS.includes(value as BubbleColor) ? value as BubbleColor : "lavender";
+	} catch { return "lavender"; }
+}
+export function setBubbleColor(color: BubbleColor) {
+	try { localStorage.setItem(BUBBLE_KEY, color); } catch { /* private browsing */ }
+	document.documentElement.dataset.bubbleColor = color;
+	window.dispatchEvent(new Event(APPEARANCE_EVENT));
+}
+
 export function getAppearanceState(): AppearanceState {
 	try { return readAppearanceState(localStorage); } catch { return { theme: "warm", follow: false }; }
 }
@@ -21,6 +36,7 @@ function apply(state: AppearanceState = getAppearanceState()) {
 	suppress.textContent = "*, *::before, *::after { transition: none !important; animation: none !important; }";
 	document.head.append(suppress);
 	void root.offsetWidth;
+	root.dataset.bubbleColor = getBubbleColor();
 	root.dataset.theme = theme;
 	root.dataset.appearance = theme === "graphite" ? "dark" : "light";
 	void root.offsetWidth;
@@ -45,6 +61,6 @@ export function initAppearance() {
 		});
 	}
 	window.addEventListener("storage", event => {
-		if (event.key === THEME_KEY || event.key === FOLLOW_KEY || event.key === LEGACY_KEY || event.key === null) apply();
+		if (event.key === BUBBLE_KEY || event.key === THEME_KEY || event.key === FOLLOW_KEY || event.key === LEGACY_KEY || event.key === null) apply();
 	});
 }

@@ -1,5 +1,9 @@
 # 发布流程
 
+## 2.8.0 Wiki 独立应用与侧栏体验
+
+macOS 新增 Wiki Dock companion，共享主服务并保护保存／退出流程；支持 Workspace 内项目显示名重命名、项目与会话右键菜单，优化侧栏、文件夹选择器和写入状态。按同提交 CI、三平台构建及 macOS companion 回归通过后公开 GitHub Release，不发布 npm。[发布说明](../.github/release-notes/v2.8.0.md)
+
 ## 2.7.1 空正文错误可见性修复
 
 修复模型请求失败且没有正文（`content: []`）时整条错误被隐藏的问题：原生重试耗尽后的 429／额度错误现在保留红色错误行，相邻相同错误仍合并并显示「×N」；空正文的 `length` 保留截断提示，真正空回复继续不显示。新增真实 429（本地上游 + 真实 SDK + 浏览器）回归，并纳入三平台桌面 CI。SDK / pi-ai 保持 1.7.0，协议版本不变。同提交 CI 与三平台桌面打包回归通过后公开 GitHub Release，不发布 npm。[发布说明](../.github/release-notes/v2.7.1.md)

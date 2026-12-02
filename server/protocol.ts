@@ -759,6 +759,8 @@ export interface SessionSummary {
 
 /** Persistent project groups; selecting one never changes the Agent cwd. */
 export interface ProjectWorkspace {
+	/** Display aliases within this group; paths remain the project identity. */
+	projectNames?: Record<string, string>;
 	id: string;
 	name: string;
 	paths: string[];
@@ -770,6 +772,7 @@ export interface ProjectWorkspaceCatalog {
 export type ProjectWorkspaceAction =
 	| { kind: "create"; name: string }
 	| { kind: "rename"; id: string; name: string }
+	| { kind: "rename_project"; id: string; path: string; name: string }
 	| { kind: "delete"; id: string }
 	| { kind: "add" | "remove"; id: string; path: string };
 

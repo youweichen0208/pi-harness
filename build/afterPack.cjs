@@ -73,6 +73,7 @@ module.exports = async function afterPack(context) {
 		return;
 	}
 
+	require("./wiki-companion.cjs")(appPath);
 	console.log(`[afterPack] ad-hoc 签名 ${appPath} ...`);
 	execFileSync("codesign", ["--force", "--deep", "--sign", "-", appPath], {
 		stdio: "inherit",

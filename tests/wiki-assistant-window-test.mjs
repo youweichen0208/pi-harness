@@ -105,10 +105,6 @@ try {
 	await wiki.locator(".wiki-ask-toggle").click();
 	await floating.locator(".inputbar textarea").waitFor();
 	assert.equal(await floating.locator(".inputbar textarea").inputValue(), "Keep this draft across windows");
-	await floating.locator(".wiki-analysis-scope").click();
-	await floating.locator("dialog[open]").waitFor();
-	await floating.keyboard.press("Escape");
-	await floating.locator("dialog[open]").waitFor({ state: "detached" });
 	await app.evaluate(({ BrowserWindow }) => {
 		const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === "about:blank");
 		win.setPosition(50, 80); win.setSize(520, 780);
@@ -162,6 +158,11 @@ try {
 	await floating.getByRole("button", { name: "停止任务", exact: true }).waitFor({ state: "detached" });
 	await wiki.waitForFunction(() => document.querySelector(".wiki-prose .fp-rich-document")?.getAttribute("contenteditable") === "true");
 	await floating.getByRole("link", { name: "Open document", exact: true }).waitFor();
+	await floating.locator(".wiki-assistant-context").click();
+	await floating.locator("dialog[open]").waitFor();
+	await floating.keyboard.press("Escape");
+	await floating.locator("dialog[open]").waitFor({ state: "detached" });
+
 	await app.evaluate(({ clipboard }) => clipboard.writeText('before-reply-copy'));
 	await floating.locator('.reply-actions button').first().click();
 	await sleep(300);

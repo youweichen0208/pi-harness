@@ -89,6 +89,7 @@ export function EditWriteCard({ item, compact = false, retried = false, live = f
 			<details className={`change-raw${open && !noDiff && !compact ? " tool-card-actions" : ""}`}><summary aria-label={t("more")}><FiMoreHorizontal /></summary><div><strong>{t("changeRawArgs")}</strong><pre>{item.block.argumentsText}</pre>{change.output && <><strong>{t("changeRawOutput")}</strong><pre>{change.output}</pre></>}</div></details>
 		</div>
 		{open && !noDiff && <ChangeBody change={change} state={state} path={path} toolId={item.block.id} />}
+		{running && <div className="thinking live change-live-status" role="status"><span className="thinking-status"><span className="thinking-label streaming-color">{t(change.kind === "edit" ? "changeEditing" : "changeWriting")}</span></span></div>}
 	</div>;
 }
 

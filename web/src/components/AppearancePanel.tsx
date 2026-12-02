@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
-import { APPEARANCE_EVENT, THEMES, getAppearanceState, lightThemeOf, setAppearanceState, type AppearanceState, type Theme } from "../appearance";
+import { APPEARANCE_EVENT, BUBBLE_COLORS, getBubbleColor, setBubbleColor, THEMES, getAppearanceState, lightThemeOf, setAppearanceState, type AppearanceState, type Theme } from "../appearance";
 import { useT } from "../i18n";
+
+const BUBBLE_LABELS = { lavender: "bubbleLavender", blue: "bubbleBlue", mint: "bubbleMint", rose: "bubbleRose", gray: "bubbleGray" } as const;
 
 const LABELS = {
 	warm: ["1a", "themeWarm", "themeWarmNote"],
@@ -12,9 +14,10 @@ const LABELS = {
 
 export function AppearancePanel() {
 	const t = useT();
+	const [bubble, setBubble] = useState(getBubbleColor);
 	const [state, setState] = useState<AppearanceState>(getAppearanceState);
 	useEffect(() => {
-		const sync = () => setState(getAppearanceState());
+		const sync = () => { setState(getAppearanceState()); setBubble(getBubbleColor()); };
 		window.addEventListener(APPEARANCE_EVENT, sync);
 		return () => window.removeEventListener(APPEARANCE_EVENT, sync);
 	}, []);
@@ -41,6 +44,13 @@ export function AppearancePanel() {
 		<div className="appearance-follow">
 			<div><span>{t("themeFollowSystem")}</span><small>{t("themeFollowDesc")} <b>{LABELS[lightKey][0]} {t(LABELS[lightKey][1])}</b></small></div>
 			<button type="button" role="switch" aria-checked={state.follow} aria-label={t("themeFollowSystem")} className="appearance-switch" onClick={() => update({ ...state, follow: !state.follow, theme: state.follow || state.theme !== "graphite" ? state.theme : "warm" })}><span /></button>
+		</div>
+		<div className="appearance-title"><span>{t("bubbleHeading")}</span><small>{t("bubbleHint")}</small></div>
+		<div className="bubble-color-grid" role="group" aria-label={t("bubbleHeading")}>
+			{BUBBLE_COLORS.map(color => <button type="button" key={color} className="bubble-color-option" data-bubble-color={color} aria-pressed={bubble === color} onClick={() => { setBubble(color); setBubbleColor(color); }}>
+				<span className="bubble-color-preview" aria-hidden="true">{t("bubblePreview")}</span>
+				<span>{t(BUBBLE_LABELS[color])}</span>
+			</button>)}
 		</div>
 	</div>;
 }

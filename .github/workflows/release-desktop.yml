@@ -157,6 +157,13 @@ jobs:
           node tests/packaged-server-start-test.mjs "$installed/pi.app/Contents/MacOS/pi" "$installed/pi.app/Contents/Resources/app"
           if [ -n "$prev" ]; then node tests/packaged-upgrade-test.mjs verify "$installed/pi.app/Contents/MacOS/pi" "$installed/pi.app/Contents/Resources/app" "$RUNNER_TEMP/pi-upgrade-state"; fi
 
+      - name: Verify macOS Wiki companion
+        run: |
+          node --test tests/local-rpc-test.mjs
+          node tests/wiki-companion-test.mjs release/mac-arm64/pi.app
+          node tests/wiki-companion-cold-test.mjs release/mac-arm64/pi.app
+          codesign --verify --deep --strict release/mac-arm64/pi.app
+
       - name: Upload verified macOS packages
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

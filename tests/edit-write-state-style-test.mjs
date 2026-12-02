@@ -25,9 +25,11 @@ try {
 	const appearance=(kind='add')=>page.locator(`.change-line.${kind}, .changes-line.${kind}`).first().evaluate(el=>({background:getComputedStyle(el).backgroundColor,color:getComputedStyle(el.querySelector('code')).color,font:getComputedStyle(el).fontSize}));
 	for(const theme of ['light','dark']) for(const tool of ['write','edit']) {
 		await page.evaluate(theme=>document.documentElement.dataset.appearance=theme,theme);
-		await page.evaluate(tool=>window.renderState('done',tool),tool);await page.locator('.change-card.done').waitFor();const completed=await appearance();
+		await page.evaluate(tool=>window.renderState('done',tool),tool);await page.locator('.change-card.done').waitFor();const completed=await appearance();assert.equal(await page.locator(".change-live-status").count(),0);
 		for(const state of ['running','error']) {
 			await page.evaluate(({state,tool})=>window.renderState(state,tool),{state,tool});await page.locator(`.change-card.${state==='error'?'err':state}`).waitFor();
+			assert.equal(await page.locator('.change-live-status').count(),state==='running'?1:0);
+			if(state==='running') assert.equal(await page.locator('.change-live-status').textContent(),tool==='edit'?'Editing':'Writing');
 			const originalOnly=state==='error'&&tool==='edit';const actual=await appearance(originalOnly?'context':'add');await page.screenshot({path:join(tmpdir(),`pi-${tool}-${state}-${theme}.png`)});
 			if(originalOnly) { assert.equal(actual.font,completed.font); assert.equal(actual.color,completed.color); assert.notEqual(actual.background,completed.background); }
 			else assert.deepEqual(actual,completed,`${tool}/${state}/${theme}: diff appearance must match completion`);

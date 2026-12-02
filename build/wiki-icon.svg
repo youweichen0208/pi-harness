@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="wiki">
+  <!-- Dock images need the same optical inset as the main pi app icon. -->
+  <g transform="translate(96 96) scale(0.8125)">
+  <rect width="1024" height="1024" rx="230" fill="#F7F7F7"/>
+  <!-- Geometric wiki lettering follows the square strokes of the pi mark. -->
+  <g transform="translate(96 352) scale(64)">
+    <path d="M0 1H1V4H2V2H3V4H4V1H5V5H3V4H2V5H0Z" fill="#107BC2"/>
+    <path d="M6 0H7V1H6ZM6 2H7V5H6Z" fill="#FDBA19"/>
+    <path d="M8 0H9V2H10V1H11V2H10V3H11V5H10V4H9V5H8Z" fill="#FC6E5A"/>
+    <path d="M12 0H13V1H12ZM12 2H13V5H12Z" fill="#FDBA19"/>
+  </g>
+  </g>
+</svg>

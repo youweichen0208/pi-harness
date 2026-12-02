@@ -8,6 +8,8 @@
 
 > 后续状态：临时会话与历史清理部分已被按文档持久化对话取代，见 [ADR-0005](0005-wiki-coordination-and-prompt-receipts.md)；下文保留原决策的历史背景。
 
+> macOS 打包版的进程与 Dock 入口已由 [ADR-0009](0009-wiki-macos-companion.md) 更新；URL、视图和对话契约继续适用。
+
 ## 背景
 
 ADR-0002 把 Wiki 从模态弹窗改为替换主视图的全屏视图，目标是「一边写文档、一边在 normal 对话里干活」。但全屏视图仍在**同一个窗口**里：进入 Wiki mode 后主窗口的 normal 对话被整个替换，切项目、看其他会话都得先退出 Wiki——窗口层面并没有分离，初衷并未真正达成。

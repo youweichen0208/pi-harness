@@ -1,3 +1,4 @@
+import { BrandWordmark } from "./BrandWordmark";
 import { WelcomeMotto } from "./WelcomeMotto";
 import { UiIcon } from "./UiIcon";
 import { ReplyActions } from "./ReplyActions";
@@ -793,7 +794,7 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 			<div className="messages" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
 				{timeline.length === 0 && !state.streamingMessage && (
 					<div className="empty-state">
-						<div className="empty-logo-wrap"><img className="empty-logo" src="/icon/welcome-mark.svg" alt="pi-harness" /></div>
+						<div className="empty-logo-wrap"><BrandWordmark /></div>
 						<WelcomeMotto />
 					</div>
 				)}

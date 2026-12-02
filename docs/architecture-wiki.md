@@ -266,3 +266,13 @@ WikiWorkbench 直接通过 `document-content` 检查已打开文件的内容版�
 桌面安装包内置 Python 和 Jupyter 内核，CLI 使用服务所在机器的 Python。工作目录是 Notebook 所在文件夹，可以读取同目录 CSV。解释器及启用开关见 [Python 草稿](architecture-playground.md)。使用自选解释器且缺少 Jupyter 时点击「安装 Notebook 运行环境」；pandas 和 Matplotlib 等业务依赖需安装在所选解释器中。代码使用服务用户权限。每个窗口和文档拥有独立内核，重启内核清空变量，保留文件中的输出；离开文档、关闭服务或空闲十分钟会回收内核。逐格运行支持 Ctrl/Cmd+Enter，Shift+Enter 运行并选中下一格。运行全部遇错即停。
 
 浏览器回归为 `node tests/wiki-notebook-test.mjs`。将 `PI_WEB_PYTHON` 指向装有 ipykernel、jupyter_client、pandas、matplotlib 和 nbformat 的测试环境可同时验证真实执行、跨单元变量、图表和标准文件格式。
+
+## macOS 独立 Dock 入口
+
+macOS 打包版使用内嵌「pi 知识库.app」（ADR-0009），窗口仍复用 `electron/main.mjs` 的受限 preload、保存守卫、文件打开及助手浮窗。`wiki-companion.mjs` 负责私有 Unix socket、唤起与目标比较，`local-rpc.mjs` 提供有界请求和断线／超时拒绝。普通窗口不再持有 macOS Wiki BrowserWindow。
+
+配套应用使用独立单实例锁与 `<dataDir>/wiki-browser`。首次复制主窗口语言、主题、跟随系统和气泡偏好；后续偏好保存在该目录的 `wiki-preferences.json`，不共享 Chromium 目录。认证 cookie 和 localStorage 通过主进程初始化，Wiki URL 不增加 token。相同目录／文档目标忽略新 client、模型及思考参数，只恢复聚焦；不同目标先走现有保存与中断检查，再加载现有 URL 契约。
+
+关闭知识库退出配套应用。主应用退出或安装更新先检查本地窗口，再检查配套应用；确认后的窗口禁止输入，失败解除禁用，缺失提交的配套窗口在租约到期后恢复输入。保存检查超时为 30 秒；阻塞窗口显示并聚焦。两边确认后才提交退出，主进程等待配套通道断开再停止服务。强杀／断电不属于异步保存保证。
+
+回归入口：`node tests/local-rpc-test.mjs`、`node tests/wiki-companion-test.mjs <pi.app>`。后者必须使用实际 macOS 打包产物；浏览器回归不能证明 Dock 入口和进程隔离。

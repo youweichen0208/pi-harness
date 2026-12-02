@@ -1,3 +1,4 @@
+import { companionSocket, serveCompanion, reachHost, launchApp, wikiTargetKey, preferenceKeys } from "./wiki-companion.mjs";
 import { createAppUpdater } from "./app-updater.mjs";
 /**
  * pi-harness Electron 桌面版主进程。
@@ -26,11 +27,11 @@ import { createAppUpdater } from "./app-updater.mjs";
  */
 
 import { installEmbeddedBrowser } from "./embedded-browser.mjs";
-import { app, BrowserWindow, Tray, Menu, nativeImage, dialog, ipcMain, shell } from "electron";
+import { app, BrowserWindow, Tray, Menu, nativeImage, dialog, ipcMain, shell, screen } from "electron";
 import { randomUUID } from "node:crypto";
 import { fork } from "node:child_process";
 import { createServer } from "node:net";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopClientId } from "./client-identity.mjs";
@@ -43,6 +44,13 @@ const { autoUpdater } = electronUpdaterPkg;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
+const explicitUserData = app.commandLine.getSwitchValue("user-data-dir");
+if (explicitUserData) app.setPath("userData", resolve(explicitUserData));
+const isWikiCompanion = process.env.PI_WIKI_COMPANION === "1";
+if (isWikiCompanion) {
+	app.setName("pi 知识库");
+	app.setPath("userData", join(process.env.PI_WEB_DATA_DIR || join(app.getPath("home"), ".pi-web-desktop"), "wiki-browser"));
+}
 const isDev = !app.isPackaged || !!process.env.DEV;
 
 // ── 状态 ──
@@ -68,7 +76,15 @@ let serverProcess = null;
 let isQuitting = false;
 let serverPort = 0;
 // One secret per launch, kept across server restarts so the open window stays authorized.
-const serverToken = desktopServerToken();
+let serverToken = desktopServerToken();
+let companionPeer = null;
+let pendingWikiUrl = null;
+let companionPreferences = {};
+let quitApproved = false;
+let quitPending = null;
+let targetPending = false;
+const frozenWindows = new Set();
+let quitLeaseTimer;
 let clientId;
 const embeddedBrowser = installEmbeddedBrowser(() => mainWindow, () => `http://127.0.0.1:${serverPort}`, () => clientId);
 const dataDir = process.env.PI_WEB_DATA_DIR || join(
@@ -244,7 +260,7 @@ const serverOrigin = () => `http://127.0.0.1:${serverPort}`;
 function isWikiWindowUrl(target) {
 	try {
 		const parsed = new URL(target);
-		return parsed.origin === serverOrigin() && parsed.searchParams.get("wiki-window") === "1";
+		return parsed.origin === serverOrigin() && parsed.pathname === "/" && parsed.searchParams.get("wiki-window") === "1";
 	} catch {
 		return false;
 	}
@@ -325,7 +341,7 @@ function wireAppWindow(win, { hideOnClose }) {
 		});
 		// Electron allows unloading only when this event is prevented.
 		if (choice === 1) event.preventDefault();
-		else isQuitting = false;
+		else { isQuitting = false; quitApproved = false; }
 	});
 
 	win.webContents.setWindowOpenHandler(({ url: target, frameName }) => {
@@ -377,7 +393,7 @@ function wireAppWindow(win, { hideOnClose }) {
 	win.on("close", (event) => {
 		if (hideAfterFullscreen && !isQuitting) { event.preventDefault(); return; }
 		const guard = closeGuards.get(win);
-		if (guard?.ready && !guard.approved) {
+		if (!quitApproved && guard?.ready && !guard.approved) {
 			event.preventDefault();
 			if (!guard.pending) {
 				const id = randomUUID();
@@ -399,6 +415,7 @@ function wireAppWindow(win, { hideOnClose }) {
 	win.on("closed", () => {
 		windows.delete(win);
 		const guard = closeGuards.get(win);
+		if (guard?.pending?.resolve) guard.pending.resolve(false);
 		if (guard?.pending) clearTimeout(guard.pending.timer);
 		closeGuards.delete(win);
 		fullscreenSettling.delete(win);
@@ -408,7 +425,18 @@ function wireAppWindow(win, { hideOnClose }) {
 }
 
 function createWindow() {
-	mainWindow = new BrowserWindow(windowShellOptions());
+	// Electron 的工作区尺寸使用逻辑像素，已排除系统菜单栏与任务栏。
+	const area = screen.getPrimaryDisplay().workArea;
+	const width = Math.min(1585, Math.max(1, area.width - 32));
+	const height = Math.min(1060, Math.max(1, area.height - 32));
+	mainWindow = new BrowserWindow(windowShellOptions({
+		width,
+		height,
+		minWidth: Math.min(800, width),
+		minHeight: Math.min(600, height),
+		x: area.x + Math.floor((area.width - width) / 2),
+		y: area.y + Math.floor((area.height - height) / 2),
+	}));
 	mainWindow.on("hide", () => embeddedBrowser.reset());
 	mainWindow.webContents.on("did-start-navigation", (_e, _url, inPlace, main) => { if (main && !inPlace) embeddedBrowser.hide(); });
 	wireAppWindow(mainWindow, { hideOnClose: true });
@@ -416,7 +444,7 @@ function createWindow() {
 	mainWindow.loadURL(desktopWindowUrl(serverPort, serverToken));
 
 	mainWindow.once("ready-to-show", () => {
-		mainWindow.show();
+		if (process.env.PI_WIKI_HOST_BACKGROUND !== "1") mainWindow.show();
 	});
 
 	// 开发模式打开 DevTools
@@ -429,9 +457,37 @@ function createWindow() {
  * Wiki 独立窗口（ADR-0003）：渲染进程 window.open 一个 ?wiki-window=1 的同源
  * URL 时由这里创建/复用。同一时刻只有一个 Wiki 窗口，重复进入导航到新文档并聚焦。
  */
-function openWikiAppWindow(url) {
+async function openWikiAppWindow(url) {
+	if (process.platform === "darwin" && app.isPackaged && !isWikiCompanion) {
+		try {
+			if (companionPeer?.connected) await companionPeer.call("open", url);
+			else { pendingWikiUrl = url; await launchApp(join(process.resourcesPath, "..", "Helpers", "pi 知识库.app")); }
+		} catch (error) { companionPeer = null; dialog.showErrorBox("知识库打开失败", error.message); }
+		return;
+	}
+	if (targetPending) return;
+
 	if (wikiWindow && !wikiWindow.isDestroyed()) {
-		void wikiWindow.loadURL(url);
+		if (!isWikiCompanion) { void wikiWindow.loadURL(url); wikiWindow.show(); wikiWindow.focus(); return; }
+		const target = new URL(url);
+		if (target.searchParams.get("knowledge-library") === "1" && !target.searchParams.get("cwd")) {
+			const response = await fetch(`${serverOrigin()}/api/knowledge-library`, {
+				method: "POST", headers: { "Content-Type": "application/json", ...bearerHeaders(serverToken) }, body: JSON.stringify({ action: "read" }),
+			});
+			if (!response.ok) throw Error("Unable to read knowledge library");
+			const config = await response.json();
+			if (config.cwd) target.searchParams.set("cwd", config.cwd);
+			if (config.path) target.searchParams.set("doc", config.path);
+			url = target.href;
+		}
+		if (wikiTargetKey(wikiWindow.webContents.getURL()) !== wikiTargetKey(url)) {
+			targetPending = true;
+			try {
+				if (!await prepareWindow(wikiWindow)) return;
+				await wikiWindow.loadURL(url);
+			} finally { targetPending = false; }
+		}
+		if (wikiWindow.isMinimized()) wikiWindow.restore();
 		wikiWindow.show();
 		wikiWindow.focus();
 		return;
@@ -444,10 +500,15 @@ function openWikiAppWindow(url) {
 		title: "pi wiki",
 	}));
 	wireAppWindow(wikiWindow, { hideOnClose: false });
-	void wikiWindow.loadURL(url);
-	wikiWindow.once("ready-to-show", () => {
-		wikiWindow?.show();
-	});
+	if (isWikiCompanion) {
+		// Seed only fixed preferences and authentication before application scripts run.
+		await wikiWindow.webContents.session.cookies.set({ url: serverOrigin(), name: "pi_web_token", value: serverToken, httpOnly: true, sameSite: "strict" });
+		await wikiWindow.loadURL(serverOrigin() + "/api/health");
+		await wikiWindow.webContents.executeJavaScript(`localStorage.setItem("pi-harness:token", ${JSON.stringify(serverToken)});`);
+		await wikiWindow.webContents.executeJavaScript(`(() => { const values = ${JSON.stringify(companionPreferences)}; for (const [key, value] of Object.entries(values)) if (value !== null && localStorage.getItem(key) === null) localStorage.setItem(key, value); })()`);
+	}
+	await wikiWindow.loadURL(url);
+	wikiWindow?.show();
 }
 
 /** Resolve the app window that sent an IPC event; foreign webContents get nothing. */
@@ -469,11 +530,14 @@ ipcMain.on("pi-window-close-ready", (event, ready) => {
 	const guard = win && closeGuards.get(win);
 	if (guard && event.senderFrame === win.webContents.mainFrame) guard.ready = ready === true;
 });
-ipcMain.on("pi-window-close-result", (event, result) => {
+ipcMain.on("pi-window-close-result", async (event, result) => {
 	const win = windowOf(event);
 	if (!win || event.senderFrame !== win.webContents.mainFrame) return;
 	const guard = closeGuards.get(win);
 	if (!guard?.pending || result?.id !== guard.pending.id) return;
+	if (result.allow === true) await rememberWikiPreferences(win);
+	if (!guard.pending || result?.id !== guard.pending.id) return;
+	if (guard.pending.resolve) { guard.pending.resolve(result.allow === true); return; }
 	clearTimeout(guard.pending.timer); guard.pending = null;
 	if (result.allow !== true) { isQuitting = false; win.show(); win.focus(); return; }
 	guard.approved = true;
@@ -532,6 +596,78 @@ ipcMain.handle("pi-window-state-read", (event) => {
 });
 function windowState(win) {
 	return { maximized: win.isMaximized(), fullscreen: win.isFullScreen(), visible: win.isVisible(), fullscreenSettling: fullscreenSettling.get(win) ?? false };
+}
+
+async function rememberWikiPreferences(win) {
+	if (!isWikiCompanion || win !== wikiWindow || win.isDestroyed()) return;
+	try {
+		const values = await win.webContents.executeJavaScript(`Object.fromEntries(${JSON.stringify(preferenceKeys)}.map(key => [key, localStorage.getItem(key)]))`);
+		const path = join(app.getPath("userData"), "wiki-preferences.json");
+		writeFileSync(path + ".tmp", JSON.stringify(values), { mode: 0o600 });
+		renameSync(path + ".tmp", path);
+	} catch { /* Preferences cannot veto successfully saved documents. */ }
+}
+
+/** Prepare without destroying windows: a later veto leaves both applications alive. */
+function prepareWindow(win) {
+	const guard = closeGuards.get(win);
+	if (!guard || win.isDestroyed()) return Promise.resolve(true);
+	if (!guard.ready || guard.pending) { win.show(); win.focus(); return Promise.resolve(false); }
+	return new Promise(resolve => {
+		const id = randomUUID();
+		const finish = allow => {
+			clearTimeout(guard.pending?.timer);
+			guard.pending = null;
+			if (!allow && !win.isDestroyed()) { win.show(); win.focus(); }
+			resolve(allow);
+		};
+		guard.pending = { id, resolve: finish, timer: setTimeout(() => finish(false), 30_000) };
+		win.webContents.send("pi-window-before-close", id);
+	});
+}
+
+function releasePreparedWindows() {
+	clearTimeout(quitLeaseTimer);
+	for (const win of frozenWindows) if (!win.isDestroyed()) win.setEnabled(true);
+	frozenWindows.clear();
+}
+
+async function prepareLocalWindows() {
+	for (const win of windows) {
+		if (!await prepareWindow(win)) { releasePreparedWindows(); return false; }
+		if (!win.isDestroyed()) { win.setEnabled(false); frozenWindows.add(win); }
+	}
+	// A missing commit (including a crashed host) cannot strand an inert editor.
+	clearTimeout(quitLeaseTimer);
+	quitLeaseTimer = setTimeout(releasePreparedWindows, 40_000);
+	return true;
+}
+
+async function prepareApplicationQuit() {
+	if (quitPending) return quitPending;
+	quitPending = (async () => {
+		isQuitting = false;
+		if (!await prepareLocalWindows()) return false;
+		if (companionPeer?.connected && !isWikiCompanion) {
+			try {
+				if (!await companionPeer.call("prepareQuit")) return false;
+				await companionPeer.call("commitQuit");
+				const deadline = Date.now() + 5000;
+				while (companionPeer.connected && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+				if (companionPeer.connected) return false;
+			} catch { mainWindow?.show(); return false; }
+		}
+		quitApproved = true;
+		isQuitting = true;
+		return true;
+	})();
+	try { return await quitPending; } finally {
+		quitPending = null;
+		if (!quitApproved) {
+			releasePreparedWindows();
+			if (!isWikiCompanion && companionPeer?.connected) void companionPeer.call("cancelQuit").catch(() => {});
+		}
+	}
 }
 
 // ── 托盘 ──
@@ -594,7 +730,7 @@ function createTray() {
 function createAppMenu() {
 	const template = [
 		{
-			label: "pi",
+			label: isWikiCompanion ? "pi 知识库" : "pi",
 			submenu: [
 				{
 					label: "关于 pi",
@@ -675,7 +811,7 @@ function setupAutoUpdater() {
 				message: zh ? "重启应用并安装更新？请先保存正在编辑的文件。" : "Restart to install the update? Save your open files first.",
 				buttons: zh ? ["稍后", "重启并安装"] : ["Later", "Restart and install"], defaultId: 0, cancelId: 0,
 			});
-			return result.response === 1;
+			return result.response === 1 && (!(process.platform === "darwin" && app.isPackaged) || await prepareApplicationQuit());
 		},
 	});
 	ipcMain.handle("pi-app-update", (event, action) => {
@@ -697,7 +833,7 @@ if (process.platform !== "darwin") {
 	app.commandLine.appendSwitch("font-render-hinting", "none");
 }
 
-app.setAppUserModelId("com.youweichen.pi-harness");
+app.setAppUserModelId(isWikiCompanion ? "com.youweichen.pi-harness.wiki" : "com.youweichen.pi-harness");
 
 // 确保只有一个实例
 const gotLock = app.requestSingleInstanceLock();
@@ -705,6 +841,7 @@ if (!gotLock) {
 	app.quit();
 } else {
 	app.on("second-instance", () => {
+		if (isWikiCompanion && wikiWindow) { wikiWindow.restore(); wikiWindow.show(); wikiWindow.focus(); }
 		if (mainWindow) {
 			if (mainWindow.isMinimized()) mainWindow.restore();
 			mainWindow.show();
@@ -714,6 +851,30 @@ if (!gotLock) {
 }
 
 app.whenReady().then(async () => {
+	if (!gotLock) return;
+	if (isWikiCompanion) {
+		try {
+			app.dock?.setIcon(join(process.resourcesPath, "wiki-icon.png"));
+			clientId = randomUUID();
+			companionPeer = await reachHost(companionSocket(dataDir), resolve(process.resourcesPath, "../../../../.."), {
+				open: async url => { if (!isWikiWindowUrl(url)) throw Error("Invalid Wiki target"); await openWikiAppWindow(url); return true; },
+				prepareQuit: prepareLocalWindows,
+			cancelQuit: () => { releasePreparedWindows(); return true; },
+				commitQuit: () => { quitApproved = true; isQuitting = true; setTimeout(() => app.quit(), 50); return true; },
+			});
+			const connection = await companionPeer.call("connect");
+			serverPort = connection.port; serverToken = connection.token;
+			companionPreferences = connection.preferences;
+			try {
+				const saved = JSON.parse(readFileSync(join(app.getPath("userData"), "wiki-preferences.json"), "utf8"));
+				companionPreferences = Object.fromEntries(preferenceKeys.map(key => [key, typeof saved[key] === "string" ? saved[key] : null]));
+			} catch { /* First launch inherits the host preferences. */ }
+			createAppMenu();
+			await openWikiAppWindow(connection.url || `${serverOrigin()}/?wiki-window=1&knowledge-library=1&client=${clientId}`);
+			app.on("activate", () => { if (wikiWindow) { if (wikiWindow.isMinimized()) wikiWindow.restore(); wikiWindow.show(); wikiWindow.focus(); } });
+		} catch (error) { dialog.showErrorBox("知识库启动失败", error.message); quitApproved = true; app.quit(); }
+		return;
+	}
 	try {
 		clientId = desktopClientId(dataDir);
 		await startServer();
@@ -728,10 +889,20 @@ app.whenReady().then(async () => {
 	createWindow();
 	createTray();
 	setupAutoUpdater();
+	if (process.platform === "darwin" && app.isPackaged) {
+		await serveCompanion(companionSocket(dataDir), {
+			connect: async () => {
+				const preferences = await mainWindow.webContents.executeJavaScript(`Object.fromEntries(${JSON.stringify(preferenceKeys)}.map(key => [key, localStorage.getItem(key)]))`);
+				const url = pendingWikiUrl; pendingWikiUrl = null;
+				return { port: serverPort, token: serverToken, url, preferences };
+			},
+		}, peer => { companionPeer = peer; });
+	}
 
 	app.on("activate", () => {
 		if (!mainWindow) createWindow();
 		if (mainWindow) {
+			if (mainWindow.isMinimized()) mainWindow.restore();
 			mainWindow.show();
 			mainWindow.focus();
 		}
@@ -741,14 +912,17 @@ app.whenReady().then(async () => {
 app.on("window-all-closed", () => {
 	// macOS 不退出（dock 图标还在）
 	// 其他平台退出
-	if (process.platform !== "darwin") {
+	if (isWikiCompanion || process.platform !== "darwin") {
 		isQuitting = true;
 		app.quit();
 	}
 });
 
-app.on("before-quit", () => {
-	isQuitting = true;
+app.on("before-quit", event => {
+	if (!(process.platform === "darwin" && app.isPackaged)) { isQuitting = true; return; }
+	if (quitApproved || !windows.size) { isQuitting = true; return; }
+	event.preventDefault();
+	void prepareApplicationQuit().then(allow => { if (allow) app.quit(); });
 });
 
 app.on("will-quit", () => {
