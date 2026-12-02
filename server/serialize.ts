@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
  */
 import { stripAnsi } from "./ansi.js";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { UiContentBlock, UiMessage } from "./protocol.js";
+import type { UiContentBlock, UiMessage, UiSummaryFiles } from "./protocol.js";
 
 /** AgentMessage is not re-exported from the package root; derive it from AgentSession. */
 export type AgentMessage = AgentSession["messages"][number];
@@ -28,6 +28,35 @@ function truncate(
 ): { text: string; truncated: boolean } {
 	if (s.length <= cap) return { text: s, truncated: false };
 	return { text: `${s.slice(0, cap)}\n\n… [truncated]`, truncated: true };
+}
+
+/** Display-only bounds: a long session can list hundreds of files. */
+const SUMMARY_FILE_CAP = 200;
+const SUMMARY_PATH_CAP = 512;
+/** Anchored at the end on purpose: mid-text mentions belong to the summary prose. */
+const SUMMARY_FILE_BLOCK = /\n?\s*<(read-files|modified-files)>\n?([\s\S]*?)\n?\s*<\/\1>\s*$/;
+
+/**
+ * The SDK appends `<read-files>` / `<modified-files>` blocks to compaction and
+ * branch summary text (formatFileOperations in compaction/utils.js) so the model
+ * can see which files a summary covers. Markdown has no such elements, so the
+ * raw tags reached the transcript verbatim. Split them off here: the stripped
+ * text is display-only, and the model keeps the untouched summary.
+ */
+export function splitSummaryFiles(summary: string): { text: string; files?: UiSummaryFiles } {
+	const read: string[] = [];
+	const modified: string[] = [];
+	let text = summary;
+	for (let guard = 0; guard < 8; guard++) {
+		const match = SUMMARY_FILE_BLOCK.exec(text);
+		if (!match) break;
+		const paths = match[2].split("\n").map((line) => line.trim()).filter(Boolean);
+		(match[1] === "read-files" ? read : modified).unshift(...paths);
+		text = text.slice(0, match.index);
+	}
+	if (read.length === 0 && modified.length === 0) return { text: summary };
+	const bound = (paths: string[]) => paths.slice(0, SUMMARY_FILE_CAP).map((path) => path.length > SUMMARY_PATH_CAP ? path.slice(0, SUMMARY_PATH_CAP) : path);
+	return { text: text.trimEnd(), files: { read: bound(read), modified: bound(modified) } };
 }
 
 /** Only documented native result fields cross the wire. */
@@ -263,21 +292,25 @@ export function serializeMessage(
 		}
 
 		case "branchSummary": {
-			const { text, truncated } = truncate(m.summary, TEXT_CAP);
+			const { text: summary, files } = splitSummaryFiles(m.summary);
+			const { text, truncated } = truncate(summary, TEXT_CAP);
 			return {
 				id: `bs-${m.timestamp}-${seq}`,
 				role: "branchSummary",
 				content: [{ type: "text", text, truncated }],
+				...(files ? { summaryFiles: files } : {}),
 				timestamp: m.timestamp,
 			};
 		}
 
 		case "compactionSummary": {
-			const { text, truncated } = truncate(m.summary, TEXT_CAP);
+			const { text: summary, files } = splitSummaryFiles(m.summary);
+			const { text, truncated } = truncate(summary, TEXT_CAP);
 			return {
 				id: `cs-${m.timestamp}-${seq}`,
 				role: "compactionSummary",
 				content: [{ type: "text", text, truncated }],
+				...(files ? { summaryFiles: files } : {}),
 				timestamp: m.timestamp,
 			};
 		}

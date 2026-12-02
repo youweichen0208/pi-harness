@@ -2144,6 +2144,8 @@ const zh = {
 	"role.bash": "终端",
 	"role.branch": "分支摘要",
 	"role.compaction": "上下文已压缩",
+	summaryFilesRead: "读取文件",
+	summaryFilesModified: "修改文件",
 
 	/* welcome / message list */
 	welcomeMottoFirst: "There are many agent harnesses",
@@ -4787,6 +4789,8 @@ const en: Record<keyof typeof zh, string> = {
 	"role.bash": "Terminal",
 	"role.branch": "Branch summary",
 	"role.compaction": "Context compacted",
+	summaryFilesRead: "Files read",
+	summaryFilesModified: "Files modified",
 
 	/* welcome / message list */
 	welcomeMottoFirst: "There are many agent harnesses",

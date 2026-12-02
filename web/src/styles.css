@@ -17562,3 +17562,42 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	.design-workspace .messages [data-lazy-id] > div > .reply-actions:is(:hover, :focus-within),
 	.design-workspace .messages [data-lazy-id] > div > .msg:hover ~ .reply-actions { opacity: 1; pointer-events: auto; }
 }
+
+/* Compaction / branch summary file list. The SDK writes a <read-files> /
+   <modified-files> XML tail into the summary text for the model; the server
+   strips it from the prose and sends it as data, so render rows here. */
+.summary-files { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.summary-files-group > summary {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	padding: 4px 8px 4px 4px;
+	border-radius: var(--r-sm);
+	color: var(--text-dim);
+	font: 500 13px/18px var(--sans);
+	cursor: pointer;
+	list-style: none;
+}
+.summary-files-group > summary::-webkit-details-marker { display: none; }
+.summary-files-group > summary:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }
+.summary-files-chevron { flex: none; width: 14px; height: 14px; color: var(--text-faint); transition: transform 0.15s ease; }
+.summary-files-group[open] > summary .summary-files-chevron { transform: rotate(90deg); }
+.summary-files-count { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.summary-files-list { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 6px; padding: 0 0 0 26px; list-style: none; }
+.summary-files-list > li { min-width: 0; }
+.summary-files-list button {
+	display: block;
+	max-width: 100%;
+	padding: 2px 6px;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-dim);
+	font: 400 12px/18px var(--mono);
+	text-align: left;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	cursor: pointer;
+}
+.summary-files-list button:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }

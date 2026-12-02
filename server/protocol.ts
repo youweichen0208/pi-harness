@@ -129,6 +129,16 @@ export type TreeResponse =
 	| { type: "tree_preview_result"; conversationId: string; reqId: string; entryCount?: number; commonAncestorId?: string | null }
 	| { type: "tree_navigate_result"; conversationId: string; reqId: string; status: "ok" | "cancelled" | "aborted" | "busy" | "error"; editorText?: string; restoredQueue?: { steering: string[]; followUp: string[]; images?: { data: string; mimeType: string }[] }; error?: string };
 
+/**
+ * File operations the SDK appends to compaction/branch summaries for the model
+ * (`<read-files>` / `<modified-files>` blocks). Parsed server-side so the
+ * transcript can render rows instead of raw XML tags.
+ */
+export interface UiSummaryFiles {
+	read: string[];
+	modified: string[];
+}
+
 export interface UiMessage {
 	origin?: "auto-reminder" | "auto-recovery";
 	autoRecovery?: { reason: "repetition" | "no-text" | "length"; attempt: number; limit: number };
@@ -164,6 +174,8 @@ export interface UiMessage {
 	customType?: string;
 	/** Extension-provided metadata (e.g. attachment file name/path). */
 	details?: unknown;
+	/** compactionSummary/branchSummary only: files the summary covers, removed from `content` text. */
+	summaryFiles?: UiSummaryFiles;
 }
 
 /** Current task projected from the authoritative transcript. */

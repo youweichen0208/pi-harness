@@ -118,7 +118,7 @@ pi-harness/
 | `RightPanel.tsx` / `TaskProgressPanel.tsx` | 可展开目录树、Git 改动标记、文件预览；当前任务进度由服务端 transcript 推断，右栏只展示执行阶段与 Codemode 记录（不显示请求标题、生命周期状态文字，也没有本轮文件分区），展开阶段按顺序列出全部命令与编辑；布局见 `docs/ui-design.md` |
 | `ChatInput.tsx` | 输入框 + 附件 chips（inline/reference/lines 三色）+ 当前文件 chip（镜像预览面板，发送取编辑器快照）；全窗口拖放目标；followUp 排队/steer 插队；斜杠命令选择器 |
 | `TraceWorkbench.tsx` | 顶栏 Trace 与 `/trace` 的 run 列表、模型／工具／宿主时间线和请求明细；`/trace-export` 下载安全静态 HTML 或 metadata JSON；数据契约见 `docs/architecture-core.md` |
-| `Message.tsx` / `MessageList.tsx` / `WorkingStatus.tsx` | 消息渲染、流式等待标题与静默状态、tool 结果关联；编辑重问、惰性窗口化、问题导航；等待态切换与间距见 `docs/ui-design.md` |
+| `Message.tsx` / `MessageList.tsx` / `WorkingStatus.tsx` / `SummaryFilesCard.tsx` | 消息渲染、流式等待标题与静默状态、tool 结果关联；编辑重问、惰性窗口化、问题导航；压缩／分支摘要的读取与修改文件折叠行（数据由服务端 `splitSummaryFiles` 剥离 SDK 尾部 XML 块得到，见 `docs/architecture-core.md`「压缩结果展示」）；等待态切换与间距见 `docs/ui-design.md` |
 | `ToolCallBlock.tsx` / `BashGroup.tsx` / `EditWriteCard.tsx` / `ThinkingBlock.tsx` | 通用工具卡片、读取行式（与命令行同款单行，正文仅预览 `READ_PREVIEW_LINES` 行）、连续命令分组、编辑与写入的逐行 diff 卡片、思考块；修改命令合并/折叠/跳转时读取 `web/src/bash-groups.ts` 和 `docs/ui-design.md` 的 27a 规则；编辑卡片的数据整理在 `web/src/edit-write-presentation.ts`（内联 diff 预览上限 `EDIT_WRITE_PREVIEW_LINES` 与 `clampDiffPreview`），交互规则见 `docs/ui-design.md` |
 | `ChangesPanel.tsx` / `ChangeSummaryCard.tsx` | 35a 对话改动面板及每轮汇总；修改范围、定位、折叠、搜索或轮次统计前读取 `docs/chat-diff-design.md` 与 `docs/architecture-terminal.md`；本轮共用 `task-outputs.ts`，Git 范围走 `scm_diff`（协议 v41） |
 | `TerminalPanel.tsx` / `TermXterm.tsx` | 终端视图 + xterm 实例桥接 |

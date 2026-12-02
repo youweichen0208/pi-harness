@@ -242,6 +242,8 @@ Wiki 复用当前工作区，使用原生内存会话，离开后释放，不写
 
 普通聊天和 Wiki 的压缩进行态改为无边框紧凑行，共用 Thinking 的 RunningIndicator 绿色呼吸灯并保留取消入口；断线时不显示活动绿灯且禁用取消。成功或取消后状态行消失，不再显示独立结果卡；失败仍保留可关闭错误反馈。compaction_end 的 completed/aborted/error、原因和 token 数仍保留在快照供重连恢复，不修改原生压缩数据。lastCompaction 不阻止后续 Working 状态；SDK agent_settled 仍是运行结束的唯一判据。
 
+SDK 在压缩与分支摘要正文末尾追加 `<read-files>`／`<modified-files>` 块（`formatFileOperations`），供模型读取。浏览器渲染器不带 `rehype-raw`，直接透传会把这些标签显示成正文。`server/serialize.ts` 的 `splitSummaryFiles` 只解析**结尾**的块（最多 8 段），把路径移入 `UiMessage.summaryFiles { read, modified }`（≤200 条、单路径 ≤512 字符），正文再走原有截断。前端 `SummaryFilesCard` 按「修改文件／读取文件」折叠成行，点击复用 `pi-harness:open-tool-file` 打开；正文中间出现的同名标签仍属于摘要文字，不解析。模型上下文不受影响，只改展示。回归：`tests/unit/summary-files.test.ts`、`tests/summary-files-ui-test.mjs`。
+
 ## 未执行的工具调用
 
 部分模型（实测 DeepSeek V4 Pro / Volc）偶尔把工具调用写进正文（`<invoke name=…>`、DSML，或只剩 `<parameter …>…</parameter></invoke>` 后半截，开头被泄露的推理吞掉）。SDK 只看到一段普通回答，运行随之结束，任务停在半途。
