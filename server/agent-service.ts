@@ -1,3 +1,4 @@
+import { withSummaryTrace } from "./summary-trace.js";
 import { identifySkillRead } from "./skill-read.js";
 import { backgroundBash, commandViews, hasRunningCommand, stopRequestCommands } from "./background-bash.js";
 import { getDocumentSettings } from "./document-extension-settings.js";
@@ -703,7 +704,7 @@ export class ClientSession {
 			});
 			services.modelRuntime = withReasoningEnabled(withOutputTokenFloor(services.modelRuntime, process.env, {
 				metadata: model => this.sources?.outputBudgetMetadata(model.provider, model.id),
-				onBudget: (_model, decision, options) => { if (options?.sessionId) this.executionTraces.forSession(options.sessionId)?.recordOutputBudget(decision); },
+				onBudget: (_model, decision, options) => { if (options?.sessionId) this.executionTraces.recordOutputBudget(options.sessionId, decision); },
 				reserveAutomaticAction: (_model, options) => {
 					const conv = [...this.convs.values()].find(item => item.session.sessionId === options?.sessionId);
 					return conv?.runRecovery?.reserveAutomaticAction("invalid-budget") ?? false;
@@ -717,7 +718,8 @@ export class ClientSession {
 			}
 			// A second native reload invalidates the process-wide extension factory cache.
 			if (refreshResources) { await services.resourceLoader.reload(); refreshResources = false; }
-			const created = await createAgentSessionFromServices({ services, sessionManager, model: state?.model, thinkingLevel: state?.thinkingLevel });
+			const sessionServices = executionTrace ? { ...services, modelRuntime: withSummaryTrace(services.modelRuntime, executionTrace) } : services;
+			const created = await createAgentSessionFromServices({ services: sessionServices, sessionManager, model: state?.model, thinkingLevel: state?.thinkingLevel });
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
 	}

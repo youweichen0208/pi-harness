@@ -17,7 +17,9 @@ export interface TraceMetric {
 }
 
 export interface ProviderRequestTrace {
-	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; source: "native_message" };
+	purpose?: "compaction";
+	observationSource?: "summary_stream";
+	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; source: "native_message" | "native_summary" };
 	contextTokenSource?: "sdk_estimate";
 	requestId: string;
 	runId?: string;
@@ -184,6 +186,7 @@ export class ExecutionTraceSession {
 	private readonly hostRequests = new Map<string, HostRequestState>();
 	private readonly messages = new WeakMap<object, ProviderRequestTrace>();
 	private readonly messagesByTimestamp = new Map<number, ProviderRequestTrace>();
+	private compactionOwnsRun = false;
 	private compactionConfig?: UiTraceCompaction["config"];
 	private activeCompaction?: UiTraceCompaction;
 	private pendingCompaction?: UiTraceCompaction;
@@ -226,7 +229,42 @@ export class ExecutionTraceSession {
 		this.pendingBudgets.push({ ...decision });
 	}
 
-	beforeProviderRequest(): void {
+	get isCompacting(): boolean { return this.currentCompaction; }
+
+	beginSummaryRequest(model: { provider: string; api: string; id: string }): string | undefined {
+		const id = this.beforeProviderRequest(true);
+		const request = id ? this.requests.get(id) : undefined;
+		if (request) Object.assign(request, { purpose: "compaction", observationSource: "summary_stream", provider: model.provider, api: model.api, model: model.id });
+		return id;
+	}
+
+	summaryStreamEvent(id: string | undefined): void {
+		const request = id ? this.requests.get(id) : undefined;
+		if (request && request.messageEndMs === undefined) request.firstProviderEventMs ??= this.now();
+	}
+
+	endSummaryRequest(id: string | undefined, nativeUsage: unknown, failed: boolean): void {
+		const request = id ? this.requests.get(id) : undefined;
+		if (!request || request.messageEndMs !== undefined) return;
+		const at = this.now();
+		if (nativeUsage && typeof nativeUsage === "object") {
+			const usage: NonNullable<ProviderRequestTrace["usage"]> = { source: "native_summary" };
+			for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) {
+				const value = (nativeUsage as Record<string, unknown>)[key];
+				if (typeof value === "number" && Number.isFinite(value) && value >= 0) usage[key] = value;
+			}
+			request.usage = usage;
+		}
+		request.messageEndMs = at;
+		if (request.status === "open") request.status = failed ? "failed" : "measured";
+		const owner = this.runs.find(run => run.runId === request.runId);
+		if (owner) {
+			owner.onlineHostStats.scope("model", request.requestId, false, at);
+			this.emitRunEvent(owner, "provider_request", { request: this.reportRequest(request) });
+		}
+	}
+
+	beforeProviderRequest(summary = false): string | undefined {
 		const at = this.now();
 		const run = this.currentRun;
 		if (run && run.requestIds.length >= MAX_REQUESTS_PER_RUN) {
@@ -236,7 +274,7 @@ export class ExecutionTraceSession {
 		}
 		const requestId = run ? `${run.runId}:request-${++this.requestSeq}` : `${this.sessionId}:background-${++this.backgroundSeq}`;
 		const unresolved = run ? this.openRequests(run).filter(request => request.hookStartMs !== undefined) : [];
-		const budget = this.pendingBudgets.shift();
+		const budget = summary ? undefined : this.pendingBudgets.shift();
 		const request: ProviderRequestTrace = {
 			requestId,
 			...(run ? { runId: run.runId, turnIndex: this.currentCompaction ? undefined : run.currentTurnIndex } : {}),
@@ -266,6 +304,7 @@ export class ExecutionTraceSession {
 		}
 		this.requests.set(requestId, request);
 		if (!run) this.retainBackground(this.backgroundRequestIds, this.requests, requestId, MAX_BACKGROUND_REQUESTS);
+		return requestId;
 	}
 
 	afterProviderResponse(status: number): void {
@@ -397,6 +436,8 @@ export class ExecutionTraceSession {
 				break;
 			}
 			case "compaction_start":
+				this.compactionOwnsRun = !this.currentRun;
+				if (this.compactionOwnsRun) this.observe({ type: "agent_start" }, conversationId);
 				this.currentCompaction = true;
 				this.activeCompaction = { id: randomUUID(), kind: "prompt_compaction", reason: event.reason, startMs: at, config: this.compactionConfig };
 				if (this.currentRun) {
@@ -414,6 +455,11 @@ export class ExecutionTraceSession {
 					this.activeCompaction = undefined;
 					if (this.currentRun) this.emitRunEvent(this.currentRun, "prompt_compaction", { compactions: this.currentRun.compactions?.map(item => ({ ...item })) });
 				}
+				if (this.compactionOwnsRun && this.currentRun) {
+					this.currentRun.aborted = event.aborted;
+					this.closeRun(this.currentRun, at, event.aborted ? "failed" : "measured");
+				}
+				this.compactionOwnsRun = false;
 				break;
 			case "agent_settled": {
 				const run = this.currentRun;
@@ -756,6 +802,11 @@ export class ExecutionTraceRegistry {
 	constructor(directory?: string, onDegraded?: (error: string) => void) {
 		if (this.enabled) startEventLoopObservation();
 		if (directory) this.store = new TraceStore(directory, { onDegraded });
+	}
+
+	recordOutputBudget(sessionId: string, decision: OutputBudgetDecision): void {
+		// Native summaries use independent routing IDs, not session IDs.
+		this.sessions.get(sessionId)?.recordOutputBudget(decision);
 	}
 
 	forSession(sessionId: string): ExecutionTraceSession | undefined {

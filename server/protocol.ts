@@ -250,7 +250,9 @@ export interface UiTraceMetric {
 	reason?: string;
 }
 export interface UiTraceRequest {
-	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; source: "native_message" };
+	purpose?: "compaction";
+	observationSource?: "summary_stream";
+	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; source: "native_message" | "native_summary" };
 	contextTokens?: number;
 	contextTokenSource?: "sdk_estimate";
 	requestId: string;

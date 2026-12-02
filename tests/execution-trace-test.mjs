@@ -29,8 +29,8 @@ const mock = createServer((req, res) => {
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 		res.flushHeaders();
 		await sleep(500);
-		const chunk = (delta, finishReason = null) => res.write(`data: ${JSON.stringify({ id: "trace", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finishReason }], ...(finishReason ? { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } } : {}) })}\n\n`);
-		if (!hasToolResult) {
+		const chunk = (delta, finishReason = null) => res.write(`data: ${JSON.stringify({ id: "trace", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason: finishReason }], ...(finishReason ? { usage: { prompt_tokens: 1000, completion_tokens: 5, total_tokens: 1005 } } : {}) })}\n\n`);
+		if (!hasToolResult && body.tools?.length) {
 			chunk({ role: "assistant", content: "" });
 			chunk({ tool_calls: [{ index: 0, id: "call-trace", type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "node -e 'setTimeout(() => process.exit(0), 1000)'" }) } }] });
 			chunk({}, "tool_calls");
@@ -47,7 +47,7 @@ writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { main:
 	api: "openai-completions", baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: "trace",
 	models: [{ id: "trace-model", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
 } } }));
-writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: [], defaultProvider: "main", defaultModel: "trace-model", retry: { enabled: false }, compaction: { enabled: false } }));
+writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ packages: [], defaultProvider: "main", defaultModel: "trace-model", retry: { enabled: false }, compaction: { enabled: false, keepRecentTokens: 100 } }));
 
 const server = await startIsolatedHarness({ env: {
 	PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: dataDir, PI_CODING_AGENT_DIR: agentDir,
@@ -77,9 +77,9 @@ try {
 	};
 	send({ type: "hello", clientId: "execution-trace-contract", protocolVersion: PROTOCOL_VERSION });
 	await waitFor(() => state?.sessionId && state.model?.id === "trace-model");
-	send({ type: "prompt", requestId: "trace-host-request", text: "Run the controlled bash step, then reply TRACE_DONE." });
+	send({ type: "prompt", requestId: "trace-host-request", text: "Run the controlled bash step, then reply TRACE_DONE. " + "Archival context. ".repeat(1000) });
 	await waitFor(() => received.some(message => message.type === "prompt_result" && message.requestId === "trace-host-request" && message.ok));
-	send({ type: "prompt", requestId: "trace-host-queued", text: "Queue a follow-up within the traced run.", queue: true });
+	send({ type: "prompt", requestId: "trace-host-queued", text: "Queue a follow-up within the traced run. " + "Retained recent context. ".repeat(500), queue: true });
 	await waitFor(() => received.some(message => message.type === "prompt_result" && message.requestId === "trace-host-queued" && message.ok));
 	await waitFor(() => state?.isStreaming === false && state.messages.some(message => message.role === "toolResult" && message.toolCallId === "call-trace") && state.messages.filter(message => message.role === "assistant" && message.content.some(block => block.type === "text" && block.text.includes("TRACE_DONE"))).length >= 2);
 	assert.equal(requests.length, 3, "mock runs the direct tool flow and one queued follow-up");
@@ -87,6 +87,17 @@ try {
 	const traceView = await waitFor(() => received.find(message => message.type === "trace_result" && message.reqId === "trace-view"));
 	assert.equal(traceView.trace.runs.length, 1, "run containing a queued prompt remains visible in its conversation");
 	assert(traceView.trace.runs.every(run => run.conversationId === state.conversationId));
+	// Manual native compaction runs outside an Agent loop and must still appear in Trace.
+	send({ type: "prompt", requestId: "trace-compact", text: "/compact" });
+	await waitFor(() => requests.length === 4);
+	await waitFor(() => readFileSync(state.sessionFile, "utf8").includes('"type":"compaction"'));
+	send({ type: "trace_get", reqId: "trace-after-compact", conversationId: state.conversationId });
+	const compactView = await waitFor(() => received.find(message => message.type === "trace_result" && message.reqId === "trace-after-compact"));
+	const summary = compactView.trace.runs.flatMap(run => run.requests).filter(request => request.purpose === "compaction");
+	assert.equal(summary.length, 1, "native summary provider request is retained exactly once");
+	assert.deepEqual(summary[0].usage, { source: "native_summary", input: 1000, output: 5, cacheRead: 0, cacheWrite: 0 });
+	assert.equal(summary[0].metrics.provider_hook_to_headers_ms.status, "unmeasured", "no invented HTTP timing");
+	assert.equal(compactView.trace.coverage.provider_requests_total, requests.length);
 } finally {
 	ws?.close();
 	await server.stop();
@@ -96,11 +107,18 @@ try {
 const trace = JSON.parse(readFileSync(traceOut, "utf8"));
 assert(readdirSync(join(dataDir, "traces")).some(name => name.endsWith(".jsonl")), "default trace collection must persist run events");
 const session = Object.values(trace.clients)[0].sessions;
-const sessionTrace = Object.values(session)[0];
-assert.equal(sessionTrace.coverage.provider_requests_total, 3);
-assert.equal(sessionTrace.coverage.provider_requests_matched, 3);
+const sessionTrace = Object.values(session).find(trace => trace.runs.length > 0);
+assert.equal(Object.keys(session).length, 1, "summary routing IDs must not create phantom trace sessions");
+assert.equal(sessionTrace.coverage.provider_requests_total, 4);
+assert.equal(sessionTrace.coverage.provider_requests_matched, 4);
 assert.equal(sessionTrace.coverage.trace_coverage, 1);
-assert.equal(sessionTrace.runs.length, 1);
+assert.equal(sessionTrace.runs.length, 2);
+const { TraceStore } = await import("../dist/server/trace-store.js");
+const restored = new TraceStore(join(dataDir, "traces")).readSession(sessionTrace.runs[0].sessionId);
+const restoredSummary = restored.runs.flatMap(run => run.requests).filter(request => request.purpose === "compaction");
+assert.equal(restoredSummary.length, 1);
+assert.equal(restoredSummary[0].usage.source, "native_summary");
+assert.equal(restoredSummary[0].usage.input, 1000);
 const run = sessionTrace.runs[0];
 assert.equal(run.status, "measured");
 assert.equal(run.requests.length, 3);
