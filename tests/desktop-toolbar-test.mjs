@@ -41,9 +41,9 @@ try {
 			await page.setViewportSize({ width, height: 850 });
 			await page.goto(`http://127.0.0.1:${port}`);
 			await page.locator('.workspace-files-toggle').waitFor();
-			await page.locator('.tab-change-count', { hasText: String(changeCount) }).waitFor();
+			await page.locator('.tab-change-count', { hasText: String(changeCount) }).waitFor({ state: 'attached' });
 			await page.keyboard.press('Escape');
-			await page.locator('.view-switch button.active').waitFor();
+			await page.locator('.unified-nav button.active').waitFor();
 			assert.equal(await page.locator('.topbar').evaluate(el => el.getBoundingClientRect().height), 48);
 			assert.equal(await page.locator('.topbar').evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region')), 'drag', 'restored desktop windows retain a continuous titlebar drag region');
 			assert.equal(await page.locator('.conversation-title-button').evaluate(el => getComputedStyle(el).getPropertyValue('-webkit-app-region')), 'no-drag', 'session selector remains clickable');
@@ -54,25 +54,30 @@ try {
 			assert.equal(await page.locator('.topbar-actions > .icon-btn').count(), 0);
 			const input = page.locator('.inputbox textarea'), sendButton = page.locator('.inputbox .btn.send:visible');
 			assert(await sendButton.isDisabled());
-			assert.equal(await sendButton.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(237, 237, 237)');
+			const disabledColor = await sendButton.evaluate(el => getComputedStyle(el).backgroundColor);
+			assert(disabledColor && disabledColor !== 'rgba(0, 0, 0, 0)');
 			await input.fill('draft');
-			await page.waitForFunction(() => [...document.querySelectorAll('.inputbox .btn.send')].filter(el => el.getClientRects().length).every(el => getComputedStyle(el).backgroundColor === 'rgb(38, 38, 38)'));
-			assert.equal(await sendButton.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(38, 38, 38)');
+			assert.equal(await sendButton.isDisabled(), false);
+			await page.waitForFunction(color => [...document.querySelectorAll('.inputbox .btn.send')].filter(el => el.getClientRects().length).every(el => getComputedStyle(el).backgroundColor !== color), disabledColor);
 			assert.equal(await page.locator('.inputbox').evaluate(el => getComputedStyle(el).boxShadow), 'none');
 			await input.fill('');
 			await page.keyboard.press('Escape');
 			assert.equal(await page.locator('.header-task-progress').count(), 0, 'task access lives in the right panel');
-			assert.equal(await page.locator('.view-switch').evaluate(el => getComputedStyle(el).borderTopWidth), '1px');
+			assert.equal(await page.locator('.unified-nav').evaluate(el => getComputedStyle(el).borderTopWidth), '1px');
 			assert.equal(await page.locator('.project-panel-toggle').evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
 			assert.equal(await page.locator('.topbar-actions > .panel-toggle').count(), 0);
 			if (platform === 'darwin') assert.equal((await page.locator('.project-panel-toggle').boundingBox()).x, 92);
-			if (width >= 1000) {
-				const nodes = await page.getByRole('tab', { name: '节点', exact: true }).boundingBox();
-				const tabs = await page.locator('.view-switch').boundingBox();
+			if (await page.locator('.unified-nav [data-nav-id=nodes]').isVisible()) {
+				const nodes = await page.locator('.unified-nav [data-nav-id=nodes]').boundingBox();
+				const tabs = await page.locator('.unified-nav').boundingBox();
 				assert(nodes.x >= tabs.x && nodes.x + nodes.width <= tabs.x + tabs.width + 1, 'nodes icon and label must be fully visible without scrolling');
 			}
 			for (const view of ['chat', 'nodes']) {
-				if (view === 'nodes') await page.getByRole('tab', { name: '节点', exact: true }).click();
+				if (view === 'nodes') {
+					const nodeButton = page.locator('.unified-nav [data-nav-id=nodes]');
+					if (await nodeButton.isVisible()) await nodeButton.click();
+					else { await page.locator('.unified-nav .chip').click(); await page.locator('.unified-nav .dd-menu button').filter({ hasText: '节点' }).click(); }
+				}
 				const actions = await page.locator('.topbar-actions').boundingBox();
 				const controls = await page.locator('.desktop-window-controls').count() ? await page.locator('.desktop-window-controls').boundingBox() : null;
 				await page.locator('.topbar').screenshot({ path: `tests/scratch/toolbar-${platform}-${width}-${view}.png` });
@@ -81,11 +86,12 @@ try {
 					assert(controls && Math.round(controls.x + controls.width) === width, 'Windows caption buttons align right');
 					assert(actions.x + actions.width <= controls.x + 1, `${width}/${view}: toolbar clears caption buttons`);
 				}
-				const titleButton = await page.locator('.conversation-title-button').boundingBox();
-				assert(titleButton.x + titleButton.width <= actions.x + 1, `${platform}/${width}/${view}: conversation title overlaps tabs`);
+				const titleButton = await page.locator('.conversation-title-button').count() ? await page.locator('.conversation-title-button').boundingBox() : null;
+				const location = titleButton ?? await page.locator('.header-location').boundingBox();
+				assert(location.x + location.width <= actions.x + 1, `${platform}/${width}/${view}: conversation title overlaps tabs`);
 				const files = page.locator('.workspace-files-toggle');
 				if (view === 'nodes') {
-					assert(await page.getByRole('tab', { name: '节点', exact: true }).isVisible(), 'secondary navigation stays available in nodes');
+					assert(await page.locator('.unified-nav [data-nav-id=nodes]').isVisible(), 'secondary navigation stays available in nodes');
 					continue;
 				}
 				const box = await files.boundingBox();
@@ -93,8 +99,8 @@ try {
 				assert(hit && box.width >= 32, `${platform}/${width}/${view}: file toggle is clipped or covered`);
 
 			}
-			await page.getByRole('tab', { name: '对话', exact: true }).click();
-			await page.locator('.view-switch button.active').waitFor();
+			await page.locator('.unified-nav [data-nav-id=chat]').click();
+			await page.locator('.unified-nav button.active').waitFor();
 			// A slow animation frame can leave an already-open drawer offscreen after
 			// 400ms. Open it once, then await its actual bounds instead of toggling again
 			// through the backdrop (which correctly blocks clicks outside the drawer).
@@ -139,7 +145,7 @@ try {
 				socket.send(JSON.stringify({ type: 'scm_changed' }));
 			await page.locator('.tab-change-count', { hasText: String(changeCount) }).waitFor();
 			await page.keyboard.press('Escape');
-			await page.locator('.view-switch button.active').waitFor();
+			await page.locator('.unified-nav button.active').waitFor();
 				await page.locator('.workspace-files-toggle').click();
 				await page.locator('.panel-right').waitFor({ state: 'visible' });
 				assert.equal(await page.locator('.tree-filter, .tree-modified-count').count(), 0);

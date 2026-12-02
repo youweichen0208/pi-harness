@@ -1,5 +1,9 @@
 # 发布流程
 
+## 2.8.1 统一顶栏回归修正
+
+继承 2.8.0 全部功能，更新旧版顶栏定位与固定配色断言，覆盖更多菜单中的节点入口和当前功能可见性。2.8.0 保留草稿；同提交 CI 与三平台回归通过后公开。[发布说明](../.github/release-notes/v2.8.1.md)
+
 ## 2.8.0 Wiki 独立应用与侧栏体验
 
 macOS 新增 Wiki Dock companion，共享主服务并保护保存／退出流程；支持 Workspace 内项目显示名重命名、项目与会话右键菜单，优化侧栏、文件夹选择器和写入状态。按同提交 CI、三平台构建及 macOS companion 回归通过后公开 GitHub Release，不发布 npm。[发布说明](../.github/release-notes/v2.8.0.md)
