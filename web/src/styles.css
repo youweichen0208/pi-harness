@@ -17374,6 +17374,28 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root .design-workspace .inputbox .btn.composer-action.send:focus-visible {
 	outline-color: var(--message-send);
 }
+/* Stop uses the bubble palette's dark swatch: light appearance gets the same deep tone the bubble takes on in dark appearance. */
+:root {
+	--message-stop: var(--message-lavender-dark-bg);
+	--message-stop-fg: var(--message-lavender-bg);
+}
+:root[data-bubble-color="lavender"] { --message-stop: var(--message-lavender-dark-bg); --message-stop-fg: var(--message-lavender-bg); }
+:root[data-bubble-color="blue"] { --message-stop: var(--message-blue-dark-bg); --message-stop-fg: var(--message-blue-bg); }
+:root[data-bubble-color="mint"] { --message-stop: var(--message-mint-dark-bg); --message-stop-fg: var(--message-mint-bg); }
+:root[data-bubble-color="rose"] { --message-stop: var(--message-rose-dark-bg); --message-stop-fg: var(--message-rose-bg); }
+:root[data-bubble-color="gray"] { --message-stop: var(--message-gray-dark-bg); --message-stop-fg: var(--message-gray-dark-fg); }
+:root .design-workspace .inputbox .btn.composer-action.stop {
+	background: var(--message-stop);
+	border-color: transparent;
+	color: var(--message-stop-fg);
+}
+:root .design-workspace .inputbox .btn.composer-action.stop:hover {
+	background: color-mix(in srgb, var(--message-stop) 88%, var(--shadow-color));
+	color: var(--message-stop-fg);
+}
+:root .design-workspace .inputbox .btn.composer-action.stop:focus-visible {
+	outline-color: var(--message-stop);
+}
 
 /* Session actions use the row context menu; timestamps stay visible on hover/focus. */
 .compact-navigation .lp-row > .session-item .session-time { visibility: visible; }
