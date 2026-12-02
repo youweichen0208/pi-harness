@@ -308,3 +308,5 @@ Trace 的 processObservation 使用每进程共享的事件循环延迟直方图
 Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 run 聚合、每类 Host 统计、压缩与逐请求 token 来源；详细诊断 JSON 按需下载，保留逐请求时序和最慢 Host 样本。两种 JSON 均不含正文并执行已知凭据脱敏。edit 失败只对 SDK 已返回的诊断分类 exact_match / overlap / other，摘要计数；原生 edit 精确匹配和重叠保护不变。匹配失败先重新读取文件，以最新原文重试；相邻或重叠替换应合并为一次替换。宿主不提供模糊匹配，也不宣称已达到真实 edit 失败率 <5%。
 
 SDK 1.7 的自动压缩判定为 contextTokens > contextWindow - reserveTokens，keepRecentTokens 控制压缩后保留的最近原文预算。若用户希望某个模型约 100k 时触发，应根据该模型实际 contextWindow 设置对应 reserveTokens，并用下一次请求的遥测验证；这不是硬性峰值保证，估算误差和单轮新增内容仍可能超过触发点。本次改动保持 SDK 默认设置，不把 Trace 中的 token 用量相加作为再次计费。
+
+配置示例仅用于说明：对声明 contextWindow=1,000,000 的模型，reserveTokens=960000 对应约 40k 的估算触发点，配合 keepRecentTokens=4000 在本次隔离语料中得到 74,333 的原生输入峰值。该值不是通用推荐或默认值；声明窗口不同的模型必须重新计算，也不能保证任意单轮大输入低于 100k。若以后自行设置，应合并到已有 `compaction.modelOverrides["实际 provider/实际 model-id"]`，保留其他配置，不以模型显示名称代替完整 ID。通过 Trace 的压缩 config、tokensBefore、estimatedTokensAfter、下一请求及其原生 input/cache 用量核对实际效果，同时检查关键事实是否保留。遥测只观察、不写入设置；本轮用户选择保持日常配置不变。固定语料与默认值对照见 `docs/issue-203-206-verification.md`。
