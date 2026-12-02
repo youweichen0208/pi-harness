@@ -148,7 +148,11 @@ try {
 	await page.keyboard.press('Meta+d'); await page.locator('.changes-panel').waitFor();
 	await page.evaluate(()=>document.documentElement.dataset.appearance='dark');
 	await page.screenshot({path:'/tmp/pi-changes-35a-dark.png'});
-	await page.getByRole('button',{name:'重新生成',exact:true}).click();
+	// Desktop reply actions are a hover-revealed floating chip; hover the owning message
+	// (as a user does) before clicking, otherwise the hidden chip cannot be hit-tested.
+	const regenerate = page.locator('.reply-actions').filter({has: page.getByRole('button',{name:'重新生成',exact:true})});
+	await regenerate.locator('xpath=preceding-sibling::div[1]').hover();
+	await regenerate.getByRole('button',{name:'重新生成',exact:true}).click();
 	for (let n=0;n<20&&!regenerated;n++) await sleep(25);
 	assert.equal(regenerated?.text, 'Update the application'); assert.equal(regenerated?.messageId, 'user');
 	// Manual sidebar choice overrides automatic restoration.

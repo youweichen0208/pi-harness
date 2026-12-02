@@ -94,9 +94,10 @@ async function run() {
 	await page.locator(".gs-modal").waitFor({state: "detached"});
 	check("Escape 关闭弹窗", (await page.locator(".gs-modal").count()) === 0);
 
-	// 5) 模型下拉搜索框
-	await page.locator(".inputbar .dropdown .chip").first().click();
-	await page.waitForSelector(".dd-search", { timeout: 3000 }).catch(() => {});
+	// 5) 模型下拉搜索框（输入工具区有两个 .dropdown，只有含 .chip-model 的是模型选择）
+	const modelTrigger = page.locator('.input-tools .dropdown').filter({ has: page.locator('.chip-model') }).getByRole('button').first();
+	await modelTrigger.click();
+	await page.waitForSelector('.dd-menu-model .dd-search', { timeout: 3000 }).catch(() => {});
 	check("模型下拉出现搜索框", (await page.locator(".dd-search").count()) > 0);
 
 	await browser.close();

@@ -31,6 +31,9 @@ try {
 	});
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator('.inputbox textarea').waitFor();
+	// 宿主未配置模型时会浮出「No models available」横幅（.notices-overlay 固定在底部），
+	// 它会挡住 composer 弹出层；本用例测工具栏布局，与横幅无关，先隐藏。
+	await page.addStyleTag({ content: '.notices { display: none !important; }' });
 	for (let i = 0; i < 50 && !state; i++) await sleep(100);
 	assert(state, 'initial snapshot');
 	state = { ...state, rev: state.rev + 1, tree: state.tree ? { ...state.tree, verifying: false } : undefined, isStreaming: true, piConfigured: true, stats: { ...state.stats, tokens: { input: 6, cacheRead: 94, cacheWrite: 0, output: 10 } }, model: { id: 'glm-5.3', name: 'GLM 5.3 (Volc)', provider: 'volc' }, thinkingLevel: 'high', availableThinkingLevels: ['minimal', 'medium', 'high'] };
@@ -40,7 +43,7 @@ try {
 	await page.locator('.input-tools-left > .dropdown .chip').click();
 	assert.equal(await page.locator('.dd-thinking-levels, .dd-menu-thinking').count(), 0);
 	assert.equal(sent.some((msg) => msg.type === 'set_thinking'), false);
-	assert.equal(await page.locator('.model-run-settings input').count(), 2);
+	assert.equal(await page.locator('.model-run-settings input').count(), 3); // autoCompaction / autoRetry / repetitionProtection
 	await page.keyboard.press('Escape');
 	await page.locator('.inputbox textarea').fill('顺便修改文件名');
 	await page.locator('.input-tools .btn.send:enabled').waitFor();

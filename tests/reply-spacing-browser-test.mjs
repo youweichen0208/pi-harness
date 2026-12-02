@@ -36,10 +36,17 @@ try {
 		const box = id => document.querySelector(`.msg[data-msg-id="${id}"]`).getBoundingClientRect();
 		return { beforeCommand: box('command').top - box('before').bottom, afterCommand: box('after').top - box('command').bottom, prose: box('final').top - box('after').bottom, finalY: box('final').y };
 	});
+	// Headless Chrome reports "no pointer" until the first input event, so a fresh page
+	// renders the coarse-pointer fallback row. Send a real move first: both variants are
+	// contract-correct, but only the desktop one may be measured here.
+	await page.mouse.move(0, 0);
+	const desktop = () => page.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches);
+	assert.equal(await desktop(), true, 'a mouse pointer selects the desktop reply-actions variant');
 	const initial = await measure(); console.log('Message gaps:', initial);
 	assert(Math.abs(initial.beforeCommand - initial.afterCommand) <= 1, 'text → command and command → text have equal spacing');
 	assert(Math.abs(initial.prose - initial.afterCommand) <= 1, 'consecutive prose uses the same spacing');
 	const reply = page.locator('[data-lazy-id="before"] .reply-actions');
+	assert.equal(await reply.evaluate(el => getComputedStyle(el).position), 'absolute', 'reply actions float instead of taking a row');
 	await page.locator('.msg[data-msg-id="before"]').hover();
 	assert.equal(await reply.evaluate(el => getComputedStyle(el).opacity), '1');
 	assert.deepEqual(await measure(), initial, 'hover does not move messages');

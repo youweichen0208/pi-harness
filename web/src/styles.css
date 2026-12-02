@@ -3906,6 +3906,8 @@ body.panel-resizing {
 .messages-end {
 	height: 1px;
 	flex-shrink: 0;
+	/* 哨兵紧跟在最后一条消息后，会盖住悬停操作栏所在的 1px 带；它没有交互，别抢点击。 */
+	pointer-events: none;
 }
 
 /* 惰性窗口化的等高占位（视口外的重型消息收起后的替身） */
@@ -11913,8 +11915,8 @@ pre.wiki-mermaid-source-hidden > .fp-mermaid-preview { padding-bottom: 0; }
 	.changes-file-head .change-directory, .changes-open-file { display: none; }
 	.change-summary-file .change-directory { display: none; }
 }
-.reply-actions { display: flex; align-items: center; gap: 12px; padding: 6px 0 14px; color: var(--text-dim); font-size: 12px; opacity: 0; }
-.reply-actions.last, .reply-actions:hover, .reply-actions:focus-within, .msg:hover ~ .reply-actions { opacity: 1; }
+.reply-actions { display: flex; align-items: center; gap: 12px; padding: 6px 0 14px; color: var(--text-dim); font-size: 12px; opacity: 0; pointer-events: none; }
+.reply-actions.last, .reply-actions:hover, .reply-actions:focus-within, .msg:hover ~ .reply-actions { opacity: 1; pointer-events: auto; }
 .reply-actions button { display: flex; align-items: center; gap: 5px; border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .reply-actions button:hover { color: var(--accent); }
 @container composer (max-width: 530px) { .design-workspace .input-tools .usage-cache-short { display: none; } }
@@ -13796,10 +13798,6 @@ html.pi-desktop-darwin .compact-navigation .compact-brand {
 .design-workspace .header-location { min-width: 0; }
 @media (max-width: 600px) {
 	.design-workspace .topbar .newchat { display: none; }
-}
-
-@media (hover: hover) and (pointer: fine) {
-	.design-workspace .reply-actions.last:not(:hover):not(:focus-within):not(.msg:hover ~ .reply-actions) { opacity: 0; }
 }
 
 .design-workspace .panel-right:not(:has(.task-progress)) > .panel-body { flex: 1; max-height: none; mask-image: none; }
@@ -17541,26 +17539,37 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .remote-node-option input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .remote-node-field:disabled .remote-node-option { opacity: .6; cursor: default; }
 
-/* Invisible desktop reply actions must not add a blank row between message blocks. */
+/* Invisible desktop reply actions must not add a blank row between message blocks.
+ * The row therefore floats inside the message's own box. A row hanging below it
+ * (top: 100%) is unreachable: it starts pointer-events: none and the pointer leaves
+ * the message on the way down, so the reveal never applies. Bottom aligned, the
+ * pointer is still over the message wrapper while the chip is under it. The chip
+ * only covers the trailing end of the last text line, which is empty in practice and
+ * is the tail the pointer already has to be on. */
 @media (hover: hover) and (pointer: fine) {
 	.design-workspace .messages [data-lazy-id] > div:has(> .reply-actions) { position: relative; }
 	.design-workspace .messages [data-lazy-id] > div > .reply-actions {
 		position: absolute;
-		top: 100%;
+		bottom: 0;
 		right: var(--composer-gutter);
 		z-index: 3;
 		width: max-content;
 		max-width: calc(100% - 2 * var(--composer-gutter));
 		margin: 0;
-		padding: 4px 8px;
+		padding: 2px 8px;
 		border: 1px solid var(--border-soft);
 		border-radius: var(--r-sm);
 		background: var(--bg-elev2);
 		box-shadow: 0 2px 8px color-mix(in srgb, var(--shadow-color) 10%, transparent);
+		opacity: 0;
 		pointer-events: none;
 	}
-	.design-workspace .messages [data-lazy-id] > div > .reply-actions:is(:hover, :focus-within),
-	.design-workspace .messages [data-lazy-id] > div > .msg:hover ~ .reply-actions { opacity: 1; pointer-events: auto; }
+	/* The tail reply stays hidden until its own message is hovered. */
+	.design-workspace .messages [data-lazy-id] > div > .reply-actions.last { opacity: 0; }
+}
+@media (hover: hover) and (pointer: fine) {
+	.design-workspace .messages [data-lazy-id] > div:hover > .reply-actions,
+	.design-workspace .messages [data-lazy-id] > div > .reply-actions:focus-within { opacity: 1; pointer-events: auto; }
 }
 
 /* Compaction / branch summary file list. The SDK writes a <read-files> /
