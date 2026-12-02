@@ -65,7 +65,8 @@
 - 修复前真实复现：`dev/issue-206-live-eval.mjs` 新增“Trace 请求数等于实际 relay 请求数”的断言，8 次实际请求只有 5 条 Trace，失败报告位于 `.scratch/issue-206-closure/trace-before/`。
 - 修复后同一语料真实复测：8 次请求/8 条 Trace，无歧义或缺失；3 次摘要分别记录了 input/output/cacheRead/cacheWrite，其中 cacheRead 为 35,072、34,944、34,816；实际上下文峰值 74,333。原始证据位于 `.scratch/issue-206-closure/trace-after/`。
 - `execution-trace-test.mjs` 走实际 SDK 手动压缩，通过 WS 和持久化恢复同时检查 3 次聊天 + 1 次摘要、精确用量、无伪造 HTTP timing、没有空的路由会话。
-- `summary-trace.test.ts` 覆盖一次失败后重试、会话隔离、缺失用量不补零、重复结束和取消；完整单测 1296 项通过、1 项既有跳过。
+- `summary-trace.test.ts` 覆盖一次失败后重试、会话隔离、缺失用量不补零、重复结束、取消和手动压缩不占用待处理聊天回执；完整单测结果以最终 CI 为准。
+- 远程监督器并发复查发现 macOS 在超时杀停、等待退出后再次清理同一进程组偶发 `EPERM`，导致 `timed_out` 被覆盖为 `failed`。将清理改为幂等，保留首次信号的权限错误。确定性回归先失败后通过；真实 6 路并发共 60 次超时复测全部通过，本地 SSH 超时/停止协议回归通过。
 - `trace-browser-test.mjs`、活动行浏览器回归、lockfile/协议/测试隔离/typecheck/build 均通过。最终完整 smoke 122/122 通过，无失败、超时或跳过；远端 CI 待推送后核对。
 
 上下文覆盖仅在隔离实例验证，日常设置仍未改动，正在等待用户选择是否为当前模型启用已验证覆盖。100k 仍是验收负载下的目标，不是原生压缩对任意巨大单次输入的硬性限制；宿主不改变全局 SDK 默认值。原生 edit 的近似匹配/增强差异诊断仍未实现，本项目保持精确匹配，并保留已验证的重读恢复策略。

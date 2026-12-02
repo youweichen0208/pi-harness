@@ -13,12 +13,17 @@ export function remoteSupervisor(cwd: string, command: string, seconds: number |
 cfg=json.loads(base64.b64decode('${payload}'))
 child=None
 cancelled=False
+group_killed=False
+def kill_group():
+ global group_killed
+ if child is None or group_killed: return
+ try: os.killpg(child.pid,signal.SIGKILL)
+ except ProcessLookupError: pass
+ group_killed=True
 def cancel(signum,frame):
  global cancelled
  cancelled=True
- if child is not None:
-  try: os.killpg(child.pid,signal.SIGKILL)
-  except ProcessLookupError: pass
+ kill_group()
 for sig in (signal.SIGTERM,signal.SIGINT,signal.SIGHUP): signal.signal(sig,cancel)
 try:
  child=subprocess.Popen(['sh','-lc',cfg['command']],cwd=cfg['cwd'],start_new_session=True)
@@ -27,11 +32,10 @@ try:
   code=child.wait(timeout=cfg['seconds'])
   state='stopped' if cancelled else ('done' if code==0 else 'failed')
  except subprocess.TimeoutExpired:
-  os.killpg(child.pid,signal.SIGKILL)
+  kill_group()
   code=child.wait()
   state='timed_out'
- try: os.killpg(child.pid,signal.SIGKILL)
- except ProcessLookupError: pass
+ kill_group()
  print('\\n'+cfg['marker']+json.dumps({'state':state,'exitCode':code}),flush=True)
 except Exception as e:
  print('\\n'+cfg['marker']+json.dumps({'state':'failed','error':str(e)}),flush=True)

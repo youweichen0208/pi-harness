@@ -111,6 +111,6 @@ Xshell 显式 PrivateKey／PublicKeyFile 路径优先于 UserKey 密钥名称；
 
 remote_exec 不接受主机或凭据参数，使用已关联节点的认证、主机指纹与连接管理，打开独立 exec 通道，不占手动终端、不创建节点 Agent。每条命令使用绝对 cwd（缺省为节点 defaultDir 或 /），不保存 shell 状态。写操作和不能判定为只读的命令通过当前对话扩展确认，确认后再次检查连接和授权。首次认证、主密码解锁和指纹确认仍在 SSH 工作台完成。
 
-节点必须提供 POSIX Python 3 与进程组信号能力；探测失败拒绝执行。Python supervisor 在节点上执行期限和停止，保留部分输出并回传终态。收到停止回执才报告 stopped；缺回执、断线或截止后观测超时报告 interrupted，不把关闭通道当成远程进程已结束，也不重放命令。常规子进程组受监督，不承诺约束主动逃离进程组的程序。
+节点必须提供 POSIX Python 3 与进程组信号能力；探测失败拒绝执行。Python supervisor 在节点上执行期限和停止，保留部分输出并回传终态。成功发出 SIGKILL 或确认进程组不存在后不重复清理同一组，避免退出后的清理竞态覆盖超时终态；首次清理的权限错误仍报告失败。收到停止回执才报告 stopped；缺回执、断线或截止后观测超时报告 interrupted，不把关闭通道当成远程进程已结束，也不重放命令。常规子进程组受监督，不承诺约束主动逃离进程组的程序。
 
 remote_task 提供 list/read/wait/stop，只列出当前会话远程任务；bash_task 可管理该会话全部后台任务。任务回执包含 nodeId、cwd、deadlineAt。通知、分支归属、一次消费与重启中断沿用后台命令契约。连接复用与超时夹具见 tests/remote-execution-test.mjs；不以本机夹具替代生产网络延迟实测。
