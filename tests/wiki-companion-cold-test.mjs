@@ -9,6 +9,19 @@ import { companionSocket } from "../electron/wiki-companion.mjs";
 const bundle = resolve(process.argv[2] || "release/wiki-dock-delivery/mac-arm64/pi.app");
 const base = mkdtempSync(join(tmpdir(), "pi-wiki-cold-")), data = join(base, "data"), agent = join(base, "agent"), cwd = join(base, "work");
 mkdirSync(agent); mkdirSync(cwd); writeFileSync(join(agent, "auth.json"), "{}");
+const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
+// The host is Electron: SIGTERM leaves its browser helpers draining for a while.
+// Teardown has to wait for the pid to actually disappear, escalate to SIGKILL, and
+// only then remove the temp tree — otherwise rimraf races the dying helpers and
+// throws ENOTEMPTY on data/host-browser (seen on the macOS CI runner).
+async function reap(pid) {
+	if (!pid || !alive(pid)) return;
+	try { process.kill(pid, "SIGTERM"); } catch {}
+	for (let i = 0; i < 150 && alive(pid); i++) await sleep(100);
+	if (!alive(pid)) return;
+	try { process.kill(pid, "SIGKILL"); } catch {}
+	for (let i = 0; i < 50 && alive(pid); i++) await sleep(100);
+}
 let app, child, hostPid;
 try {
 	app = await electron.launch({ executablePath: join(bundle, "Contents/Helpers/pi 知识库.app/Contents/MacOS/pi-wiki"), env: { ...process.env, PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agent, PI_WEB_CWD: cwd } });
@@ -35,7 +48,11 @@ try {
 	if (!hostPid) {
 		try { hostPid = execFileSync("lsof", ["-t", companionSocket(data)], { encoding: "utf8" }).trim().split(/\s+/).map(Number).find(pid => pid !== child?.pid); } catch {}
 	}
-	if (hostPid) { try { process.kill(hostPid, "SIGTERM"); } catch {} }
-	await sleep(500);
-	rmSync(base, { recursive: true, force: true });
+	await reap(hostPid);
+	// The host's Chromium helpers recreate files under data/host-browser while they
+	// shut down, so removals must retry instead of assuming a settled tree. If they
+	// still cannot settle, only warn: the temp tree lives in the runner's TMPDIR and
+	// a cleanup hiccup must not turn a passing verification into a red job.
+	try { rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
+	catch (error) { console.warn(`WARN: left ${base} behind (${error.code}); assertions above passed`); }
 }

@@ -275,4 +275,4 @@ macOS 打包版使用内嵌「pi 知识库.app」（ADR-0009），窗口仍复�
 
 关闭知识库退出配套应用。主应用退出或安装更新先检查本地窗口，再检查配套应用；确认后的窗口禁止输入，失败解除禁用，缺失提交的配套窗口在租约到期后恢复输入。保存检查超时为 30 秒；阻塞窗口显示并聚焦。两边确认后才提交退出，主进程等待配套通道断开再停止服务。强杀／断电不属于异步保存保证。
 
-回归入口：`node tests/local-rpc-test.mjs`、`node tests/wiki-companion-test.mjs <pi.app>`。后者必须使用实际 macOS 打包产物；浏览器回归不能证明 Dock 入口和进程隔离。
+回归入口：`node tests/local-rpc-test.mjs`、`node tests/wiki-companion-test.mjs <pi.app>`、`node tests/wiki-companion-cold-test.mjs <pi.app>`。后两者必须使用实际 macOS 打包产物；浏览器回归不能证明 Dock 入口和进程隔离。`wiki-companion-test.mjs` 的协同退出先轮询宿主退出、再轮询配套应用退出：宿主先退，配套应用随后完成自身收尾，不能瞬时断言。冷启动用例结束时主应用仍在运行，属于预期：收尾要先等宿主 pid 真正退出（最长 15 秒后升级 SIGKILL）再删临时目录，`rmSync` 保留重试；仍无法收敛时只告警、不算功能失败，因为临时目录位于运行器 TMPDIR。否则宿主仍在收尾的 Chromium 助手会往 `data/host-browser` 写文件，删除抛 `ENOTEMPTY`（macOS CI 上出现过）。

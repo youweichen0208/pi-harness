@@ -148,8 +148,11 @@ try {
 	});
 	await main.evaluate(() => window.electronAPI.appUpdate("install")).catch(() => {});
 	for (let i = 0; i < 150 && hostProcess.exitCode === null; i++) await sleep(100);
-	assert.notEqual(companionProcess.exitCode, null);
 	assert.notEqual(hostProcess.exitCode, null);
+	// The host quits first and the companion finishes its own teardown right after,
+	// so poll instead of asserting the exit the instant the host is gone.
+	for (let i = 0; i < 100 && companionProcess.exitCode === null; i++) await sleep(100);
+	assert.notEqual(companionProcess.exitCode, null);
 	assert.equal(readFileSync(join(base, "install-marker"), "utf8"), "install");
 	assert(readFileSync(join(cwd, "README.md"), "utf8").includes("Preserve blocked quit."));
 	console.log("PASS: packaged companion, shared service, isolated storage, target reuse, saved independent quit, failed save veto, timeout veto, coordinated quit");
