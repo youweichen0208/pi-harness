@@ -75,7 +75,8 @@ try {
 			const collapsed = await page.evaluate(() => document.querySelector('.app')?.classList.contains('left-collapsed') ?? false);
 			await page.locator('#sidebar-settings-slot button:visible').click();
 			if (!collapsed) await page.locator('#sidebar-settings-slot .dd-item', { hasText: lang === 'zh' ? '设置' : 'Settings' }).click();
-			assert.equal(await page.locator('.settings-tab').count(), 5);
+			assert.equal(await page.locator('.settings-tab').count(), 6);
+			assert.equal(await page.locator('.settings-tab', { hasText: lang === 'zh' ? '高级设置' : 'Advanced settings' }).count(), 1);
 			assert.equal(await page.locator('.settings-tab', { hasText: lang === 'zh' ? /代码运行|更新/ : /Playground|Updates/ }).count(), 0);
 			await page.locator('.settings-tab', { hasText: 'Extensions' }).click();
 			await page.locator('.pi-cli-setup button').first().waitFor();
