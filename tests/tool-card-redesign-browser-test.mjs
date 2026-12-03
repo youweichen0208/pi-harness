@@ -9,17 +9,20 @@ try {
 	browser = await chromium.launch({executablePath:CHROME_PATH});
 	const page = await browser.newPage({viewport:{width:1440,height:1000}});
 	const output = JSON.stringify({workspace:{id:'fixture',name:'pi-harness'},sources:Array.from({length:8},(_,i)=>({id:`repo:${i}`,name:`Repository ${i}`}))});
-	// Retired host tools remain readable as generic cards in old transcripts.
-	const messages = [{id:'u',role:'user',timestamp:1,content:[{type:'text',text:'分析项目来源'}]},{id:'a',role:'assistant',timestamp:2,content:[{type:'toolCall',id:'sources',name:'subagent',argumentsText:'{"action":"sources"}'}]},{id:'r',role:'toolResult',toolCallId:'sources',toolName:'subagent',timestamp:3,durationMs:50,content:[{type:'text',text:output}]}];
+	// Native extension calls use the Edit/Write disclosure layout.
+	const messages = [{id:'u',role:'user',timestamp:1,content:[{type:'text',text:'分析项目来源'}]},{id:'a',role:'assistant',timestamp:2,content:[{type:'toolCall',id:'sources',name:'list_sources',argumentsText:'{"action":"get"}'}]},{id:'r',role:'toolResult',toolCallId:'sources',toolName:'list_sources',timestamp:3,durationMs:50,content:[{type:'text',text:output}]}];
 	let base, running = false;
 	await page.routeWebSocket(/\/ws(?:\?|$)/,route=>{const upstream=route.connectToServer();route.onMessage(w=>upstream.send(w));upstream.onMessage(w=>{const m=JSON.parse(String(w));if(m.type==='snapshot'||m.type==='snapshot_delta'){base={...base,...m.state};route.send(JSON.stringify({type:'snapshot',state:{...base,piConfigured:true,isStreaming:running,messages,streamingMessage:null,taskProgress:null}}));}else route.send(w);});});
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	const card=page.locator('.toolcall-structured');
+	const card=page.locator('.extension-tool-row');
 	await card.waitFor();
-	assert.equal(await card.locator('.toolcall-action').textContent(),'action: sources');
-	const nameBox = await card.locator('.toolcall-name > span').boundingBox();
-	const actionBox = await card.locator('.toolcall-action').boundingBox();
-	assert(actionBox.y >= nameBox.y + nameBox.height);
+	assert.equal(await card.locator('.change-card-toggle code').textContent(),'get');
+	const nameBox = await card.locator('.change-verb').boundingBox();
+	const actionBox = await card.locator('.change-card-toggle code').boundingBox();
+	assert(actionBox.x >= nameBox.x + nameBox.width && actionBox.y < nameBox.y + nameBox.height);
+	assert.equal(await card.locator('.change-card-toggle').getAttribute('aria-expanded'), 'false');
+	assert.equal(await card.evaluate(el => getComputedStyle(el).borderLeftWidth), '0px');
+	await card.locator('.change-card-toggle').press('Enter');
 	assert(await card.locator('.hljs-attr').count()>0);
 	const toggle=card.locator('.structured-tool-code > button');
 	assert.equal(await toggle.getAttribute('aria-expanded'),'false');
@@ -38,14 +41,38 @@ try {
 	await page.setViewportSize({width:390,height:844});
 	assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 	await page.screenshot({path:'tests/scratch/tool-card-mobile.png'});
+	messages[1].content[0].name = messages[2].toolName = 'engineering_todo';
+	const todoTitle = '检查 server/app/services/' + 'composition_images_'.repeat(8) + '.py 及其测试';
+	messages[2].content[0].text = JSON.stringify({ items: [{ id: 'one', title: todoTitle, status: 'completed' }] });
+	await page.reload();
+	await card.locator('.todo-action-label').waitFor();
+	assert.equal(await card.locator('.toolcall-status').count(), 0);
+	await card.getByRole('button', { name: /查看待办清单.*已完成 1\/1/ }).press('Enter');
+	assert.equal(await card.locator('.toolcall-status').count(), 0);
+	for (const appearance of ['light', 'dark']) {
+		await page.evaluate(mode => document.documentElement.dataset.appearance = mode, appearance);
+		assert.equal(await card.locator('.change-verb').evaluate(el => getComputedStyle(el).color),
+			await card.locator('.change-state-icon svg').evaluate(el => getComputedStyle(el).color));
+	}
+	assert.equal(await card.locator('.task-outcomes li').innerText(), todoTitle);
+	assert.equal(await card.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
+	for (const width of [1280, 375]) {
+		await page.setViewportSize({ width, height: 844 });
+		const list = card.locator('.task-outcomes');
+		assert(Math.abs((await list.boundingBox()).x - (await card.locator('.change-state').boundingBox()).x) < 1);
+		assert(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+	}
+	assert.equal(await card.locator('.toolcall-body details, .toolcall-args, .structured-tool-output').count(), 0);
+	messages[2].content[0].text = output;
 	messages[1].content[0].name = 'compress';
 	messages[2].toolName = 'compress';
 	messages[2].content[0].truncated = true;
 	await page.reload();
+	await card.locator('.change-card-toggle').click();
 	await page.locator('.structured-tool-output').waitFor();
 	assert.equal(await page.locator('.structured-tool-output footer').getByRole('button',{name:'下载完整输出',exact:true}).count(),0);
 	assert.equal(await card.evaluate(el => getComputedStyle(el).borderLeftWidth), '1px');
-	assert.match(await card.locator('.toolcall-name').innerText(), /compress/i);
+	assert.match(await card.locator('.change-verb').innerText(), /compress/i);
 	// Knowledge tools stay as quiet Thinking-style status rows in the same transcript renderer.
 	const knowledgeCalls = [
 		['knowledge_sources', {}], ['source_list', { sourceId: 'repo' }],
@@ -68,7 +95,7 @@ try {
 	await page.locator('.knowledge-group > button').click();
 	await page.locator('.knowledge-tool').first().waitFor();
 	assert.equal(await page.locator('.knowledge-tool').count(), knowledgeCalls.length);
-	assert.equal(await page.locator('.toolcall-structured').count(), 1, 'non-knowledge generic tools keep their cards');
+	assert.equal(await page.locator('.extension-tool-row').count(), 1, 'non-knowledge generic tools keep their cards');
 	for (const [name] of knowledgeCalls) {
 		const tool = page.locator(`[data-tool-call-id="${name}"]`);
 		await tool.waitFor();

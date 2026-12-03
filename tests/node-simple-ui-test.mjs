@@ -91,6 +91,19 @@ try {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
 	await page.screenshot({ path: '/tmp/pi-nodes-simple-dark.png' });
+	await page.evaluate(() => {
+		const nodes = ['local', 'source', 'locked', 'missing'].map(authStatus => ({
+			id: authStatus, name: authStatus, group: 'QA', host: 'example.invalid', port: 22,
+			username: 'tester', defaultDir: '/', auth: 'password', authStatus, hasSecret: authStatus === 'local',
+		}));
+		window.dispatchEvent(new CustomEvent('pi-node-event', { detail: { event: 'state', data: { nodes, sources: [], connections: [] } } }));
+	});
+	const rows = page.locator('.node-list .node-item');
+	await rows.filter({ hasText: 'local' }).waitFor();
+	assert.deepEqual(await rows.locator('.node-badge').allTextContents(), ['需要解锁', '需补全认证']);
+	await rows.filter({ hasText: 'local' }).getByRole('button').first().click();
+	await page.locator('.node-detail > details > summary').click();
+	await page.locator('.node-credential-note').getByText(/已保存本机认证/).waitFor();
 	console.log('PASS four entry points, SSH config import, Xshell form, collapsed settings and narrow layout');
 } finally {
 	await browser?.close();

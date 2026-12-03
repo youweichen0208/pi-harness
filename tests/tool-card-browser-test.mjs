@@ -55,17 +55,18 @@ try {
 
 	await page.route("**/api/tool-output-list?*", route => route.fulfill({ json: [{ id: "default", name: "tree.txt", default: true }] }));
 	await page.route("**/api/tool-output?*", route => route.fulfill({ body: "Complete output", contentType: "text/plain", headers: { "content-disposition": 'attachment; filename="tree.txt"' } }));
-	const card = page.locator('.toolcall-generic');
+	const card = page.locator('.extension-tool-row');
 	await card.waitFor();
+	await card.locator('.change-card-toggle').click();
 	assert.equal(await card.locator('dt').allTextContents().then(x => x.join(',')), 'domainId,kanbanId,sn');
-	assert.equal(await card.locator('.toolcall-head').getByText('展开完整内容', { exact: true }).count(), 0);
+	assert.equal(await card.locator('.change-card-toggle').getByText('展开完整内容', { exact: true }).count(), 0);
 	assert.equal(await card.locator('.toolcall-output').count(), 0, 'no empty output box');
 	const downloaded = page.waitForEvent('download');
 	await card.getByRole('button', { name: '下载完整输出', exact: true }).click();
 	assert.equal((await downloaded).suggestedFilename(), 'tree.txt');
-	await card.locator('.toolcall-head').click();
+	await card.locator('.change-card-toggle').click();
 	assert.equal(await card.locator('.toolcall-body').count(), 0);
-	await card.locator('.toolcall-head').press('Enter');
+	await card.locator('.change-card-toggle').press('Enter');
 	await card.locator('.toolcall-body').waitFor();
 	await card.locator('.toolcall-section-label').click();
 	mkdirSync('tests/scratch', { recursive: true });

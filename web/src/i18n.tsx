@@ -1214,6 +1214,7 @@ const zh = {
 	nodeAuthSource: "使用 Xshell 配置",
 	nodeAuthLocal: "已保存本机认证",
 	nodeAuthLocked: "需要解锁",
+	nodeNeedsAuth: "需补全认证",
 	nodeAuthenticationTitle: "SSH 用户身份验证",
 	nodeUserKey: "用户密钥",
 	nodeLocalDirectory: "本机目录",
@@ -1657,6 +1658,12 @@ const zh = {
 	componentInstall: "更新扩展",
 
 	taskTodoUpdate: "任务清单更新",
+	todoCreateList: "创建待办清单",
+	todoReadList: "查看待办清单",
+	todoResumeList: "继续待办清单",
+	todoAppendItems: "添加待办事项",
+	todoUpdateItem: "更新待办事项",
+	todoNoList: "暂无清单",
 
 	executionCompleted: "已完成",
 
@@ -3901,6 +3908,7 @@ const en: Record<keyof typeof zh, string> = {
 	nodeAuthSource: "Use Xshell settings",
 	nodeAuthLocal: "Local authentication saved",
 	nodeAuthLocked: "Unlock required",
+	nodeNeedsAuth: "Credentials required",
 	nodeAuthenticationTitle: "SSH User Authentication",
 	nodeUserKey: "User key",
 	nodeLocalDirectory: "Local folder",
@@ -4344,6 +4352,12 @@ const en: Record<keyof typeof zh, string> = {
 	componentInstall: "Update extension",
 
 	taskTodoUpdate: "Task list update",
+	todoCreateList: "Create to-do list",
+	todoReadList: "View to-do list",
+	todoResumeList: "Resume to-do list",
+	todoAppendItems: "Add to-do items",
+	todoUpdateItem: "Update to-do item",
+	todoNoList: "No list yet",
 
 	executionCompleted: "Completed",
 

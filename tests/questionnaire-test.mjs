@@ -91,17 +91,17 @@ async function sendPrompt(page, text) {
 /** Wait for the last ask_user_question toolcall to reach 完成. */
 async function waitToolDone(page, timeout = 180_000) {
 	const tc = page.locator(
-		'.toolcall:has(.toolcall-name:text-is("ask_user_question"))',
+		'.extension-tool-row:has(.change-verb:text-is("ask_user_question"))',
 	);
 	await tc.last().waitFor({ state: "visible", timeout });
 	await page
-		.locator('.toolcall:has(.toolcall-name:text-is("ask_user_question"))')
+		.locator('.extension-tool-row:has(.change-verb:text-is("ask_user_question"))')
 		.last()
 		.locator(".toolcall-status")
 		.waitFor({ state: "visible", timeout });
 	for (let i = 0; i < timeout / 500; i++) {
 		const status = await page
-			.locator('.toolcall:has(.toolcall-name:text-is("ask_user_question"))')
+			.locator('.extension-tool-row:has(.change-verb:text-is("ask_user_question"))')
 			.last()
 			.locator(".toolcall-status")
 			.textContent()

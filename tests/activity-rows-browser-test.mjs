@@ -16,6 +16,13 @@ try {
 			{ id: `b-${index}`, role: 'assistant', content: [{ type: 'toolCall', id: command, name: 'bash', argumentsText: '{"command":"echo verified"}' }] },
 			{ id: `br-${index}`, role: 'toolResult', toolCallId: command, toolName: 'bash', durationMs: 20, content: [{ type: 'text', text: 'verified' }] });
 	}
+	messages.push({ id: 'spacing-user', role: 'user', content: [{ type: 'text', text: '检查工具行间距' }] });
+	for (const [index, name] of ['bash', 'read', 'bash', 'engineering_todo'].entries()) {
+		const id = `spacing-${index}`;
+		const args = name === 'bash' ? { command: 'echo ok' } : name === 'read' ? { path: '/repo/test_photos.py' } : { action: 'get' };
+		messages.push({ id: id + '-call', role: 'assistant', content: [{ type: 'toolCall', id, name, argumentsText: JSON.stringify(args) }] },
+			{ id: id + '-result', role: 'toolResult', toolCallId: id, toolName: name, content: [{ type: 'text', text: name === 'engineering_todo' ? 'null' : 'ok' }] });
+	}
 	let base;
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		const upstream = route.connectToServer(); route.onMessage(w => upstream.send(w));
@@ -32,6 +39,27 @@ try {
 		for (const width of [1280, 375]) for (const theme of ['light', 'dark']) {
 			await page.setViewportSize({ width, height: 900 });
 			await page.evaluate(theme => document.documentElement.setAttribute('data-appearance', theme), theme);
+			const heads = [
+				page.locator('.process-group:has([data-tool-call-id="spacing-0"]) > button'),
+				page.locator('.toolcall-read-head:has(code[title="/repo/test_photos.py"])'),
+				page.locator('.process-group:has([data-tool-call-id="spacing-2"]) > button'),
+				page.locator('[data-tool-call-id="spacing-3"] .change-card-toggle'),
+			];
+			const read = heads[1];
+			if (await read.getAttribute('aria-expanded') === 'true') await read.click();
+			const boxes = await Promise.all(heads.map(head => head.boundingBox()));
+			const centers = boxes.map(box => box.y + box.height / 2);
+			const gaps = centers.slice(1).map((y, i) => y - centers[i]);
+			const titles = await Promise.all(heads.map(head => head.locator('.process-group-summary, .toolcall-read-title, .todo-action-label').boundingBox()));
+			assert(titles.every(title => Math.abs(title.x - titles[0].x) < 1), `mixed activity titles: ${titles.map(title => title.x)}`);
+			assert(gaps.every(gap => Math.abs(gap - 54) < 1), `mixed activity spacing: ${gaps}`);
+			const nextSkill = page.locator('.toolcall-skill > button').nth(1);
+			const commandBox = await command.boundingBox(), skillBox = await nextSkill.boundingBox();
+			assert(Math.abs(skillBox.y - commandBox.y - commandBox.height) < 1, 'skill follows command without extra margin');
+			const commandColor = await command.locator('.process-group-summary').evaluate(el => getComputedStyle(el).color);
+			for (const part of ['span', 'code']) {
+				assert.equal(await nextSkill.locator('.toolcall-read-title > ' + part).evaluate(el => getComputedStyle(el).color), commandColor);
+			}
 			await command.hover();
 			const [a, b] = await Promise.all([skill.locator('.toolcall-read-title').boundingBox(), command.locator('.process-group-summary').boundingBox()]);
 			assert(Math.abs(a.x - b.x) < 1, `skill and command labels align: ${JSON.stringify({a,b,width,theme})}`);

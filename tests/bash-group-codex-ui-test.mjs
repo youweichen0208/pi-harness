@@ -337,6 +337,10 @@ try {
 	assert.equal(await group.locator('.process-group-summary').evaluate(el => getComputedStyle(el).animationName), 'none');
 	assert.equal(await lastVisible.evaluate(el => getComputedStyle(el).animationName), 'none');
 	assert(await lastVisible.evaluate(el => el.scrollWidth > el.clientWidth && el.clientWidth > 0 && el.clientWidth <= el.parentElement.clientWidth), 'the truncated running command still ellipsizes to the visible portion');
+	const completion = group.locator('.command-completed-label');
+	assert.equal(await completion.evaluate(el => getComputedStyle(el).animationName), 'command-completed-flow');
+	await completion.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+	assert.equal(await completion.evaluate(el => getComputedStyle(el).backgroundImage), 'none');
 	for (const label of [group.locator('.process-group-summary'), lastVisible]) {
 		const frames = await staticFrames(label);
 		assert(frames.first.equals(frames.second), 'running text holds still instead of sweeping');
@@ -350,8 +354,8 @@ try {
 	await runHead.waitFor();
 	const completedTitle = page.locator('.process-group-head .process-group-summary').first();
 	assert.equal(await completedTitle.evaluate(el => getComputedStyle(el).animationName), 'none', 'earlier commands stay static while the next group runs');
-	const staticTitle = await staticFrames(runHead.locator('.process-group-summary'));
-	assert(staticTitle.first.equals(staticTitle.second), 'running summary holds still instead of sweeping');
+	const runningLabel = runHead.locator('.command-activity-label').first();
+	assert.equal(await runningLabel.evaluate(el => getComputedStyle(el).animationName), 'thinking-flow');
 	assert.match(await runHead.innerText(), /运行了命令/);
 	assert.equal(await runHead.getAttribute('aria-expanded'), 'true');
 	assert.equal(await runHead.locator('.process-group-status').count(), 0);
@@ -373,7 +377,7 @@ try {
 	await runningDot.waitFor();
 	await page.waitForTimeout(180);
 	const runningStyle = await commandDotStyle(runningDot);
-	assert.equal(runningStyle.color, 'rgb(59, 130, 246)');
+	assert.equal(runningStyle.color, await runHead.locator('.process-group-icon').evaluate(el => getComputedStyle(el).color));
 	assert.equal(runningStyle.animation, 'command-status-breathe');
 	assert.equal(runningStyle.label, 'Running…');
 	const breatheOpacity = await runningDot.evaluate(el => { const animation = el.getAnimations()[0]; animation.pause(); animation.currentTime = 800; return getComputedStyle(el).opacity; });
@@ -419,13 +423,18 @@ try {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	assert.equal(await runHead.evaluate(el => getComputedStyle(el, '::after').content), 'none');
 	const reducedRunning = await commandDotStyle(liveDot);
-	assert.equal(reducedRunning.color, 'rgb(59, 130, 246)', 'reduced motion keeps the running color');
+	assert.equal(reducedRunning.color, runningStyle.color, 'reduced motion keeps the running color');
 	assert.equal(reducedRunning.animation, 'none');
 	assert.equal(reducedRunning.transition, '0s');
 	await page.emulateMedia({ reducedMotion: 'no-preference' });
 	toolStatus({ toolCallId: 'live', toolName: 'bash', running: false, isError: false, durationMs: 1200 });
 	const settledLiveDot = page.locator('[data-tool-call-id="live"] .command-status-dot.success');
 	await settledLiveDot.waitFor();
+	const settledGroup = page.locator('.process-group:has([data-tool-call-id="live"])');
+	const settledLabel = settledGroup.locator('.process-group-summary > span');
+	await settledLabel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+	assert.equal(await settledLabel.evaluate(el => getComputedStyle(el).backgroundImage), 'none');
+	assert.equal(await settledLabel.evaluate(el => getComputedStyle(el).color), await settledGroup.locator('.process-group-icon').evaluate(el => getComputedStyle(el).color));
 	await page.waitForTimeout(180);
 	assert.equal((await commandDotStyle(settledLiveDot)).color, 'rgb(22, 163, 74)', 'running transitions to a static green success light');
 	assert.equal((await commandDotStyle(settledLiveDot)).animation, 'none');

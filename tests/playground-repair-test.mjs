@@ -29,22 +29,22 @@ try {
 	await page.goto("http://127.0.0.1:" + harness.port);
 	const input = page.locator(".inputbox textarea");
 	await input.fill("Show a Python example"); await input.press("Enter");
-	await page.getByRole("button", { name: "运行此代码块", exact: true }).click();
-	await page.getByRole("button", { name: "请 pi 修复", exact: true }).waitFor();
+	const block = page.locator(".msg-assistant .msg-text .codeblock").last();
+	const copy = block.getByRole("button", { name: "复制", exact: true });
+	await copy.waitFor();
+	await page.locator(".composer-action.stop").waitFor({ state: "hidden" });
+	assert.equal(await block.getByRole("button").count(), 1);
+	assert.equal(await copy.innerText(), "");
+	assert.equal(await block.locator("details").count(), 0);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await page.bringToFront();
+	await copy.focus();
+	await copy.press("Enter");
+	await block.getByRole("button", { name: "已复制", exact: true }).waitFor();
+	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), code);
 	assert.equal(calls, 1);
-	await input.fill("已有草稿");
-	await page.getByRole("button", { name: "请 pi 修复", exact: true }).click();
-	await page.waitForFunction(() => document.querySelector(".inputbox textarea")?.value.includes("NameError"));
-	const draft = await input.inputValue();
-	assert(draft.includes("已有草稿"));
-	assert(draft.includes("stack.append(x)"));
-	assert(draft.includes("NameError"));
-	assert(draft.includes("不要自动执行"));
-	assert.equal(calls, 1, "repair only fills composer");
-	await page.getByText("运行范围与说明", { exact: true }).click();
-	assert(await page.getByText("只运行此代码块，不继承其他代码块的变量。代码未经预先验证，可能需要补齐变量、导入或依赖。", { exact: true }).isVisible());
 	assert.deepEqual(errors, []);
-	console.log("PASS code-block repair: real NameError, source/output in preserved draft, no automatic model call");
+	console.log("PASS chat Python block: icon-only keyboard copy preserves source");
 } finally {
 	await browser?.close(); await harness?.stop(); mock.closeAllConnections(); await new Promise(r => mock.close(r)); rmSync(root, { recursive: true, force: true });
 }

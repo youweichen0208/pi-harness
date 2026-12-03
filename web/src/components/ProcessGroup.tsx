@@ -51,16 +51,25 @@ export function ProcessGroup({ stats, currentCommandId, children }: { stats: Pro
 	const thought = stats.running && stats.thinking > 0 && (stats.thoughtMs >= 1000 ? t("processThought", { d: elapsedLabel(stats.thoughtMs / 1000) }) : t("processThoughtUnmeasured"));
 	const state = processGroupState(stats);
 	const passed = state === "ok";
+	const commandLabel = stats.commands > 0 && (passed || stats.running);
+	const commandFlow = commandLabel && stats.running && stats.outcomes.includes("run");
 	const activeTitle = stats.running || (passed && currentCommandId !== undefined && stats.toolIds.includes(currentCommandId));
+	// Remember a live command through the final snapshot, which can settle the whole turn.
+	const [lastActiveId, setLastActiveId] = useState<string>();
+	const activeId = currentCommandId && stats.toolIds.includes(currentCommandId) ? currentCommandId : undefined;
+	useEffect(() => {
+		if (activeId) setLastActiveId(activeId);
+	}, [activeId]);
+	const completedId = passed && stats.toolIds.includes(activeId ?? lastActiveId ?? "") ? activeId ?? lastActiveId : undefined;
 	// 29a: finished lists keep exactly the same head as running ones — one row with the
 	// terminal icon, 「运行了命令」 and the chevron. The collapse target used to swap in a
 	// chevron-less `.process-group-summary-line`, which made two settled groups that
 	// looked identical in every other way disagree on whether they had a `›`.
-	return <section className={`process-group ${state}${open ? " open" : ""}${single ? " single-command" : ""}`}>
+	return <section className={`process-group ${state}${commandFlow ? " command-flow" : ""}${open ? " open" : ""}${single ? " single-command" : ""}`}>
 		<button type="button" className={`process-group-head${single ? " single-head" : ""}`} aria-expanded={open} onClick={() => setManual(!open)}>
 			<span className="process-group-icon" aria-hidden="true"><LuSquareTerminal /></span>
-			<span className={`process-group-summary${activeTitle ? " streaming-color" : ""}`}><span>{parts.join(" · ")}</span></span>
-			{!open && rowFeedback && <span className="process-group-live">{rowFeedback}</span>}
+			<span className={`process-group-summary${activeTitle ? " streaming-color" : ""}`}><span key={completedId} className={commandLabel ? `command-activity-label${completedId ? " command-completed-label" : ""}` : undefined}>{parts.join(" · ")}</span></span>
+			{!open && rowFeedback && <span className={`process-group-live${commandLabel ? " command-activity-label" : ""}`}>{rowFeedback}</span>}
 			{thought && <><span className="process-group-dot" aria-hidden="true">·</span><span className={`process-group-thought${stats.running ? " streaming-color" : ""}`}>{thought}</span></>}
 			<FiChevronRight className="process-group-chevron" aria-hidden="true" />
 		</button>

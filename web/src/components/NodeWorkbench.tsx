@@ -1,7 +1,7 @@
 import { copyText } from "../clipboard";
 import { NodeKeyPicker } from "./NodeKeyPicker";
 import { FolderPickerModal } from "./FolderPickerModal";
-import { FiLayers, FiFileText, FiRefreshCw, FiTerminal, FiFolder, FiPlus, FiArrowRight, FiSearch, FiX, FiEye, FiEyeOff } from "react-icons/fi";
+import { FiAlertCircle, FiLayers, FiFileText, FiRefreshCw, FiTerminal, FiFolder, FiPlus, FiArrowRight, FiSearch, FiX, FiEye, FiEyeOff } from "react-icons/fi";
 import { useDialogFocus } from "../use-dialog-focus";
 import { NodeAgentPanel } from "./NodeAgentPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,6 +16,17 @@ type Node = NodeProfile;
 type Tab = { id: string; conversationId: string; busy: boolean; closed?: boolean; output?: string };
 
 const hardUnsupported = (node: NodeProfile) => node.unsupported?.some(reason => !["key", "username", "authentication", "authentication-profile"].includes(reason));
+
+function authLabel(node: NodeProfile) {
+	switch (node.authStatus) {
+		case "source": return "nodeAuthSource";
+		case "local": return "nodeAuthLocal";
+		case "locked": return "nodeAuthLocked";
+		case "missing": return "nodeNeedsAuth";
+		case "unsupported": return "nodeUnsupported";
+		default: return node.auth === "password" && !node.hasSecret ? "nodeMissingSecret" : undefined;
+	}
+}
 
 const draftNode = (): Partial<Node> => ({ name: "", group: "默认", host: "", port: 22, username: "root", auth: "password", defaultDir: "/" });
 
@@ -253,13 +264,26 @@ export function NodeWorkbench({ send, active, dirBrowse }: { send: (msg: ClientM
 			</table></div> : <p className="node-muted">{t(search.trim() ? "nodeSearchEmpty" : "nodeListEmpty")}</p>}
 		</section>
 	</div>;
+	const selectedAuth = node && authLabel(node);
 	return <div className={`node-workbench node-agent-open ${workspace && node ? "node-workspace-open" : ""}`}>
 		{error && !credentialNode && <div className="node-global-message node-error" role="alert">{error}<button aria-label={t("close")} onClick={() => setError("")}>×</button></div>}
 		{notice && !error && !credentialNode && <div className="node-global-message node-notice" role="status">{notice}<button aria-label={t("close")} onClick={() => setNotice("")}>×</button></div>}
 		{!workspace && <aside className="node-sidebar"><header><strong>{t("nodeWorkbench")}</strong>{addButton}</header><div className="node-search-field"><FiSearch aria-hidden="true" /><input aria-label={t("nodeSearch")} placeholder={t("nodeSearch")} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
 			<button className="node-all" aria-current={sourceView || !node ? "page" : undefined} onClick={() => { setSourceView(true); setSearch(""); }}><FiLayers aria-hidden="true" />{t("nodeAll")}<span>{nodes.length}</span></button>
 			{sources.map((s) => <button className={`node-source-status ${s.enabled && !s.error ? "enabled" : ""}`} key={s.id} onClick={() => { setSourceView(true); setManageOpen(true); }}><span className={`node-dot ${s.error ? "connecting" : s.enabled ? "connected" : "offline"}`} />{s.kind === "xshell" ? "Xshell" : "SSH config"}<small>{s.error || (s.lastSync ? new Date(s.lastSync).toLocaleTimeString() : "…")}</small></button>)}
-			<div className="node-list">{!filtered.length && <p className="node-list-empty" role="status">{t(search.trim() ? "nodeSearchEmpty" : "nodeListEmpty")}</p>}{groups.map((group) => <section key={group}><h3>{group}<span>{filtered.filter((n) => n.group === group).length}</span></h3>{filtered.filter((n) => n.group === group).map((n) => <div className={`node-item ${!sourceView && selected === n.id ? "selected" : ""}`} key={n.id}><button aria-current={selected === n.id && !sourceView ? "true" : undefined} title={`${n.name} · ${n.username}@${n.host}:${n.port}`} onClick={() => { setSelected(n.id); setSourceView(false); }}><span className={`node-dot ${connections[n.id] ?? "offline"}`} />{n.name}<small>{n.username}@{n.host}:{n.port}</small></button>{(n.sourceMissing || n.authStatus || n.unsupported?.length || n.auth === "password" && !n.hasSecret) && <span className="node-badge">{t(n.sourceMissing ? "nodeSourceMissing" : hardUnsupported(n) ? "nodeUnsupported" : n.authStatus === "source" ? "nodeAuthSource" : n.authStatus === "locked" ? "nodeAuthLocked" : n.authStatus === "local" ? "nodeAuthLocal" : "nodeMissingSecret")}</span>}{!n.sourceId && <button title={t("nodeEdit")} onClick={() => { setDraft(n); setSecret(""); }}>⋯</button>}</div>)}</section>)}</div>
+			<div className="node-list">{!filtered.length && <p className="node-list-empty" role="status">{t(search.trim() ? "nodeSearchEmpty" : "nodeListEmpty")}</p>}{groups.map((group) => <section key={group}><h3>{group}<span>{filtered.filter((n) => n.group === group).length}</span></h3>{filtered.filter((n) => n.group === group).map(n => {
+				const auth = authLabel(n);
+				const warning = n.sourceMissing ? "nodeSourceMissing" : hardUnsupported(n) ? "nodeUnsupported"
+					: auth === "nodeAuthLocal" || auth === "nodeAuthSource" ? undefined : auth;
+				return <div className={`node-item ${!sourceView && selected === n.id ? "selected" : ""}`} key={n.id}>
+					<button aria-current={selected === n.id && !sourceView ? "true" : undefined} title={`${n.name} · ${n.username}@${n.host}:${n.port}`} onClick={() => { setSelected(n.id); setSourceView(false); }}>
+						<span className={`node-dot ${connections[n.id] ?? "offline"}`} />{n.name}
+						<small>{n.username}@{n.host}:{n.port}</small>
+						{warning && <span className="node-badge"><FiAlertCircle aria-hidden="true" />{t(warning)}</span>}
+					</button>
+					{!n.sourceId && <button title={t("nodeEdit")} onClick={() => { setDraft(n); setSecret(""); }}>⋯</button>}
+				</div>;
+			})}</section>)}</div>
 			<footer><button onClick={() => { setSourceView(true); setManageOpen(true); }}>{t("nodeSourceManage")}</button><details><summary aria-label={t("nodeMoreActions")}>⋯</summary>{importButton}<button onClick={() => request("import_legacy")}>{t("nodeImportLegacy")}</button><button onClick={() => { const clean = nodes.map(({ hasSecret, fingerprint, sourceId, sourceKey, sourceMissing, ...rest }) => rest); const url = URL.createObjectURL(new Blob([JSON.stringify({ nodes: clean }, null, 2)], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = "pi-nodes.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>{t("nodeExport")}</button></details></footer>
 		</aside>}
 		{!workspace && (sourceView || !node ? sourceCards : <section className="node-detail">
@@ -267,7 +291,7 @@ export function NodeWorkbench({ send, active, dirBrowse }: { send: (msg: ClientM
 			<div className="node-detail-summary"><div><span>{t("nodeConnectionStatus")}</span><strong><i className={`node-dot ${connections[node.id] ?? "offline"}`} />{t(connections[node.id] === "connected" ? "nodeConnected" : connections[node.id] === "connecting" ? "nodeConnecting" : "nodeDisconnected")}</strong></div><div><span>{t("nodeAuth")}</span><strong>{t(node.auth === "key" ? "nodeKey" : node.auth === "agent" ? "nodeAgentAuth" : "nodePassword")}</strong></div><div><span>{t("nodeDefaultDir")}</span><code>{node.defaultDir}</code></div></div>
 			{node.sourceMissing && <p className="node-warning">{t("nodeSourceMissing")}</p>}{!!node.unsupported?.length && <p className="node-warning">{t("nodeUnsupported")}: {node.unsupported.join(", ")}</p>}
 			<details className="node-advanced" key={node.id}><summary>{t("nodeConnectionSettings")}</summary><div className="node-actions">{source && <button onClick={() => request("source_reveal", undefined, { id: source.id })}>{t("nodeRevealSource")}</button>}{!node.sourceId && <button onClick={() => { setDraft(node); setSecret(""); }}>{t("nodeEdit")}</button>}</div>
-			{<div className={node.hasSecret ? "node-credential-note" : "node-warning"}><div><strong>{t(node.auth === "agent" ? "nodeAgentAuth" : node.auth === "password" ? "nodePassword" : "nodePassphrase")}{node.authStatus === "source" ? ` · ${t("nodeAuthSource")}` : !node.hasSecret && node.auth === "password" && ` · ${t("nodeMissingSecret")}`}</strong><p>{t("nodeCredentialHint")}</p></div><button onClick={() => { setError(""); showCredential(node); }}>{t("nodeFillSecret")}</button></div>}
+			{<div className={selectedAuth && selectedAuth !== "nodeAuthSource" && selectedAuth !== "nodeAuthLocal" ? "node-warning" : "node-credential-note"}><div><strong>{t(node.auth === "agent" ? "nodeAgentAuth" : node.auth === "password" ? "nodePassword" : "nodePassphrase")}{selectedAuth && ` · ${t(selectedAuth)}`}</strong><p>{t("nodeCredentialHint")}</p></div><button onClick={() => { setError(""); showCredential(node); }}>{t("nodeFillSecret")}</button></div>}
 			<dl><dt>{t("nodeAuth")}</dt><dd>{t(node.auth === "key" ? "nodeKey" : node.auth === "agent" ? "nodeAgentAuth" : "nodePassword")}</dd>{(node.localKeyPath || node.keyPath) && <><dt>{t("nodeKeyPath")}</dt><dd><code>{node.localKeyPath || node.keyPath}</code></dd></>}{source && <><dt>{t("nodeSourceLocation")}</dt><dd><code>{source.path}{source.kind === "xshell" ? `/${node.sourceKey}` : ` · ${node.sourceKey}`}</code><small>{t("nodeSourceReadonly")}</small><button title={t("nodeSourceOpenHint")} onClick={event => void copyText(source.kind === "xshell" ? `${source.path}/${node.sourceKey}` : source.path, event.currentTarget.ownerDocument).then(() => setNotice(t("nodeCopied"))).catch((e) => setError(String(e)))}>{t("nodeCopy")}</button></dd></>}<dt>{t("nodeLastConnected")}</dt><dd>{node.lastConnected ? new Date(node.lastConnected).toLocaleString() : t("nodeNever")}</dd><dt>{t("nodeDefaultDir")}</dt><dd><code>{node.defaultDir}</code></dd></dl>
 			</details>
 

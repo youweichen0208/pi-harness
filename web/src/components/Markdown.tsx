@@ -15,7 +15,6 @@ import { remarkCjkAutolink } from "../remark-cjk-autolink";
 import { CopyButton } from "./copy-button";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { DesignTree } from "./DesignTree";
-import { PlaygroundRun } from "./PlaygroundRun";
 import { parseTextTree } from "../design-tree";
 
 interface MarkdownProps {
@@ -25,9 +24,6 @@ interface MarkdownProps {
 	sourceLines?: boolean;
 	/** Interpret local file references in user-pasted text. */
 	fileLinks?: boolean;
-	/** Offer a Run control on Python code blocks. Set only where a Run belongs:
-	 *  the conversation, never tool-call cards or the streaming renderer. */
-	runnable?: boolean;
 }
 
 /** Shared markdown pipeline + codeblock chrome (copy button). Exported so
@@ -52,25 +48,35 @@ const sourceLineComponents: Components = {
 	h6: ({ node, ...props }) => <h6 {...props} data-source-start={node?.position?.start.line} data-source-end={node?.position?.end.line} />,
 };
 
+function compactStatusMarker(children: ReactNode): ReactNode {
+	const parts = Array.isArray(children) ? [...children] : [children];
+	const first = parts[0];
+	if (typeof first !== "string") return children;
+	const marker = /^[🔴🟠🟡🟢🔵🟣🟤⚫⚪]\uFE0F?/u.exec(first)?.[0];
+	if (!marker) return children;
+	parts[0] = first.slice(marker.length);
+	return <><span className="md-status-marker">{marker}</span>{parts}</>;
+}
+
 /** Chat headings: a trailing "(不用你回答)" reads as a quiet subtitle, not part of the title. */
 function withHeadingNote(children: ReactNode): ReactNode {
 	const parts = Array.isArray(children) ? [...children] : [children];
 	const last = parts.at(-1);
-	if (typeof last !== "string") return children;
+	if (typeof last !== "string") return compactStatusMarker(children);
 	const match = /^([\s\S]*?\S)\s*[(（]([^()（）]{1,40})[)）]\s*$/.exec(last);
-	if (!match && !(parts.length > 1 && /^\s*[(（]([^()（）]{1,40})[)）]\s*$/.test(last))) return children;
+	if (!match && !(parts.length > 1 && /^\s*[(（]([^()（）]{1,40})[)）]\s*$/.test(last))) return compactStatusMarker(children);
 	const note = match ? match[2] : last.replace(/^\s*[(（]|[)）]\s*$/g, "");
 	parts[parts.length - 1] = match ? match[1] : "";
-	return <>{parts}<small className="md-heading-note">{note}</small></>;
+	return <>{compactStatusMarker(parts)}<small className="md-heading-note">{note}</small></>;
 }
 
 const headingNotes: Components = Object.fromEntries((["h1", "h2", "h3", "h4"] as const).map(Tag => [Tag, ({ node: _node, children, ...props }: JSX.IntrinsicElements["h2"] & { node?: unknown }) => <Tag {...props}>{withHeadingNote(children)}</Tag>]));
 
-export function MarkdownBody({ text, imageSrc, sourceLines, fileLinks, runnable }: MarkdownProps) {
+export function MarkdownBody({ text, imageSrc, sourceLines, fileLinks }: MarkdownProps) {
 	const changes = useChangeLinks();
 	const links = changes && !sourceLines ? [...remarkPlugins, remarkChangeLinks(changes.files.map(file => file.path))] : remarkPlugins;
 	return (
-		<ReactMarkdown remarkPlugins={links} rehypePlugins={rehypePlugins} components={{ pre: ({ children, ...props }) => <PreWithCopy {...props} fileLinks={fileLinks} runnable={runnable}>{children}</PreWithCopy>, li: RouteListItem, a: ({ node: _node, href, children, ...props }) => {
+		<ReactMarkdown remarkPlugins={links} rehypePlugins={rehypePlugins} components={{ pre: ({ children, ...props }) => <PreWithCopy {...props} fileLinks={fileLinks}>{children}</PreWithCopy>, li: RouteListItem, a: ({ node: _node, href, children, ...props }) => {
 			const pr = /^https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)(?:[?#].*)?$/.exec(href ?? "");
 			return <a {...props} href={href} className={pr ? "pr-reference" : undefined} onClick={event => {
 				if (href?.startsWith("#pi-evidence=")) {
@@ -86,40 +92,31 @@ export function MarkdownBody({ text, imageSrc, sourceLines, fileLinks, runnable 
 				else if (fileLinks && href?.startsWith("#pi-file=")) { event.preventDefault(); openLocalFile(href.slice(9)); }
 				else if (changes && href && !/^(?:[a-z]+:|#|\/\/)/i.test(href) && /\.[a-z0-9]+(?:#L\d+)?$/i.test(href)) { event.preventDefault(); const [path, line] = href.split("#L"); const file = changes.files.find(file => file.path === path); if (file) changes.show(changes.files, file.path); else window.dispatchEvent(new CustomEvent("pi-harness:open-tool-file", { detail: { path: decodeURIComponent(path), line: Number(line) || 1 } })); }
 			}}>{pr ? `#${pr[1]}` : children}</a>;
-		}, ...(sourceLines ? sourceLineComponents : headingNotes), ...(imageSrc ? { img: ({ node: _node, src, ...props }) => <img {...props} src={imageSrc(src ?? "")} /> } : {}) }}>
+		}, ...(sourceLines ? sourceLineComponents : { ...headingNotes, strong: ({ children }) => <strong>{compactStatusMarker(children)}</strong> }), ...(imageSrc ? { img: ({ node: _node, src, ...props }) => <img {...props} src={imageSrc(src ?? "")} /> } : {}) }}>
 			{text}
 		</ReactMarkdown>
 	);
 }
 
 /** GFM markdown with syntax highlighting; code blocks get a copy button. */
-export const Markdown = memo(function Markdown({ text, imageSrc, sourceLines, fileLinks, runnable }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ text, imageSrc, sourceLines, fileLinks }: MarkdownProps) {
 	// Chinese prose fills its em box, so the Latin 1.74 leading reads loose on it.
 	// Classified from the text itself: a Chinese UI renders English replies too.
 	const cjk = isCjkDominant(text);
 	return (
 		<div className={cjk ? "md md-cjk" : "md"}>
-			<MarkdownBody text={text} imageSrc={imageSrc} sourceLines={sourceLines} fileLinks={fileLinks} runnable={runnable} />
+			<MarkdownBody text={text} imageSrc={imageSrc} sourceLines={sourceLines} fileLinks={fileLinks} />
 		</div>
 	);
 });
 
-export function PreWithCopy({ children, fileLinks, showLanguage, runnable, ...props }: JSX.IntrinsicElements["pre"] & { fileLinks?: boolean; showLanguage?: boolean; runnable?: boolean }) {
+export function PreWithCopy({ children, fileLinks, showLanguage, ...props }: JSX.IntrinsicElements["pre"] & { fileLinks?: boolean; showLanguage?: boolean }) {
 	if (isMermaidCodeBlock(children)) {
 		return <MermaidDiagram code={codeText(children)} />;
 	}
 	const code = codeText(children);
 	const child = Array.isArray(children) ? children[0] : children;
 	const language = child && typeof child === "object" && "props" in child ? /language-([\w+-]+)/.exec(String(child.props.className ?? ""))?.[1] : undefined;
-	// A Python block is code, never box-drawing art, and it is the only block a Run
-	// control attaches to.
-	if (runnable && ["python", "py", "python3"].includes(language ?? "")) {
-		return (
-			<div className="codeblock">
-				<PlaygroundRun code={code} pre={<pre {...props}>{children}</pre>} />
-			</div>
-		);
-	}
 	const asciiTable = fileLinks && isAsciiTableCodeBlock(children);
 	// Replies draw design trees as box-drawing art; user-pasted text keeps its exact shape.
 	const tree = !fileLinks && !showLanguage ? parseTextTree(code) : null;
@@ -127,7 +124,7 @@ export function PreWithCopy({ children, fileLinks, showLanguage, runnable, ...pr
 	return (
 		<div className={`codeblock${asciiTable ? " ascii-table" : ""}`}>
 			{showLanguage ? <div className="codeblock-heading"><span>{language}</span><CopyButton text={code} label /></div> : <>
-				{language && <div className="codeblock-bar"><span>{language}</span><CopyButton text={code} label /></div>}
+				{language && <div className="codeblock-bar"><span>{language}</span><CopyButton text={code} /></div>}
 				<CopyButton text={code} />
 			</>}
 			<pre {...props}>{asciiTable ? <code>{linkedFilePaths(code)}</code> : children}</pre>

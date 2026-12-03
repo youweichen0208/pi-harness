@@ -7,6 +7,7 @@ import { copyText } from "../clipboard";
 import { UiIcon, type UiIconName } from "./UiIcon";
 import { ToolOutputDownload } from "./ToolOutputDownload";
 import { CodemodeCard } from "./CodemodeCard";
+import { parseTodoItems, TodoItems, TodoProgress } from "./TaskLists";
 import { ToolStructuredOutput } from "./ToolStructuredOutput";
 
 
@@ -368,13 +369,20 @@ function BashCommandHeader({ command, original, directory, running, elapsed, sta
 	</div>;
 }
 
+const todoActions = new Map<string, "todoCreateList" | "todoReadList" | "todoResumeList" | "todoAppendItems" | "todoUpdateItem">([
+	["create", "todoCreateList"], ["get", "todoReadList"], ["resume", "todoResumeList"],
+	["append", "todoAppendItems"], ["update", "todoUpdateItem"],
+] as const);
+
 function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) {
 	const nestedCalls = view.result?.nestedCalls ?? view.nestedCalls;
 	const t = useChatT();
 	const browser = browserAction(block.name, t, block.argumentsText);
 	const acpDelegate = block.name === "acp_delegate";
 	const quietDelegate = acpDelegate;
-	const [open, setOpen] = useState(block.skill || browser || acpDelegate ? false : wrap);
+	const generic = !Object.hasOwn(TOOL_ICONS, block.name);
+	const toolRow = generic && !browser && !acpDelegate;
+	const [open, setOpen] = useState(block.skill || browser || acpDelegate || toolRow ? false : wrap);
 	const [copyError, setCopyError] = useState(false);
 	const [copied, setCopied] = useState(false);
 	// 读取预览默认软换行（长行不再被截断/横向滚动）；bash 输出保持默认不换行。
@@ -435,7 +443,6 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 		try { editPath = JSON.parse(block.argumentsText ?? "").path ?? ""; } catch { /* keep the diff visible for malformed arguments */ }
 	}
 
-	const generic = !Object.hasOwn(TOOL_ICONS, block.name);
 	const output = view.result
 		? view.result.content.map((b) => (b.type === "text" ? b.text : "")).join("")
 		: (view.liveOutput ?? "");
@@ -461,9 +468,14 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const readCodeLines = readCodeText.replace(/\n$/, "").split("\n");
 	const markdownRead = isMarkdown && markdownPreview && !isError ? splitFrontmatter(visibleOutput) : null;
 	const targetPath = block.name === "read" ? readPath(block.argumentsText) : null;
-	const structured = generic;
 	let action = "";
 	try { const value = JSON.parse(block.argumentsText ?? "{}").action; if (typeof value === "string") action = value; } catch { /* Partial parameters stay readable below. */ }
+
+	const isTodo = block.name === "engineering_todo";
+	const todoItems = isTodo && done && !isError ? parseTodoItems(output) : undefined;
+	const completedTodos = todoItems?.filter(item => item.status === "completed").length ?? 0;
+	const todoEmpty = isTodo && done && !isError && action === "get" && output.trim() === "null";
+	const rowLabel = isTodo ? t(todoActions.get(action) ?? "progressTodo") : block.name;
 
 	let statusClass = bashRun?.status === "partial" ? "partial" : bashRun?.status === "no-match" ? "idle" : isError ? "err" : done || waitingModel ? "ok" : running ? "run" : "idle";
 	let statusLabel = isError
@@ -559,8 +571,8 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 				<a href={url} target="_blank" rel="noreferrer" className="tool-result-image" aria-label={t("zoomCode")}><img src={url} alt={targetPath || t("toolResultImage")} loading="lazy" /></a>
 				<div className="tool-image-actions"><a href={url} download={`generated-${index}.png`}>{t("downloadImage")}</a></div>
 			</div>)}
-			{structured && output && <ToolStructuredOutput key={block.id} output={output} url={view.result?.toolOutputUrl} error={isError} truncated={!!view.result?.content.some(part => part.type === "text" && part.truncated)} />}
-			{output.length > 0 && !imageReadNotice && !structured && (block.name === "bash" ? bashRun && bashView === "steps" ? <BashSteps run={bashRun} wrap={lineWrap} /> : bashDiagnostics.length > 0 ? <BashFailure diagnostics={bashDiagnostics} output={output} wrap={lineWrap} /> : <BashOutput output={output} wrap={lineWrap} cwd={differentCommandDirectory(block.argumentsText, cwd) ?? ""} searchOutput={searchOutputKind(block.argumentsText)} command={commandDisplay?.command ?? ""} /> : (
+			{generic && output && <ToolStructuredOutput key={block.id} output={output} url={view.result?.toolOutputUrl} error={isError} truncated={!!view.result?.content.some(part => part.type === "text" && part.truncated)} />}
+			{output.length > 0 && !imageReadNotice && !generic && (block.name === "bash" ? bashRun && bashView === "steps" ? <BashSteps run={bashRun} wrap={lineWrap} /> : bashDiagnostics.length > 0 ? <BashFailure diagnostics={bashDiagnostics} output={output} wrap={lineWrap} /> : <BashOutput output={output} wrap={lineWrap} cwd={differentCommandDirectory(block.argumentsText, cwd) ?? ""} searchOutput={searchOutputKind(block.argumentsText)} command={commandDisplay?.command ?? ""} /> : (
 				<div className={`toolcall-output${readCard ? " toolcall-read-card tool-card" : ""}`}>
 					{readCard && <div className="read-card-head tool-card-head">
 						<UiIcon name="file" />
@@ -637,7 +649,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const bodyContent = (<>{argsBlock}{bodyRest}</>);
 
 	return (
-		<div data-tool-call-id={browser ? block.id : undefined} className={browser ? "change-card browser-progress" : `toolcall ${block.name === "read" ? `toolcall-read${block.skill ? " toolcall-skill" : ""}` : ""} ${generic ? "toolcall-generic" : ""} ${structured ? "toolcall-structured" : ""} ${statusClass} ${block.name === "bash" ? "toolcall-bash" : ""} ${bashRun ? "toolcall-steps" : ""} ${bashDiagnostics.length ? "toolcall-diagnostics" : ""} ${quietDelegate ? "toolcall-delegate-quiet" : ""}`} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
+		<div data-tool-call-id={browser || toolRow ? block.id : undefined} className={browser ? "change-card browser-progress" : toolRow ? `change-card transcript-tool extension-tool-row${isTodo ? " todo-tool-row" : ""} ${statusClass}${open && !(todoItems || todoEmpty) ? " tool-card" : ""}` : `toolcall ${block.name === "read" ? `toolcall-read${block.skill ? " toolcall-skill" : ""}` : ""} ${statusClass} ${block.name === "bash" ? "toolcall-bash" : ""} ${bashRun ? "toolcall-steps" : ""} ${bashDiagnostics.length ? "toolcall-diagnostics" : ""} ${quietDelegate ? "toolcall-delegate-quiet" : ""}`} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
 			{browser ? <>
 				<button type="button" className="tool-step-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
 					<FiGlobe className="browser-step-icon" aria-hidden="true" />
@@ -656,7 +668,19 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 				</button>
 				{open && browserTimeout && <p className="browser-progress-update"><strong>{t("browserResponseTimeout")}</strong></p>}
 				{running && output.trim() && <div className="browser-progress-update">{output.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 240)}</div>}
-			</> : commandDisplay ? <BashCommandHeader command={commandDisplay.command} original={command!} directory={commandDisplay.directory ?? differentCommandDirectory(block.argumentsText, cwd)} running={isBashRunning} elapsed={elapsed} status={bashHeadStatus} full={fullCommand} onFull={() => { setFullCommand((value) => !value); setOpen(true); }}>
+			</> : toolRow ? (
+				<div className="change-card-head tool-card-head">
+					<button type="button" className="change-card-toggle" disabled={todoEmpty} aria-expanded={todoEmpty ? undefined : open} onClick={() => setOpen(value => !value)}>
+						<span className={`change-state ${statusClass === "ok" ? "done" : statusClass}`} aria-hidden="true"><span className="change-state-icon"><UiIcon name={isTodo ? "checklist" : "plug"} /></span></span>
+						<span className={isTodo ? "change-verb todo-action-label" : "change-verb"} title={rowLabel}>{rowLabel}</span>
+						{todoItems && <TodoProgress done={completedTodos} total={todoItems.length} />}
+						{todoEmpty && <small className="todo-row-count">{t("todoNoList")}</small>}
+						{!isTodo && action && <code title={action}>{action}</code>}
+						{!todoEmpty && <FiChevronRight className={open ? "open" : ""} aria-hidden="true" />}
+					</button>
+					{(!isTodo || statusClass !== "ok") && <span className="toolcall-status">{running && <RunningIndicator />}{statusLabel}{exitHint && <em className="toolcall-exit">{exitHint}</em>}</span>}
+				</div>
+			) : commandDisplay ? <BashCommandHeader command={commandDisplay.command} original={command!} directory={commandDisplay.directory ?? differentCommandDirectory(block.argumentsText, cwd)} running={isBashRunning} elapsed={elapsed} status={bashHeadStatus} full={fullCommand} onFull={() => { setFullCommand((value) => !value); setOpen(true); }}>
 				{bashRun && <span className="bash-view-switch"><button type="button" className={bashView === "steps" ? "active" : ""} onClick={() => setBashView("steps")}>{t("bashSteps")}</button><button type="button" className={bashView === "raw" ? "active" : ""} onClick={() => setBashView("raw")}>{t("bashRaw")}</button></span>}
 			</BashCommandHeader> : targetPath ? (
 			<button type="button" className="toolcall-head toolcall-read-head" aria-expanded={open} aria-label={block.skill ? `${t("skillRead")} ${block.skill.name}` : `${t("readVerb")} ${displayReadPath(targetPath)}`} onClick={() => setOpen((v) => !v)}>
@@ -681,7 +705,8 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 				</span>
 			</button>
 			)}
-			{open && (
+			{open && todoItems && <TodoItems items={todoItems} />}
+			{open && !todoEmpty && !todoItems && (
 				<div className={`toolcall-body ${expanded ? "expanded" : ""}`}>
 					{browser ? <div className="browser-detail-head">
 						{argsBlock}

@@ -796,11 +796,11 @@ function UserTextBlock({ body }: { body: string }) {
 	</details>;
 }
 
-function ReplyMarkdown({ text, answerKey, conversationId, runnable }: { text: string; answerKey?: string; conversationId?: string; runnable?: boolean }) {
+function ReplyMarkdown({ text, answerKey, conversationId }: { text: string; answerKey?: string; conversationId?: string }) {
 	const segments = useMemo(() => parseReplySegments(text), [text]);
-	if (segments.length === 1 && segments[0].kind === "markdown") return <Markdown text={text} runnable={runnable} />;
+	if (segments.length === 1 && segments[0].kind === "markdown") return <Markdown text={text} />;
 	return <>{segments.map((segment, index) => segment.kind === "markdown"
-		? <Markdown key={index} text={segment.text} runnable={runnable} />
+		? <Markdown key={index} text={segment.text} />
 		: <QuestionCards key={index} questions={segment.questions} answerKey={answerKey} conversationId={conversationId} />)}</>;
 }
 
@@ -1019,7 +1019,7 @@ function Block({
 					) : user ? (
 						<UserTextBlock body={body} />
 					) : (
-						<ReplyMarkdown text={body} answerKey={answerKey} conversationId={conversationId} runnable />
+						<ReplyMarkdown text={body} answerKey={answerKey} conversationId={conversationId} />
 					))}
 				{text.truncated && <div className="trunc-note">{t("truncated")}</div>}
 			</div>

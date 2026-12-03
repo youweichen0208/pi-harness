@@ -1,10 +1,8 @@
 import { boundedPlaygroundOutput } from "../playground-chat-context";
 import { RunningIndicator } from "./RunningIndicator";
-import { useState, type ReactNode } from "react";
-import { FiPlay, FiSquare } from "react-icons/fi";
+import { useState } from "react";
 import { useT } from "../i18n";
-import { usePlaygroundHost } from "../playground-context";
-import { runKey, startRun, stopRun, usePlaygroundRun } from "../playground-run-store";
+import { usePlaygroundRun } from "../playground-run-store";
 import { CopyButton } from "./copy-button";
 
 /**
@@ -65,59 +63,6 @@ export function PlaygroundResult({ runKey: key, onSendToPi, stale = false, showC
 			)}
 		</>}
 	</div>;
-}
-
-/**
- * The Run control on a Python code block, with its result below it.
- *
- * A Run is not a sandbox, so the control is deliberately loud about *why* it is
- * unavailable rather than hidden: a missing Python 3, the setting being off and the
- * environment lock are three different problems with three different fixes.
- * Nothing here enters the model context — handing a result to pi is an explicit
- * click that only fills the composer.
- */
-export function PlaygroundRun({ code, pre }: { code: string; pre?: ReactNode }) {
-	const t = useT();
-	const { status, conversationId, sendToPi } = usePlaygroundHost();
-	const key = runKey(conversationId, code);
-	const run = usePlaygroundRun(key);
-	const started = run.phase === "running" || run.stdout !== "" || run.stderr !== "" || run.exitCode !== null || !!run.error || run.stopped;
-	const running = run.phase === "running";
-	const reason = !status
-		? t("playgroundChecking")
-		: status.locked
-			? t("playgroundLocked")
-			: !status.enabled
-				? t("playgroundDisabled")
-				: !status.python.available
-					? [t("playgroundNoPython"), status.python.reason].filter(Boolean).join(" — ")
-					: "";
-
-	return <>
-		<div className="codeblock-bar">
-			<span>python</span>
-			{running ? (
-				<button type="button" className="playground-action" title={t("playgroundStop")} onClick={() => stopRun(key)}>
-					<FiSquare aria-hidden="true" /><span>{t("playgroundStop")}</span>
-				</button>
-			) : (
-				<button
-					type="button"
-					className="playground-action"
-					disabled={!!reason}
-					title={reason || t("playgroundBlockHint")}
-					aria-label={reason || t(started ? "playgroundRerun" : "playgroundRunBlock")}
-					onClick={() => void startRun(key, code)}
-				>
-					<FiPlay aria-hidden="true" /><span>{t(started ? "playgroundRerun" : "playgroundRunBlock")}</span>
-				</button>
-			)}
-			<CopyButton text={code} label />
-		</div>
-		<details className="playground-hint"><summary>{t("playgroundBlockScope")}</summary><p>{t("playgroundBlockHint")}</p></details>
-		{pre}
-		{started && <PlaygroundResult runKey={key} sourceCode={code} onSendToPi={sendToPi} />}
-	</>;
 }
 
 /** Hand the output over as a fenced block so pi sees it as code, not prose. */

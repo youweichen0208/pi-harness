@@ -1,11 +1,41 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { FiCheckCircle, FiCircle, FiClock, FiMinusCircle, FiChevronRight } from "react-icons/fi";
+import { UiIcon } from "./UiIcon";
 import { useT } from "../i18n";
 import type { BackgroundCommand, EngineeringTodo, UiMessage } from "../types";
 import { elapsedLabel } from "../bash-presentation";
 
 const marks = { pending: FiCircle, completed: FiCheckCircle, in_progress: FiClock, cancelled: FiMinusCircle };
 const todoLabels = { pending: "todoPending", completed: "progressCompleted", in_progress: "taskStepCurrent", cancelled: "progressCancelled" } as const;
+
+export function parseTodoItems(output: string): EngineeringTodo["items"] | undefined {
+	try {
+		const items = JSON.parse(output)?.items;
+		if (Array.isArray(items) && items.every(item => item && typeof item.id === "string" &&
+			typeof item.title === "string" && Object.hasOwn(marks, item.status) &&
+			(item.evidence === undefined || typeof item.evidence === "string"))) return items;
+	} catch { /* Partial or legacy output stays available in tool details. */ }
+}
+
+export function TodoItems({ items }: { items: EngineeringTodo["items"] }) {
+	const t = useT();
+	return <ul className="task-outcomes">{items.map(item => {
+		const Mark = marks[item.status];
+		return <li key={item.id} className={item.status} title={item.evidence}>
+			<span role="img" aria-label={t(todoLabels[item.status])}><Mark aria-hidden="true" /></span>
+			<div>{item.title.split(/([/\\])/u).map((part, i) =>
+				part === "/" || part === "\\" ? <Fragment key={i}>{part}<wbr /></Fragment> : part)}</div>
+		</li>;
+	})}</ul>;
+}
+
+export function TodoProgress({ done, total }: { done: number; total: number }) {
+	const t = useT();
+	return <small className="todo-row-count todo-progress">
+		<span className="todo-progress-track" aria-hidden="true"><i style={{ width: `${total ? 100 * done / total : 0}%` }} /></span>
+		{t("progressCount", { done, total })}
+	</small>;
+}
 
 export function TodoList({ list }: { list: EngineeringTodo }) {
 	const t = useT();
@@ -14,12 +44,11 @@ export function TodoList({ list }: { list: EngineeringTodo }) {
 	const done = list.items.filter(item => item.status === "completed").length;
 	return <section className="task-section engineering-list">
 		<button type="button" className="task-section-heading" aria-expanded={open} onClick={() => setOpen(!open)}>
-			<FiChevronRight className={open ? "open" : ""} />{t("progressTodo")}<span className="task-section-count">{total ? t("progressCount", { done, total }) : t("progressCancelled")}</span>
+			<UiIcon name="checklist" />{t("progressTodo")}
+			<span className="task-section-count">{total ? <TodoProgress done={done} total={total} /> : t("progressCancelled")}</span>
+			<FiChevronRight aria-hidden="true" className={open ? "open" : ""} />
 		</button>
-		{open && <ul className="task-outcomes">{list.items.map(item => {
-			const Mark = marks[item.status];
-			return <li key={item.id} className={item.status} title={item.evidence}><span role="img" aria-label={t(todoLabels[item.status])}><Mark aria-hidden="true" /></span>{item.title}</li>;
-		})}</ul>}
+		{open && <TodoItems items={list.items} />}
 	</section>;
 }
 
