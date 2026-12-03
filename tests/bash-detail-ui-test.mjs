@@ -187,6 +187,15 @@ try {
 	}
 	await summary.focus(); await page.keyboard.press('Enter');
 	assert.equal(await page.locator('.bash-row:visible').count(), 26);
+	const repeated = page.locator('[data-tool-call-id="cycle-0-1"]');
+	await repeated.locator('.bash-row-head').click();
+	const disclosure = repeated.locator('.bash-response-card button[aria-expanded]');
+	await disclosure.waitFor();
+	assert.equal(await repeated.locator('.bash-numbered-line').count(), 0);
+	await disclosure.press('Enter');
+	assert.equal(await repeated.locator('.bash-numbered-line').innerText(), 'ok');
+	await disclosure.press('Enter');
+	assert.equal(await repeated.locator('.bash-numbered-line').count(), 0);
 	await page.locator('.process-group-head').click();
 	assert.equal(await page.locator('.bash-row:visible').count(), 0);
 	await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool',{detail:{toolCallId:'cycle-12-1',search:true}})));

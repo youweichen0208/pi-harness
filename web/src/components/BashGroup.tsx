@@ -75,7 +75,14 @@ function commandAttemptKey(item: Item) {
 	return item.view.background ? item.block.id : item.command ?? bashCommand(item.block.argumentsText) ?? item.block.argumentsText ?? item.block.id;
 }
 
-/** Presentation only: tool IDs and the authoritative result lookup stay intact. */
+function comparableOutput({ view }: Item) {
+	const result = view.result;
+	if (view.background || !result || result.content.length !== 1) return;
+	const details = result.details as { fullOutputPath?: string; fullOutputError?: string; truncation?: { truncated?: boolean } } | undefined;
+	const part = result.content[0];
+	if (part.type === "text" && !part.truncated && !details?.truncation?.truncated && !details?.fullOutputPath && !details?.fullOutputError) return part.text;
+}
+
 /** Latest attempt of each command, as its row shows it (retries collapse into one row). */
 export function latestAttemptStates(items: Item[], _cwd: string) {
 	return consecutiveAttempts(items, commandAttemptKey)
@@ -116,12 +123,21 @@ export function BashGroup({ items, onKill, active = false, flat = false }: { ite
 		</button>}
 		{(flat || open) && <div className="bash-group-items">
 			{!all && attempts.length > 8 && <button type="button" className="bash-group-more" onClick={() => setAll(true)}>{t("bashGroupEarlier", { n: attempts.length - 8 })}</button>}
-			{(all ? attempts : attempts.slice(-8)).map(group => group.length === 1 ? <BashRow key={group[0].block.id} {...group[0]} onKill={onKill} compact={flat} revealed={revealed === group[0].block.id} /> : <BashRow key={group[0].block.id} {...group[group.length - 1]} onKill={onKill} compact={flat} revealed={group.some(item => item.block.id === revealed)} attempts={group.length} history={<div className="bash-attempt-history">{group.slice(0, -1).map(item => <BashRow key={item.block.id} {...item} revealed={item.block.id === revealed} historical />)}</div>} />)}
+			{(all ? attempts : attempts.slice(-8)).map((group, index, visible) => {
+				const item = group[group.length - 1];
+				const previous = visible[index - 1]?.at(-1);
+				const output = comparableOutput(item);
+				const repeatedOutput = !!previous && !!output && output === comparableOutput(previous);
+				const history = group.length > 1 && <div className="bash-attempt-history">{group.slice(0, -1).map(attempt =>
+					<BashRow key={attempt.block.id} {...attempt} revealed={attempt.block.id === revealed} historical />)}</div>;
+				return <BashRow key={group[0].block.id} {...item} onKill={onKill} compact={flat} repeatedOutput={repeatedOutput}
+					revealed={group.some(attempt => attempt.block.id === revealed)} attempts={history ? group.length : undefined} history={history} />;
+			})}
 		</div>}
 	</section>;
 }
 
-function BashRow({ block, view, currentStep, onKill, revealed, messageId, attempts, historical, history, compact, command: commandOverride }: Item & { onKill?: () => void; revealed: boolean; attempts?: number; historical?: boolean; history?: ReactNode; compact?: boolean }) {
+function BashRow({ block, view, currentStep, onKill, revealed, messageId, attempts, historical, history, compact, repeatedOutput, command: commandOverride }: Item & { onKill?: () => void; revealed: boolean; attempts?: number; historical?: boolean; history?: ReactNode; compact?: boolean; repeatedOutput?: boolean }) {
 	const t = useChatT();
 	const cwd = useContext(WorkspacePathContext);
 	const { control } = useContext(BackgroundContext);
@@ -143,6 +159,8 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 	// In a process group the group opens on failure; rows stay compact until clicked or revealed.
 	const [open, setOpen] = useState(state === "err" && !compact && !quietFailure);
 	const [all, setAll] = useState(false);
+	const [showRepeated, setShowRepeated] = useState(false);
+	const outputVisible = !repeatedOutput || showRepeated || revealed;
 	const [requestOpen, setRequestOpen] = useState(false);
 	const [wrapOutput, setWrapOutput] = useState(true);
 	const [copyError, setCopyError] = useState<"command" | "output" | null>(null);
@@ -253,10 +271,11 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 				<div className="bash-shell-command tool-card-content"><span className="bash-detail-prompt" aria-hidden="true">$</span><pre className={`bash-request-code bash-syntax${longRequest && !requestOpen ? " clamped" : ""}`} dangerouslySetInnerHTML={{ __html: commandHtml }} /></div>
 				{longRequest && <button type="button" className="bash-group-more tool-card-footer" aria-expanded={requestOpen} onClick={() => setRequestOpen(value => !value)}>{requestOpen ? t("collapseCode") : t("bashRemainingLines", { n: rawCommandLines.length - 6 })}</button>}
 				<div className="bash-response-card tool-card-content">
-					{lines.length > 0 && <div ref={tailRef} style={tailStyle} className={`bash-numbered-output${wrapOutput ? " wrap" : ""}`} data-msg-id={view.result?.id}>{shownLines.map((line, i) => <div key={lineOffset + i} className={`bash-numbered-line${isLikelyErrorLine(line) ? " error" : ""}`}><code>{line}</code></div>)}</div>}
+					{repeatedOutput && !revealed && <button type="button" className="bash-group-more tool-card-footer" aria-expanded={showRepeated} onClick={() => setShowRepeated(value => !value)}>{t(showRepeated ? "bashHideRepeatedOutput" : "bashShowRepeatedOutput")}</button>}
+					{outputVisible && lines.length > 0 && <div ref={tailRef} style={tailStyle} className={`bash-numbered-output${wrapOutput ? " wrap" : ""}`} data-msg-id={view.result?.id}>{shownLines.map((line, i) => <div key={lineOffset + i} className={`bash-numbered-line${isLikelyErrorLine(line) ? " error" : ""}`}><code>{line}</code></div>)}</div>}
 					{/* 运行中不出「展开代码」页脚：尾部输出本来就在滚，页脚出现会再长高 34px，
 					    叠在上面那条 min-height 之外继续顶动正文。回合结束（state 不再是 run）后才出现。 */}
-					{lines.length > 6 && state !== "run" && <button type="button" className="bash-group-more tool-card-footer" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? t("collapseCode") : t("expandCode")}</button>}
+					{outputVisible && lines.length > 6 && state !== "run" && <button type="button" className="bash-group-more tool-card-footer" aria-expanded={all} onClick={() => setAll(value => !value)}>{all ? t("collapseCode") : t("expandCode")}</button>}
 					{((truncated && view.result?.toolOutputUrl) || (state === "run" && !task && onKill)) && <div className="bash-row-actions">
 						{truncated && view.result?.toolOutputUrl && <ToolOutputDownload url={view.result.toolOutputUrl} />}
 						{state === "run" && !task && onKill && <button type="button" onClick={onKill}>{t("stop")}</button>}

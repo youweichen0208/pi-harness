@@ -95,11 +95,14 @@ interface ChatInputProps {
 		size?: number;
 		/** Stable key for pasted images (path is ""). */
 		key?: string;
+		marker?: string;
+		pasteState?: "reading" | "failed";
 	}[];
 	onRemoveAttachment: (path: string) => void;
 	/** Images pasted into the input / dropped onto it / picked via upload. */
 	onAddImageFiles: (files: File[]) => void;
 	/** Any dropped/uploaded file (images go through onAddImageFiles instead). */
+	onAddPastedFile: (file: File, marker: string) => void;
 	onAddLocalFiles: (files: File[]) => void;
 	/** Client-side notices (e.g. folders dropped). */
 	onNotice: (level: "info" | "warning" | "error", text: string) => void;
@@ -130,7 +133,7 @@ export const ChatInput = memo(function ChatInput({
 	attachments,
 	onRemoveAttachment,
 	onAddImageFiles,
-	onAddLocalFiles,
+	onAddLocalFiles, onAddPastedFile,
 	onNotice,
 	onSent,
 	onRestoreAttachments,
@@ -369,18 +372,30 @@ export const ChatInput = memo(function ChatInput({
 	};
 
 	const onPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-		const items = e.clipboardData?.items;
-		if (!items) return;
-		const images: File[] = [];
-		for (const item of items) {
-			if (item.kind === "file" && isRasterImage(item.type)) {
-				const f = item.getAsFile();
-				if (f) images.push(f);
-			}
-		}
-		if (images.length === 0) return; // plain text paste — leave the default
+		const data = e.clipboardData;
+		if (!data.files.length) return;
 		e.preventDefault();
-		onAddImageFiles(images);
+		const input = e.currentTarget;
+		const used = new Set(attachments.map(a => a.marker));
+		const mark = (file: File) => {
+			const label = isRasterImage(file.type) ? "pasteImageMarker" : "pasteFileMarker";
+			let n = 1;
+			let marker = t(label, { n });
+			while (used.has(marker) || input.value.includes(marker)) marker = t(label, { n: ++n });
+			used.add(marker);
+			onAddPastedFile(file, marker);
+			return marker;
+		};
+		const parts: string[] = [];
+		for (const item of data.items) {
+			if (item.kind === "file") {
+				const file = item.getAsFile();
+				if (file) parts.push(mark(file));
+			} else if (item.type === "text/plain") parts.push(data.getData("text/plain"));
+		}
+		if (!data.items.length) parts.push(...Array.from(data.files, mark));
+		input.setRangeText(parts.join(" "), input.selectionStart, input.selectionEnd, "end");
+		setText(input.value);
 	};
 
 	const connected = ready;
@@ -447,7 +462,7 @@ export const ChatInput = memo(function ChatInput({
 		const trimmed = (override ?? text).trim();
 		const extensionCommand = slashCommands.some(c => c.source === "extension" && c.name === trimmed.slice(1).split(" ", 1)[0]) && trimmed.startsWith("/");
 		const hasRawAttach = attachments.some((a) => a.imageData || a.fileData);
-		if (pendingSubmit.current || !connected || (!trimmed && !hasRawAttach)) return;
+		if (attachments.some(a => a.pasteState) || pendingSubmit.current || !connected || (!trimmed && !hasRawAttach)) return;
 		// Client-side slash commands (never sent to the server).
 		if (trimmed === "/help") {
 			// Match the modal width to the input box (the backdrop spans the full
@@ -480,7 +495,22 @@ export const ChatInput = memo(function ChatInput({
 		const selectedReferences = wikiReferences ? [...wikiReferences] : [];
 		const deliverPrompt = () => {
 			if (!mounted.current || (coordinator && !sendLease.current?.current())) return;
-			let outgoing: PromptAttachment[] = attachments.map(({ key, isDir, ...attachment }) => attachment);
+			// SDK images follow the text block. Put marked uploads first, in reading order,
+			// and bind each in-text image reference to its actual SDK image ordinal.
+			const pasted = attachments.filter(a => a.marker && trimmed.includes(a.marker))
+				.sort((a, b) => trimmed.indexOf(a.marker!) - trimmed.indexOf(b.marker!));
+			const ordered = [...pasted, ...attachments.filter(a => !pasted.includes(a))];
+			let imageNumber = 0;
+			const imageLabels = new Map<string, string>();
+			for (const item of pasted) {
+				if (!item.imageData) continue;
+				const n = ++imageNumber;
+				if (item.marker !== t("pasteImageMarker", { n })) {
+					imageLabels.set(item.marker!, `${item.marker}${t("pasteImageOrdinal", { n })}`);
+				}
+			}
+			let outgoing: PromptAttachment[] = ordered.map(({ key, isDir, marker, pasteState, ...attachment }) =>
+				marker && attachment.fileData ? { ...attachment, name: `${marker} ${attachment.name}` } : attachment);
 			for (const path of selectedReferences) if (!outgoing.some(item => item.path === path && item.mode !== "lines")) outgoing.push({ path, name: path.split("/").at(-1) || path, mode: "reference" });
 			// 当前文件 chip：发送时才取编辑器快照（含未保存修改），并取代同路径的
 			// 整文件附件 — chip 始终只指向当前打开的文件，不随历史累积。
@@ -501,7 +531,7 @@ export const ChatInput = memo(function ChatInput({
 				outgoing = mergeCurrentFile(outgoing, snapshot);
 			}
 			const requestId = randomUuid();
-			let promptText = trimmed;
+			let promptText = trimmed.replace(/\[(?:图片|Image) #\d+\]/g, marker => imageLabels.get(marker) ?? marker);
 			if (!/^[\/!]/.test(trimmed)) {
 				if (selectedProject) promptText += "\n\n" + t("wikiProjectPrompt", { workspace: selectedProject.workspaceName, path: JSON.stringify(selectedProject.path) });
 			}
@@ -602,7 +632,7 @@ export const ChatInput = memo(function ChatInput({
 		<div className="inputbox-actions">
 			{streaming && <button type="button" className="btn composer-action stop" title={`${t("stopTask")} · Esc`} aria-label={t("stopTask")} onClick={stop}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" /></svg></button>}
 			<button type="button" className="btn composer-action send" title={t("sendTip")} aria-label={t("sendTip")}
-				disabled={!connected || verifying || (modelUnavailable && text.trim() !== "/help" && text.trim() !== "/copy") || (!text.trim() && !attachments.some(a => a.imageData || a.fileData))}
+				disabled={!connected || verifying || attachments.some(a => a.pasteState) || (modelUnavailable && text.trim() !== "/help" && text.trim() !== "/copy") || (!text.trim() && !attachments.some(a => a.imageData || a.fileData))}
 				onClick={() => submit()}><FiArrowUp strokeWidth={3} aria-hidden="true" /></button>
 		</div>
 	);
@@ -724,7 +754,7 @@ export const ChatInput = memo(function ChatInput({
 			</div>}
 			{wikiProject && <div className="wiki-reference-chips"><button title={wikiProject.path} onClick={onRemoveWikiProject}><span>{wikiProject.workspaceName} / {wikiProject.name}</span><span aria-hidden="true">×</span></button></div>}
 			{wikiReferences && wikiReferences.length > 0 && <div className="wiki-reference-chips">{wikiReferences.filter(path => path !== autoFile?.path).map(path => <button key={path} title={path} aria-label={`${t("removeAttachment")} ${path}`} onClick={() => onRemoveWikiReference?.(path)}><span>{path.split("/").at(-1)}</span><span aria-hidden="true">×</span></button>)}</div>}
-			<div className={`inputbox${text.length > 0 ? " has-draft" : ""}`}>
+			<div className={`inputbox chat-composer${text.length > 0 ? " has-draft" : ""}`}>
 			{receiptWarning && <div className="composer-receipt-status" role="status"><FiInfo aria-hidden="true" /> {t(receiptWarning === "unknown" ? "promptReceiptUnknown" : "promptReceiptAcceptedElsewhere")}</div>}
 			{(attachments.length > 0 || autoFile) && (
 				<div className="attach-row">
@@ -736,7 +766,7 @@ export const ChatInput = memo(function ChatInput({
 					{attachments.map((a) => (
 						<span
 							key={a.key ?? `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}`}
-							className={`attach-chip ${a.imageData ? "image" : a.fileData ? "file" : a.mode}`}
+							className={`attach-chip${a.marker ? " pasted" : ""} ${a.imageData ? "image" : a.fileData ? "file" : a.mode}`}
 							title={
 								a.imageData
 									? t("attachImage", { name: a.name })
@@ -755,7 +785,7 @@ export const ChatInput = memo(function ChatInput({
 													: t("attachContent", { path: a.path })
 							}
 						>
-							{a.imageData
+							{a.marker && a.imageData ? <img className="attach-thumbnail" width={32} height={32} alt="" decoding="async" src={`data:${a.mimeType || "image/png"};base64,${a.imageData}`} /> : a.imageData
 								? <UiIcon name="image" />
 								: a.fileData
 									? <UiIcon name="file" />
@@ -764,7 +794,11 @@ export const ChatInput = memo(function ChatInput({
 										: a.mode === "reference"
 											? <UiIcon name="link" />
 											: <UiIcon name="paperclip" />}{" "}
-							{a.name}
+							{a.marker ? <span className="attach-caption">
+								<strong>{a.marker.slice(1, -1)}</strong>
+								{(!a.imageData || !/^image\.(?:png|jpe?g|webp)$/i.test(a.name)) && <span className="attach-filename">{a.name}</span>}
+								{a.pasteState && <span role="status">{t(a.pasteState === "reading" ? "loading" : "pasteFailed")}</span>}
+							</span> : a.name}
 							{a.mode === "lines" && a.lines && (
 								<span className="attach-range">
 									L{a.lines.start}-{a.lines.end}
@@ -773,8 +807,12 @@ export const ChatInput = memo(function ChatInput({
 							<button
 								type="button"
 								className="attach-remove"
-								title={t("removeAttachment")}
-								onClick={() => onRemoveAttachment(a.key ?? a.path)}
+								title={`${t("removeAttachment")} · ${a.marker ?? ""} ${a.name}`.trim()}
+								aria-label={`${t("removeAttachment")} ${a.marker ?? ""} ${a.name}`.trim()}
+								onClick={() => {
+									if (a.marker) setText(value => value.replaceAll(a.marker!, ""));
+									onRemoveAttachment(a.key ?? a.path);
+								}}
 							>
 								×
 							</button>

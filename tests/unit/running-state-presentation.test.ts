@@ -35,6 +35,10 @@ it("command previews expose the executable while preserving complex shell setup"
 it("Python heredoc previews distinguish script bodies without swallowing following commands", () => {
 	const cwd = "/Users/example/project";
 	const script = (path: string) => `python3 - <<'PY'\nfrom pathlib import Path\n# update source\np = Path('${path}')\np.write_text('x')\nPY\nnpm test`;
+	const edit = (name: string) => `python3 - <<'PY'\np='BashGroup.tsx'\ns=open(p,encoding='utf-8').read()\nold="const ${name} ="\nPY\nnpm test`;
+	for (const name of ["quietSeconds", "liveLine"]) {
+		expect(commandPreview(edit(name), cwd)).toBe(`python3 - <<'PY' · old="const ${name} =" · BashGroup.tsx`);
+	}
 	expect(commandPreview(script("a.ts"), cwd)).toBe("python3 - <<'PY' · p = Path('a.ts')");
 	expect(commandPreview(script("b.ts"), cwd)).not.toBe(commandPreview(script("a.ts"), cwd));
 	expect(commandPreview("python3 - <<'PY'\nimport os\nPY\nnpm test", cwd)).toBe("python3 - <<'PY'");

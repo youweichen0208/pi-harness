@@ -8,22 +8,29 @@ import { CHROME_PATH } from './lib/chrome.mjs';
 import { testEnv } from './lib/test-env.mjs';
 import { portUp } from './lib/port-utils.mjs';
 const root = mkdtempSync(join(tmpdir(), 'node-simple-')), port = 9471;
+const agentDir = join(root, "agent");
+mkdirSync(agentDir);
+writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { fixture: {
+	api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "fixture",
+	models: [{ id: "fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+} } }));
+writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture" }));
 let server, browser;
 try {
 	assert.equal(await portUp(port), false);
 	writeFileSync(join(root, 'config'), 'Host demo\n HostName example.invalid\n User tester\n');
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), HOME: root, USERPROFILE: root, PORT: String(port), PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
 	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
-	await page.getByRole('tab', { name: '节点', exact: true }).click();
+	await page.locator('[data-nav-id=nodes]').waitFor();
+	await page.locator('[data-nav-id=nodes]').click();
 	const entries = page.locator('.node-entry-options');
 	await entries.waitFor();
-	assert.equal(await entries.getByRole('button').count(), 2);
+	assert.equal(await entries.getByRole('button').count(), 4);
 	assert.equal(await page.locator('.node-simple-start > details').getAttribute('open'), null);
-	await entries.getByRole('button', { name: /SSH/ }).click();
+	await entries.getByRole('button', { name: /^SSH/ }).click();
 	await page.screenshot({ path: '/tmp/pi-nodes-ssh-form.png' });
 	await page.getByRole('dialog').locator('details > summary').click();
 	await page.getByRole('dialog').getByRole('button', { name: '导入 SSH config', exact: true }).click();
@@ -46,7 +53,7 @@ try {
 	await page.locator('.node-item', { hasText: 'demo' }).waitFor();
 
 	await page.getByRole('button', { name: '添加节点', exact: true }).click();
-	await entries.getByRole('button', { name: /Xshell/ }).click();
+	await entries.getByRole('button', { name: /^Xshell/ }).click();
 	await page.getByRole('dialog').getByRole('heading', { name: 'Xshell 7 导入' }).waitFor();
 	assert.equal(await page.getByRole('dialog').locator('button[type=submit]').count(), 1);
 	const sessions = join(root, 'xshell'); mkdirSync(sessions);
@@ -63,16 +70,20 @@ try {
 	await page.locator('.node-item', { hasText: 'first' }).waitFor();
 	assert.equal(await page.locator('.node-item', { hasText: 'second' }).count(), 1);
 	await page.getByRole('button', { name: '添加节点', exact: true }).click();
-	const beforeExpand = await entries.boundingBox();
+	await page.locator('.node-inventory tbody').getByRole('button', { name: 'demo', exact: true }).click();
+	await page.locator('.node-detail').waitFor();
+	await page.locator('.node-all').click();
+	const entryLayout = () => entries.evaluate(el => [el.offsetLeft, el.offsetTop, el.offsetWidth, el.offsetHeight]);
+	const beforeExpand = await entryLayout();
 	await page.locator('.node-simple-start > details > summary').click();
 	await page.locator('.node-simple-start.managing').waitFor();
-	const afterExpand = await entries.boundingBox();
-	for (const axis of ['x', 'y', 'width', 'height']) assert(Math.abs(beforeExpand[axis] - afterExpand[axis]) < 1, `expanding sources must preserve entry ${axis}`);
+	assert.deepEqual(await entryLayout(), beforeExpand, 'expanding sources preserves the entry layout');
 	await page.screenshot({ path: '/tmp/pi-nodes-manage.png' });
 	await page.locator('.node-simple-start > details > summary').click();
 
 	for (const width of [1440, 375]) {
 		await page.setViewportSize({ width, height: 900 });
+		await page.locator('.node-simple-start').evaluate(el => el.scrollTop = 0);
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal overflow');
 		await page.screenshot({ path: `/tmp/pi-nodes-simple-${width}.png` });
 	}
@@ -80,7 +91,7 @@ try {
 	await page.emulateMedia({ reducedMotion: 'reduce' });
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
 	await page.screenshot({ path: '/tmp/pi-nodes-simple-dark.png' });
-	console.log('PASS two entry points, SSH config import, Xshell form, collapsed settings and narrow layout');
+	console.log('PASS four entry points, SSH config import, Xshell form, collapsed settings and narrow layout');
 } finally {
 	await browser?.close();
 	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); }

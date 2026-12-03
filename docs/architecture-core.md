@@ -84,11 +84,11 @@ SDK `tool_execution_update.partialResult` 是累计输出快照，服务端发�
 - 每客户端 `convs: Map<convId, Conversation>`，**每个对话一个独立 `AgentSessionRuntime`**：`new_chat` 新建 runtime + 新 session 文件（旧对话继续在后台跑，不中断）；`switch_conversation` 只换 `activeId`（不碰其他 runtime）；`runtime`/`session` 访问器指向当前活动对话。**对话按项目归属**：`conv.cwd` 即所属项目，每个项目各自的活动对话互不干扰。
 - **`set_cwd` 不再重建当前对话**——改为切到目标项目自己的对话（该项目最近活动的那个；没有则新建一个并恢复该项目最近的持久会话）。
 - **「运行的对话」列表生命周期**（每个对话 `listed` / `promptedSinceActive` / `lastActiveAt` 三字段）：
-  - 入列：活动对话**正在流式输出时**被挤到后台（new_chat / switch_conversation / set_cwd）→ `listed=true`；
+  - 入列：活动对话仍在流式输出、等待恢复、执行 Bash 命令或等待投递命令完成通知时，切到后台（new_chat / switch_conversation / set_cwd）→ `listed=true`；
   - 留在列表：后台跑完不移出（用户可能还没看结果）；
-  - 移出：打开它（切为活动）→ 没有继续对话（期间没发过 prompt）→ 切走时 `displaceActive()` 返回它，`removeConversation` 释放 runtime（会话已持久化，历史列表仍可恢复）。
+  - 移出：打开它（切为活动）→ 没有继续对话（期间没发过 prompt），没有上述待处理工作且项目已满 8 个实例 → 切走时 `displaceActive()` 返回它，`removeConversation` 释放 runtime（会话已持久化，历史列表仍可恢复）。
 - 新建普通会话只复用当前项目的空白会话；其它项目缓存的空白运行实例不参与复用，避免新建时跳回先前项目。浏览器回归：`tests/project-new-chat-test.mjs`。
-- 上限 `MAX_OPEN_CONVERSATIONS = 8` **按项目计**，超出时 new_chat 发 warning notice。
+- 上限 `MAX_OPEN_CONVERSATIONS = 8` **按项目计**，满额时仍可切到已有对话或其他项目。需要创建本项目第 9 个实例时提示容量已满。
 - 所有对话共享**一个 ModelRuntime**（首个对话创建时播种，`makeRuntimeFactory` 传入复用）——顶栏换模型对全部对话生效。**消息序列化缓存（msgIds/uiMessageCache/签名）按对话隔离**：两个对话可能产生相同的 (role, timestamp) 键，共享会串号。
 - `snapshot` 带 `conversationId`；`conversations`（ServerMessage）推当前活动对话及当前项目已入列的后台对话。新对话尚未落盘时，活动项仍可在左栏显示；`switch_conversation`（ClientMessage）只在同项目内切换。
 - 删除历史会话（`delete_session`）的保护条件按“真实占用”区分：正在流式输出或有待发队列的对话拒绝（活动对话提示先停止任务，后台对话点名后台任务）；**活动对话可以直接删除**，服务端先自动离开它（本项目中最近活跃的其它对话，没有则新建空白对话）再释放 runtime 并删除记录，不再要求用户手动切走（回归：`tests/delete-session-terminal-test.mjs`）；**只有仍在运行的 PTY 才因终端拦截**：首次删除被拒绝并点名终端标题，同时开启 15 秒确认窗口，窗口内再次删除即关闭这些终端并删除对话（终端页签属于后台对话、用户无法到达，硬性拒绝会把会话永久锁死，issue #194）。已退出终端只剩滚动回放，不阻塞删除。退出终端仍参与 `displaceActive()` 的保活判断（用户可能还要看输出）。回归：`tests/delete-session-terminal-test.mjs`（已退出终端可删、活终端首次拒绝并点名、确认重试后删除、活动对话经兄弟对话与新建空白对话两条路径删除）。
@@ -126,7 +126,7 @@ SDK `tool_execution_update.partialResult` 是累计输出快照，服务端发�
 
 ### 当前任务进度（`taskProgress`）
 
-服务端只在当前用户轮次至少调用一次工具后，从权威 transcript 推断当前任务；纯聊天的 taskProgress 可以为空，右栏任务页保持空白，不显示无任务占位说明；运行但尚无工具步骤时显示 Running 与尚无步骤说明，不创建任务。任务概览使用服务端 title/status，保留未完成计划等待、失败和截断语义；仅有 Codemode 记录时不推断整体成功。相邻工具调用组成步骤，工具结果决定完成或失败；流式回复期间工具已完成但模型尚未继续时保留“正在分析请求”步骤；settle 后仍无结果的调用视为已结束但未执行（中断或丢失），所在步骤记为失败（提示“有工具未执行”），不显示完成，也不再停留“执行中”。短句“继续”等沿用上一条实际任务请求作标题。任务耗时从用户消息时间算到 `agent_settled`；恢复历史时用消息时间回退。`taskProgress` 随全量和增量快照传递，ID 来源于原消息 ID，切换对话不会串进度。前端右栏优先展示原生或兼容历史计划的清单；无计划的任务按工具步骤归并为阶段行（task-progress-view.ts 的 progressPhases/phaseSummary，复用计划行样式），不虚构计划。进度与输出始终挂载并共用滚动区域；输出通过 task-outputs.ts 从当前任务步骤的成功 write/edit 工具结果收集，按工具 ID 去重、按路径合并，不包含只读文件和工作区其他改动。详情见 ui-design.md「进度与输出」。
+服务端只在当前用户轮次至少调用一次工具后，从权威 transcript 推断当前任务；纯聊天的 taskProgress 可以为空，右栏根据可见待办和后台任务显示列表或空状态；运行但尚无工具步骤时显示 Running 与尚无步骤说明，不创建任务。任务概览使用服务端 title/status，保留未完成计划等待、失败和截断语义；仅有 Codemode 记录时不推断整体成功。相邻工具调用组成步骤，工具结果决定完成或失败；流式回复期间工具已完成但模型尚未继续时保留“正在分析请求”步骤；settle 后仍无结果的调用视为已结束但未执行（中断或丢失），所在步骤记为失败（提示“有工具未执行”），不显示完成，也不再停留“执行中”。短句“继续”等沿用上一条实际任务请求作标题。任务耗时从用户消息时间算到 `agent_settled`；恢复历史时用消息时间回退。`taskProgress` 随全量和增量快照传递，ID 来源于原消息 ID，切换对话不会串进度。前端右栏优先展示原生或兼容历史计划的清单；无计划的任务按工具步骤归并为阶段行（task-progress-view.ts 的 progressPhases/phaseSummary，复用计划行样式），不虚构计划。进度与输出始终挂载并共用滚动区域；输出通过 task-outputs.ts 从当前任务步骤的成功 write/edit 工具结果收集，按工具 ID 去重、按路径合并，不包含只读文件和工作区其他改动。详情见 ui-design.md「进度与输出」。
 
 任务展示由本轮工具调用归并出的执行阶段推导，不推断完成；已移除内置 plan 扩展；可识别的旧内置 plan 调用及结果不再显示卡片，原始会话保留，第三方同名工具继续显示。
 
@@ -339,7 +339,7 @@ Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 r
 
 写入前检查当前分支上的原生助手调用、请求归属和 revision，同请求重复的工具调用 ID 返回已有结果。过期版本返回冲突及最新内容。完成项恢复待办或进行中需在 evidence 记录原因。压缩与重建后，临时 context 提示提供 taskId 和版本，模型通过 get 读取清单。全量快照发送 engineeringTodo 或 null，增量省略表示沿用，null 清除旧清单。
 
-本机 bash 和关联节点 remote_exec 在启动时保存命令摘要、助手条目 ID、用户条目 ID 与当时绑定的 taskId。命令转后台及结束沿用原生分支记录，结果交付携带宿主核验的命令归属。跨请求结果只允许按交付的 commandId 更新原清单内容，不能改变当前请求的绑定。旧命令照常恢复，没有来源时放在历史命令中。SDK 的空闲、停止与命令终态都不会改变 Todo 条目。
+本机 bash 和关联节点 remote_exec 在启动时保存命令摘要、助手条目 ID、用户条目 ID 与当时绑定的 taskId。命令转后台及结束沿用原生分支记录，结果交付携带宿主核验的命令归属。跨请求结果只允许按交付的 commandId 更新原清单内容，不能改变当前请求的绑定。旧命令照常恢复，已结束的历史命令不在任务面板展示。SDK 的空闲、停止与命令终态都不会改变 Todo 条目。
 
 回归 `tests/engineering-todo-test.mjs` 通过本地模型、真实 SDK、WebSocket 与独立服务进程验证排队／撤回、迟到结果、重开、编辑重问、压缩与服务重启。
 

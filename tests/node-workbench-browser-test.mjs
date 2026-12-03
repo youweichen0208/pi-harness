@@ -14,10 +14,17 @@ import { testEnv } from "./lib/test-env.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 mkdirSync(join(root, "tests/scratch"), { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), "pi-node-browser-"));
+const agentDir = join(dataDir, "agent");
+mkdirSync(agentDir);
+writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { fixture: {
+	api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "fixture",
+	models: [{ id: "fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+} } }));
+writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture" }));
 const port = 8946, sshPort = 22946;
 const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
 const mock = await startMockSsh(root, sshPort, [ssh2.utils.parseKey(privateKey)]);
-const server = spawn(process.execPath, [join(root, "dist/server/index.js")], { cwd: root, env: { ...testEnv(), PORT: String(port), PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: root, PI_CODING_AGENT_DIR: join(dataDir, "agent") }, stdio: "ignore" });
+const server = spawn(process.execPath, [join(root, "dist/server/index.js")], { cwd: root, env: { ...testEnv(), HOME: dataDir, USERPROFILE: dataDir, PORT: String(port), PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: root, PI_CODING_AGENT_DIR: join(dataDir, "agent") }, stdio: "ignore" });
 let browser;
 try {
 	for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
@@ -39,9 +46,9 @@ try {
 	await page.goto(`http://127.0.0.1:${port}/`);
 	// Main-window sidebar geometry is covered by the dedicated layout regressions.
 	await page.setViewportSize({ width: 1500, height: 950 });
-	await page.getByRole("tab", { name: "节点" }).click();
+	await page.locator("[data-nav-id=nodes]").click();
 	await page.locator(".node-sidebar header button").click();
-	await page.locator(".node-entry-options").getByRole("button", { name: /SSH/ }).click();
+	await page.locator(".node-entry-options").getByRole("button", { name: /^SSH/ }).click();
 	const form = page.locator(".node-modal");
 	await page.waitForFunction(() => document.querySelector('.node-modal')?.contains(document.activeElement));
 	await form.getByRole('button', { name: '连接并保存', exact: true }).focus();
@@ -83,7 +90,7 @@ try {
 	await page.locator(".node-file-editor").waitFor();
 	await page.getByRole("button", { name: "‹ 节点", exact: true }).click();
 	await page.locator(".node-sidebar header button").click();
-	await page.locator(".node-entry-options").getByRole("button", { name: /SSH/ }).click();
+	await page.locator(".node-entry-options").getByRole("button", { name: /^SSH/ }).click();
 	const second = page.locator(".node-modal");
 	await second.locator("details > summary").click();
 	await second.getByLabel("分组").fill("测试");
@@ -106,7 +113,7 @@ try {
 
 	await page.getByRole("button", { name: "‹ 节点", exact: true }).click();
 	await page.getByRole("button", { name: "管理来源", exact: true }).click();
-	await page.locator(".node-entry-options").getByRole("button", { name: /Xshell/ }).click();
+	await page.locator(".node-entry-options").getByRole("button", { name: /^Xshell/ }).click();
 	const sourceDir = join(dataDir, "xshell-sessions"); mkdirSync(sourceDir);
 	const sessionFile = join(sourceDir, "imported.xsh");
 	const sourceText = `[CONNECTION]\nHost=127.0.0.1\nPort=${sshPort}\nProtocol=SSH\n[CONNECTION:AUTHENTICATION]\nUserName=tester\nMethod=0\n`;
@@ -138,7 +145,7 @@ try {
 	writeFileSync(join(sourceDir, "public-key.xsh"), sourceText.replace("Method=0", "Method=1\nUserKey=xshell-key"));
 	const keyPath = join(dataDir, "id_rsa"); writeFileSync(keyPath, privateKey, { mode: 0o600 });
 	await page.getByRole("button", { name: "管理来源", exact: true }).click();
-	await page.locator(".node-entry-options").getByRole("button", { name: /Xshell/ }).click();
+	await page.locator(".node-entry-options").getByRole("button", { name: /^Xshell/ }).click();
 	await page.locator(".node-import-modal").getByLabel("运行服务的机器上的配置路径").fill(sourceDir);
 	await page.getByText("共 3 个会话 · 已选 3 个", { exact: true }).waitFor();
 	await page.locator(".node-import-modal button[type=submit]").click();

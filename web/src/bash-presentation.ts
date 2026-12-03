@@ -98,6 +98,12 @@ export function commandPreview(command: string, cwd: string): string {
 		const end = lines.findIndex((line, index) => index > 0 && (heredoc[1] ? line.replace(/^\t+/, "") : line) === delimiter);
 		const body = lines.slice(1, end < 0 ? undefined : end);
 		const meaningful = body.map(line => line.trim()).filter(line => line && !/^(?:#|import\s|from\s+\S+\s+import\s)/.test(line));
+		// File-edit scripts often start by binding a path and reading the same file.
+		// Surface the operation first so it survives the row's end truncation.
+		const path = /^\w+\s*=\s*(?:Path\(\s*)?(['"])([^'"]+)\1\s*\)?$/.exec(meaningful[0] ?? "");
+		if (path && /^(?:\w+\s*=\s*)?(?:open\(.+\)\.read\(|\w+\.read_text\()/.test(meaningful[1] ?? "") && meaningful[2]) {
+			return `${lines[0]} · ${meaningful[2]} · ${path[2]}`;
+		}
 		if (meaningful.length) return `${lines[0]} · ${meaningful[0]}`;
 	}
 	return commandSummaryLine(preview);

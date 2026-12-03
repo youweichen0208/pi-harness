@@ -16,6 +16,8 @@
 
 **消息序列化缓存按 `role:timestamp` 为 key——同一 prompt 的多个 aside 同毫秒创建会碰撞，必须靠内容指纹（`contentFingerprint`）区分，否则只有第一个渲染（已修，勿回退）。**
 
+主聊天输入框粘贴附件时，在当前选区插入编号标记（如 `[图片 #1]`、`[文件 #1]`）。附件栏用同一标记对应文件名。发送时按正文首次引用顺序排列带标记的附件，图片按 SDK images 序号对应，原编号与实际序号不同时在引用处注明；粘贴文件的上传名带编号以区分同名文件。移除附件会同时清除正文中的对应标记。
+
 ## 图片问答（无工作区路径）
 
 粘贴（Ctrl+V）/ 拖入输入框（**整个窗口都是拖放目标**，issue #19：`.app` 根节点接文件 dragover/drop + 全屏 `.app-drop-overlay` 高亮；输入条与编辑器自身 handler stopPropagation 保优先级）/ 🖼 上传的图片带 `attachments[].imageData`（base64）+ `mimeType` + `name` 发送——服务端直接作为 image content 附加，不走文件路径（`path` 忽略）。浏览器端（`web/src/image-paste.ts`）先把图片等比缩到 ≤1568px、按需转 PNG/JPEG，保证 payload 在服务端 2MB 上限内（`MAX_PASTED_IMAGE_BYTES`）。当前模型不支持识图（`model.vision`）时前端提示警告。

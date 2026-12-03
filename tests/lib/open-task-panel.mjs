@@ -5,8 +5,3 @@ export async function openTaskPanel(page, lang) {
 	const tab = page.getByRole('tab', { name: lang === 'zh' ? '任务' : 'Tasks', exact: true });
 	await tab.click();
 }
-
-export async function expandExecution(page) {
-	const heading = page.locator('.task-progress:visible .task-execution > .task-section-heading');
-	if (await heading.getAttribute('aria-expanded') === 'false') await heading.click();
-}

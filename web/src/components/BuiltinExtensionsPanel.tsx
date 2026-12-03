@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { FiMonitor, FiServer, FiCode, FiSearch, FiGlobe } from "react-icons/fi";
 import { useT } from "../i18n";
 import { withToken } from "../auth-token";
@@ -21,6 +21,7 @@ export function BuiltinExtensionsPanel({ cwd, conversationId, ready, canReload, 
 	reload: () => void; openNative: () => void;
 }) {
 	const t = useT();
+	const lifetimeId = useId();
 	const [state, setState] = useState<BuiltinExtensionsState>();
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -74,11 +75,20 @@ export function BuiltinExtensionsPanel({ cwd, conversationId, ready, canReload, 
 					{toggleableItem ? <input className="ext-switch" type="checkbox" role="switch" aria-label={`${t("extEnable")} ${t(title)}`} checked={item.enabled ?? false} disabled={busy || !ready || !version || item.enabled === undefined} onChange={event => void change({ action: "builtin-toggle", conversationId, id: item.id as "background-bash" | "desktop-control" | "embedded-browser", enabled: event.target.checked, version: version! })} />
 						: <button onClick={openNative}>{t("builtinSettings")}</button>}
 				</div>
-				{item.id === "background-bash" && state?.documentVersion && <label className="builtin-default"><span>{t("backgroundLifetime")}</span><input key={state.documentVersion} type="number" min="0" max="10080" step="1" aria-label={t("backgroundLifetime")} defaultValue={(state.backgroundMaxSeconds ?? 7200) / 60} disabled={busy || !ready} onBlur={event => {
-					const minutes = Number(event.target.value);
-					if (!event.target.value || !Number.isInteger(minutes) || minutes < 0 || minutes > 10080) { setError(t("backgroundLifetimeInvalid")); return; }
-					if (minutes * 60 !== state.backgroundMaxSeconds) void change({ action: "builtin-task-limit", conversationId, seconds: minutes * 60, version: state.documentVersion! });
-				}} /><small className="settings-description">{t("backgroundLifetimeHint")}</small></label>}
+				{item.id === "background-bash" && state?.documentVersion && <div className="builtin-lifetime">
+					<label htmlFor={lifetimeId}>{t("backgroundLifetime")}</label>
+					<span className="builtin-lifetime-value">
+						<input key={state.documentVersion} id={lifetimeId} type="number" min="0" max="10080" step="1"
+							aria-describedby={`${lifetimeId}-unit ${lifetimeId}-hint`} defaultValue={(state.backgroundMaxSeconds ?? 7200) / 60}
+							disabled={busy || !ready} onBlur={event => {
+								const minutes = Number(event.target.value);
+								if (!event.target.value || !Number.isInteger(minutes) || minutes < 0 || minutes > 10080) { setError(t("backgroundLifetimeInvalid")); return; }
+								if (minutes * 60 !== state.backgroundMaxSeconds) void change({ action: "builtin-task-limit", conversationId, seconds: minutes * 60, version: state.documentVersion! });
+							}} />
+						<span id={`${lifetimeId}-unit`}>{t("backgroundLifetimeUnit")}</span>
+					</span>
+					<small id={`${lifetimeId}-hint`}>{t("backgroundLifetimeHint")}</small>
+				</div>}
 				{item.id === "desktop-control" && state?.documentVersion && <label className="builtin-default"><input className="ext-switch" type="checkbox" role="switch" aria-label={t("desktopDefaultOn")} checked={item.desktopDefault ?? false} disabled={busy || !ready} onChange={event => void change({ action: "builtin-toggle", conversationId, id: "desktop-control", enabled: event.target.checked, version: state.documentVersion! })} /><span>{t("desktopDefaultOn")}</span><small className="settings-description">{t("desktopDefaultOnHint")}</small></label>}
 				{item.helperInstalled === false && <p className="settings-description">{t("desktopHelperMissing")}</p>}
 				{item.error && <p className="ext-error">{item.error}</p>}

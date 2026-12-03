@@ -198,13 +198,76 @@ async function verifyBackgroundCommands(a, b) {
 	console.log("PASS automatic and manual background execution, recovery, completion delivery, trace and native Bash compatibility");
 }
 
+const gatedCommand = name => ({ name: "bash", args: {
+	command: `node -e "const fs=require('fs');const t=setInterval(()=>{if(fs.existsSync('${name}.gate')){clearInterval(t);fs.writeFileSync('${name}.result','${name} ready');console.log('${name} complete')}},50)"`,
+	background: true, timeout: 30,
+} });
+
+async function verifySwitchWithPendingCommand(count, crossProject) {
+	const name = `switch-${count}-${crossProject ? "project" : "chat"}`;
+	const directory = join(root, name);
+	mkdirSync(directory);
+	const client = await connect(name);
+	async function openProject(path) {
+		client.send({ type: "set_cwd", path, source: "ui" });
+		await wait(() => client.state.cwd === path, `open ${path}`);
+	}
+	async function sendText(text) {
+		const before = calls;
+		client.send({ type: "prompt", text, requestId: text });
+		await wait(() => calls === before + 1 && !client.state.isStreaming &&
+			client.state.messages.some(m => m.role === "user" && JSON.stringify(m.content).includes(text)) &&
+			client.state.messages.at(-1)?.role === "assistant", text);
+	}
+	await openProject(directory);
+	const target = client.state.conversationId;
+	for (let i = 1; i < count; i++) {
+		await sendText(`${name}-seed-${i}`);
+		const previous = client.state.conversationId;
+		client.send({ type: "new_chat" });
+		await wait(() => client.state.conversationId !== previous, "allocate project conversation");
+	}
+	const owner = client.state.conversationId;
+	const id = `bg-${calls + 1}`;
+	scriptedCalls.push(gatedCommand(name));
+	client.send({ type: "prompt", text: name, requestId: name });
+	await wait(() => !client.state.isStreaming && client.state.backgroundCommands?.some(t => t.id === id && t.state === "background"), "owner yielded");
+	const file = client.state.sessionFile;
+	if (count === 8) {
+		client.send({ type: "new_chat" });
+		await wait(() => client.wire.some(m => m.type === "notice" && m.level === "warning" && m.text.includes("上限")), "ninth instance refused");
+		assert.equal(client.state.conversationId, owner);
+	}
+	if (crossProject) {
+		const other = join(root, name + "-other");
+		mkdirSync(other);
+		await openProject(other);
+	} else {
+		client.send({ type: "switch_conversation", id: target });
+		await wait(() => client.state.conversationId === target, "existing conversation selected");
+	}
+	await sendText(name + "-independent");
+	const destination = client.state.conversationId;
+	const readId = `bg-${calls + 1}`;
+	scriptedCalls.push({ name: "read", args: { path: name + ".result" } });
+	writeFileSync(join(directory, name + ".gate"), "");
+	const transcript = () => readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
+	await wait(() => transcript().some(e => e.message?.toolCallId === readId &&
+		JSON.stringify(e.message.content).includes(name + " ready")) && transcript().at(-1)?.message?.role === "assistant", "dependent read in owner");
+	assert.equal(client.state.conversationId, destination);
+	assert(!JSON.stringify(client.state.messages).includes(name + " ready"));
+	if (crossProject) await openProject(directory);
+	else client.send({ type: "switch_conversation", id: owner });
+	await wait(() => client.state.conversationId === owner && client.state.backgroundCommands?.some(t => t.id === id && t.exitCode === 0), "completed command in original conversation");
+	assert.equal(client.state.sessionFile, file);
+	assert.equal(transcript().filter(e => e.customType === "background-results").flatMap(e => JSON.parse(e.content)).filter(t => t.id === id).length, 1);
+	console.log("PASS", name);
+}
+
 async function verifyBackgroundYieldLifecycle(a) {
 	const entries = file => readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
 	const results = file => entries(file).filter(e => e.type === "custom_message" && e.customType === "background-results").flatMap(e => JSON.parse(e.content));
-	const gatedCommand = name => ({ name: "bash", args: {
-		command: `node -e "const fs=require('fs');const t=setInterval(()=>{if(fs.existsSync('${name}.gate')){clearInterval(t);fs.writeFileSync('${name}.result','${name} ready');console.log('${name} complete')}},50)"`,
-		background: true, timeout: 30,
-	} });
+
 	const complete = name => writeFileSync(join(root, `${name}.gate`), "");
 
 	// Two independent processes survive Idle and a switch to another conversation.
@@ -327,6 +390,9 @@ try {
 	assert.equal(item(await request(wiki, "builtin-list"), "embedded-browser"), undefined);
 	if (process.argv.includes("--background")) await verifyBackgroundCommands(a, b);
 	await verifyBackgroundYieldLifecycle(a);
+	for (const [count, crossProject] of [[7, false], [8, false], [8, true]]) {
+		await verifySwitchWithPendingCommand(count, crossProject);
+	}
 	assert.equal(item(state, "pi-harness-subagents"), undefined);
 	assert.match((await request(a, "builtin-toggle", { id: "pi-harness-subagents", enabled: true, version: state.documentVersion }, 400)).error, /Invalid/);
 	if (supportsDesktop) {

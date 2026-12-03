@@ -1,4 +1,3 @@
-import type { CodemodeActivity } from "../codemode-records";
 import { memo, useId, useCallback, useEffect, useRef, useState } from "react";
 import { FiChevronRight, FiFolder, FiFile, FiSearch, FiMaximize2, FiMoreHorizontal, FiPlus, FiRefreshCw, FiX } from "react-icons/fi";
 import type { BackgroundCommand, EngineeringTodo, ClientMessage, FileEntry, FileListing, ScmFileEntry, TaskProgress, UiMessage } from "../types";
@@ -19,7 +18,7 @@ function fileIconCategory(name: string): string {
 }
 
 type AttachMode = "inline";
-interface RightPanelProps extends CodemodeActivity {
+interface RightPanelProps {
 	filesOnly?: boolean;
 	selectedPath?: string;
 	taskFocusRequest?: number;
@@ -44,7 +43,7 @@ interface RightPanelProps extends CodemodeActivity {
 	onPreview: (path: string, name: string) => void;
 }
 
-export const RightPanel = memo(function RightPanel({ filesOnly = false, selectedPath, codemode, liveOutputs, toolStatuses, taskFocusRequest = 0, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, taskProgress, engineeringTodo, engineeringRequestId, backgroundCommands, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
+export const RightPanel = memo(function RightPanel({ filesOnly = false, selectedPath, taskFocusRequest = 0, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, taskProgress, engineeringTodo, engineeringRequestId, backgroundCommands, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
 	const t = useT();
 	const tabId = useId();
 	const [tab, setTab] = useState<"files" | "task">("files");
@@ -235,7 +234,7 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, selected
 			</div>
 		</div>
 		</div>
-		<div className="panel-lower" role="tabpanel" id={`${tabId}-task`} aria-labelledby={`${tabId}-task-tab`} hidden={filesOnly || tab !== "task"}><TaskProgressPanel key={conversationId} send={send} codemode={codemode} conversationId={conversationId} liveOutputs={liveOutputs} toolStatuses={toolStatuses} task={taskProgress} streaming={isStreaming} live={streamingMessage} engineeringTodo={engineeringTodo} engineeringRequestId={engineeringRequestId} backgroundCommands={backgroundCommands} cwd={cwd} messages={messages} onPreview={onPreview} /></div>
+		<div className="panel-lower" role="tabpanel" id={`${tabId}-task`} aria-labelledby={`${tabId}-task-tab`} hidden={filesOnly || tab !== "task"}><TaskProgressPanel key={conversationId} engineeringTodo={engineeringTodo} engineeringRequestId={engineeringRequestId} backgroundCommands={backgroundCommands} messages={messages} /></div>
 			{widgets.filter((w) => w.lines.length > 0).length > 0 && (
 				<div className="panel-widgets">
 					{widgets

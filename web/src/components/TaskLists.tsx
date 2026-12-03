@@ -28,23 +28,12 @@ const commandLabels = {
 	interrupted: "progressInterrupted", timed_out: "progressTimeout", stopped: "progressStopped",
 } as const;
 
-export function BackgroundList({ commands, messages, taskId, requestId }: { commands: BackgroundCommand[]; messages: UiMessage[]; taskId?: string; requestId?: string | null }) {
+export function BackgroundList({ commands, messages }: { commands: BackgroundCommand[]; messages: UiMessage[] }) {
 	const t = useT();
 	const [open, setOpen] = useState(true);
-	const [historyOpen, setHistoryOpen] = useState(false);
-	const [limit, setLimit] = useState(10);
 	const [now, setNow] = useState(Date.now);
 	const calls = useMemo(() => new Map(messages.filter(m => m.role === "assistant" && m.entryId).map(m => [m.entryId!, m])), [messages]);
-	const current: BackgroundCommand[] = [];
-	const history: BackgroundCommand[] = [];
-	for (const command of commands) {
-		const sameTask = command.engineeringTaskId ? command.engineeringTaskId === taskId
-			: !taskId && requestId && requestId === command.originatingUserEntryId;
-		if (sameTask || command.state === "background" || command.state === "foreground") current.push(command);
-		else history.push(command);
-	}
-	history.sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt));
-	const ticking = open && current.some(c => c.state === "background" || c.state === "foreground");
+	const ticking = open && commands.some(command => command.state === "background");
 	useEffect(() => {
 		if (!ticking) return;
 		setNow(Date.now());
@@ -63,13 +52,6 @@ export function BackgroundList({ commands, messages, taskId, requestId }: { comm
 	}
 	return <section className="task-section task-background">
 		<button type="button" className="task-section-heading" aria-expanded={open} onClick={() => setOpen(!open)}><FiChevronRight className={open ? "open" : ""} />{t("progressBackground")}</button>
-		{open && <>
-			{current.length > 0 && <ul className="task-command-list">{current.map(row)}</ul>}
-			{history.length > 0 && <>
-				<button type="button" className="task-section-heading task-history-heading" aria-expanded={historyOpen} onClick={() => setHistoryOpen(!historyOpen)}><FiChevronRight className={historyOpen ? "open" : ""} />{t("progressHistory")} ({history.length})</button>
-				{historyOpen && <><ul className="task-command-list history">{history.slice(0, limit).map(row)}</ul>
-					{history.length > limit && <button type="button" className="task-step-jump" onClick={() => setLimit(limit + 10)}>{t("progressMore")}</button>}</>}
-			</>}
-		</>}
+		{open && <ul className="task-command-list">{commands.map(row)}</ul>}
 	</section>;
 }

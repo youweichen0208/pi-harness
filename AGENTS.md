@@ -80,7 +80,7 @@ Engineering Skills：普通会话默认加载十三项随包 Skills，并向 add
 | **Agent Execution Trace** | `docs/architecture-core.md` | 默认开启 metadata-only 有界采集与本地 JSONL；`/trace` 可视化，`/trace-export` 导出；截断/归属失败必须降级为 unmeasured/ambiguous，不能写 0 |
 | **原生会话导出** | `docs/architecture-core.md` | `/export` 导出完整会话树 HTML，`/export jsonl` 导出当前分支；Web 只接受格式参数，受控临时文件、归属/规模预检、单次 token 与流式清理 |
 | **运行静默状态** | `docs/architecture-core.md` | 改模型无响应或长时间工具运行提示时，使用 conversationId 绑定的 agent_silence；恢复响应即清除，重试只适用于本轮未调用工具的纯文本请求 |
-| **当前任务进度** | `docs/architecture-core.md`、`docs/ui-design.md` | engineering_todo 维护当前已消费请求的待办，后台命令保留启动归属，工具步骤与 Codemode 放在执行详情。修改前读「Engineering Todo 与请求绑定」 |
+| **当前任务进度** | `docs/architecture-core.md`、`docs/ui-design.md` | engineering_todo 维护当前已消费请求的待办，后台命令保留启动归属，工具步骤与 Codemode 在聊天中查看，任务面板只展示 Todo 与后台任务。修改前读「Engineering Todo 与请求绑定」 |
 | **扩展 UI 桥** | `docs/architecture-core.md` | setWidget/setStatus/notify/select/confirm/input → 浏览器消息；dialog_response 回传 |
 | **Playground（Python 运行）** | `docs/architecture-playground.md` | 修改代码块运行入口、限制或开关时阅读：宿主自备 Python 3.9+、裸子进程（非沙箱）、首次检测到可用 Python 默认开启，保留已保存开关、HTTP+SSE、结果不持久化、不进模型上下文 |
 

@@ -2708,7 +2708,7 @@ export class ClientSession {
 	 * The active conversation is being left (new_chat / switch_conversation /
 	 * set_cwd). Runs the running-list lifecycle:
 	 *
-	 * - still streaming → it becomes a background run: ensure it is listed;
+	 * - streaming, recovering, or handling a Bash command → keep the runtime: ensure it is listed;
 	 * - idle + listed + continued → keep it (the user did continue it);
 	 * - idle + just-viewed (never prompted this visit) → ALSO kept listed, as
 	 *   long as the owning project is under its MAX_OPEN_CONVERSATIONS cap.
@@ -2730,11 +2730,7 @@ export class ClientSession {
 	 */
 	private displaceActive(): Conversation | null {
 		const conv = this.conv;
-		// An isolated reviewer can keep working while the main session is idle;
-		// retain that conversation so its review is not disposed when the user
-		// switches away without sending another prompt.
-
-		if (conv.session.isStreaming || conv.runRecovery?.pending) {
+		if (conv.session.isStreaming || conv.runRecovery?.pending || hasRunningCommand(conv.session.sessionManager)) {
 			conv.listed = true;
 			return null;
 		}

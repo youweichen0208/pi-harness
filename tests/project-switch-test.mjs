@@ -13,6 +13,12 @@ scrubHostEnv();
 
 const base = mkdtempSync(join(tmpdir(), "pi-switch-"));
 const agent = join(base, "agent");
+mkdirSync(agent);
+writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { test: {
+	api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "fixture",
+	models: [{ id: "fixture", name: "Fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+} } }));
+writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "test", defaultModel: "fixture" }));
 process.env.PI_CODING_AGENT_DIR = agent;
 const { SessionManager } = await import("@earendil-works/pi-coding-agent");
 const projects = ["short-a", "short-b", "long-c"].map((name) => join(base, name));
@@ -66,7 +72,7 @@ try {
 	console.log("PASS protocol: rapid switches, final target, failure rollback, scoped listing");
 	if (!CHROME_PATH) throw new Error("Chrome unavailable");
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
-	const page = await browser.newPage();
+	const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 	const outgoing = [];
 	let browserSocket;
 	await page.routeWebSocket("**/ws", (route) => {
@@ -120,15 +126,15 @@ try {
 	const scrollAfter = await page.locator(".messages").evaluate((el) => el.scrollTop);
 	assert(Math.abs(scrollBefore - scrollAfter) < 5, `scroll restored: ${scrollBefore} -> ${scrollAfter}`);
 	// Repeated view switches must preserve the terminal instance and render content.
-	await page.getByRole("tab", { name: /^(终端|Terminal)$/ }).click();
+	await page.locator('[data-nav-id="terminal"]').click();
 	await page.waitForSelector(".xterm-screen");
-	await page.getByRole("tab", { name: "Git", exact: true }).click();
+	await page.locator('[data-nav-id="git"]').click();
 	await page.waitForSelector(".scm-view");
 	const viewTimes = [];
 	for (let n = 0; n < 20; n++) {
 		viewTimes.push(await page.evaluate(async (view) => {
 			const start = performance.now();
-			const tab = [...document.querySelectorAll('.topbar [role="tab"]')].find((item) => view === "terminal" ? /^(终端|Terminal)$/.test(item.textContent.trim()) : item.getAttribute("aria-label") === "Git");
+			const tab = document.querySelector(`[data-nav-id="${view}"]`);
 			if (!tab) throw new Error(`Missing ${view} tab`);
 			tab.click();
 			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -141,7 +147,7 @@ try {
 	assert.equal(outgoing.filter((m) => m.type === "terminal_create").length, 1);
 	assert.equal(outgoing.filter((m) => m.type === "prompt").length, 0);
 	console.log(`Visited view content P95: ${viewTimes[18].toFixed(1)}ms; one terminal created`);
-	await page.getByRole("tab").nth(0).click();
+	await page.locator('[data-nav-id="chat"]').click();
 	await input.fill("reconnect draft");
 	browserSocket.close();
 	await page.waitForTimeout(1800);

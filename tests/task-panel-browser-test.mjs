@@ -1,4 +1,4 @@
-import { openTaskPanel, expandExecution } from "./lib/open-task-panel.mjs";
+import { openTaskPanel } from "./lib/open-task-panel.mjs";
 /** Real UI with isolated snapshots; no model requests. Run after npm run build. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -50,6 +50,7 @@ try {
 		const panel = page.locator('.task-progress:visible');
 		messages = [user]; send();
 		await panel.locator(".task-section").waitFor({state:"detached"});
+		await panel.getByText(lang === "zh" ? "暂无任务" : "No tasks to show", { exact: true }).waitFor();
 		assert.equal(await panel.locator('.task-section').count(), 0);
 		running = false; messages = []; send();
 		const list = { taskId: 'B', revision: 1, items: [
@@ -60,12 +61,13 @@ try {
 		engineeringTodo = list; send();
 		await panel.getByText(lang === 'zh' ? '已完成 1/2' : 'Completed 1/2').waitFor();
 		assert.equal(await panel.locator('.task-section').count(), 1);
+		assert.equal(await panel.locator('.task-panel-empty').count(), 0);
 		const drawer = panel.locator('.engineering-list > button');
 		await drawer.click(); assert.equal(await panel.locator('.task-outcomes').count(), 0);
 		await drawer.click();
 		engineeringTodo = { ...list, items: list.items.map(i => ({ ...i, status: 'cancelled' })) }; send();
 		await drawer.getByText(lang === 'zh' ? '已取消' : 'Cancelled').waitFor();
-		const settled = { id: 'cmd-0', assistantEntryId: 'source', engineeringTaskId: 'B', command: 'npm test', startedAt: 100, endedAt: 1100, state: 'done', output: '', cursor: 0 };
+		const settled = { id: 'cmd-0', assistantEntryId: 'source', engineeringTaskId: 'B', command: 'npm test', detachedAt: 200, startedAt: 100, endedAt: 1100, state: 'done', output: '', cursor: 0 };
 		backgroundCommands = [settled, { ...settled, id: 'other', nodeId: 'node-1', engineeringTaskId: 'A', state: 'background', endedAt: undefined },
 			...Array.from({length: 12}, (_, i) => ({ ...settled, id: 'old-' + i, engineeringTaskId: undefined, command: 'old command ' + i, endedAt: 1100+i }))];
 		messages = [{ ...records.find(m => m.id === 'commands'), entryId: 'source' }]; send();
@@ -73,97 +75,17 @@ try {
 		assert.equal((await page.evaluate(() => window.taskJumps)).at(-1).toolCallId, 'cmd-0');
 		assert.equal(await panel.locator('.task-section').count(), 2);
 		await panel.getByText(/node-1/).waitFor();
-		await panel.locator('.task-history-heading').click();
-		assert.equal(await panel.locator('.task-command-list.history li').count(), 10);
-		assert.match(await panel.locator('.history li').first().innerText(), /old command 11/);
-		await panel.getByRole('button', { name: lang === 'zh' ? '查看更多' : 'Show more' }).click();
-		assert.equal(await panel.locator('.task-command-list.history li').count(), 12);
-		assert.equal(await panel.locator('.history button').count(), 0);
-		engineeringTodo = null; send();
-		await panel.locator('.engineering-list').waitFor({ state: 'detached' });
-		assert.equal(await panel.locator('.task-section').count(), 1);
-		assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-		if (width < 500) {
-			assert.deepEqual(errors, []);
-			await page.close();
-			continue;
-		}
-		backgroundCommands = []; messages = []; send();
-		await panel.locator('.task-section').waitFor({ state: 'detached' });
+		assert.equal(await panel.locator('.task-command-list li').count(), 2);
+		assert.equal(await panel.locator('.task-history-heading, .task-execution').count(), 0);
+		engineeringTodo = null;
+		backgroundCommands = [settled, { ...settled, state: 'foreground' }];
 		messages = records; send();
-		// No overview header: the request title and lifecycle status are no longer rendered here.
-		assert.equal(await panel.locator('.task-overview').count(), 0, 'overview header is gone');
-		// No 本轮文件 section either; the step records are the only listing.
-		assert.equal(await panel.getByRole('button', { name: lang === 'zh' ? /本轮文件/ : /Files this turn/ }).count(), 0);
-		assert.equal(await panel.locator('.task-execution > button').getAttribute('aria-expanded'), 'false');
-		await expandExecution(page);
-		const readPhase = panel.locator('.task-step').first().filter({ hasText: lang === 'zh' ? '读取文件' : 'Read files' });
-		await readPhase.locator('.task-step-row').first().click();
-		// Every read is listed, in order. A single group needs no heading, and 7 items
-		// stay under the fold threshold so nothing is collapsed.
-		assert.equal(await readPhase.locator('.task-step-items .task-step-group > ul > li, .task-step-items li.command').count(), 7);
-		assert.equal(await readPhase.locator('.task-step-more').count(), 0, 'no expand control below the fold threshold');
-		send();
-		const taskTab = page.getByRole('tab', { name: lang === 'zh' ? '任务' : 'Tasks', exact: true });
-		await taskTab.focus(); await page.keyboard.press('Home'); await page.keyboard.press('End');
-		assert.equal(await taskTab.getAttribute('aria-selected'), 'true');
-		await readPhase.getByRole('button', { name: 'file-6.ts', exact: true }).click();
-		await page.waitForFunction(() => !!document.querySelector('.fp-embedded'));
-		assert(sent.some(message => JSON.stringify(message).includes('file-6.ts')), 'preview requested the expanded record');
-		await page.locator('.fp-back').click();
-		// Return to the task drawer if opening a file dismissed it.
-		if (!(await panel.isVisible())) await openTaskPanel(page, lang);
-		const commandPhase = panel.locator('.task-step').last();
-		await commandPhase.locator('.task-step-row').first().click();
-		// All six commands are listed in transcript order.
-		assert.equal(await commandPhase.locator('.task-step-items li.command').count(), 6);
-		await commandPhase.locator('.task-step-items li.command button').last().click();
-		assert.equal((await page.evaluate(() => window.taskJumps)).at(-1).toolCallId, 'cmd-5');
-		if (!(await panel.isVisible())) await openTaskPanel(page, lang);
-		// Same plan identity, different request: do not inherit expanded details.
-		taskOverride = { sourceMessageId: 'u2', title: 'Next request' }; send();
-		// Component remounts per request; the new instance starts with every phase collapsed.
-		await page.waitForFunction(() => document.querySelectorAll('.task-progress:not([hidden]) .task-step-items').length === 0);
-		assert.equal(await panel.locator('.task-step-items').count(), 0);
-		await expandExecution(page);
-		await panel.locator('.task-step-row, .task-step-toggle').first().click();
-		conversationId = `${base.conversationId}-other`; taskOverride = { title: 'Other conversation' }; send();
-		await page.waitForFunction(() => document.querySelectorAll('.task-progress:not([hidden]) .task-step-items').length === 0);
-		assert.equal(await panel.locator('.task-step-items').count(), 0, 'conversation switch resets details even with reused tool IDs');
-		conversationId = undefined;
-		// The native plan list is gone (server/plan removed): a long request title must
-		// still wrap inside the panel without a plan section or horizontal overflow.
-		taskOverride = { title: 'A long task title that wraps in the sidebar without hiding the current status or causing horizontal overflow. 检查任务状态与执行结果。', status: 'running' }; running = true; send();
-		await expandExecution(page);
-		await panel.locator('.task-step.running, .task-step.current').first().waitFor();
-		assert.equal(await panel.locator('.task-plan-step').count(), 0, 'the plan list is no longer rendered');
-		await page.screenshot({ path: `tests/scratch/task-panel-long-title-${platform}.png` });
+		await panel.locator('.task-section').first().waitFor({ state: 'detached' });
+		await panel.getByText(lang === "zh" ? "暂无任务" : "No tasks to show", { exact: true }).waitFor();
+		assert.equal(await panel.locator('.task-section').count(), 0);
 		assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-		const panelState = (status) => page.waitForFunction(expected => {
-			const visible = [...document.querySelectorAll('.task-progress')].find(el => el.getClientRects().length > 0);
-			return !!visible && visible.classList.contains(expected);
-		}, status);
-		for (const status of ['running', 'failed', 'cancelled', 'done']) {
-			taskOverride = { status }; running = status === 'running'; send();
-			await panelState(status);
-		}
-		messages = [...records, { id: 'limited', role: 'assistant', stopReason: 'length', content: [{ type: 'text', text: 'Partial response' }] }]; taskOverride = undefined; send();
-		await panelState('failed');
-		// Offline status is not completion. Reconnect uses the authoritative snapshot.
-		messages = records; running = true; send();
-		await panelState('running');
-		await socket.close({ code: 1000, reason: 'task panel regression' });
-		assert.equal(await page.evaluate(() => [...document.querySelectorAll('.task-progress')].some(el => el.getClientRects().length > 0 && el.classList.contains('running'))), true, 'disconnect keeps the last authoritative state');
-		running = false;
-		await panelState('done');
-		// A retained Codemode record without taskProgress must not imply global success.
-		taskOverride = null;
-		projection = { history: [user, { id: 'cm-a', role: 'assistant', content: [{ type: 'toolCall', id: 'cm', name: 'codemode', argumentsText: '{"code":"return 1"}' }] }, { id: 'cm-r', role: 'toolResult', toolCallId: 'cm', toolName: 'codemode', content: [], codemode: { calls: [], totalCalls: 0 } }], live: [] }; send();
-		await expandExecution(page);
-		await panel.locator('.cm-record-group').waitFor();
-		assert.equal(await panel.locator('.task-step, .task-plan-step').count(), 0);
 		assert.deepEqual(errors, []);
 		await page.close();
 	}
-	console.log('PASS task sidebar: empty/running states, no overview or files section, full untruncated step records, preview/jumps, request isolation, keyboard tabs, reconnect lifecycle and Codemode-only history (Web/macOS/Windows shells)');
+	console.log('PASS task sidebar only shows Todo and background tasks across shells and widths');
 } finally { await browser?.close(); await harness?.stop(); rmSync(root, { recursive: true, force: true }); }

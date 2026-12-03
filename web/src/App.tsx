@@ -105,6 +105,8 @@ import {
 } from "./sounds";
 
 export interface PendingAttachment extends PromptAttachment {
+	marker?: string;
+	pasteState?: "reading" | "failed";
 	path: string;
 	name: string;
 	mode: "inline" | "reference" | "lines";
@@ -1172,11 +1174,16 @@ export function App() {
 	// -- pasted / dropped / uploaded images (no workspace path) ---------------
 	const pasteImageId = useRef(0);
 	const lastVisionWarn = useRef(0);
-	const appendAttachment = (attachment: PendingAttachment, owner: string) => {
-		if (owner === attachmentKey.current) setAttachments((prev) => [...prev, attachment]);
-		else attachmentDrafts.current.set(owner, [...(attachmentDrafts.current.get(owner) ?? []), attachment]);
+	const updateAttachmentDraft = (owner: string, update: (items: PendingAttachment[]) => PendingAttachment[]) => {
+		if (owner === attachmentKey.current) setAttachments(update);
+		else attachmentDrafts.current.set(owner, update(attachmentDrafts.current.get(owner) ?? []));
 	};
-	const attachImage = (img: ProcessedImage, owner: string) => {
+	const appendAttachment = (attachment: PendingAttachment, owner: string, reservedKey?: string) => {
+		updateAttachmentDraft(owner, items => reservedKey
+			? items.map(item => item.key === reservedKey ? { ...item, ...attachment, key: reservedKey, pasteState: undefined } : item)
+			: [...items, attachment]);
+	};
+	const attachImage = (img: ProcessedImage, owner: string, reservedKey?: string) => {
 		// Warn when the current model can't see images — the image would still
 		// be attached but silently ignored by the provider. Throttled so adding
 		// several images at once produces one notice, not a stack.
@@ -1195,7 +1202,7 @@ export function App() {
 				mode: "inline",
 				imageData: img.data,
 				mimeType: img.mimeType,
-			}, owner);
+			}, owner, reservedKey);
 	};
 	const addImageFiles = async (files: File[], owner = attachmentKey.current) => {
 		for (const f of files) {
@@ -1212,7 +1219,7 @@ export function App() {
 	/** Keep in sync with MAX_UPLOAD_BYTES in agent-service.ts. */
 	const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 	const uploadId = useRef(0);
-	const attachLocalFile = async (f: File, owner: string) => {
+	const attachLocalFile = async (f: File, owner: string, reservedKey?: string) => {
 		if (f.size > MAX_UPLOAD_BYTES) {
 			pushNotice(
 				"warning",
@@ -1242,7 +1249,8 @@ export function App() {
 				fileData: base64,
 				size: f.size,
 				mimeType: f.type || undefined,
-			}, owner);
+			}, owner, reservedKey);
+		return true;
 	};
 	const addLocalFiles = async (files: File[]) => {
 		const owner = attachmentKey.current;
@@ -1255,6 +1263,22 @@ export function App() {
 				await attachLocalFile(f, owner);
 			}
 		}
+	};
+
+	const addPastedFile = async (file: File, marker: string) => {
+		const owner = attachmentKey.current;
+		const key = randomUuid();
+		appendAttachment({ key, marker, pasteState: "reading", name: file.name, path: "", mode: "inline" }, owner);
+		try {
+			if (isRasterImage(file.type)) {
+				const image = await fileToProcessedImage(file);
+				if (!image || image.size > 2 * 1024 * 1024) throw new Error();
+				attachImage(image, owner, key);
+				return;
+			}
+			if (file.size && await attachLocalFile(file, owner, key)) return;
+		} catch { /* The chip keeps the failed file identifiable and removable. */ }
+		updateAttachmentDraft(owner, items => items.map(item => item.key === key ? { ...item, pasteState: "failed" } : item));
 	};
 
 	// Edit-and-re-ask: the server branches at that message and re-asks
@@ -1626,6 +1650,7 @@ export function App() {
 								onRemoveAttachment={removeAttachmentCb}
 								onAddImageFiles={addImageFilesCb}
 								onAddLocalFiles={addLocalFilesCb}
+								onAddPastedFile={addPastedFile}
 								onNotice={pushNotice}
 								onManageModels={openManageModels}
 								onImageSettings={() => { setSettingsInitialTab("native-mcp"); setSettingsOpen(true); }}
@@ -1698,9 +1723,6 @@ export function App() {
 						>
 							<div className="file-list-host" hidden={inlinePreviewHere}>
 								<RightPanel
-									codemode={conversationState?.codemode}
-									liveOutputs={chat.liveOutputs}
-									toolStatuses={chat.toolStatuses}
 									onSearchFiles={openFileSearch}
 									active={!codePreview && !filesCollapsed && !inlinePreviewHere && !switching && (!filesOverlay || drawer === "right")}
 									send={send}

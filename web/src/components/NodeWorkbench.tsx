@@ -1,7 +1,7 @@
 import { copyText } from "../clipboard";
 import { NodeKeyPicker } from "./NodeKeyPicker";
 import { FolderPickerModal } from "./FolderPickerModal";
-import { FiTerminal, FiFolder, FiPlus, FiArrowRight, FiSearch, FiX, FiEye, FiEyeOff } from "react-icons/fi";
+import { FiLayers, FiFileText, FiRefreshCw, FiTerminal, FiFolder, FiPlus, FiArrowRight, FiSearch, FiX, FiEye, FiEyeOff } from "react-icons/fi";
 import { useDialogFocus } from "../use-dialog-focus";
 import { NodeAgentPanel } from "./NodeAgentPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -23,7 +23,7 @@ export function NodeWorkbench({ send, active, dirBrowse }: { send: (msg: ClientM
 	const t = useT();
 	const [sources, setSources] = useState<NodeSource[]>([]);
 	const [detected, setDetected] = useState<Partial<NodeSource>[]>([]);
-	const [sourceView, setSourceView] = useState(false);
+	const [sourceView, setSourceView] = useState(true);
 	const [sourceSync, setSourceSync] = useState(true);
 	const [detectedDone, setDetectedDone] = useState(false);
 	const [sourceDraft, setSourceDraft] = useState<{ kind: "xshell" | "ssh"; path: string } | null>(null);
@@ -203,7 +203,7 @@ export function NodeWorkbench({ send, active, dirBrowse }: { send: (msg: ClientM
 		window.addEventListener("pi-node-event", listener);
 		return () => window.removeEventListener("pi-node-event", listener);
 	}, [request, t, showCredential]);
-	const filtered = useMemo(() => nodes.filter((n) => `${n.name} ${n.host} ${n.username}`.toLowerCase().includes(search.toLowerCase())), [nodes, search]);
+	const filtered = useMemo(() => nodes.filter((n) => `${n.name} ${n.host} ${n.username} ${n.group}`.toLowerCase().includes(search.trim().toLowerCase())), [nodes, search]);
 	const groups = useMemo(() => [...new Set(filtered.map((n) => n.group))], [filtered]);
 	const listFiles = (target: string) => { const id = request("list", selected, { path: target }, activeTab?.id, activeTab?.conversationId); if (id) latestList.current.set(selected, id); };
 	const openFile = (target: string) => { const id = request("read", selected, { path: target }, activeTab?.id, activeTab?.conversationId); if (id) latestRead.current.set(selected, id); };
@@ -219,27 +219,47 @@ export function NodeWorkbench({ send, active, dirBrowse }: { send: (msg: ClientM
 	const addButton = <button onClick={() => setSourceView(true)} aria-label={t("nodeAdd")} title={t("nodeAdd")}><FiPlus aria-hidden="true" /></button>;
 	const importButton = <label className="node-secondary">{t("nodeImportJson")}<input type="file" accept="application/json,.json" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; try { const data = JSON.parse(await f.text()); request("import", undefined, { nodes: data.nodes }); } catch { setError(t("nodeInvalidJson")); } e.target.value = ""; }} /></label>;
 	const sourceCards = <div className={`node-source-page node-simple-start ${manageOpen ? "managing" : ""}`}>
-		<h2>{t("nodeAdd")}</h2><p className="node-muted">{t("nodeSimpleIntro")}</p>
+		<header className="node-overview-heading"><FiTerminal aria-hidden="true" /><div><h2>{t("nodeOverviewTitle")}</h2><p>{t("nodeOverviewIntro")}</p></div></header>
 		<div className="node-entry-options">
 			<button onClick={() => { setDraft(draftNode()); setSecret(""); }}><FiTerminal aria-hidden="true" /><FiArrowRight className="node-entry-arrow" aria-hidden="true" /><strong>{t("nodeSshEntry")}</strong><span>{t("nodeSshHint")}</span></button>
-			<button onClick={() => { setSourceSync(true); setSourceDraft({ kind: "xshell", path: detected.find(s => s.kind === "xshell")?.path ?? "" }); }}><FiFolder aria-hidden="true" /><FiArrowRight className="node-entry-arrow" aria-hidden="true" /><strong>{t("nodeXshellEntry")}</strong><span>{t("nodeXshellHint")}</span></button>
+			<button onClick={() => { setSourceSync(true); setSourceDraft({ kind: "ssh", path: detected.find(s => s.kind === "ssh")?.path ?? "" }); }}><FiFileText aria-hidden="true" /><strong>{t("nodeSshConfig")}</strong><span>{t("nodeConfigHint")}</span></button>
+			<button onClick={() => { setSourceSync(true); setSourceDraft({ kind: "xshell", path: detected.find(s => s.kind === "xshell")?.path ?? "" }); }}><FiFolder aria-hidden="true" /><strong>{t("nodeXshellEntry")}</strong><span>{t("nodeXshellHint")}</span></button>
+			<button onClick={() => { setManageOpen(true); request("source_detect"); }}><FiRefreshCw aria-hidden="true" /><strong>{t("nodeScan")}</strong><span>{t("nodeScanHint")}</span></button>
 		</div>
-		<details className="node-advanced" open={manageOpen}><summary onClick={e => { e.preventDefault(); setManageOpen(!manageOpen); }}>{t("nodeSourceManage")}{sources.length > 0 && ` · ${sources.length}`}</summary>
 		{detectedDone && !detected.length && !sources.length && <p className="node-muted">{t("nodeNoSources")}</p>}
 		{[...sources, ...detected.filter(d => !sources.some(s => s.path === d.path))].map(s => <section className="node-source-card" key={s.path}>
 			<header><strong>{s.kind === "xshell" ? "Xshell" : "SSH config"}</strong><small>{t("nodeSyncInfo", { n: s.count ?? 0, g: s.groups ?? 0 })}</small>{s.id && <span className={`node-sync-badge ${s.error ? "error" : s.enabled ? "enabled" : ""}`}>{t(s.error ? "nodeSyncFailed" : s.enabled ? "nodeSyncActive" : "nodeSyncPaused")}</span>}</header><code>{s.path}</code>
 			{s.error && <p className="node-error" role="alert">{s.error}</p>}
 			<div className="node-actions">{s.id ? <><button onClick={() => request("source_sync", undefined, { id: s.id })}>{t("nodeSyncNow")}</button><button onClick={() => request("source_toggle", undefined, { id: s.id, enabled: !s.enabled })}>{t(s.enabled ? "nodeSyncPause" : "nodeSyncResume")}</button></> : <button onClick={() => { setSourceSync(true); setSourceDraft({ kind: s.kind ?? "ssh", path: s.path ?? "" }); }}>{t("nodeAddSource")}</button>}</div>
 		</section>)}
-		<div className="node-actions"><button onClick={() => { setSourceSync(true); setSourceDraft({ kind: "ssh", path: detected.find(s => s.kind === "ssh")?.path ?? "" }); }}>{t("nodeSshConfig")}</button><button onClick={() => request("source_detect")}>{t("nodeDetect")}</button>{importButton}</div>
+		<details className="node-advanced" open={manageOpen}><summary onClick={e => { e.preventDefault(); setManageOpen(!manageOpen); }}>{t("nodeSourceManage")}</summary>
+			<div className="node-actions">{importButton}<button onClick={() => request("import_legacy")}>{t("nodeImportLegacy")}</button></div>
 		</details>
+		<section className="node-inventory">
+			<h3>{t("nodeInventory")} <small>{filtered.length}</small></h3>
+			{filtered.length ? <div className="node-inventory-scroll"><table>
+				<thead><tr>{(["nodeName", "nodeAddress", "nodeGroup", "nodeConnectionStatus", "nodeSourceLabel", "nodeConnect"] as const).map(key => <th scope="col" key={key}>{t(key)}</th>)}</tr></thead>
+				<tbody>{filtered.map(n => {
+					const origin = sources.find(s => s.id === n.sourceId);
+					const status = connections[n.id];
+					return <tr key={n.id}>
+						<th scope="row"><button onClick={() => { setSelected(n.id); setSourceView(false); }}>{n.name}</button></th>
+						<td><code>{n.username}@{n.host}:{n.port}</code></td><td>{n.group}</td>
+						<td><i className={`node-dot ${status ?? "offline"}`} />{t(n.sourceMissing ? "nodeSourceMissing" : hardUnsupported(n) ? "nodeUnsupported" : status === "connected" ? "nodeConnected" : status === "connecting" ? "nodeConnecting" : "nodeDisconnected")}</td>
+						<td>{origin ? origin.kind === "ssh" ? "SSH config" : "Xshell" : n.sourceId ? "—" : t("nodeManualOrigin")}</td>
+						<td><button aria-label={`${t("nodeOpenWorkbench")} · ${n.name}`} disabled={n.sourceMissing || hardUnsupported(n) || status === "connecting"} onClick={() => openNode(n)}><FiTerminal aria-hidden="true" /></button></td>
+					</tr>;
+				})}</tbody>
+			</table></div> : <p className="node-muted">{t(search.trim() ? "nodeSearchEmpty" : "nodeListEmpty")}</p>}
+		</section>
 	</div>;
 	return <div className={`node-workbench node-agent-open ${workspace && node ? "node-workspace-open" : ""}`}>
 		{error && !credentialNode && <div className="node-global-message node-error" role="alert">{error}<button aria-label={t("close")} onClick={() => setError("")}>×</button></div>}
 		{notice && !error && !credentialNode && <div className="node-global-message node-notice" role="status">{notice}<button aria-label={t("close")} onClick={() => setNotice("")}>×</button></div>}
 		{!workspace && <aside className="node-sidebar"><header><strong>{t("nodeWorkbench")}</strong>{addButton}</header><div className="node-search-field"><FiSearch aria-hidden="true" /><input aria-label={t("nodeSearch")} placeholder={t("nodeSearch")} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+			<button className="node-all" aria-current={sourceView || !node ? "page" : undefined} onClick={() => { setSourceView(true); setSearch(""); }}><FiLayers aria-hidden="true" />{t("nodeAll")}<span>{nodes.length}</span></button>
 			{sources.map((s) => <button className={`node-source-status ${s.enabled && !s.error ? "enabled" : ""}`} key={s.id} onClick={() => { setSourceView(true); setManageOpen(true); }}><span className={`node-dot ${s.error ? "connecting" : s.enabled ? "connected" : "offline"}`} />{s.kind === "xshell" ? "Xshell" : "SSH config"}<small>{s.error || (s.lastSync ? new Date(s.lastSync).toLocaleTimeString() : "…")}</small></button>)}
-			<div className="node-list">{!filtered.length && <p className="node-list-empty" role="status">{t(search.trim() ? "nodeSearchEmpty" : "nodeListEmpty")}</p>}{groups.map((group) => <section key={group}><h3>{group}<span>{filtered.filter((n) => n.group === group).length}</span></h3>{filtered.filter((n) => n.group === group).map((n) => <div className={`node-item ${selected === n.id ? "selected" : ""}`} key={n.id}><button aria-current={selected === n.id && !sourceView ? "true" : undefined} title={`${n.name} · ${n.username}@${n.host}:${n.port}`} onClick={() => { setSelected(n.id); setSourceView(false); }}><span className={`node-dot ${connections[n.id] ?? "offline"}`} />{n.name}<small>{n.username}@{n.host}:{n.port}</small></button>{(n.sourceMissing || n.authStatus || n.unsupported?.length || n.auth === "password" && !n.hasSecret) && <span className="node-badge">{t(n.sourceMissing ? "nodeSourceMissing" : hardUnsupported(n) ? "nodeUnsupported" : n.authStatus === "source" ? "nodeAuthSource" : n.authStatus === "locked" ? "nodeAuthLocked" : n.authStatus === "local" ? "nodeAuthLocal" : "nodeMissingSecret")}</span>}{!n.sourceId && <button title={t("nodeEdit")} onClick={() => { setDraft(n); setSecret(""); }}>⋯</button>}</div>)}</section>)}</div>
+			<div className="node-list">{!filtered.length && <p className="node-list-empty" role="status">{t(search.trim() ? "nodeSearchEmpty" : "nodeListEmpty")}</p>}{groups.map((group) => <section key={group}><h3>{group}<span>{filtered.filter((n) => n.group === group).length}</span></h3>{filtered.filter((n) => n.group === group).map((n) => <div className={`node-item ${!sourceView && selected === n.id ? "selected" : ""}`} key={n.id}><button aria-current={selected === n.id && !sourceView ? "true" : undefined} title={`${n.name} · ${n.username}@${n.host}:${n.port}`} onClick={() => { setSelected(n.id); setSourceView(false); }}><span className={`node-dot ${connections[n.id] ?? "offline"}`} />{n.name}<small>{n.username}@{n.host}:{n.port}</small></button>{(n.sourceMissing || n.authStatus || n.unsupported?.length || n.auth === "password" && !n.hasSecret) && <span className="node-badge">{t(n.sourceMissing ? "nodeSourceMissing" : hardUnsupported(n) ? "nodeUnsupported" : n.authStatus === "source" ? "nodeAuthSource" : n.authStatus === "locked" ? "nodeAuthLocked" : n.authStatus === "local" ? "nodeAuthLocal" : "nodeMissingSecret")}</span>}{!n.sourceId && <button title={t("nodeEdit")} onClick={() => { setDraft(n); setSecret(""); }}>⋯</button>}</div>)}</section>)}</div>
 			<footer><button onClick={() => { setSourceView(true); setManageOpen(true); }}>{t("nodeSourceManage")}</button><details><summary aria-label={t("nodeMoreActions")}>⋯</summary>{importButton}<button onClick={() => request("import_legacy")}>{t("nodeImportLegacy")}</button><button onClick={() => { const clean = nodes.map(({ hasSecret, fingerprint, sourceId, sourceKey, sourceMissing, ...rest }) => rest); const url = URL.createObjectURL(new Blob([JSON.stringify({ nodes: clean }, null, 2)], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = "pi-nodes.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>{t("nodeExport")}</button></details></footer>
 		</aside>}
 		{!workspace && (sourceView || !node ? sourceCards : <section className="node-detail">
