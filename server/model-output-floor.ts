@@ -181,9 +181,19 @@ export function withOutputTokenFloor(runtime: ModelRuntime, env: NodeJS.ProcessE
 	return facade;
 }
 
+const assumedReasoning = new WeakSet<object>();
+export function nativeReasoning(model: Model<Api>) {
+	return !assumedReasoning.has(model) && model.reasoning;
+}
+
 export function withReasoningEnabled(runtime: ModelRuntime): ModelRuntime {
 	if (reasoningWrapped.has(runtime)) return runtime;
-	const enable = <T extends AnyModel | undefined>(value: T): T => !value || (value.type && value.type !== "chat") || value.reasoning ? value : { ...value, reasoning: true };
+	const enable = <T extends AnyModel | undefined>(value: T): T => {
+		if (!value || (value.type && value.type !== "chat") || value.reasoning) return value;
+		const enabled = { ...value, reasoning: true };
+		assumedReasoning.add(enabled);
+		return enabled;
+	};
 	const single = new Set(["getModel", "getModelOfType", "getPhysicalModel"]);
 	const lists = new Set(["getModels", "getModelsOfType", "getAllModels", "getAvailableSnapshot"]);
 	const asyncLists = new Set(["getAvailable", "getAvailableOfType", "getAllAvailable"]);

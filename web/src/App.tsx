@@ -1306,12 +1306,13 @@ export function App() {
 						model: model ?? null,
 						conversationId: conversationState.conversationId,
 						runSettings: conversationState.runSettings,
+						thinkingStatus: conversationState.thinkingStatus,
 						routedModel: conversationState?.routedModel,
 				  }
 				: null,
 		// Deps are the STABLE inner refs (server reuses them across snapshots),
 		// so the object identity survives token deltas and ChatInput's memo holds.
-		[model, conversationState?.routedModel, conversationState?.conversationId, conversationState?.runSettings?.autoCompaction, conversationState?.runSettings?.autoRetry, conversationState?.runSettings?.repetitionProtection, conversationState?.runSettings?.cacheWarming],
+		[model, conversationState?.thinkingStatus?.mode, conversationState?.thinkingStatus?.level, conversationState?.routedModel, conversationState?.conversationId, conversationState?.runSettings?.autoCompaction, conversationState?.runSettings?.autoRetry, conversationState?.runSettings?.repetitionProtection, conversationState?.runSettings?.cacheWarming],
 	);
 	useEffect(() => {
 		if (isWikiWindow || !model || chat.modelsLoading || !chat.models.some(item => item.id === `${model.provider}/${model.id}`)) return;
@@ -1710,10 +1711,12 @@ export function App() {
 									widgets={chat.widgets}
 									messages={conversationState?.messages ?? []}
 									streamingMessage={conversationState?.streamingMessage ?? null}
+									engineeringTodo={conversationState?.engineeringTodo}
+									engineeringRequestId={conversationState?.engineeringRequestId}
+									backgroundCommands={conversationState?.backgroundCommands}
 									taskProgress={conversationState?.taskProgress}
 									isStreaming={conversationState?.isStreaming}
 									conversationId={chat.activeConversationId}
-									agentSilence={chat.agentSilence}
 									cwd={chat.state?.cwd ?? ""}
 									onAttach={(path, name, mode, isDir) => {
 										setDrawer(null);

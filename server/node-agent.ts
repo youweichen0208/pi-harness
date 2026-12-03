@@ -1,3 +1,4 @@
+import { attachIsolatedThinking, thinkingStatus } from "./automatic-thinking.js";
 import { withOutputTokenFloor } from "./model-output-floor.js";
 import { bindCacheWarming, cacheWarmingSettings, cacheWarmingView } from "./cache-warming.js";
 import { modelConfigurationChanged, modelSourcesFor, type ModelSourceSync } from "./model-source-sync.js";
@@ -115,6 +116,7 @@ export class NodeAgent {
 		} catch (error) { await this.disposeSession(session); throw error; }
 		if (this.lifetime.signal.aborted || generation !== this.generation) { await this.disposeSession(session); throw new Error("节点 Agent 已关闭"); }
 		this.session = session;
+		attachIsolatedThinking(session, { dataDir: this.dataDir, sources: this.sources, changed: () => this.refresh() }, this.id);
 		// The SDK writes a new session file only after the first reply, so remember
 		// an explicit "new conversation" until then; otherwise a reconnect would
 		// continueRecent() straight back into the previous history.
@@ -168,7 +170,7 @@ export class NodeAgent {
 		const session = this.session;
 		if (!session) return;
 		const stats = session.getSessionStats();
-		this.set({ stats: { totalMessages: stats.totalMessages, tokens: stats.tokens, cost: stats.cost, contextUsage: stats.contextUsage ?? { tokens: null, contextWindow: 0, percent: null }, cacheWarming: cacheWarmingView(session) },
+		this.set({ thinkingStatus: thinkingStatus(session), stats: { totalMessages: stats.totalMessages, tokens: stats.tokens, cost: stats.cost, contextUsage: stats.contextUsage ?? { tokens: null, contextWindow: 0, percent: null }, cacheWarming: cacheWarmingView(session) },
 			messages: this.retain(session.messages.slice(-200).map((message, index) => serializeMessage(message, Math.max(0, session.messages.length - 200) + index)).filter((message): message is UiMessage => !!message)),
 			model: session.model ? { id: session.model.id, provider: session.model.provider, name: session.model.name } : undefined,
 			models: session.modelRuntime.getAvailableSnapshot().filter(model => this.sources?.visible(model.provider) ?? isSelectableProvider(model.provider)).map(model => ({ id: model.id, provider: model.provider, name: model.name })) });

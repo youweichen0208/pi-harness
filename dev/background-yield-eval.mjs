@@ -67,9 +67,9 @@ try {
 	writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { "yield-eval": {
 		api: connection.api, baseUrl: `http://127.0.0.1:${port}`, apiKey: connection.key,
 		headers: connection.headers, authHeader: connection.authHeader, compat: connection.providerCompat,
-		models: [{ id: modelId, reasoning: true, input: connection.input, contextWindow: connection.contextWindow, maxTokens: connection.maxTokens, compat: connection.compat }],
+		models: [{ id: modelId, reasoning: connection.reasoning, input: connection.input, contextWindow: connection.contextWindow, maxTokens: connection.maxTokens, compat: connection.compat }],
 	} } }), { mode: 0o600 });
-	writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "yield-eval", defaultModel: modelId, defaultThinkingLevel: "medium", cacheWarming: "off", retry: { enabled: false }, compaction: { enabled: false } }));
+	writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "yield-eval", defaultModel: modelId, cacheWarming: "off", retry: { enabled: false }, compaction: { enabled: false } }));
 	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: work, PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agent, HOME: home, USERPROFILE: home, PI_WEB_TOKEN: "" } });
 	ws = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
 	await new Promise((yes, no) => { ws.once("open", yes); ws.once("error", no); });
@@ -98,6 +98,7 @@ try {
 	};
 	send({ type: "hello", clientId: "background-yield-live", protocolVersion: PROTOCOL_VERSION });
 	await wait(() => state?.model?.id === modelId && !state.tree?.verifying);
+	report.thinkingLevel = state.thinkingLevel;
 	send({ type: "prompt", text: prompt, requestId: "yield-live" });
 	await wait(() => settled);
 	// Observe an additional quiet window to detect duplicate completion-triggered turns.

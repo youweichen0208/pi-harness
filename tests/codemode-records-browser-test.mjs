@@ -1,3 +1,4 @@
+import { openTaskPanel, expandExecution } from "./lib/open-task-panel.mjs";
 /** Mock wire messages, real UI; no external model calls. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
@@ -35,9 +36,10 @@ try {
 		});
 		await page.addInitScript(({ platform, lang }) => { if (platform !== 'web') window.electronAPI = { platform, windowAction() {}, onWindowState() { return () => {}; } }; localStorage.setItem('pi-left-collapsed', 'true'); localStorage.setItem('pi-harness:lang', lang); }, { platform, lang });
 		await page.goto(`http://127.0.0.1:${harness.port}`);
-		await page.locator('.header-task-progress').click();
+		await openTaskPanel(page, lang);
 		const sidebar = page.locator('.task-progress:visible');
 		const group = sidebar.locator('[data-codemode-group="cm"]');
+		await expandExecution(page);
 		await group.waitFor(); delta(calls(12));
 		await group.locator('.cm-record-row').first().waitFor();
 		assert.equal(await group.locator('.cm-record-row').count(), 8);
@@ -50,7 +52,7 @@ try {
 		const chatCard = page.locator('.codemode-card[data-tool-call-id="cm"]');
 		if (width < 1000) await page.locator('.drawer-backdrop').click({ position: { x: 5, y: 5 } });
 		if (await chatCard.locator('.codemode-head').getAttribute('aria-expanded') === 'true') await chatCard.locator('.codemode-head').click();
-		if (width < 1000) await page.locator('.header-task-progress').click();
+		if (width < 1000) await openTaskPanel(page, lang);
 		await group.locator('.cm-record-row').last().click();
 		await chatCard.locator('.codemode-tabs').waitFor();
 		assert.equal(await chatCard.locator('.codemode-head').getAttribute('aria-expanded'), 'true');
@@ -88,7 +90,7 @@ try {
 		await group.locator('[aria-label="Cancelled"]').waitFor(); await group.locator('[aria-label="Unfinished"]').waitFor();
 		messages.push({ ...user, id: 'u2' }); send(); await group.waitFor({ state: 'detached' });
 		// Restoring historical state reconstructs its group, initially folded.
-		messages.pop(); send(); await group.waitFor();
+		messages.pop(); send(); await expandExecution(page); await group.waitFor();
 		assert.equal(await group.locator('.cm-record-heading').getAttribute('aria-expanded'), 'false');
 		await group.locator('.cm-record-heading').click();
 		assert.equal(await group.locator('.cm-record-row').count(), 2);

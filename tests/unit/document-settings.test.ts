@@ -14,13 +14,15 @@ function settingsFile() {
 describe("document extension settings", () => {
 	it("defaults to lazy enabled and observes external disables while retaining other settings", () => {
 		const file = settingsFile();
-		expect(getDocumentSettings()).toEqual({ backgroundEnabled: true, desktopDefaultEnabled: true, browserGlobalEnabled: false });
+		expect(getDocumentSettings()).toEqual({ backgroundEnabled: true, desktopDefaultEnabled: true, browserGlobalEnabled: true });
 		writeFileSync(file, JSON.stringify({ pdfEnabled: false, okfEnabled: true, databaseEnabled: false, futureOption: "keep" }));
 		expect(getDocumentSettings().backgroundEnabled).toBe(true);
 		updateDocumentSettings({ backgroundEnabled: false });
-		expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ backgroundEnabled: false, desktopDefaultEnabled: true, browserGlobalEnabled: false, futureOption: "keep" });
-		updateDocumentSettings({ browserGlobalEnabled: true });
-		expect(getDocumentSettings()).toEqual({ backgroundEnabled: false, desktopDefaultEnabled: true, browserGlobalEnabled: true });
+		expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ backgroundEnabled: false, desktopDefaultEnabled: true, browserGlobalEnabled: true, futureOption: "keep" });
+		updateDocumentSettings({ browserGlobalEnabled: false });
+		expect(getDocumentSettings()).toEqual({ backgroundEnabled: false, desktopDefaultEnabled: true, browserGlobalEnabled: false });
+		updateDocumentSettings({ backgroundEnabled: true });
+		expect(getDocumentSettings().browserGlobalEnabled).toBe(false);
 		expect(JSON.parse(readFileSync(file, "utf8")).futureOption).toBe("keep");
 	});
 	it("does not enable features or replace configuration when a saved file is invalid", () => {

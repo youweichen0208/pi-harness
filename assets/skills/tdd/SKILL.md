@@ -19,7 +19,7 @@ See [tests.md](tests.md) for examples and [mocking.md](mocking.md) for mocking g
 
 A **seam** is the public boundary you test at: the interface where you observe behavior without reaching inside. Tests live at seams, never against internals.
 
-For Feature and Complex work, record the seams in the design and confirm them with that design's single approval. Give each proposed seam a one-line note on what it catches and what it misses. For a Quick Fix, use an existing public seam that reaches the reported behavior without another approval round. Ask separately only when choosing the seam itself changes a public contract or creates a consequential new interface.
+For Feature and Complex work, record the seams in the design and confirm them with that design's single approval. Give each proposed seam a one-line note on what it catches and what it misses. For a localized fix, use an existing public seam that reaches the reported behavior without another approval round. Ask separately only when choosing the seam itself changes a public contract or creates a consequential new interface.
 
 When the shape of that interface is in question, find `codebase-design` by name in the current session's `<available_skills>` and read its actual `<location>` with the native read tool. Use the selected copy's shared module, interface, depth, seam, adapter, leverage, and locality vocabulary; never derive its path from this Skill's directory.
 

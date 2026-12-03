@@ -79,7 +79,8 @@ try {
 	await waitFor(() => state?.sessionId && state.model?.id === "trace-model");
 	send({ type: "prompt", requestId: "trace-host-request", text: "Run the controlled bash step, then reply TRACE_DONE. " + "Archival context. ".repeat(1000) });
 	await waitFor(() => received.some(message => message.type === "prompt_result" && message.requestId === "trace-host-request" && message.ok));
-	send({ type: "prompt", requestId: "trace-host-queued", text: "Queue a follow-up within the traced run. " + "Retained recent context. ".repeat(500), queue: true });
+	await waitFor(() => requests.length === 2); // Queue during the reply after the controlled tool finishes.
+	send({ type: "prompt", requestId: "trace-host-queued", text: "Queue a follow-up within the traced run. " + "Retained recent context. ".repeat(500), queue: !process.argv.includes("--steer") });
 	await waitFor(() => received.some(message => message.type === "prompt_result" && message.requestId === "trace-host-queued" && message.ok));
 	await waitFor(() => state?.isStreaming === false && state.messages.some(message => message.role === "toolResult" && message.toolCallId === "call-trace") && state.messages.filter(message => message.role === "assistant" && message.content.some(block => block.type === "text" && block.text.includes("TRACE_DONE"))).length >= 2);
 	assert.equal(requests.length, 3, "mock runs the direct tool flow and one queued follow-up");
@@ -87,9 +88,24 @@ try {
 	const traceView = await waitFor(() => received.find(message => message.type === "trace_result" && message.reqId === "trace-view"));
 	assert.equal(traceView.trace.runs.length, 1, "run containing a queued prompt remains visible in its conversation");
 	assert(traceView.trace.runs.every(run => run.conversationId === state.conversationId));
+	const queued = traceView.trace.hostRequests.find(request => request.hostRequestId === "trace-host-queued");
+	assert.equal(queued.terminal, "completed");
+	assert.equal(queued.runId, traceView.trace.runs[0].runId);
+	assert.equal(queued.metrics.queue_wait_ms.status, "measured");
+	assert(queued.metrics.queue_wait_ms.value >= 0);
+	const previous = requests.length;
+	send({ type: "prompt", requestId: "trace-after-queue", text: "Reply TRACE_DONE again." });
+	await waitFor(() => requests.length === previous + 1 && !state.isStreaming && state.messages.filter(message => message.role === "assistant" && message.content.some(block => block.type === "text" && block.text.includes("TRACE_DONE"))).length >= 3);
+	send({ type: "trace_get", reqId: "trace-next", conversationId: state.conversationId });
+	const nextView = await waitFor(() => received.find(message => message.type === "trace_result" && message.reqId === "trace-next"));
+	const next = nextView.trace.hostRequests.find(request => request.hostRequestId === "trace-after-queue");
+	assert.equal(next.mappingStatus, "measured");
+	assert.equal(next.terminal, "completed");
+	assert.equal(next.metrics.queue_wait_ms.status, "measured");
+	assert(nextView.trace.hostRequests.every(request => request.runId || request.terminal));
 	// Manual native compaction runs outside an Agent loop and must still appear in Trace.
 	send({ type: "prompt", requestId: "trace-compact", text: "/compact" });
-	await waitFor(() => requests.length === 4);
+	await waitFor(() => requests.length === 5);
 	await waitFor(() => readFileSync(state.sessionFile, "utf8").includes('"type":"compaction"'));
 	send({ type: "trace_get", reqId: "trace-after-compact", conversationId: state.conversationId });
 	const compactView = await waitFor(() => received.find(message => message.type === "trace_result" && message.reqId === "trace-after-compact"));
@@ -109,10 +125,10 @@ assert(readdirSync(join(dataDir, "traces")).some(name => name.endsWith(".jsonl")
 const session = Object.values(trace.clients)[0].sessions;
 const sessionTrace = Object.values(session).find(trace => trace.runs.length > 0);
 assert.equal(Object.keys(session).length, 1, "summary routing IDs must not create phantom trace sessions");
-assert.equal(sessionTrace.coverage.provider_requests_total, 4);
-assert.equal(sessionTrace.coverage.provider_requests_matched, 4);
+assert.equal(sessionTrace.coverage.provider_requests_total, 5);
+assert.equal(sessionTrace.coverage.provider_requests_matched, 5);
 assert.equal(sessionTrace.coverage.trace_coverage, 1);
-assert.equal(sessionTrace.runs.length, 2);
+assert.equal(sessionTrace.runs.length, 3);
 const { TraceStore } = await import("../dist/server/trace-store.js");
 const restored = new TraceStore(join(dataDir, "traces")).readSession(sessionTrace.runs[0].sessionId);
 const restoredSummary = restored.runs.flatMap(run => run.requests).filter(request => request.purpose === "compaction");

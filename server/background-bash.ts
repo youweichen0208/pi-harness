@@ -1,3 +1,4 @@
+import { owningAssistant, todoProjection } from "./engineering-todo.js";
 import { acquireRemoteExecution, registerRemoteContext } from "./remote-context.js";
 import { startRemoteExecution, type RemoteExecutionResult } from "./remote-execution.js";
 import { commandPolicy } from "./node-command-policy.js";
@@ -18,12 +19,63 @@ interface Task {
 	stop(): void;
 	pending: boolean;
 	suppressDelivery?: boolean;
+	restored?: boolean;
 	marker?: string;
 	finished?: Promise<unknown>;
 }
-const currentRequest = (session: SessionManager) => session.getBranch().findLast(entry => entry.type === "message" && entry.message.role === "user")?.id;
+const currentRequest = (session: SessionManager) => todoProjection(session).request;
+type CommandRecords = Map<string, { marker: string; view: BackgroundCommand }>;
+const commandBranches = new WeakMap<SessionManager, { leaf: unknown; records: CommandRecords }>();
+function branchRecords(session: SessionManager): CommandRecords {
+	const id = session.getLeafId();
+	const leaf = id ? session.getEntry(id) : undefined;
+	const cached = commandBranches.get(session);
+	if (cached && cached.leaf === leaf) return cached.records;
+	const records: CommandRecords = new Map();
+	const branch = session.getBranch();
+	for (const entry of branch) {
+		if (entry.type !== "custom" || entry.customType !== recordType) continue;
+		const view = entry.data as BackgroundCommand;
+		if (!view?.id) continue;
+		records.set(view.id, { marker: records.get(view.id)?.marker ?? entry.id, view });
+	}
+	// Older receipts carry only a call ID. Recover a label and jump target
+	// only if exactly one matching native call precedes the detach marker.
+	const legacy = new Set([...records.values()].filter(r => !r.view.command).map(r => r.view.id));
+	if (legacy.size) {
+		const sources = new Map<string, { command: string; assistantEntryId: string } | null>();
+		for (const entry of branch) {
+			if (entry.type === "message" && entry.message.role === "assistant") {
+				for (const call of entry.message.content) {
+					if (call.type !== "toolCall" || !legacy.has(call.id)) continue;
+					const record = records.get(call.id)!;
+					if (call.name !== (record.view.nodeId ? "remote_exec" : "bash") || typeof call.arguments.command !== "string") continue;
+					sources.set(call.id, sources.has(call.id) ? null : { command: call.arguments.command.slice(0, 512), assistantEntryId: entry.id });
+				}
+			} else if (entry.type === "custom" && entry.customType === recordType) {
+				const id = (entry.data as BackgroundCommand)?.id;
+				const source = sources.get(id);
+				const record = records.get(id);
+				if (record?.marker === entry.id && source) record.view = { ...record.view, ...source };
+			}
+		}
+	}
+	commandBranches.set(session, { leaf, records });
+	return records;
+}
 export function commandViews(session: SessionManager) {
-	return Array.from(registry.get(session)?.values() ?? [], task => ({ ...task.view }));
+	const live = registry.get(session);
+	const records = branchRecords(session);
+	const views = Array.from(records.values(), ({ marker, view }) => {
+		const task = live?.get(view.id);
+		if (task?.marker === marker && !task.restored) return { ...task.view };
+		return { ...view, state: view.state === "foreground" || view.state === "background" ? "interrupted" as const : view.state };
+	});
+	for (const task of live?.values() ?? []) {
+		if (task.view.state !== "foreground") continue;
+		if (task.request === currentRequest(session) || session.getBranch().some(entry => entry.id === task.view.assistantEntryId)) views.push({ ...task.view });
+	}
+	return views;
 }
 export function hasRunningCommand(session: SessionManager) {
 	for (const task of registry.get(session)?.values() ?? []) {
@@ -81,11 +133,8 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 		let notify: ReturnType<typeof setTimeout> | undefined;
 		pi.on("session_start", () => {
 			registry.set(session, tasks);
-			for (const entry of session.getBranch()) {
-				if (entry.type !== "custom" || entry.customType !== recordType) continue;
-				const view = entry.data as BackgroundCommand;
-				if (!view?.id) continue;
-				tasks.set(view.id, { view: { ...view, state: ["foreground", "background"].includes(view.state) ? "interrupted" : view.state }, pending: false, detach() {}, stop() {} });
+			for (const { marker, view } of branchRecords(session).values()) {
+				tasks.set(view.id, { restored: true, marker, request: view.originatingUserEntryId, view: { ...view, state: ["foreground", "background"].includes(view.state) ? "interrupted" : view.state }, pending: false, detach() {}, stop() {} });
 			}
 		});
 		pi.on("session_shutdown", async () => {
@@ -111,7 +160,7 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 			for (const task of ready) task.pending = false;
 			return { type: "custom_message" as const, customType: "background-results", content: JSON.stringify(ready.map(task => ({
 				...task.view, originatingUserEntryId: task.request,
-			}))), details: {}, display: false };
+			}))), details: { todoCommands: ready.map(({ view }) => ({ id: view.id, requestId: view.originatingUserEntryId, taskId: view.engineeringTaskId })) }, display: false };
 		};
 		const deliver = (event: { outcome: string }, ctx: { hasPendingMessages(): boolean }) => {
 			if (event.outcome === "aborted" || ctx.hasPendingMessages()) return;
@@ -146,6 +195,8 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 			parameters: Type.Object({ ...native.parameters.properties, cwd: Type.Optional(Type.String({ description: "Remote absolute working directory; defaults to the associated node directory." })), background: Type.Optional(Type.Boolean({ description: "Run in the background and return a task ID immediately. Completion is delivered automatically; do not poll." })) }),
 			async execute(id, args, signal, update, ctx) {
 				const nested = id.includes("/");
+				const { request, current, assistant } = todoProjection(session);
+				const assistantEntryId = owningAssistant(assistant, id);
 				const lease = isRemote ? await acquireRemoteExecution(session) : undefined;
 				if (lease && !commandPolicy(args.command).readOnly && !await ctx.ui.confirm("远程执行确认 / Confirm remote execution", args.command, { signal })) throw new Error("Remote command denied");
 				lease?.assertCurrent();
@@ -155,14 +206,14 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 				else signal?.addEventListener("abort", abort, { once: true });
 				const startedAt = Date.now();
 				const deadlineAt = taskDeadline(startedAt, getDocumentSettings().backgroundMaxSeconds, args.timeout);
-				const view: BackgroundCommand = { id, state: "foreground", startedAt, deadlineAt, output: "", cursor: 0, ...(lease ? { nodeId: lease.nodeId, cwd: args.cwd ?? lease.cwd } : {}) };
+				const view: BackgroundCommand = { id, command: args.command.slice(0, 512), originatingUserEntryId: assistantEntryId ? request : undefined, engineeringTaskId: assistantEntryId ? current?.taskId : undefined, assistantEntryId, state: "foreground", startedAt, deadlineAt, output: "", cursor: 0, ...(lease ? { nodeId: lease.nodeId, cwd: args.cwd ?? lease.cwd } : {}) };
 				let timedOut = false;
 				let remoteResult: RemoteExecutionResult | undefined;
 				const clearDeadline = enforceTaskDeadline(isRemote ? undefined : deadlineAt, () => { timedOut = true; controller.abort(); });
 				let release!: () => void;
 				const detached = new Promise<void>(resolve => { release = resolve; });
 				const task: Task = {
-					view, request: currentRequest(session), pending: false,
+					view, request, pending: false,
 					detach() {
 						if (view.state !== "foreground" || controller.signal.aborted) return;
 						view.state = "background";

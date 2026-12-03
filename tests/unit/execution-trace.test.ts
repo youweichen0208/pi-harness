@@ -318,3 +318,54 @@ it("separates prompt compaction estimates from the next request's native usage",
 	expect(run.compactions).toHaveLength(1);
 	expect(run.compactions[0]).toMatchObject({ kind: "prompt_compaction", reason: "threshold", config: { reserveTokens: 4096, keepRecentTokens: 2048 }, tokensBefore: 50000, estimatedTokensAfter: 2000, nextContextTokens: 2300, nextContextTokenSource: "sdk_estimate", nextNativeInput: 1000, nextRequestId: run.requests[0].requestId });
 });
+
+it("tracks a queued prompt consumed inside the current run without poisoning the next prompt (#208)", () => {
+	let clock = 0;
+	const trace = new ExecutionTraceSession("session", () => clock);
+	trace.promptAccepted("conversation", "initial", "started");
+	clock = 1; emit(trace, "agent_start");
+	clock = 10; trace.promptAccepted("conversation", "A", "queued", "queued input");
+	trace.observeQueue([], []);
+	clock = 20; emit(trace, "message_start", { message: { role: "user", content: [{ type: "text", text: "queued input" }], timestamp: 20 } });
+	clock = 30; emit(trace, "agent_settled", { aborted: false });
+	clock = 40; trace.promptAccepted("conversation", "B", "started");
+	clock = 42; emit(trace, "agent_start");
+	clock = 50; emit(trace, "agent_settled", { aborted: false });
+	const report = trace.report() as any;
+	expect(report.hostRequests[1]).toMatchObject({ terminal: "completed", runId: report.runs[0].runId, metrics: { queue_wait_ms: { value: 10, status: "measured" }, agent_active_wall_ms: { value: 10, status: "measured" } } });
+	expect(report.hostRequests[2]).toMatchObject({ mappingStatus: "measured", metrics: { queue_wait_ms: { value: 2, status: "measured" } } });
+});
+
+it("closes unobserved requests honestly and retains candidates without poisoning a direct run", () => {
+	let clock = 0;
+	const trace = new ExecutionTraceSession("session", () => clock);
+	emit(trace, "agent_start");
+	clock = 1; trace.promptAccepted("conversation", "A", "queued", "same");
+	clock = 2; emit(trace, "agent_settled", { aborted: false });
+	let report = trace.report() as any;
+	expect(report.hostRequests[0]).toMatchObject({ terminal: "unknown", candidates: [{ hostRequestId: "A", acceptedMs: 1, terminal: "unknown" }] });
+	clock = 3; trace.promptAccepted("conversation", "B", "started");
+	emit(trace, "agent_start");
+	emit(trace, "message_start", { message: { role: "user", content: "same" } });
+	report = trace.report() as any;
+	expect(report.hostRequests[0].runId).toBeUndefined();
+	expect(report.hostRequests[1].mappingStatus).toBe("measured");
+	trace.cancelPendingPrompts("queue_recalled", ["same"]);
+	expect((trace.report() as any).hostRequests[0]).toMatchObject({ terminal: "cancelled", reason: "queue_recalled" });
+});
+it("maps identical queued text in native lane order and measures wait even on abort", () => {
+	let clock = 0;
+	const trace = new ExecutionTraceSession("session", () => clock);
+	emit(trace, "agent_start");
+	trace.promptAccepted("conversation", "follow", "queued", "same", "followUp");
+	trace.promptAccepted("conversation", "steer", "queued", "same", "steering");
+	trace.observeQueue([], ["same"]);
+	clock = 10; emit(trace, "message_start", { message: { role: "user", content: "same" } });
+	trace.observeQueue([], []);
+	clock = 20; emit(trace, "message_start", { message: { role: "user", content: "same" } });
+	clock = 30; emit(trace, "agent_settled", { aborted: true });
+	const report = trace.report() as any;
+	expect(report.hostRequests.map((item: any) => item.terminal)).toEqual(["aborted", "aborted"]);
+	expect(report.hostRequests.map((item: any) => item.metrics.queue_wait_ms.value)).toEqual([20, 10]);
+	expect(JSON.stringify(report)).not.toContain("same");
+});

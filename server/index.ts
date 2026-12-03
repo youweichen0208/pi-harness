@@ -1,3 +1,4 @@
+import { setThinkingMode } from "./thinking-settings.js";
 import { configureRemoteConnections } from "./remote-context.js";
 import { installRemoteRoutes } from "./remote-routes.js";
 import { controlCommand } from "./background-bash.js";
@@ -1033,6 +1034,12 @@ wss.on("connection", (ws) => {
 
 			case "get_settings":
 				cs.pushSettings();
+				break;
+			case "set_thinking_mode":
+				setThinkingMode(DATA_DIR, msg.mode);
+				service.refreshThinkingSettings();
+				nodeWorkbench.refreshThinkingSettings();
+				playgroundChat.refreshThinkingSettings();
 				break;
 			case "set_settings":
 				void cs.setSettings({

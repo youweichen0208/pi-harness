@@ -65,6 +65,7 @@ interface ChatInputProps {
 	modelState: {
 		conversationId: string;
 		runSettings?: UiState["runSettings"];
+		thinkingStatus?: UiState["thinkingStatus"];
 		model: UiState["model"];
 		routedModel?: UiState["routedModel"];
 	} | null;

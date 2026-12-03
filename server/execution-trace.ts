@@ -3,7 +3,7 @@ import { HostSpanStats } from "./host-span-stats.js";
 import { editFailureCategory } from "./edit-failure.js";
 import type { BackgroundCommand, BackgroundSpan, UiTraceCompaction } from "./protocol.js";
 import type { OutputBudgetDecision, OutputLimitSource } from "./model-output-floor.js";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { TraceStore, type TraceStoreStatus } from "./trace-store.js";
 import type { AgentSessionEvent, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
@@ -17,9 +17,11 @@ export interface TraceMetric {
 }
 
 export interface ProviderRequestTrace {
-	purpose?: "compaction";
-	observationSource?: "summary_stream";
-	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; source: "native_message" | "native_summary" };
+	purpose?: "compaction" | "thinking-classification";
+	classificationReason?: string;
+	thinkingLevel?: string;
+	observationSource?: "summary_stream" | "classification";
+	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: number; source: "native_message" | "native_summary" | "native_classification" };
 	contextTokenSource?: "sdk_estimate";
 	requestId: string;
 	runId?: string;
@@ -104,6 +106,9 @@ interface HostRequestState {
 	disposition: "started" | "queued" | "handled";
 	runId?: string;
 	settledMs?: number;
+	consumedMs?: number;
+	terminal?: "completed" | "aborted" | "cancelled" | "handled" | "unknown";
+	candidateIds?: string[];
 	mappingStatus: TraceStatus | "open";
 	reason?: string;
 }
@@ -185,6 +190,7 @@ export class ExecutionTraceSession {
 	private readonly requests = new Map<string, ProviderRequestTrace>();
 	private readonly tools = new Map<string, ToolExecutionTrace>();
 	private readonly hostRequests = new Map<string, HostRequestState>();
+	private readonly queuedInputs = new Map<string, { digest: string; lane: "steering" | "followUp"; removed?: boolean }>();
 	private readonly messages = new WeakMap<object, ProviderRequestTrace>();
 	private readonly messagesByTimestamp = new Map<number, ProviderRequestTrace>();
 	private compactionOwnsRun = false;
@@ -207,19 +213,77 @@ export class ExecutionTraceSession {
 		this.onRunEvent = onRunEvent;
 	}
 
-	promptAccepted(conversationId: string, hostRequestId: string, disposition: "started" | "queued" | "handled"): void {
-		if (this.hostRequests.has(hostRequestId)) return;
+	promptAccepted(conversationId: string, hostRequestId: string, disposition: "started" | "queued" | "handled", queuedText?: string, lane: "steering" | "followUp" = "steering"): void {
+		const existing = this.hostRequests.get(hostRequestId);
+		if (existing) {
+			if (disposition === "started" && existing.disposition === "queued" && !existing.runId) {
+				existing.disposition = disposition;
+				existing.mappingStatus = "open";
+				delete existing.terminal; delete existing.settledMs; delete existing.reason; delete existing.candidateIds;
+				this.queuedInputs.delete(hostRequestId);
+			}
+			if (disposition === "handled" && !existing.runId) {
+				existing.terminal = "handled"; existing.settledMs = this.now(); existing.mappingStatus = "not_triggered";
+				this.queuedInputs.delete(hostRequestId);
+			}
+			if (queuedText !== undefined) this.queuedInputs.set(hostRequestId, { digest: createHash("sha256").update(queuedText).digest("hex"), lane });
+			return;
+		}
 		const request: HostRequestState = {
 			hostRequestId, sessionId: this.sessionId, conversationId, acceptedMs: this.now(), disposition,
 			mappingStatus: disposition === "handled" ? "not_triggered" : "open",
 		};
-		if (disposition === "handled") request.settledMs = request.acceptedMs;
+		if (disposition === "handled") { request.settledMs = request.acceptedMs; request.terminal = "handled"; }
+		if (queuedText !== undefined) this.queuedInputs.set(hostRequestId, { digest: createHash("sha256").update(queuedText).digest("hex"), lane });
 		this.hostRequests.set(hostRequestId, request);
 		while (this.hostRequests.size > MAX_HOST_REQUESTS) {
 			const oldest = this.hostRequests.keys().next().value;
 			if (!oldest) break;
 			this.hostRequests.delete(oldest);
+			this.queuedInputs.delete(oldest);
 		}
+	}
+
+	observeQueue(steering: readonly string[], followUp: readonly string[]): void {
+		for (const [lane, texts] of [["steering", steering], ["followUp", followUp]] as const) {
+			const counts = new Map<string, number>();
+			for (const text of texts) {
+				const digest = createHash("sha256").update(text).digest("hex");
+				counts.set(digest, (counts.get(digest) ?? 0) + 1);
+			}
+			// SDK removes the first matching item; retain the remaining suffix.
+			for (const input of [...this.queuedInputs.values()].reverse()) {
+				if (input.lane !== lane || input.removed) continue;
+				const count = counts.get(input.digest) ?? 0;
+				input.removed = count === 0;
+				counts.set(input.digest, Math.max(0, count - 1));
+			}
+		}
+	}
+
+	cancelPendingPrompts(reason: string, texts: readonly string[], requestIds: readonly string[] = []): void {
+		const digests = new Set(texts.map(text => createHash("sha256").update(text).digest("hex")));
+		for (const request of this.hostRequests.values()) if (!request.runId && request.disposition === "queued" && request.terminal !== "cancelled" && (requestIds.includes(request.hostRequestId) || digests.has(this.queuedInputs.get(request.hostRequestId)?.digest ?? ""))) {
+			request.terminal = "cancelled"; request.settledMs = this.now();
+			request.mappingStatus = "not_triggered"; request.reason = reason;
+			this.queuedInputs.delete(request.hostRequestId);
+		}
+	}
+
+	private consumeQueuedPrompt(content: unknown, at: number): void {
+		const run = this.currentRun;
+		if (!run || run.purpose) return;
+		const text = typeof content === "string" ? content : Array.isArray(content) ? content.filter(part => part?.type === "text").map(part => part.text).join("") : "";
+		const digest = createHash("sha256").update(text).digest("hex");
+		// Match the SDK's steering-first, first-identical-text consumption order.
+		const entries = [...this.queuedInputs.entries()];
+		const match = entries.find(([, input]) => input.removed && input.digest === digest && input.lane === "steering") ?? entries.find(([, input]) => input.removed && input.digest === digest);
+		if (!match) return;
+		const request = this.hostRequests.get(match[0]);
+		this.queuedInputs.delete(match[0]);
+		if (!request) return;
+		request.runId = run.runId; request.consumedMs = at; request.mappingStatus = "measured";
+		delete request.terminal; delete request.settledMs; delete request.reason; delete request.candidateIds;
 	}
 
 	recordCompactionConfig(config: NonNullable<UiTraceCompaction["config"]>): void {
@@ -231,6 +295,19 @@ export class ExecutionTraceSession {
 	}
 
 	get isCompacting(): boolean { return this.currentCompaction; }
+
+	beginClassification(model: { provider: string; api: string; id: string }) {
+		const id = this.beforeProviderRequest(true);
+		const request = id && this.requests.get(id);
+		if (request) Object.assign(request, { purpose: "thinking-classification", observationSource: "classification", provider: model.provider, api: model.api, model: model.id });
+		return id;
+	}
+
+	endClassification(id: string | undefined, reason: string, usage?: import("@earendil-works/pi-ai").Usage) {
+		const request = id && this.requests.get(id);
+		if (request) request.classificationReason = reason;
+		this.endAuxiliaryRequest(id, usage, ["cancelled", "timeout", "invalid-response"].includes(reason));
+	}
 
 	beginSummaryRequest(model: { provider: string; api: string; id: string }): string | undefined {
 		const id = this.beforeProviderRequest(true);
@@ -245,11 +322,17 @@ export class ExecutionTraceSession {
 	}
 
 	endSummaryRequest(id: string | undefined, nativeUsage: unknown, failed: boolean): void {
+		this.endAuxiliaryRequest(id, nativeUsage, failed);
+	}
+
+	private endAuxiliaryRequest(id: string | undefined, nativeUsage: unknown, failed: boolean): void {
 		const request = id ? this.requests.get(id) : undefined;
 		if (!request || request.messageEndMs !== undefined) return;
 		const at = this.now();
 		if (nativeUsage && typeof nativeUsage === "object") {
-			const usage: NonNullable<ProviderRequestTrace["usage"]> = { source: "native_summary" };
+			const usage: NonNullable<ProviderRequestTrace["usage"]> = { source: request.purpose === "thinking-classification" ? "native_classification" : "native_summary" };
+			const cost = (nativeUsage as { cost?: { total?: number; totalFromProvider?: boolean } }).cost;
+			if (typeof cost?.total === "number" && (cost.total > 0 || cost.totalFromProvider)) usage.cost = cost.total;
 			for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) {
 				const value = (nativeUsage as Record<string, unknown>)[key];
 				if (typeof value === "number" && Number.isFinite(value) && value >= 0) usage[key] = value;
@@ -295,7 +378,7 @@ export class ExecutionTraceSession {
 			}
 		}
 
-		if (run && this.pendingCompaction && !this.currentCompaction) {
+		if (run && !summary && this.pendingCompaction && !this.currentCompaction) {
 			const compaction = this.pendingCompaction;
 			compaction.nextRequestId = requestId;
 			compaction.nextContextTokens = request.contextTokens;
@@ -371,6 +454,7 @@ export class ExecutionTraceSession {
 				break;
 			case "message_start":
 				if (event.message.role === "assistant") this.startAssistant(event.message, at);
+				if (event.message.role === "user") this.consumeQueuedPrompt(event.message.content, at);
 				break;
 			case "message_update": {
 				const request = this.requestForMessage(event.message as AssistantMessage);
@@ -547,7 +631,7 @@ export class ExecutionTraceSession {
 			const [removed] = this.runs.splice(index, 1);
 			for (const id of removed.requestIds) this.requests.delete(id);
 			for (const id of removed.toolCallIds) this.tools.delete(id);
-			for (const [id, request] of this.hostRequests) if (request.runId === removed.runId) this.hostRequests.delete(id);
+			for (const [id, request] of this.hostRequests) if (request.runId === removed.runId) { this.hostRequests.delete(id); this.queuedInputs.delete(id); }
 		}
 	}
 
@@ -619,6 +703,7 @@ export class ExecutionTraceSession {
 		if (request) {
 			this.pendingBudgets.length = 0;
 			if (request.messageEndMs !== undefined) return;
+			if (message.role === "assistant") request.thinkingLevel = message.thinkingLevel;
 			if (message.role === "assistant" && message.usage) {
 				const usage: NonNullable<ProviderRequestTrace["usage"]> = { source: "native_message" };
 				for (const key of ["input", "output", "cacheRead", "cacheWrite"] as const) {
@@ -648,15 +733,16 @@ export class ExecutionTraceSession {
 	private mapHostRequests(run: RunState): void {
 		const candidates = [...this.hostRequests.values()].filter(request => request.sessionId === run.sessionId && request.mappingStatus === "open");
 		const direct = candidates.filter(request => request.disposition === "started");
-		if (direct.length === 1 && candidates.length === 1) {
+		if (direct.length === 1) {
 			direct[0].runId = run.runId;
 			direct[0].mappingStatus = "measured";
 			run.conversationId = direct[0].conversationId;
-			return;
+			direct[0].consumedMs = run.agentStartMs;
 		}
-		for (const request of candidates) {
+		for (const request of candidates.filter(item => item.mappingStatus === "open")) {
 			request.mappingStatus = "ambiguous";
-			request.reason = direct.length ? "multiple_prompt_candidates" : "queued_prompt_run_mapping_not_verified";
+			request.reason = direct.length > 1 ? "multiple_prompt_candidates" : "queued_prompt_run_mapping_not_verified";
+			request.candidateIds = candidates.map(item => item.hostRequestId);
 		}
 	}
 
@@ -664,7 +750,15 @@ export class ExecutionTraceSession {
 		run.agentSettledMs ??= at;
 		for (const request of this.hostRequests.values()) if (request.runId === run.runId) {
 			request.settledMs ??= at;
+			request.terminal = run.aborted ? "aborted" : "completed";
 			if (status === "failed") request.mappingStatus = "failed";
+		}
+		for (const request of this.hostRequests.values()) if (!run.purpose && !request.runId && !request.terminal && request.acceptedMs <= at) {
+			request.terminal = "unknown"; request.settledMs = at;
+			if (this.queuedInputs.get(request.hostRequestId)?.removed) this.queuedInputs.delete(request.hostRequestId);
+			request.mappingStatus = "ambiguous";
+			request.reason ??= "prompt_consumption_not_observed";
+			request.candidateIds ??= [...this.hostRequests.values()].filter(item => item.runId === run.runId || (!item.runId && item.acceptedMs <= at)).map(item => item.hostRequestId);
 		}
 		for (const request of this.openRequests(run)) {
 			if (request.status === "open") this.markRequest(request, "unmeasured", "run_settled_before_message_end");
@@ -784,11 +878,15 @@ export class ExecutionTraceSession {
 		}
 		return {
 			...request,
+			candidates: request.mappingStatus === "ambiguous" ? (request.candidateIds ?? [request.hostRequestId]).map(id => {
+				const candidate = this.hostRequests.get(id);
+				return candidate ? { hostRequestId: id, acceptedMs: candidate.acceptedMs, terminal: candidate.terminal ?? "pending", runId: candidate.runId } : { hostRequestId: id, terminal: "unknown" };
+			}) : undefined,
 			metrics: {
 				task_e2e_wall_ms: metric(finiteDuration(end, request.acceptedMs), end !== undefined && request.mappingStatus === "measured" ? "measured" : request.mappingStatus === "ambiguous" ? "ambiguous" : "unmeasured"),
-				agent_active_wall_ms: metric(finiteDuration(run?.agentSettledMs, run?.agentStartMs), run?.agentSettledMs !== undefined && request.mappingStatus === "measured" ? "measured" : request.mappingStatus === "ambiguous" ? "ambiguous" : "unmeasured"),
-				queue_wait_ms: metric(finiteDuration(run?.agentStartMs, request.acceptedMs), run && request.disposition === "started" && request.mappingStatus === "measured" ? "measured" : request.mappingStatus === "ambiguous" ? "ambiguous" : "unmeasured"),
-				unclassified_wall_ms: unclassified,
+				agent_active_wall_ms: metric(finiteDuration(run?.agentSettledMs, request.consumedMs ?? run?.agentStartMs), run?.agentSettledMs !== undefined && request.mappingStatus === "measured" ? "measured" : request.mappingStatus === "ambiguous" ? "ambiguous" : "unmeasured"),
+				queue_wait_ms: metric(finiteDuration(request.consumedMs, request.acceptedMs), run && request.consumedMs !== undefined ? "measured" : request.mappingStatus === "ambiguous" ? "ambiguous" : "unmeasured"),
+				unclassified_wall_ms: request.disposition === "queued" ? metric(null, "unmeasured", "shared_run_attribution") : unclassified,
 			},
 		};
 	}
@@ -830,8 +928,8 @@ export class ExecutionTraceRegistry {
 		return trace;
 	}
 
-	promptAccepted(sessionId: string, conversationId: string, hostRequestId: string, disposition: "started" | "queued" | "handled"): void {
-		this.forSession(sessionId)?.promptAccepted(conversationId, hostRequestId, disposition);
+	promptAccepted(sessionId: string, conversationId: string, hostRequestId: string, disposition: "started" | "queued" | "handled", queuedText?: string, lane: "steering" | "followUp" = "steering"): void {
+		this.forSession(sessionId)?.promptAccepted(conversationId, hostRequestId, disposition, queuedText, lane);
 	}
 
 	beginHost(sessionId: string, kind: HostSpan["kind"]): () => void {

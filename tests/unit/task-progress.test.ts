@@ -105,3 +105,10 @@ test("a turn that ends on an unrecovered failure stays failed", () => {
 	];
 	expect(deriveTaskProgress("c1", messages, null, false)?.status).toBe("failed");
 });
+
+test("successful Todo maintenance stays out of the step log while failures remain inspectable", () => {
+	const messages: UiMessage[] = [user("u", "Fix labels"), { id: "a", role: "assistant", content: [call("update", "engineering_todo", {action: "update"})] }];
+	const result: UiMessage = { id: "r", role: "toolResult", toolCallId: "update", content: [] };
+	expect(deriveTaskProgress("c", [...messages, result], null, true)).toBeNull();
+	expect(deriveTaskProgress("c", [...messages, { ...result, isError: true }], null, false)?.steps[0]).toMatchObject({ status: "failed", artifacts: [{toolCallId: "update"}] });
+});

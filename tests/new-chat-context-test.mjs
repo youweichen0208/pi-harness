@@ -13,6 +13,7 @@ import { portUp } from "./lib/port-utils.mjs";
 import { createAgentSessionServices, createAgentSessionFromServices, SessionManager, createCodemodeExtension, createToolSearchExtension, createMcpExtension } from "@earendil-works/pi-coding-agent";
 import { testEnv } from "./lib/test-env.mjs";
 import { sessionRequestHistory } from "../dist/server/session-request-history.js";
+import { engineeringTodoExtension } from "../dist/server/engineering-todo.js";
 import { engineeringResources } from "../dist/server/engineering-skills.js";
 
 const PROTOCOL_ONLY = process.argv.includes("--protocol-only");
@@ -105,14 +106,16 @@ writeFileSync(
 );
 
 writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultTools: ["+codemode", "+tool_search"] }));
-// Independent native SDK reference, with the same official extensions, bundled Skills and request-source extension.
+// Independent native SDK reference, with the same official extensions, bundled Skills and ordinary-session extensions.
+const referenceManager = SessionManager.inMemory(workdir);
 const nativeServices = await createAgentSessionServices({ cwd: workdir, agentDir, resourceLoaderOptions: { noSkills: true, ...engineeringResources("normal", undefined, { cwd: workdir, agentDir }), extensionFactories: [
  { name: "codemode", builtin: true, factory: createCodemodeExtension() },
  { name: "tool-search", builtin: true, factory: createToolSearchExtension() },
  { name: "mcp", builtin: true, factory: createMcpExtension() },
+	{ name: "pi-harness-engineering-todo", replaceable: false, factory: engineeringTodoExtension(referenceManager, () => {}) },
 	{ name: "pi-harness-request-history", replaceable: false, factory: sessionRequestHistory },
 ] } });
-const nativeReference = await createAgentSessionFromServices({ services: nativeServices, sessionManager: SessionManager.inMemory(workdir), model: nativeServices.modelRuntime.getModel("main", "new-context-mock"), thinkingLevel: "off" });
+const nativeReference = await createAgentSessionFromServices({ services: nativeServices, sessionManager: referenceManager, model: nativeServices.modelRuntime.getModel("main", "new-context-mock"), thinkingLevel: "off" });
 await nativeReference.session.bindExtensions({ mode: "rpc" });
 await nativeReference.session.prompt("NATIVE_REFERENCE_SENTINEL");
 const nativeRequest = requests.pop();

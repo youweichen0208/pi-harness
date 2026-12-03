@@ -4,7 +4,7 @@
 
 右栏提供参数、输出、问 pi 三个页签；代码栏提供运行／停止，底栏提示 Ctrl+Enter 发送当前代码执行、Ctrl+S 保存；macOS 同时支持 Command 快捷键。顶栏可重置当前文件、切换结果栏或最大化编辑区。main.py 沿用服务端版本检查，额外文件在当前浏览器标签页的 sessionStorage 保存，独立运行；关闭额外文件后返回其他打开文件。编辑器持续显示，窄屏上下排列。独立输入不接主聊天附件、项目或终端；普通代码块仅复制。关闭运行或没有 Python 仍可问答。界面复用文档助手的欢迎文案和品牌标识，历史选择默认收起，消息独立滚动、输入框固定底部；Enter 发送，Shift+Enter 换行，输入法组合期间不提交。
 
-`server/playground-chat.ts` 管理安装级共享助手，历史、当前对话、模型及建议位于 `<dataDir>/playground-chat/`，原生 transcript 按独立对话目录保存。首次继承打开方模型与思考设置，之后独立保存。`playground_chat` 请求覆盖 open/send/stop/new/switch/model/thinking/receipt；独立 state/result/error 消息不修改主聊天快照。多标签页共享当前对话；运行期间禁止切换、新建或改模型。离开不停止任务，重启保留中断标记，不续跑。
+`server/playground-chat.ts` 管理安装级共享助手，历史、当前对话、模型及建议位于 `<dataDir>/playground-chat/`，原生 transcript 按独立对话目录保存。首次继承打开方模型与思考档位。打开方未传档位时，由 SDK 按该模型的已保存设置、全局默认和模型能力选择；此后保留 Playground 自己的选择，包括显式关闭。`playground_chat` 请求覆盖 open/send/stop/new/switch/model/thinking/receipt；独立 state/result/error 消息不修改主聊天快照。多标签页共享当前对话；运行期间禁止切换、新建或改模型。离开不停止任务，重启保留中断标记，不续跑。
 
 原生资源加载关闭上下文文件、技能、扩展与模板，内存设置关闭预热；工具白名单仅 `propose_playground_code`，排除 MCP，创建后核验 active tools。认证和模型声明沿用原生文件；独立 runtime 接入共用 ModelSourceSync，保留来源开关与外部来源模型，并在关闭时解除绑定。发送前先确认所选模型属于可用目录；SDK 的 unknown 占位模型不得参与容量判断或下发为当前模型。首段流式消息包含角色，以 `agent_settled` 判定完成。使用独立目录下的 `PromptReceipts`，发送前持久化占位；重连查询，不自动重发。已接收后的模型错误不把回执改为拒绝。
 

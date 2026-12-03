@@ -80,7 +80,7 @@ Markdown 也可能按标题拆成目录与片段，检索 URI 不一定等于原
 
 从 `dev/context-eval/` 开始准备资料和评测。工具独立于服务端及 Web，不更改协议、SDK、Wiki 索引和用户的 Pi 配置；真实资料、运行记录及模型回答放在本地输出目录，不提交到仓库。命令及参数以该目录的 CLI `--help` 为准。
 
-配置使用 `version: 1`：`model` 可设为 `{ "fromPi": true }` 复用 Pi 模型，也可指定本机 `baseUrl`、`id`、`contextWindow` 与 `maxTokens`；`openviking` 指定本机 MCP `url`、实测服务 `version` 和可选的密钥环境变量名 `apiKeyEnv`。`sources` 逐项登记 `id`、`kind`（`code`／`personal`／`reference`）、`root`、明确的相对 `files` 白名单及可选的 `vikingUri`；来源路径相对配置文件解析。`questions` 保存题目 `id`、`prompt`、`expectedEvidence`（`sourceId`、`path`）及可选的 `expectInsufficient`。`timeoutMs` 限制单题等待。
+配置使用 `version: 1`：`model` 可设为 `{ "fromPi": true }` 复用 Pi 模型、思考能力与已选档位，也可指定本机 `baseUrl`、`id`、`contextWindow` 与 `maxTokens`，并用 `reasoning` 声明该本机模型是否支持思考；`openviking` 指定本机 MCP `url`、实测服务 `version` 和可选的密钥环境变量名 `apiKeyEnv`。`sources` 逐项登记 `id`、`kind`（`code`／`personal`／`reference`）、`root`、明确的相对 `files` 白名单及可选的 `vikingUri`；来源路径相对配置文件解析。`questions` 保存题目 `id`、`prompt`、`expectedEvidence`（`sourceId`、`path`）及可选的 `expectInsufficient`。`timeoutMs` 限制单题等待。
 
 安装本项目依赖后，可直接生成样例来源快照，输出目录必须尚不存在：
 

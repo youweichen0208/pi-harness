@@ -28,8 +28,10 @@ pi-harness/
 │   ├── component-updates.ts    # pi Agent / 扩展版本检查、来源校验与包更新
 │   ├── extension-module-cache.ts # /restart、/reload 与扩展重载刷新扩展模块缓存（registerHooks 代数 + require.cache 清理，issue #64）
 │   ├── knowledge-*.ts           # Learn / Ask 请求、登记来源、证据、调查与审批写入，见 architecture-knowledge.md
-│   ├── engineering-skills.ts     # 普通会话的十一项随包 Skills：路径、同名覆盖、诊断与会话隔离
+│   ├── engineering-skills.ts     # 普通会话的十三项随包 Skills：路径、同名覆盖、诊断与会话隔离
 │   ├── system-prompt-view.ts / system-prompt-files.ts / system-prompt-routes.ts # 原生提示词分段、文件编辑与 reload
+│   ├── automatic-thinking.ts / thinking-request.ts / thinking-settings.ts # 物理请求分流、决策恢复和服务级固定回退
+│   ├── consumed-request.ts     # 思考策略与 Engineering Todo 的有效用户条目归属
 │   ├── session-request-history.ts # 当前分支请求来源投影、压缩后临时参考与有界只读原文工具
 │   ├── session-reload.ts         # 提示词、设置、MCP 与斜杠命令共用的按会话重载队列
 │   ├── settings-service.ts     # 界面偏好与原生资源只读视图（扩展命名见 extension-display.ts）

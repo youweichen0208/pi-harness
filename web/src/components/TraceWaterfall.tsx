@@ -27,7 +27,9 @@ export function TraceWaterfall({ run, details }: { run: UiTraceRun; details: boo
 				...run.requests.map((r) => ({
 					id: "m:" + r.requestId,
 					kind: "model" as const,
-					label: `Turn ${r.turnIndex ?? "—"} · ${shortModel(r.model ?? r.provider ?? "—")}`,
+					label: r.purpose === "thinking-classification"
+						? [t("thinkingClassification"), r.classificationReason].filter(Boolean).join(" · ")
+						: [`Turn ${r.turnIndex ?? "—"}`, shortModel(r.model ?? r.provider ?? "—"), r.thinkingLevel].filter(Boolean).join(" · "),
 					start: r.hookStartMs,
 					end: r.messageEndMs,
 					status: r.status,

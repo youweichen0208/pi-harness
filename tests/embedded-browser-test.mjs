@@ -264,6 +264,7 @@ try {
 		directRead = args;
 		return tool();
 	}
+	await setBrowserGlobal(false); // Exercise the explicitly disabled mode before global authorization checks.
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith("http://127.0.0.1:")).hide());
 	assert.match(await direct({ action: "read" }), /inactive/, "hiding the window revokes non-global control");
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith("http://127.0.0.1:")).show());

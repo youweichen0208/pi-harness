@@ -40,9 +40,10 @@ export async function loadConfig(path, env = process.env) {
 			if (!source?.files?.includes(expected.path)) throw new Error(`${question.id}: expected evidence is not in source allowlist`);
 		}
 	}
+	if (data.model.fromPi !== true && data.model.reasoning !== undefined && typeof data.model.reasoning !== "boolean") throw new Error("model.reasoning must be boolean");
 	const model = data.model.fromPi === true ? await resolvePiModel(data.model, dirname(configPath)) : {
 		baseUrl: loopbackUrl(data.model.baseUrl, "model.baseUrl"),
-		id: data.model.id,
+		id: data.model.id, reasoning: data.model.reasoning,
 		contextWindow: positiveInteger(data.model.contextWindow, 32768, "model.contextWindow", 1048576),
 		maxTokens: positiveInteger(data.model.maxTokens, 4096, "model.maxTokens", 65536),
 	};

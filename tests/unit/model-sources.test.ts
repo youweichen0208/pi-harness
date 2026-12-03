@@ -411,3 +411,24 @@ it("infers a missing native maxTokens declaration without persisting it", async 
 		expect(readFileSync(modelsPath, "utf8")).not.toContain("maxTokens");
 	} finally { unbind(); }
 });
+
+it("keeps original reasoning declarations through source edits and restart", async () => {
+	const f = fixture();
+	f.put(".config/opencode/opencode.json", { provider: { gateway: {
+		npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://localhost:9999/v1", apiKey: "fixture" },
+		models: { confirmed: { reasoning: true }, unsupported: { reasoning: false }, unknown: {} },
+	} } });
+	const args = [join(f.home, "data"), join(f.home, "agent"), f.options] as const;
+	const sources = new ModelSourceSync(...args);
+	const expected = new Map<string, boolean | undefined>([["confirmed", true], ["unsupported", false], ["unknown", undefined]]);
+	for (const config of sources.configs()) {
+		const model = config.models[0];
+		expect(model.reasoning).toBe(true);
+		expect(sources.declaredReasoning(config.providerId, model.id, true)).toBe(expected.get(model.id));
+		await sources.edit(config.providerId, { ...config, name: "Renamed" });
+	}
+	const restored = new ModelSourceSync(...args);
+	for (const config of restored.configs()) {
+		expect(restored.declaredReasoning(config.providerId, config.models[0].id, true)).toBe(expected.get(config.models[0].id));
+	}
+});

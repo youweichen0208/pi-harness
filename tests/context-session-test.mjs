@@ -267,9 +267,11 @@ test("selected Pi Anthropic model uses its pinned route and runtime-only credent
 		res.end();
 	});
 	try {
-		const config = { ...configuration(model), model: { ...configuration(model).model, fromPi: true, provider: "intranet-provider", api: "anthropic-messages", baseUrl: `${model.url}/compatible/anthropic`, apiKey: "private-native-api-key", headers: { "X-Company-Gateway": "private-gateway-token" } } };
+		const config = { ...configuration(model), model: { ...configuration(model).model, fromPi: true, provider: "intranet-provider", api: "anthropic-messages", reasoning: true, thinkingLevel: "low", baseUrl: `${model.url}/compatible/anthropic`, apiKey: "private-native-api-key", headers: { "X-Company-Gateway": "private-gateway-token" } } };
 		const result = await runQuestion(config, { arm: "baseline", question, corpus: source.corpus });
 		assert.equal(result.answer, finalAnswer);
+		assert.equal(result.thinkingLevel, "low");
+		assert.equal(requests[0].body.thinking.type, "enabled");
 		assert.equal(requests[0].path, "/compatible/anthropic/v1/messages?beta=true");
 		assert.equal(requests[0].headers["x-api-key"], "private-native-api-key");
 		assert.equal(requests[0].headers["x-company-gateway"], "private-gateway-token");

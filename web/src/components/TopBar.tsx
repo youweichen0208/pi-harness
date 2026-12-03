@@ -246,7 +246,7 @@ export function TopBar({
 				    desktop and mobile — no separate top-level chips for them. */}
 				<div className="topbar-desktop">
 					<ModelPicker
-						state={chat.state ? { conversationId: chat.state.conversationId, runSettings: chat.state.runSettings, model: chat.state.model, routedModel: chat.state.routedModel } : null}
+						state={chat.state ? { conversationId: chat.state.conversationId, runSettings: chat.state.runSettings, thinkingStatus: chat.state.thinkingStatus, model: chat.state.model, routedModel: chat.state.routedModel } : null}
 						models={chat.models}
 						accounts={chat.accounts} modelsLoading={chat.modelsLoading}
 						send={send}

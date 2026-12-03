@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { engineeringAppendBase, engineeringResources, engineeringRouteMode, engineeringRoutingRule, engineeringSkillNames, engineeringSkillPath } from "../../server/engineering-skills.js";
 
-const names = ["architect", "ask", "blast-radius", "codebase-design", "domain-modeling", "engineering", "grilling", "knowledge-sync", "learn", "reflect", "tdd"] as const;
+const names = ["architect", "ask", "blast-radius", "bug-fix", "codebase-design", "domain-modeling", "engineering", "grilling", "knowledge-sync", "learn", "reflect", "small-change", "tdd"] as const;
 const roots: string[] = [];
 
 function temporary() {
@@ -73,7 +73,7 @@ describe("bundled Engineering Skills", () => {
 		expect(loader.getSkills().skills).toEqual([]);
 	});
 
-	it.each(["engineering"])("keeps a %s user override and reports its actual path", async name => {
+	it.each(["engineering", "bug-fix", "small-change"])("keeps a %s user override and reports its actual path", async name => {
 		const cwd = temporary(), packageRoot = bundledFixture();
 		const userSkill = join(cwd, `user-${name}.md`);
 		writeFileSync(userSkill, `---\nname: ${name}\ndescription: User-owned workflow\n---\nUser instructions.\n`);
@@ -84,7 +84,7 @@ describe("bundled Engineering Skills", () => {
 		});
 		await loader.reload();
 		const skills = loader.getSkills().skills;
-		expect(skills).toHaveLength(11);
+		expect(skills).toHaveLength(13);
 		expect(skills.filter(skill => skill.name === name)).toHaveLength(1);
 		expect(skills.find(skill => skill.name === name)?.filePath).toBe(userSkill);
 		writeFileSync(userSkill, `---\nname: ${name}\ndescription: Updated user workflow\n---\nUpdated instructions.\n`);
@@ -491,7 +491,7 @@ describe("bundled Engineering Skills", () => {
 		const skills = resolve("assets/skills");
 		const notice = readFileSync(join(skills, "THIRD_PARTY.md"), "utf8").split("\n");
 		const license = "LICENSES/pi-harness-MIT.txt";
-		for (const name of ["engineering", "knowledge-sync", "ask", "learn"]) {
+		for (const name of ["engineering", "bug-fix", "small-change", "knowledge-sync", "ask", "learn"]) {
 			const entry = notice.find(line => line.includes(`\`${name}/\``));
 			expect(entry, name).toContain(license);
 			if (name === "engineering") expect(entry).toContain("engineering/scripts/vendor/marked-LICENSE.txt");

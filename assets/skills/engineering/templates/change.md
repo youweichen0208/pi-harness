@@ -24,8 +24,7 @@ Evidence: no user confirmation recorded
 
 ## Implementation
 
-- [ ] Vertical slice A, including its public test seam
-- [ ] Vertical slice B, including its public test seam
+Describe the intended slices and their public test seams. Keep live item status in engineering_todo.
 
 ## Delivery
 

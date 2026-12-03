@@ -9,6 +9,8 @@ When copying one of these Skills, include the project license as `LICENSE` in th
 | Bundled Skill | Project license | Additional notice |
 | --- | --- | --- |
 | `engineering/` | [pi-harness MIT](LICENSES/pi-harness-MIT.txt) | [Marked license](engineering/scripts/vendor/marked-LICENSE.txt) |
+| `bug-fix/` | [pi-harness MIT](LICENSES/pi-harness-MIT.txt) | — |
+| `small-change/` | [pi-harness MIT](LICENSES/pi-harness-MIT.txt) | — |
 | `knowledge-sync/` | [pi-harness MIT](LICENSES/pi-harness-MIT.txt) | — |
 | `learn/` | [pi-harness MIT](LICENSES/pi-harness-MIT.txt) | — |
 | `ask/` | [pi-harness MIT](LICENSES/pi-harness-MIT.txt) | — |

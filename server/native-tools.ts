@@ -1,6 +1,5 @@
 import { loadHarnessMcpConfig } from "./native-mcp-config.js";
 import { cacheWarmingSettings } from "./cache-warming.js";
-import { withContextPolicy } from "./context-policy.js";
 import type { BuiltinExtensionId } from "./protocol.js";
 import { SettingsManager, createCodemodeExtension, createMcpExtension, createToolSearchExtension, type InlineExtension, type ExtensionFactory } from "@earendil-works/pi-coding-agent";
 
@@ -12,7 +11,7 @@ export function setConversationRunSettings(settings: SettingsManager, values: { 
 
 /** A native manager with conversation-local overrides; native writes stay native. */
 export function conversationSettings(cwd: string, agentDir: string): SettingsManager {
-	const settings = withContextPolicy(cacheWarmingSettings(SettingsManager.create(cwd, agentDir)));
+	const settings = cacheWarmingSettings(SettingsManager.create(cwd, agentDir));
 	const getCompactionEnabled = settings.getCompactionEnabled.bind(settings);
 	const getRetryEnabled = settings.getRetryEnabled.bind(settings);
 	const getDefaultTools = settings.getDefaultTools.bind(settings);

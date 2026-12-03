@@ -1,3 +1,4 @@
+import { effortLabels } from "./ThinkingLabel";
 import { isTopDialog, useDialogFocus } from "../use-dialog-focus";
 import { SystemPromptPanel } from "./SystemPromptPanel";
 import { BuiltinExtensionsPanel } from "./BuiltinExtensionsPanel";
@@ -10,7 +11,7 @@ import { AppearancePanel } from "./AppearancePanel";
 import { NativeMcpPanel } from "./NativeMcpPanel";
 import { SkillsPanel } from "./SkillsPanel";
 
-type Tab = "prompt" | "appearance" | "skills" | "extensions" | "native-mcp";
+type Tab = "advanced" | "prompt" | "appearance" | "skills" | "extensions" | "native-mcp";
 interface SettingsModalProps {
 	initialTab?: Tab;
 	onInstallPiCli: () => void;
@@ -38,6 +39,7 @@ export function SettingsModal({ chat, send, onClose, onInstallPiCli, initialTab 
 		{ id: "skills", label: t("settingsSkills"), icon: <FiCpu /> },
 		{ id: "extensions", label: t("settingsExtensions"), icon: <FiPackage /> },
 		{ id: "native-mcp", label: t("nativeMcp"), icon: <FiBox /> },
+		{ id: "advanced", label: t("thinkingAdvanced"), icon: <FiSettings /> },
 	];
 	return <div className="modal-backdrop" onClick={close}>
 		<div className="modal settings-modal" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("settingsTitle")} onClick={event => event.stopPropagation()}>
@@ -49,6 +51,10 @@ export function SettingsModal({ chat, send, onClose, onInstallPiCli, initialTab 
 						{tab !== "appearance" && <label className="tree-edit-preference"><input type="checkbox" checked={settings.editResendNewSession ?? false} onChange={event => send({ type: "set_settings", editResendNewSession: event.target.checked })} />{t("treeEditNewSession")}</label>}
 						{tab === "prompt" && chat.state && <SystemPromptPanel key={`${chat.state.cwd}:${chat.state.conversationId}`} cwd={chat.state.cwd} conversationId={chat.state.conversationId} />}
 						{tab === "appearance" && <AppearancePanel />}
+						{tab === "advanced" && <label>{t("thinkingFallbackSetting")} <select value={settings.thinkingMode ?? "auto"} disabled={!chat.ready} onChange={event => send({ type: "set_thinking_mode", mode: event.target.value as import("../types").ThinkingSetting })}>
+							<option value="auto">{t("thinkingAuto")}</option>
+							{Object.entries(effortLabels).map(([level, key]) => <option key={level} value={level}>{t(key)}</option>)}
+						</select></label>}
 						{tab === "skills" && chat.state && <SkillsPanel key={chat.state.cwd} cwd={chat.state.cwd} reload={() => send({ type: "extensions_reload" })} />}
 						{tab === "extensions" && chat.state?.cwd && <ExtensionsPanel
 							cliInstall={{ ready: chat.ready, run: () => { if (canLeave()) onInstallPiCli(); } }}

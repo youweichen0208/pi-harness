@@ -2,15 +2,14 @@ import { RunningIndicator } from "./RunningIndicator";
 import { isToolTextContinuation } from "../../../server/tool-text";
 import { currentCodemodeGroups, type CodemodeActivity } from "../codemode-records";
 import { CodemodeRecords } from "./CodemodeRecords";
-import { toolTextIncidents } from "../tool-text";
+import { BackgroundList, TodoList } from "./TaskLists";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
-import type { ClientMessage, ServerMessage, TaskProgress, UiMessage } from "../types";
+import type { BackgroundCommand, EngineeringTodo, ClientMessage, TaskProgress, UiMessage } from "../types";
 import { useI18n, useT } from "../i18n";
 import { phaseHeadline, phaseRecords, progressPhases, stepKindTag } from "../task-progress-view";
-import { commandDuration, elapsedLabel } from "../bash-presentation";
+import { commandDuration } from "../bash-presentation";
 
-type Silence = Extract<ServerMessage, { type: "agent_silence" }> | null;
 
 /** 命令列表超过这个数就只先露几条：一整屏都是命令时，步骤日志就失去扫读能力。 */
 const STEP_ITEMS_PREVIEW = 8;
@@ -23,25 +22,19 @@ function compactDuration(ms: number): string | null {
 	return `${Math.floor(ms / 3_600_000)}h ${Math.floor(ms % 3_600_000 / 60_000)}m`;
 }
 
-type TaskProgressPanelProps = CodemodeActivity & { send?: (message: ClientMessage) => boolean; conversationId?: string; task?: TaskProgress | null; silence: Silence; cwd: string; messages: UiMessage[]; onPreview: (path: string, name: string) => void; streaming?: boolean; live?: UiMessage | null };
+type TaskProgressPanelProps = CodemodeActivity & { send?: (message: ClientMessage) => boolean; conversationId?: string; task?: TaskProgress | null; engineeringTodo?: EngineeringTodo | null; engineeringRequestId?: string | null; backgroundCommands?: BackgroundCommand[]; cwd: string; messages: UiMessage[]; onPreview: (path: string, name: string) => void; streaming?: boolean; live?: UiMessage | null };
 
 export function TaskProgressPanel(props: TaskProgressPanelProps) {
 	const history = props.codemode?.history ?? props.messages;
 	const request = history.findLast((message, index) => message.role === "user" && message.origin !== "auto-reminder" && message.origin !== "auto-recovery" && !isToolTextContinuation(history, index));
-	return <TaskProgressContent key={`${props.conversationId ?? ""}:${props.task?.sourceMessageId ?? request?.id ?? "empty"}`} {...props} />;
+	return <TaskProgressContent key={`${props.conversationId ?? ""}:${props.engineeringRequestId ?? props.task?.sourceMessageId ?? request?.id ?? "empty"}`} {...props} />;
 }
 
-function TaskProgressContent({ send, codemode, liveOutputs, toolStatuses, conversationId, task, cwd, messages, onPreview, streaming, live }: TaskProgressPanelProps) {
+function TaskProgressContent({ send, codemode, liveOutputs, toolStatuses, conversationId, task, engineeringTodo, engineeringRequestId, backgroundCommands, cwd, messages, onPreview, streaming, live }: TaskProgressPanelProps) {
 	const t = useT();
 	const codemodeGroups = useMemo(() => currentCodemodeGroups(messages, live, streaming ?? task?.status === "running", { codemode, liveOutputs, toolStatuses }, conversationId), [messages, live, streaming, task?.status, codemode, liveOutputs, toolStatuses, conversationId]);
 	const { locale } = useI18n();
-	const incident = toolTextIncidents(live ? [...messages, live] : messages, streaming ?? task?.status === "running").current;
-	const interrupted = incident?.state === "stopped";
-	const reminding = incident?.state === "reminding";
-	// 运行中默认展开概览；本轮结束后收成一行，把高度让给步骤列表。
-	// 读者手动开合过的选择会盖过默认值（在一轮之内保留）。
-	const [overviewChoice, setOverviewChoice] = useState<boolean | null>(null);
-	const [progressOpen, setProgressOpen] = useState(true);
+	const [progressOpen, setProgressOpen] = useState(false);
 	const [expandedPhase, setExpandedPhase] = useState<string | null>(null);
 	// 运行中的步骤默认展开自己的条目（读者要看的正是此刻在跑什么），可折叠。
 	const [compactActive, setCompactActive] = useState(false);
@@ -54,7 +47,6 @@ function TaskProgressContent({ send, codemode, liveOutputs, toolStatuses, conver
 	const userScrolled = useRef(false);
 	// 相邻工具步骤归并为阶段，作为右栏的进度来源（issue #63）。
 	const phases = useMemo(() => task ? progressPhases(task) : [], [task]);
-	const stepLog = phases.length > 0 && !interrupted && !reminding;
 	useEffect(() => {
 		if (!progressOpen) return;
 		// 只要读者自己碰过这个面板就不再跟随，否则流式期间 currentId 每次变化
@@ -75,28 +67,9 @@ function TaskProgressContent({ send, codemode, liveOutputs, toolStatuses, conver
 		const relative = path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path;
 		onPreview(relative, relative.replace(/\\/g, "/").split("/").at(-1) ?? relative);
 	};
-	const empty = !task && !streaming && !interrupted && !reminding && !codemodeGroups.length;
-	const state = interrupted ? "interrupted" : reminding ? "reminding" : task?.status ?? (streaming ? "running" : undefined);
-	// 概览只描述本轮的步骤记录：已结束 / 进行中 / 失败 三类计数 + 总耗时。
-	const tally = useMemo(() => {
-		let done = 0, running = 0, failed = 0, longest = 0;
-		for (const phase of phases) {
-			if (phase.status === "running") running++;
-			else if (phase.status === "failed") failed++;
-			else done++;
-			if (phase.durationMs) longest = Math.max(longest, phase.durationMs);
-		}
-		const startedAt = phases.length ? Math.min(...phases.map(phase => phase.startedAt || Infinity)) : 0;
-		const endedAt = phases.length ? Math.max(...phases.map(phase => phase.endedAt ?? phase.startedAt)) : 0;
-		return { done, running, failed, longest, total: phases.length, elapsed: startedAt && endedAt ? endedAt - startedAt : 0 };
-	}, [phases]);
+	const failures = phases.filter(phase => phase.status === "failed").length;
 	const active = phases.find(phase => phase.status === "running");
 	const settled = active ? phases.filter(phase => phase !== active) : phases;
-	const overviewStatus = state === "running" ? (active ? "running" : "pending") : state === "failed" ? "failed" : state === "interrupted" ? "interrupted" : state === "reminding" ? "reminding" : stepLog && tally.total ? "done" : null;
-	// 概览自动开合：运行中（含出错／中断／提醒）展开，本轮结束后收成一行把高度让给步骤；
-	// 读者在本轮内手动开合过后以他的选择为准，新一轮会重置回默认值。
-	const overviewDefault = overviewStatus === "done" ? false : true;
-	const overviewOpen = overviewChoice ?? overviewDefault;
 	const renderPhase = (phase: typeof phases[number], current: boolean) => {
 		const items = phaseRecords(phase.steps, cwd);
 		const duration = phase.durationMs !== undefined ? compactDuration(phase.durationMs) : undefined;
@@ -141,24 +114,19 @@ function TaskProgressContent({ send, codemode, liveOutputs, toolStatuses, conver
 			})()}
 		</li>;
 	};
-	return <div className={`task-progress task-sections ${state ?? "empty"}`} tabIndex={-1} aria-label={t("taskProgress")}>
-		{overviewStatus && !empty && <div className={`task-overview ${overviewStatus}${overviewOpen ? "" : " collapsed"}`}>
-			<div className="task-overview-line"><span className="task-overview-state">{overviewStatus === "running" ? <RunningIndicator /> : <i aria-hidden="true" />}{t(overviewStatus === "pending" ? "taskOverviewQueued" : overviewStatus === "running" ? "taskOverviewRunning" : overviewStatus === "failed" ? "taskStateFailed" : overviewStatus === "interrupted" ? "taskStateInterrupted" : overviewStatus === "reminding" ? "taskStateReminding" : "taskOverviewDone")}</span>
-				<span className="task-overview-meta">{tally.total > 0 && <span>{t("taskStepsCount", { n: tally.total })}</span>}{tally.failed > 0 && <span className="failed">{t("taskOverviewFailedCount", { n: tally.failed })}</span>}{tally.elapsed >= 1000 && <span>{elapsedLabel(tally.elapsed / 1000)}</span>}</span>
-				<button type="button" className="task-overview-toggle" aria-expanded={overviewOpen} aria-label={t(overviewOpen ? "collapseOverview" : "expandOverview")} title={t(overviewOpen ? "collapseOverview" : "expandOverview")} onClick={() => setOverviewChoice(!overviewOpen)}><FiChevronRight className={overviewOpen ? "open" : ""} /></button>
-			</div>
-			{overviewOpen && <div className="task-overview-track" aria-hidden="true">{phases.map(phase => <i key={phase.id} className={phase.status} style={{ flexGrow: Math.max(400, phase.durationMs ?? 0) }} />)}</div>}
-		</div>}
+	return <div className={`task-progress task-sections ${task?.status ?? (streaming ? "running" : "empty")}`} tabIndex={-1} aria-label={t("taskProgress")}>
 		<div className="task-sections-scroll" ref={scrollRef} onPointerDown={() => { userScrolled.current = true; }} onWheel={() => { userScrolled.current = true; }} onTouchMove={() => { userScrolled.current = true; }} onKeyDown={event => { if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"].includes(event.key)) userScrolled.current = true; }}>
-			{!empty && <>
-			<section className="task-section">
-				<button type="button" className="task-section-heading" aria-expanded={progressOpen} onClick={() => setProgressOpen(value => !value)}><FiChevronRight className={progressOpen ? "open" : ""} />{t(stepLog ? "taskStepsHeading" : "taskProgressHeading")}{stepLog && <span className="task-section-count">{t("completedOfTotal", { done: tally.done, total: tally.total })}</span>}</button>
+			{engineeringTodo && <TodoList key={engineeringTodo.taskId} list={engineeringTodo} />}
+			{!!backgroundCommands?.length && <BackgroundList commands={backgroundCommands} messages={messages} taskId={engineeringTodo?.taskId} requestId={engineeringRequestId} />}
+			{(phases.length > 0 || codemodeGroups.length > 0) && <section className="task-section task-execution">
+				<button type="button" className="task-section-heading" aria-expanded={progressOpen} onClick={() => setProgressOpen(!progressOpen)}>
+					<FiChevronRight className={progressOpen ? "open" : ""} />{t("progressDetails")}{failures > 0 && <span className="task-section-count">{t("taskOverviewFailedCount", { n: failures })}</span>}
+				</button>
 				{progressOpen && <div className="task-section-content">
-					{stepLog ? (phases.length ? <ol className="task-step-log">{settled.map(phase => renderPhase(phase, false))}{active && renderPhase(active, true)}</ol> : <div className="task-section-empty"><p>{t(streaming ? "taskStepsPending" : "taskStepsEmpty")}</p></div>) : interrupted ? <div className="task-interrupted-hint"><strong>● {t("taskInterruptedTitle")}</strong><p>{t("taskInterruptedHint")}</p></div> : reminding ? null : <div className="task-section-empty"><p>{t(streaming ? "taskStepsPending" : "taskStepsEmpty")}</p></div>}
+					{phases.length > 0 && <ol className="task-step-log">{settled.map(phase => renderPhase(phase, false))}{active && renderPhase(active, true)}</ol>}
+					<CodemodeRecords groups={codemodeGroups} messages={live ? [...messages, live] : messages} conversationId={conversationId} send={send}/>
 				</div>}
-			</section>
-			<CodemodeRecords groups={codemodeGroups} messages={live ? [...messages, live] : messages} conversationId={conversationId} send={send}/>
-			</>}
+			</section>}
 		</div>
 	</div>;
 }

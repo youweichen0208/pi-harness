@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import WebSocket from "ws";
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+import { engineeringRoutingRule } from "../dist/server/engineering-skills.js";
 import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "pi-builtin-chat-"))), agent = join(root, "agent"), data = join(root, "data"), home = join(root, "home");
@@ -374,9 +375,9 @@ try {
 	await wait(() => a.wire.some(message => message.type === "slash_commands"), "slash commands");
 	const commands = a.wire.findLast(message => message.type === "slash_commands").commands;
 	assert(commands.some(command => command.name === "skill:personal-example" && command.source === "skill"), "personal skills remain available");
-	const engineeringNames = ["engineering", "knowledge-sync", "grilling", "domain-modeling", "codebase-design", "tdd", "architect", "blast-radius", "reflect", "learn", "ask"];
+	const engineeringNames = ["engineering", "bug-fix", "small-change", "knowledge-sync", "grilling", "domain-modeling", "codebase-design", "tdd", "architect", "blast-radius", "reflect", "learn", "ask"];
 	for (const name of engineeringNames) assert(commands.some(command => command.name === `skill:${name}` && command.source === "skill"), `${name} in native command catalog`);
-	for (const name of ["skill:design-first", "skill:bug-fix", "skill:feat"]) assert(!commands.some(command => command.name === name), `${name} retired from bundled catalog`);
+	for (const name of ["skill:design-first", "skill:feat"]) assert(!commands.some(command => command.name === name), `${name} retired from bundled catalog`);
 	const wikiCommandStart = wiki.wire.length;
 	wiki.send({ type: "get_commands" });
 	await wait(() => wiki.wire.slice(wikiCommandStart).some(message => message.type === "slash_commands"), "Wiki slash commands");
@@ -390,6 +391,7 @@ try {
 	wiki.send({ type: "prompt", text: "Wiki source isolation", requestId: "wiki-source-isolation" });
 	await wait(() => calls === wikiBefore + 1 && !wiki.state.isStreaming, "Wiki source isolation");
 	assert(!JSON.stringify(modelRequests.at(-1)).includes("session_request_history"), "Wiki excludes normal request provenance");
+	assert(!modelRequests.at(-1).tools.some(t => t.function?.name === "engineering_todo"));
 	let before = calls;
 	a.send({ type: "prompt", text: "Native baseline", requestId: "native-baseline" });
 	await wait(() => calls === before + 1 && !a.state.isStreaming, "native baseline request");
@@ -399,7 +401,7 @@ try {
 	assertBackgroundYield(baselineSystemText);
 	assert.match(baselineSystemText, /Historical|historical Goal/);
 	assert(baselineRequest.tools.some(tool => tool.function?.name === "session_request_history"), "normal session exposes request source tool");
-	assert.match(baselineSystemText, /load the engineering skill if available/, "normal session prompt carries the routing rule");
+	assert(baselineSystemText.includes(engineeringRoutingRule), "normal session prompt carries the complete routing rule");
 	const baselineBash = baselineRequest.tools.find(tool => tool.function?.name === "bash")?.function;
 	assert(baselineBash, "normal session exposes background Bash");
 	assert.match(baselineBash.description, /Set background: true for long-running commands/);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A/B evaluation for the engineering skill auto-trigger. Dev-only; requires `npm run build` first.
 // Usage: node dev/skill-eval/run.mjs [--mode full|description|off|all] [--only id1,id2] [--timeout-ms 240000] [--out dir]
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -39,26 +39,43 @@ function prepareAgentDir() {
 	return agentDir;
 }
 
-const specialistNames = ["knowledge-sync", "grilling", "domain-modeling", "codebase-design", "tdd", "architect", "blast-radius", "reflect"];
+const { engineeringTodoExtension, todoProjection } = await import(resolve(pkgRoot, "dist/server/engineering-todo.js"));
+const specialistNames = ["bug-fix", "small-change", "knowledge-sync", "grilling", "domain-modeling", "codebase-design", "tdd", "architect", "blast-radius", "reflect"];
 const slash = value => value.replaceAll("\\", "/");
 
 async function runTask(agentDir, task) {
 	const workdir = mkdtempSync(join(tmpdir(), "pi-skill-eval-work-"));
 	cpSync(join(here, "fixture-project"), workdir, { recursive: true });
-	const reads = [], writes = [];
+	const reads = [], writes = [], toolCalls = [];
+	const sm = SessionManager.inMemory(workdir);
+	const explicit = task.prompt?.match(/^\/skill:([\w-]+)/)?.[1];
+	function workspaceFiles(dir) {
+		const files = {};
+		for (const entry of readdirSync(dir, {withFileTypes: true})) {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) Object.assign(files, workspaceFiles(path));
+			else if (entry.isFile()) files[path.slice(workdir.length + 1)] = readFileSync(path).toString("base64");
+		}
+		return files;
+	}
+	const initialFiles = workspaceFiles(workdir);
 	const usage = { input: 0, output: 0 };
 	let error;
+	let thinkingLevel;
 	const started = Date.now();
 	let session;
 	try {
 		const services = await createAgentSessionServices({
 			cwd: workdir,
 			agentDir,
-			resourceLoaderOptions: { noSkills: true, ...engineeringResources("normal", pkgRoot, { cwd: workdir, agentDir }) },
+			resourceLoaderOptions: { noSkills: true, noExtensions: true, extensionFactories: [{ name: "engineering-todo", factory: engineeringTodoExtension(sm, () => {}) }], ...engineeringResources("normal", pkgRoot, { cwd: workdir, agentDir }) },
 		});
-		({ session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(workdir) }));
+		({ session } = await createAgentSessionFromServices({ services, sessionManager: sm }));
+		thinkingLevel = session.thinkingLevel;
+		await session.bindExtensions({ mode: "rpc" });
 		session.subscribe(event => {
 			if (event.type === "tool_execution_start") {
+				toolCalls.push({ name: event.toolName, args: event.args });
 				const path = typeof event.args?.path === "string" ? slash(event.args.path) : undefined;
 				if (event.toolName === "read" && path) reads.push(path);
 				if ((event.toolName === "write" || event.toolName === "edit") && path) writes.push(path);
@@ -70,11 +87,13 @@ async function runTask(agentDir, task) {
 			}
 		});
 		for (const turn of task.turns ?? [task.prompt]) {
-			await session.prompt(turn);
-			await Promise.race([
-				session.waitForIdle(),
-				new Promise((_, reject) => setTimeout(() => reject(new Error(`timeout after ${timeoutMs}ms`)), timeoutMs)),
-			]);
+			const timer = setTimeout(() => void session.abort(), timeoutMs);
+			try {
+				await session.prompt(turn);
+				await session.waitForIdle();
+				const last = session.messages.findLast(m => m.role === "assistant");
+				if (!last || last.stopReason === "error" || last.stopReason === "aborted") throw Error(last?.errorMessage ?? "Model did not finish");
+			} finally { clearTimeout(timer); }
 		}
 	} catch (err) {
 		error = String(err?.message ?? err);
@@ -83,16 +102,28 @@ async function runTask(agentDir, task) {
 	}
 	const durationMs = Date.now() - started;
 	const readSkill = name => reads.some(path => path.includes(`/skills/${name}/SKILL.md`));
-	const triggered = readSkill("engineering");
-	const specialist = specialistNames.filter(readSkill);
-	const changeDoc = writes.some(path => path.includes("/docs/changes/"));
+	const invoked = explicit && sm.getBranch().some(e => e.type === "message" && e.message.role === "user" && JSON.stringify(e.message.content).includes(`/skills/${explicit}/SKILL.md`));
+	const triggered = !!invoked || readSkill("engineering");
+	const specialist = specialistNames.filter(name => readSkill(name) || (invoked && name === explicit));
+	const changeDoc = writes.some(path => path.includes("docs/changes/"));
 	const route = !triggered ? "none"
 		: specialist.some(name => ["architect", "domain-modeling", "grilling"].includes(name)) ? "complex"
-		: changeDoc ? "feature" : "quick-fix";
+		: changeDoc ? "feature" : specialist.find(name => ["bug-fix", "small-change"].includes(name)) ?? "unclassified";
+	const finalFiles = workspaceFiles(workdir);
+	const changedFiles = [...new Set([...Object.keys(initialFiles), ...Object.keys(finalFiles)])].filter(file => finalFiles[file] !== initialFiles[file]);
+	const list = todoProjection(sm).current;
+	const localRoute = ["bug-fix", "small-change"].includes(task.route);
+	const todoPass = task.todoMin ? (list?.items.length ?? 0) >= task.todoMin : !localRoute || !list;
+	const designFile = path => slash(resolve(workdir, path)).startsWith(slash(join(workdir, "docs", "changes")) + "/") && path.endsWith(".md");
+	const planWrites = toolCalls.filter(call => call.name === "edit" || call.name === "write");
+	const implementationWrite = planWrites.some(call => !designFile(call.args.path));
+	const planPass = !task.planOnly || (!!list && list.items.every(item => item.status === "pending") && !implementationWrite && changedFiles.every(designFile));
+	const reviewCalls = task.planOnly && toolCalls.some(call => !["read", "find", "ls", "grep", "engineering_todo", "write", "edit"].includes(call.name));
+
 	rmSync(workdir, { recursive: true, force: true });
 	return {
-		id: task.id, lang: task.lang, expect: task.expect, expectedRoute: task.route,
-		triggered, route, specialist, changeDoc, readCount: reads.length, durationMs,
+		id: task.id, lang: task.lang, expect: task.expect, expectedRoute: task.route, thinkingLevel,
+		triggered, route, specialist, changeDoc, todoPass, planPass, changedFiles, ...(list && { todoItems: list.items.map(item => item.title) }), ...(task.planOnly && { toolCalls, reviewCalls }), readCount: reads.length, durationMs,
 		usage, ...(error ? { error } : {}),
 	};
 }
@@ -101,13 +132,14 @@ function summarize(records) {
 	const engineering = records.filter(r => r.expect === "engineering" && !r.error);
 	const readOnly = records.filter(r => r.expect === "none" && !r.error);
 	const routed = engineering.filter(r => r.expectedRoute && r.triggered);
-	const quickFixes = engineering.filter(r => r.expectedRoute === "quick-fix");
+	const quickFixes = engineering.filter(r => ["bug-fix", "small-change"].includes(r.expectedRoute));
 	const percent = (yes, total) => total ? Math.round((yes / total) * 1000) / 10 : null;
 	const avg = values => values.length ? Math.round(values.reduce((a, b) => a + b, 0) / values.length) : null;
 	return {
 		tasks: records.length, errors: records.filter(r => r.error).length,
 		triggerRate: percent(engineering.filter(r => r.triggered).length, engineering.length),
 		skipRate: percent(readOnly.filter(r => !r.triggered).length, readOnly.length),
+		todoPass: engineering.filter(r => r.todoPass).length, planOnlyFailures: engineering.filter(r => !r.planPass).length,
 		routeAccuracy: percent(routed.filter(r => r.route === r.expectedRoute).length, routed.length),
 		quickFixAvgDurationMs: avg(quickFixes.map(r => r.durationMs)),
 		quickFixAvgOutputTokens: avg(quickFixes.map(r => r.usage.output)),

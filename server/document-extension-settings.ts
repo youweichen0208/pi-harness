@@ -29,7 +29,7 @@ function readSettings(): Record<string, unknown> {
 }
 
 function validate(value: Record<string, unknown>): DocumentExtensionSettings {
-	const result: DocumentExtensionSettings = { backgroundEnabled: true, desktopDefaultEnabled: true, browserGlobalEnabled: false };
+	const result: DocumentExtensionSettings = { backgroundEnabled: true, desktopDefaultEnabled: true, browserGlobalEnabled: true };
 	for (const key of ["backgroundEnabled", "desktopDefaultEnabled", "browserGlobalEnabled"] as const) {
 		if (value[key] !== undefined) {
 			if (typeof value[key] !== "boolean") throw new Error(`${key} must be a boolean`);

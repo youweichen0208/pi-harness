@@ -2,9 +2,11 @@
 
 ## Engineering Skills V2
 
-普通会话通过 `server/engineering-skills.ts` 的 `skillsOverride` 默认加载 `engineering`、`knowledge-sync`、`grilling`、`domain-modeling`、`codebase-design`、`tdd`、`architect`、`blast-radius`、`reflect`、`learn`、`ask`，并把 `PI_WEB_NODE_RUNTIME` 设置为宿主 `process.execPath`，供原生 Bash 在 PATH 无 `node` 时运行审批脚本。资源位于 `assets/skills/`，随 npm、Desktop 与 Docker 运行镜像打包；包根通过 `PI_WEB_PKG_ROOT`、源码或编译路径定位。Wiki 不注入，SSH 节点和 Playground 保持独立资源边界。没有独立总开关、内置扩展卡、协议类型或旧 Design First 命令别名。grilling 带显式 Question Budget：需求明确时不提问，每轮优先 1–3 个高价值问题、默认不超过 5 个，低风险可逆决策按项目惯例自主处理，能形成可实施设计即停止，不穷举设计树。
+普通会话通过 `server/engineering-skills.ts` 的 `skillsOverride` 默认加载 `engineering`、`bug-fix`、`small-change`、`knowledge-sync`、`grilling`、`domain-modeling`、`codebase-design`、`tdd`、`architect`、`blast-radius`、`reflect`、`learn`、`ask`，并把 `PI_WEB_NODE_RUNTIME` 设置为宿主 `process.execPath`，供原生 Bash 在 PATH 无 `node` 时运行审批脚本。资源位于 `assets/skills/`，随 npm、Desktop 与 Docker 运行镜像打包；包根通过 `PI_WEB_PKG_ROOT`、源码或编译路径定位。Wiki 不注入，SSH 节点和 Playground 保持独立资源边界。没有独立总开关、内置扩展卡、协议类型或旧 Design First 命令别名。grilling 带显式 Question Budget：需求明确时不提问，每轮优先 1–3 个高价值问题、默认不超过 5 个，低风险可逆决策按项目惯例自主处理，能形成可实施设计即停止，不穷举设计树。
 
-Pi 1.6 把模型可调用 Skill 的名称、描述和实际文件路径放入系统提示，由原生 read 按需加载；`/skill:name` 使用同一份资源展开。`reflect`、`learn`、`ask` 由用户显式调用，其他 Skill 按任务复杂度和风险读取。普通会话另通过 `appendSystemPromptOverride` 向 addendum 注入一条常驻路由规则（`engineeringRoutingRule`，要求软件改动类请求先加载 engineering 技能、按实际范围与风险选路由、只读 review/解释/讨论不触发、已加载的技能指令直接复用、技能不可用则原生继续）；Harness 只负责触发，显式调用时的 Investigation 以及 Quick Fix／Feature／Complex 的判断完全在 Skill 内。注入时把原始 base 快照按 `agentDir\0cwd` 记录（`engineeringAppendBase`），`system-prompt-files.ts` 用快照做 APPEND_SYSTEM.md 的磁盘比较与文件级 token 统计，完整提示词全文仍包含规则；每次 loader 重载 base 都从来源文件重算，规则不会累积重复。`PI_WEB_ENGINEERING_ROUTE`（full／description／off）是仅供 `dev/skill-eval/` A/B 评测的开关，非用户功能。Engineering 只负责分类、路由、阶段交接、必要审批和完成标准；专业方法来自对应 Skill。普通需求只使用一份变更文档，位置尊重项目已有约定，设计确认后直接实现。文档记录 Design revision、Approved revision、Goal/Design/Acceptance 内容指纹和真实用户确认；恢复时通过 `approval-fingerprint.mjs` 核对同修订及获批原文，设计与验收均未变才直接继续，批准／指纹缺失或验收／契约变化时只重新确认一次，详见 `assets/skills/engineering/references/resume.md`。Feature／Complex 的 Evolve 必读 Knowledge Sync；Quick Fix 仅当改动产生值得长期保留的事实时才同步，且只更新有证据的事实，不强制文档结构或生成额外报告。
+Pi 1.6 把模型可调用 Skill 的名称、描述和实际文件路径放入系统提示，由原生 read 按需加载；`/skill:name` 使用同一份资源展开。`reflect`、`learn`、`ask` 由用户显式调用，其他 Skill 按任务复杂度和风险读取。普通会话另通过 `appendSystemPromptOverride` 向 addendum 注入一条常驻路由规则（`engineeringRoutingRule`，软件改动先读 engineering，再读它选中的技能；显式调用沿用原生已展开的技能。只读 review／解释／讨论不触发，已加载的指令直接复用，技能不可用则原生继续）；Harness 只负责触发，显式调用时的 Investigation 以及 bug-fix／small-change／Feature／Complex 的判断完全在 Skill 内。注入时把原始 base 快照按 `agentDir\0cwd` 记录（`engineeringAppendBase`），`system-prompt-files.ts` 用快照做 APPEND_SYSTEM.md 的磁盘比较与文件级 token 统计，完整提示词全文仍包含规则；每次 loader 重载 base 都从来源文件重算，规则不会累积重复。`PI_WEB_ENGINEERING_ROUTE`（full／description／off）是仅供 `dev/skill-eval/` A/B 评测的开关，非用户功能。Engineering 只负责分类、路由、阶段交接、必要审批和完成标准；专业方法来自对应 Skill。普通需求只使用一份变更文档，位置尊重项目已有约定，设计确认后直接实现。文档记录 Design revision、Approved revision、Goal/Design/Acceptance 内容指纹和真实用户确认；恢复时通过 `approval-fingerprint.mjs` 核对同修订及获批原文，设计与验收均未变才直接继续，批准／指纹缺失或验收／契约变化时只重新确认一次，详见 `assets/skills/engineering/references/resume.md`。Feature／Complex 的 Evolve 必读 Knowledge Sync；局部修复和小改动仅当改动产生值得长期保留的事实时才同步，且只更新有证据的事实，不强制文档结构或生成额外报告。
+
+技能根据面向用户的验收结果决定是否调用 engineering_todo。出现三步及以上可验收步骤、多项交付或明确要求计划时建单。修复一个缺陷的读、改、测合为一个交付。仅做计划时，自动路由、显式调用和风险升级都只调查、建单及编写设计，清单逐项列出后续可验收的实施结果；调查结论和方案写入答复或设计文档。交付方案后停止，新建条目全部保持待办。Feature／Complex 的设计、批准与验收契约保存在变更文档，实时进度见 architecture-core.md「Engineering Todo 与请求绑定」。
 
 用户/项目同名 Skill 优先，随包加载器只补充缺失名字。原生 `filePath` / `sourceInfo` 和系统提示 `<location>` 是实际来源；覆盖版本不属于固定版本兼容性承诺，若其要求未授权动作或无法提供必要阶段证据，应明确报告冲突。测试通过隔离 HOME、agentDir、cwd 或 `noSkills` 加显式路径避免个人资源污染。
 
@@ -103,9 +105,9 @@ Pi 1.5 的包安装失败会出现在原生资源加载器 warnings 中。会话
 
 ## 桌面内置浏览器
 
-在桌面主聊天顶栏打开「浏览器」，可以手动登录网站。默认打开面板即允许当前普通对话读取和操作正在显示的标签页；切换网页标签继续授权，切换聊天、隐藏面板或退出应用会撤销。网页工具名称为 `embedded_browser`，经桌面主进程和服务子进程之间的 IPC 执行。读取得到的元素编号和快照仅用于该页的下一次操作。浏览数据使用独立的 Electron 持久会话，登录有效期由网站决定。第三方登录提供商可能限制嵌入式登录。测试入口为 `node tests/embedded-browser-test.mjs`。
+在桌面主聊天顶栏打开「浏览器」，可以手动登录网站。打开面板即允许当前普通对话读取和操作正在显示的标签页；切换网页标签继续授权，切换聊天、隐藏面板或退出应用会撤销面板授权；全局授权的后台白名单另行判断。网页工具名称为 `embedded_browser`，经桌面主进程和服务子进程之间的 IPC 执行。读取得到的元素编号和快照仅用于该页的下一次操作。浏览数据使用独立的 Electron 持久会话，登录有效期由网站决定。第三方登录提供商可能限制嵌入式登录。测试入口为 `node tests/embedded-browser-test.mjs`。
 
-设置页的服务级 `browserGlobalEnabled` 默认 false，只对固定 Desktop clientId 的普通会话显示和开放。开启后，同一 Desktop 客户端的所有普通会话可后台 `read/find/tabs/navigate/openTab/selectTab`，包括切换对话、关闭面板和窗口隐藏；无标签时按需创建空白标签。owner 来自实际发起工具调用的普通会话，而不是调用时的 activeId。Wiki 不注册工具，SSH 无此前缀工厂，其他 clientId 即使收到工具声明也会被 Electron 拒绝，且不能读取或切换全局设置项。
+设置页的服务级 `browserGlobalEnabled` 默认 true（配置缺失时开启，已保存的 false 保持关闭），只对固定 Desktop clientId 的普通会话显示和开放。开启后，同一 Desktop 客户端的所有普通会话可后台 `read/find/tabs/navigate/openTab/selectTab`，包括切换对话、关闭面板和窗口隐藏；无标签时按需创建空白标签。owner 来自实际发起工具调用的普通会话，而不是调用时的 activeId。Wiki 不注册工具，SSH 无此前缀工厂，其他 clientId 即使收到工具声明也会被 Electron 拒绝，且不能读取或切换全局设置项。
 
 隐藏、切换和窗口 reset 仍可使旧快照失效；全局模式需在后台重新 `read` 或 `tabs` 再导航，不保留旧令牌。非全局模式在窗口重新显示时通过桌面壳 `visible` 状态让仍挂载的 BrowserPanel 恢复当前会话授权并重新测量；面板已关闭或会话已切换时不会借恢复事件重新授权。关闭全局授权会取消 pending 全局 IPC，后续调用恢复“活动会话 + 可见面板”边界；已创建标签或已提交导航不回滚，取消结果必须提示重新读取，不能报成功。
 

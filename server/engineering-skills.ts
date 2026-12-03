@@ -5,11 +5,11 @@ import { fileURLToPath } from "node:url";
 
 type DefaultResourceLoaderOptions = ConstructorParameters<typeof DefaultResourceLoader>[0];
 
-export const engineeringSkillNames = ["engineering", "knowledge-sync", "grilling", "domain-modeling", "codebase-design", "tdd", "architect", "blast-radius", "reflect", "learn", "ask"] as const;
+export const engineeringSkillNames = ["engineering", "bug-fix", "small-change", "knowledge-sync", "grilling", "domain-modeling", "codebase-design", "tdd", "architect", "blast-radius", "reflect", "learn", "ask"] as const;
 export type EngineeringSkillName = typeof engineeringSkillNames[number];
 export type EngineeringSessionKind = "normal" | "wiki" | "node" | "playground";
 
-export const engineeringRoutingRule = "When the user requests a software project change, including small fixes or casual requests, load the engineering skill if available and follow its workflow. Select the route based on actual scope and risk, not the length or wording of the request. Do not trigger engineering for read-only review, explanation, or discussion alone. Reuse the skill instructions already loaded in the current context when they remain applicable. If the engineering skill is not available, proceed directly without it.";
+export const engineeringRoutingRule = "For software project changes, including small fixes or casual requests, first read the available engineering skill, then read the skill it selects. An explicit engineering subskill invocation already loads that skill; follow its workflow, including risk escalation. For plan-only software work, call engineering_todo with action=create for the future implementation outcomes, deliver the plan and stop with those items pending. Select the route by actual scope and risk. Do not trigger engineering for read-only review, explanation, or discussion alone. Reuse the skill instructions already loaded in the current context when they remain applicable. If the engineering skill is not available, proceed directly without it.";
 
 /** Eval-only switch: full (default) injects the routing rule, description relies on the skill description alone, off disables the bundled skills entirely. */
 export type EngineeringRouteMode = "full" | "description" | "off";

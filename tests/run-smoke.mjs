@@ -27,6 +27,10 @@ const WIN32_KNOWN_ENV_FAIL = new Set(["terminal-smoke-test", "restart-handoff-te
 
 const ALL = [
 	"session-request-history-test",
+	"engineering-todo-test",
+	"automatic-thinking-test",
+	"automatic-thinking-policy-test",
+	"automatic-thinking-entries-test",
 	"test-env-test",
 	"smoke-runner-test",
 	"isolated-server-test",

@@ -1,7 +1,8 @@
+import { attachAutomaticThinking, thinkingStatus } from "./automatic-thinking.js";
+import { engineeringTodoExtension, todoProjection } from "./engineering-todo.js";
 import { sessionRequestHistory } from "./session-request-history.js";
 import { withSummaryTrace } from "./summary-trace.js";
 import { editDiagnostics } from "./edit-diagnostics.js";
-import { enforceContextLimit } from "./context-policy.js";
 import { identifySkillRead } from "./skill-read.js";
 import { backgroundBash, commandViews, hasRunningCommand, stopRequestCommands } from "./background-bash.js";
 import { getDocumentSettings } from "./document-extension-settings.js";
@@ -547,6 +548,7 @@ export class ClientSession {
 	/** Messages array as of the last emitted snapshot/delta — identity-walked
 	 *  against the current array to detect append-only growth. */
 	private emittedMessages: UiMessage[] | null = null;
+	private emittedTodo: UiState["engineeringTodo"] = null;
 	/** Conversation whose messages emittedMessages belongs to. A conversation
 	 *  switch (set_cwd / new_chat / switch_*) must fall back to a FULL snapshot:
 	 *  two empty conversations have identical (empty) arrays, so the identity
@@ -672,6 +674,7 @@ export class ClientSession {
 			extensionFactories.push({ name: "pi-harness-edit-diagnostics", replaceable: false, factory: editDiagnostics });
 			if (executionTrace) extensionFactories.push({ name: "pi-harness-execution-trace", replaceable: false, factory: createExecutionTraceExtension(executionTrace) });
 			if (!wiki) {
+				extensionFactories.push({ name: "pi-harness-engineering-todo", replaceable: false, factory: engineeringTodoExtension(sessionManager, () => this.scheduleSnapshot()) });
 				extensionFactories.push({ name: "pi-harness-request-history", replaceable: false, factory: sessionRequestHistory });
 				const owner = () => [...this.convs.values()].find(item => item.session.sessionManager === sessionManager);
 				extensionFactories.push(knowledgeExtension({
@@ -710,7 +713,6 @@ export class ClientSession {
 			services.modelRuntime = withReasoningEnabled(withOutputTokenFloor(services.modelRuntime, process.env, {
 				metadata: model => this.sources?.outputBudgetMetadata(model.provider, model.id),
 				onBudget: (_model, decision, options) => {
-					enforceContextLimit(decision.contextTokens);
 					if (options?.sessionId) this.executionTraces.recordOutputBudget(options.sessionId, decision);
 				},
 				reserveAutomaticAction: (_model, options) => {
@@ -728,6 +730,7 @@ export class ClientSession {
 			if (refreshResources) { await services.resourceLoader.reload(); refreshResources = false; }
 			const sessionServices = executionTrace ? { ...services, modelRuntime: withSummaryTrace(services.modelRuntime, executionTrace) } : services;
 			const created = await createAgentSessionFromServices({ services: sessionServices, sessionManager, model: state?.model, thinkingLevel: state?.thinkingLevel });
+			attachAutomaticThinking(created.session, { dataDir: this.stateStore.dataDir, sources: this.sources, trace: executionTrace, changed: () => this.scheduleSnapshot() });
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
 	}
@@ -1141,6 +1144,7 @@ export class ClientSession {
 				break;
 			}
 			case "queue_update":
+				this.executionTraces.forSession(conv.session.sessionId)?.observeQueue(event.steering, event.followUp);
 				conv.knowledge.nativeSteering = event.steering.map(skillAwareTitleText);
 				conv.knowledge.nativeFollowUp = event.followUp.map(skillAwareTitleText);
 				this.refreshKnowledgeQueue(conv);
@@ -1455,7 +1459,10 @@ export class ClientSession {
 		} catch {
 			// stats are best-effort
 		}
+		const progress = conv.wiki ? undefined : todoProjection(conv.session.sessionManager);
 		const result = {
+			engineeringTodo: progress?.current ?? null,
+			engineeringRequestId: progress?.request ?? null,
 			backgroundCommands: commandViews(this.session.sessionManager),
 			tree: conv.tree?.refresh(),
 			clientId: this.clientId,
@@ -1510,6 +1517,7 @@ export class ClientSession {
 				thinkingLevel: this.session.routedModel.thinkingLevel,
 			} } : {}),
 			thinkingLevel: state.thinkingLevel,
+			thinkingStatus: thinkingStatus(this.session),
 			// Only the levels the current model actually supports — the SDK clamps
 			// anything else, so the UI must not offer (or must disable) the rest.
 			availableThinkingLevels: this.session.getAvailableThinkingLevels(),
@@ -1558,8 +1566,12 @@ export class ClientSession {
 			}
 		}
 		const rev = ++this.snapRev;
+		const light = this.buildLightState(rev, cur);
+		const sameTodo = light.engineeringTodo === this.emittedTodo;
+		this.emittedTodo = light.engineeringTodo;
 		let msg: ServerMessage;
 		if (incremental && prev) {
+			const { engineeringTodo, ...otherFields } = light;
 			const baseRev = this.emittedRev;
 			this.emittedMessages = cur;
 			this.emittedConvId = this.activeId;
@@ -1570,7 +1582,7 @@ export class ClientSession {
 				rev,
 				baseRev,
 				appended: cur.slice(prev.length),
-				state: this.buildLightState(rev, cur),
+				state: sameTodo ? otherFields : { ...otherFields, engineeringTodo },
 			};
 		} else {
 			this.emittedMessages = cur;
@@ -1578,7 +1590,7 @@ export class ClientSession {
 			this.emittedRev = rev;
 			msg = {
 				type: "snapshot",
-				state: { ...this.buildLightState(rev, cur), messages: cur },
+				state: { ...light, messages: cur },
 			};
 		}
 		if (tsnap >= 0) {
@@ -1656,6 +1668,7 @@ export class ClientSession {
 		if (this.recalledQueues.size >= 8) { this.emitNotice("warning", "请先接收已撤回的消息，再继续撤回。"); return; }
 		const pending = conv.knowledge.pending.splice(0);
 		const restored = recallPending(conv.session);
+		this.executionTraces.forSession(conv.session.sessionId)?.cancelPendingPrompts("queue_recalled", [...restored.steering, ...restored.followUp], pending.flatMap(item => item.requestId ? [item.requestId] : []));
 		conv.knowledge.nativeSteering = [];
 		conv.knowledge.nativeFollowUp = [];
 		this.refreshKnowledgeQueue(conv);
@@ -2213,7 +2226,7 @@ export class ClientSession {
 				await deliverPrompt(s, commandText, asides, queue, acknowledge, disposition => {
 					if (!this.executionTraces.enabled) return;
 					const hostRequestId = knowledgeRequestId ?? `${receiptSessionId}:host-${++this.promptTraceSeq}`;
-					this.executionTraces.promptAccepted(receiptSessionId, conv.id, hostRequestId, disposition);
+					this.executionTraces.promptAccepted(receiptSessionId, conv.id, hostRequestId, disposition, disposition === "queued" ? (queue ? s.getFollowUpMessages() : s.getSteeringMessages()).at(-1) : undefined, queue ? "followUp" : "steering");
 				});
 				if (preparedKnowledge) {
 					preparedKnowledge.root = s.sessionManager.getBranch().findLast(entry => {
@@ -3692,7 +3705,13 @@ export class ClientSession {
 }
 
 export class AgentService {
-		/** index.ts 注入：SDK 工具执行事件的插件转发钩子，attach 时拷贝到每个新会话。 */
+		refreshThinkingSettings() {
+		for (const client of this.clients.values()) {
+			client.pushSettings();
+			client.flushSnapshot();
+		}
+	}
+	/** index.ts 注入：SDK 工具执行事件的插件转发钩子，attach 时拷贝到每个新会话。 */
 	onToolEvent: ((ev: PluginToolEvent) => void) | undefined = undefined;
 	/** index.ts 注入：读取插件当前注册的 AI 工具（attach 时拷贝到每个新会话）。 */
 

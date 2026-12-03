@@ -17610,3 +17610,22 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	cursor: pointer;
 }
 .summary-files-list button:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }
+
+.task-outcomes, .task-command-list { list-style: none; margin: 0; padding: 0 14px 10px; }
+.task-outcomes li { display: flex; align-items: baseline; gap: 8px; padding-block: 5px; overflow-wrap: anywhere; font: 13px/1.5 var(--sans); }
+.task-outcomes li > span { flex: none; align-self: flex-start; display: flex; margin-top: 3px; color: var(--text-faint); }
+.task-outcomes .completed > span { color: var(--green); }
+.task-outcomes .in_progress > span { color: var(--progress-text); }
+.task-outcomes .cancelled { color: var(--text-dim); text-decoration: line-through; }
+.task-command-list li { display: grid; min-width: 0; gap: 2px; padding-block: 5px; }
+.task-command-list :is(button, code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: 12px/1.6 var(--mono); text-align: left; }
+.task-command-list button { border: 0; background: transparent; padding: 0; cursor: pointer; }
+.task-command-list button:hover { text-decoration: underline; }
+.task-command-list small { color: var(--text-dim); overflow-wrap: anywhere; font: 11px/1.5 var(--sans); }
+.task-history-heading { padding-top: 6px; }
+
+.thinking-level-label {
+	color: var(--text-dim);
+	font-size: 0.85em;
+	white-space: nowrap;
+}

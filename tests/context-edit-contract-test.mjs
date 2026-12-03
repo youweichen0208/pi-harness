@@ -26,7 +26,7 @@ const mock = createServer((req, res) => {
 			assert.match(JSON.stringify(result), /Candidate at line 1/);
 			assert.equal(readFileSync(join(cwd, "case.txt"), "utf8"), 'selected = "external-value"\nuntouched = true\n');
 		}
-		assert(index <= 3, "oversized context must not reach HTTP provider");
+		assert(index <= 4, "unexpected provider request");
 		res.writeHead(200, { "content-type": "text/event-stream" });
 		const chunk = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: `mock-${index}`, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }], ...(finish_reason ? { usage: { prompt_tokens: 1000, completion_tokens: 10, total_tokens: 1010 } } : {}) })}\n\n`);
 		chunk({ role: "assistant", content: "" });
@@ -69,11 +69,12 @@ try {
 	assert.deepEqual(tools.filter(t => t.isError).map(t => t.failureCategory), ["exact_match"]);
 	const oversized = "oversized input ".repeat(40000);
 	send({ type: "prompt", requestId: "oversized", text: oversized });
-	await wait(() => !state.isStreaming && JSON.stringify(state.messages).includes("request was not sent"));
-	assert.equal(requests.length, 3, "preflight rejects without a provider request or automatic retry");
+	await wait(() => requests.length === 4 && !state.isStreaming);
+	assert(!JSON.stringify(state.messages).includes("request was not sent"));
+	assert(JSON.stringify(requests[3]).includes(oversized), "large input reaches provider without truncation");
 	assert(readFileSync(state.sessionFile, "utf8").includes(oversized), "oversized original is retained, never silently truncated");
 	assert.equal(readFileSync(join(agentDir, "settings.json"), "utf8"), settings);
-	console.log("PASS native edit diagnostic recovery, accurate failure category, bounded provider admission and unchanged native settings/history");
+	console.log("PASS native edit diagnostic recovery, accurate failure category, large context delivery and unchanged native settings/history");
 } finally {
 	ws?.terminate(); await harness?.stop(); mock.closeAllConnections();
 	if (mock.listening) await new Promise(resolve => mock.close(resolve));

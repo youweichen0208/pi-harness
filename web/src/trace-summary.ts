@@ -6,6 +6,12 @@ export function summarizeTrace(trace: UiTraceSnapshot) {
 		schemaVersion: 2, format: "trace_summary", sessionId: trace.sessionId,
 		coverage: trace.coverage, persistence: trace.persistence, privacy: trace.privacy,
 		processObservation: trace.processObservation,
+		hostRequests: trace.hostRequests.map(request => ({
+			hostRequestId: request.hostRequestId, conversationId: request.conversationId, runId: request.runId,
+			acceptedMs: request.acceptedMs, consumedMs: request.consumedMs, settledMs: request.settledMs,
+			disposition: request.disposition, terminal: request.terminal, mappingStatus: request.mappingStatus,
+			reason: request.reason, candidates: request.candidates, metrics: request.metrics,
+		})),
 		runs: trace.runs.map(run => ({
 			runId: run.runId, purpose: run.purpose, conversationId: run.conversationId, sessionId: run.sessionId, status: run.status, startedAt: run.startedAt,
 			agentStartMs: run.agentStartMs, agentSettledMs: run.agentSettledMs,

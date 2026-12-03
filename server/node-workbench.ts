@@ -95,6 +95,9 @@ export class NodeWorkbench {
 		const msg: ServerMessage = { type: "node_event", event, data, nodeId: ids.nodeId, terminalId: ids.terminalId, conversationId: ids.conversationId, requestId: ids.requestId };
 		for (const sink of this.sinks.get(clientId) ?? []) sink(msg);
 	}
+	refreshThinkingSettings() {
+		for (const connection of this.connections.values()) connection.agent?.refresh();
+	}
 	activeAgents(): number { return [...this.connections.values()].filter(connection => connection.agentStarting || connection.agent?.busy).length; }
 	private authStatus(clientId: string, node: Node): Node["authStatus"] {
 		if (unsupportedOptions(node).some(reason => !["key", "authentication", "authentication-profile"].includes(reason))) return "unsupported";

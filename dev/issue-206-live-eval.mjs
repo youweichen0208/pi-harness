@@ -77,9 +77,9 @@ try {
 	report.compaction = compaction;
 	writeFileSync(join(dirs.agent, 'models.json'), JSON.stringify({ providers: { live: {
 		api: connection.api, baseUrl: `http://127.0.0.1:${port}`, apiKey: connection.key, headers: connection.headers, authHeader: connection.authHeader, compat: connection.providerCompat,
-		models: [{ id: model, reasoning: true, input: connection.input, contextWindow: connection.contextWindow, maxTokens: connection.maxTokens, compat: connection.compat }],
+		models: [{ id: model, reasoning: connection.reasoning, input: connection.input, contextWindow: connection.contextWindow, maxTokens: connection.maxTokens, compat: connection.compat }],
 	} } }), { mode: 0o600 });
-	writeFileSync(join(dirs.agent, 'settings.json'), JSON.stringify({ defaultProvider: 'live', defaultModel: model, defaultThinkingLevel: 'off', cacheWarming: 'off', retry: { enabled: false }, compaction }));
+	writeFileSync(join(dirs.agent, 'settings.json'), JSON.stringify({ defaultProvider: 'live', defaultModel: model, cacheWarming: 'off', retry: { enabled: false }, compaction }));
 	if (scenario === 'edit-recovery') {
 		mkdirSync(join(dirs.agent, 'extensions'));
 		writeFileSync(join(dirs.agent, 'extensions', 'race.ts'), `import {readFileSync,writeFileSync} from 'node:fs'; import {join} from 'node:path'; export default function(pi) { let changed = false; pi.on('tool_call', (e, ctx) => { if(e.toolName === 'edit' && !changed) { changed = true; const path = join(ctx.cwd, 'race.txt'); writeFileSync(path, readFileSync(path,'utf8').replace('old-value','external-value')); } }); }`);
@@ -96,6 +96,7 @@ try {
 	});
 	send({ type: 'hello', clientId: `live-${scenario}`, protocolVersion: PROTOCOL_VERSION });
 	await wait(() => state?.model?.id === model && !state.tree?.verifying, 'model ready');
+	report.thinkingLevel = state.thinkingLevel;
 	if (scenario === 'streaming') {
 		browser = await chromium.launch({ executablePath: CHROME_PATH });
 		page = await browser.newPage({ viewport: { width: 1280, height: 900 } });

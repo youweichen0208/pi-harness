@@ -62,3 +62,13 @@ it("redacts transcript credentials by default and retains them only in explicit 
 	expect(original).toContain("credentials have not been redacted");
 	expect(privateState.messages[0].content[0]).toMatchObject({ text: "password=fake-trace-secret\nRepeated: fake-trace-secret" });
 });
+
+it("keeps queued request outcomes and candidates in the compact diagnostic export", () => {
+	const request: UiTraceSnapshot["hostRequests"][number] = {
+		hostRequestId: "queued", conversationId: "conversation", acceptedMs: 10,
+		terminal: "unknown", mappingStatus: "ambiguous", reason: "prompt_consumption_not_observed",
+		candidates: [{ hostRequestId: "queued", acceptedMs: 10, terminal: "unknown" }],
+		metrics: { queue_wait_ms: { value: null, status: "ambiguous" } },
+	};
+	expect(summarizeTrace({ ...trace, hostRequests: [request] }).hostRequests[0]).toMatchObject(request);
+});

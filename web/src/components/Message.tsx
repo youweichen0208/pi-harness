@@ -555,7 +555,7 @@ export const Message = memo(function Message({
 			data-msg-id={message.id}
 		>
 			<div className="msg-meta">
-				<span className="msg-role" title={message.role === "assistant" ? message.model : undefined}>
+				<span className="msg-role" title={message.role === "assistant" ? [message.model, message.thinkingLevel].filter(Boolean).join(" · ") : undefined}>
 					{message.role === "custom"
 						? isGoalWizard
 							? t("goalWizardCard")

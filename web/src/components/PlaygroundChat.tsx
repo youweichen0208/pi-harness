@@ -1,3 +1,4 @@
+import { ThinkingLabel } from "./ThinkingLabel";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import { usePlaygroundHost } from "../playground-context";
@@ -82,7 +83,7 @@ export function PlaygroundChat({ context, apply }: { context: PlaygroundChatCont
 		<div className="inputbox-row"><textarea ref={input} rows={1} id="pg-chat-input" aria-label={t("pgChatAsk")} placeholder={t("pgChatComposerPlaceholder")} value={draft} onChange={e => editPlaygroundQuestion(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendPlaygroundQuestion(context); } }} /></div>
 		<div className="input-tools">
 			<div className="input-tools-left">
-			{modelSelect}
+			{modelSelect}<ThinkingLabel status={state?.thinkingStatus} />
 			</div><div className="input-tools-right"><div className="inputbox-actions">
 			{state?.running ? <button className="btn composer-action stop" title={t("playgroundStop")} aria-label={t("playgroundStop")} disabled={!connected} onClick={() => playgroundChatRequest("stop")}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" /></svg></button> : <button className="btn composer-action send" title={t("pgChatSend")} aria-label={t("pgChatSend")} disabled={locked || !modelReady || !draft.trim()} onClick={() => sendPlaygroundQuestion(context)}><FiArrowUp strokeWidth={3} aria-hidden="true" /></button>}
 			</div></div>

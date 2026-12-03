@@ -19,6 +19,8 @@ if (!modelId || !arms.length || !arms.every(name => ["A", "B", "C"].includes(nam
 const candidates = discoverModels().connections.filter(c => c.id === modelId);
 if (candidates.length !== 1 || candidates[0].api !== "anthropic-messages") throw Error("Choose a uniquely configured Anthropic-compatible model from pi-harness model sources");
 const connection = candidates[0];
+// Budget-based Anthropic thinking needs room for both the thinking and the answer.
+const outputLimit = Math.min(connection.maxTokens, connection.reasoning ? 2048 : 1800);
 const project = fileURLToPath(new URL("../../", import.meta.url));
 const manifest = JSON.parse(readFileSync(new URL("./corpus.json", import.meta.url), "utf8"));
 const sha = value => createHash("sha256").update(value).digest("hex");
@@ -49,7 +51,7 @@ async function relay(skillFile, skillBytes) {
 				stats.skillVerified = true;
 				stats.tools = body.tools?.map(tool => tool.name).sort() ?? [];
 			}
-			body.max_tokens = Math.min(body.max_tokens ?? 1800, 1800);
+			body.max_tokens = Math.min(body.max_tokens ?? outputLimit, outputLimit);
 			stats.calls++;
 			const headers = { "content-type": "application/json", "anthropic-version": req.headers["anthropic-version"] ?? "2023-06-01", ...connection.headers };
 			if (!Object.keys(headers).some(k => ["x-api-key", "authorization"].includes(k.toLowerCase()))) {
@@ -117,8 +119,8 @@ async function run(arm) {
 		}
 		const skillBytes = readFileSync(skillFile, "utf8");
 		transport = await relay(skillFile, skillBytes);
-		writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "anthropic-messages", baseUrl: "http://127.0.0.1:" + transport.port, apiKey: "local-relay", models: [{ id: modelId, input: ["text"], contextWindow: connection.contextWindow, maxTokens: 1800, reasoning: false }] } } }));
-		writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: modelId, defaultThinkingLevel: "off", retry: {enabled:false}, compaction: {enabled:false}, cacheWarming:"off" }));
+		writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "anthropic-messages", baseUrl: "http://127.0.0.1:" + transport.port, apiKey: "local-relay", models: [{ id: modelId, input: ["text"], contextWindow: connection.contextWindow, maxTokens: outputLimit, reasoning: connection.reasoning, compat: connection.compat }] } } }));
+		writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: modelId, retry: {enabled:false}, compaction: {enabled:false}, cacheWarming:"off" }));
 		harness = await startIsolatedHarness({ env: { PI_WEB_PKG_ROOT: project, PI_WEB_TOKEN: "", PI_WEB_CWD: join(root, "harness"), PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agent, HOME: home, USERPROFILE: home } });
 		ws = new WebSocket("ws://127.0.0.1:" + harness.port + "/ws");
 		const send = m => ws.send(JSON.stringify(m)), replies = new Map(), observed = new Map();
@@ -181,7 +183,7 @@ async function run(arm) {
 		const native = state.messages.filter(m => m.role === "assistant" && m.usage);
 		const usage = metered === provider.calls ? {input,output,cacheRead,cacheWrite}
 			: native.length === provider.calls ? Object.fromEntries(["input","output","cacheRead","cacheWrite"].map(key => [key,native.reduce((sum,m) => sum + m.usage[key],0)])) : null;
-		return { arm, model: modelId, skillHash: sha(skillBytes), durationMs: duration, provider: { ...provider, usage, meteredViaRelay:metered, meteredParentMessages:native.length }, calls,
+		return { arm, model: modelId, thinkingLevel: state.thinkingLevel, outputLimit, skillHash: sha(skillBytes), durationMs: duration, provider: { ...provider, usage, meteredViaRelay:metered, meteredParentMessages:native.length }, calls,
 			firstSupportingReadMs: firstReads.length ? Math.min(...firstReads) : null, distinctFilesRead:readFiles.size,
 			totalLinesRead:totalReadLines, repeatedLines:totalReadLines-readLines.size, unsuccessfulSourceCalls:calls.filter(c => c.name.startsWith("source_") && c.ok===false).length,
 			firstCitedSupportingReadMs: observedAt.length ? Math.min(...observedAt) : null, coveredAnchors: covered.size, totalAnchors: 8, evidence, answer };

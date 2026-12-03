@@ -20,7 +20,7 @@ export async function resolvePiModel(selection, baseDir) {
 		const auth = await readJson(join(agentDir, "auth.json"));
 		await writeFile(join(directory, "models.json"), JSON.stringify({ ...models, providers: models.providers?.[provider] ? { [provider]: models.providers[provider] } : {} }), { mode: 0o600 });
 		await writeFile(join(directory, "auth.json"), JSON.stringify(auth[provider] ? { [provider]: auth[provider] } : {}), { mode: 0o600 });
-		const { ModelRuntime, ModelRegistry } = await import("@earendil-works/pi-coding-agent");
+		const { ModelRuntime, ModelRegistry, SettingsManager } = await import("@earendil-works/pi-coding-agent");
 		const runtime = await ModelRuntime.create({ authPath: join(directory, "auth.json"), modelsPath: join(directory, "models.json"), modelsStorePath: join(directory, "store.json"), allowModelNetwork: false, refreshOnCreate: false });
 		const model = runtime.getModel(provider, id);
 		if (!model) throw new Error(`Pi model not found: ${provider}/${id}`);
@@ -38,6 +38,7 @@ export async function resolvePiModel(selection, baseDir) {
 		// Native Anthropic treats these tokens specially even when supplied as an API key.
 		const authValues = [credentials.apiKey, ...Object.entries(headers).filter(([name]) => /^(authorization|x-api-key)$/i.test(name)).map(([, value]) => value)];
 		if (model.api === "anthropic-messages" && authValues.some(value => typeof value === "string" && value.includes("sk-ant-oat"))) throw new Error(unsupportedAuth);
+		const preferences = SettingsManager.inMemory(settings);
 		const baseUrl = credentials.baseUrl ?? model.baseUrl;
 		let url;
 		try { url = new URL(baseUrl); } catch { throw new Error("Pi model needs a configured HTTP(S) base URL"); }
@@ -45,7 +46,9 @@ export async function resolvePiModel(selection, baseDir) {
 		return {
 			fromPi: true, provider, id, api: model.api, baseUrl: url.href.replace(/\/$/, ""),
 			contextWindow: selection.contextWindow ?? model.contextWindow, maxTokens: selection.maxTokens ?? Math.min(model.maxTokens, 4096),
-			apiKey: credentials.apiKey, headers, compat: model.compat,
+			apiKey: credentials.apiKey, headers, compat: model.compat, reasoning: model.reasoning,
+			thinkingLevelMap: model.thinkingLevelMap, cost: model.cost, input: model.input,
+			thinkingLevel: preferences.getModelThinkingLevel(provider, id) ?? preferences.getDefaultThinkingLevel(),
 		};
 	} finally { await rm(directory, { recursive: true, force: true }); }
 }

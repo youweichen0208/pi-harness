@@ -1,4 +1,4 @@
-import type { OutputBudgetMetadata } from "./model-output-floor.js";
+import { nativeReasoning, type OutputBudgetMetadata } from "./model-output-floor.js";
 import { mergeModelCompat, readModelCompat } from "./model-config-merge.js";
 import { parse as jsonc, type ParseError } from "jsonc-parser";
 import { createHash } from "node:crypto";
@@ -28,11 +28,11 @@ const record = (value: unknown): Record<string, unknown> => value && typeof valu
 const sources: ModelSourceId[] = ["pi", "claude", "codex", "opencode"];
 const slot = (c: Connection) => `${c.source}:${c.slot}`;
 // Identity contains no credentials (including URL query parameters and headers).
-const identity = (c: Connection) => "sync-" + createHash("sha256").update(slot(c)).digest("hex").slice(0, 24);
+export const modelSourceProviderId = (c: Connection) => "sync-" + createHash("sha256").update(slot(c)).digest("hex").slice(0, 24);
 const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, value]) => [k, sorted(value)])) : v;
 /** Only compare in memory. Never persist or expose credential-derived fingerprints. */
 export function equivalent(a: Connection, b: Connection): boolean {
-	const request = ({ source: _source, slot: _slot, name: _name, unknownCapabilities: _unknown, ...c }: Connection) => sorted({ ...c, authentication: c.authentication ?? "api-key", headers: Object.fromEntries(Object.entries(c.headers).map(([k, v]) => [k.toLowerCase(), v])) });
+	const request = ({ source: _source, slot: _slot, name: _name, unknownCapabilities: _unknown, declaredReasoning: _declared, ...c }: Connection) => sorted({ ...c, authentication: c.authentication ?? "api-key", headers: Object.fromEntries(Object.entries(c.headers).map(([k, v]) => [k.toLowerCase(), v])) });
 	return JSON.stringify(request(a)) === JSON.stringify(request(b));
 }
 
@@ -49,7 +49,8 @@ export function completeCapabilities(connections: Connection[]): Connection[] {
 	};
 	return connections.map(c => {
 		const peers = connections.filter(other => compatible(c, other));
-		const result = { ...c, unknownCapabilities: [...(c.unknownCapabilities ?? [])] };
+		const declarations = new Set(peers.flatMap(peer => typeof peer.declaredReasoning === "boolean" ? [peer.declaredReasoning] : []));
+		const result = { ...c, declaredReasoning: declarations.size === 1 ? [...declarations][0] : undefined, unknownCapabilities: [...(c.unknownCapabilities ?? [])] };
 		for (const field of c.unknownCapabilities ?? []) {
 			const declared = peers.filter(p => !p.unknownCapabilities?.includes(field));
 			const values = new Set(declared.map(p => JSON.stringify(p[field])));
@@ -78,6 +79,7 @@ function validState(value: unknown): value is SavedState {
 	return Object.entries(local).every(([id, value]) => {
 		const c = record(value);
 		if (!/^sync-[a-f0-9]{24}$/.test(id) || !sources.includes(c.source as ModelSourceId) || typeof c.slot !== "string" || typeof c.id !== "string" || !c.id || typeof c.key !== "string" || !c.key || (c.name !== undefined && typeof c.name !== "string") || !["anthropic-messages", "openai-responses", "openai-completions"].includes(String(c.api))) return false;
+		if (c.declaredReasoning !== undefined && typeof c.declaredReasoning !== "boolean") return false;
 		if (c.authentication !== undefined && c.authentication !== "api-key" && c.authentication !== "bearer") return false;
 		if (typeof c.baseUrl !== "string" || typeof c.reasoning !== "boolean" || typeof c.authHeader !== "boolean" || !Array.isArray(c.input) || c.input.some(v => v !== "text" && v !== "image")) return false;
 		if (![c.contextWindow, c.maxTokens].every(v => typeof v === "number" && Number.isFinite(v) && v > 0)) return false;
@@ -139,7 +141,7 @@ export class ModelSourceSync {
 		if (!this.storageError) for (const c of completeCapabilities(result.connections.filter(c => !this.state.suppressed.includes(slot(c))))) {
 			if (this.state.disabled.includes(c.source) || this.state.suppressed.includes(slot(c))) continue;
 			const duplicate = entries.find(e => equivalent(e.connection, c));
-			const provider = identities[slot(c)] || duplicate?.provider || identity(c);
+			const provider = identities[slot(c)] || duplicate?.provider || modelSourceProviderId(c);
 			identities[slot(c)] = provider;
 			if (duplicate) { duplicate.slots.push(slot(c)); if (!duplicate.origin.sources.includes(c.source)) duplicate.origin.sources.push(c.source); }
 			else entries.push({ aliases: [], provider, connection: c, slots: [slot(c)], origin: { sources: [c.source], mode: "synced" } });
@@ -280,7 +282,7 @@ export class ModelSourceSync {
 			let baseUrl: string; try { baseUrl = new URL(m.baseUrl).href; } catch { continue; }
 			const native: Connection = { source: "pi", slot: `${m.provider}/${m.id}`, id: m.id, api: m.api as Connection["api"], baseUrl, key, headers,
 				unknownCapabilities: definition ? capabilityFields.filter(field => definition[field] === undefined) : [],
-				authHeader: p.authHeader === true, reasoning: true, input: m.input, contextWindow: m.contextWindow, maxTokens: m.maxTokens };
+				authHeader: p.authHeader === true, reasoning: true, declaredReasoning: definition ? (typeof definition.reasoning === "boolean" ? definition.reasoning : undefined) : nativeReasoning(m), input: m.input, contextWindow: m.contextWindow, maxTokens: m.maxTokens };
 			for (const entry of this.entries) {
 				if (entry.origin.mode !== "synced") continue;
 				const completed = completeCapabilities([entry.connection, native])[0];
@@ -364,6 +366,12 @@ export class ModelSourceSync {
 			baseUrl: c.baseUrl.split("?")[0], authHeader: c.authHeader, origin, compat: readModelCompat(c.providerCompat),
 			models: [{ id: c.id, name: c.name, reasoning: true, input: c.input, contextWindow: c.contextWindow, maxTokens: c.unknownCapabilities?.includes("maxTokens") ? undefined : c.maxTokens, compat: readModelCompat(c.compat) }] }));
 	}
+	declaredReasoning(provider: string, id: string, native: boolean): boolean | undefined {
+		const fallback = this.nativeFallbacks.has(provider);
+		const entry = this.entries.find(e => e.connection.id === id && (e.aliases.includes(provider) || fallback && this.nativeMatches.get(e.provider) === provider));
+		if (!entry) return this.owns(provider) ? undefined : native;
+		return entry.connection.declaredReasoning;
+	}
 	owns(provider: string) { return /^sync-[a-f0-9]{24}$/.test(provider); }
 	async edit(provider: string, config?: UiProviderConfig) {
 		const entry = this.entries.find(e => e.provider === provider);
@@ -384,7 +392,7 @@ export class ModelSourceSync {
 			const headers = { ...c.headers };
 			if (!c.authHeader && headers.Authorization === `Bearer ${c.key}`) headers.Authorization = `Bearer ${key}`;
 			this.state.local[provider] = { ...c, compat, providerCompat, unknownCapabilities: m.maxTokens === undefined && c.unknownCapabilities?.includes("maxTokens") ? ["maxTokens"] : [], headers, authHeader: config.authHeader ?? c.authHeader, id: m.id, name: config.name || m.name, api: config.api as Connection["api"], baseUrl, key,
-				reasoning: true, input: m.input?.includes("image") ? ["text", "image"] : ["text"], contextWindow: m.contextWindow || c.contextWindow, maxTokens: m.maxTokens || c.maxTokens };
+				reasoning: true, declaredReasoning: baseUrl === c.baseUrl && config.api === c.api && m.id === c.id ? c.declaredReasoning : undefined, input: m.input?.includes("image") ? ["text", "image"] : ["text"], contextWindow: m.contextWindow || c.contextWindow, maxTokens: m.maxTokens || c.maxTokens };
 		}
 		if (config) this.state.localAliases = { ...this.state.localAliases, ...Object.fromEntries(entry.aliases.filter(id => id !== provider).map(id => [id, provider])) };
 		if (!validState(this.state)) { this.state = previous; throw new Error("独立模型配置无效"); }

@@ -241,7 +241,7 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 		const answer = messages.at(-1)?.content.filter(part => part.type === "text").map(part => part.text).join("").trim() ?? "";
 		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 		for (const message of messages) for (const field of Object.keys(usage)) usage[field] += message.usage?.[field] ?? 0;
-		return { answer, durationMs: Math.round(performance.now() - started), usage, availableTools: session?.getActiveToolNames() ?? [], toolCalls, runnerPeakRssBytes: Math.max(peakRss, process.memoryUsage().rss) };
+		return { answer, thinkingLevel: session?.thinkingLevel, durationMs: Math.round(performance.now() - started), usage, availableTools: session?.getActiveToolNames() ?? [], toolCalls, runnerPeakRssBytes: Math.max(peakRss, process.memoryUsage().rss) };
 	};
 	try {
 		controller.signal.throwIfAborted();
@@ -264,7 +264,7 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 			}
 		}
 		relay = await createRelay(modelUrl, config.model, protocol, mcpUrl, config.openviking?.apiKey, controller.signal);
-		const modelConfig = { providers: { context_eval: { api: protocol.api, baseUrl: `${relay.baseUrl}/model`, apiKey: "local-evaluation", models: [{ id: config.model.id, name: config.model.id, input: ["text"], reasoning: false, contextWindow: config.model.contextWindow ?? 32768, maxTokens: config.model.maxTokens ?? 4096, ...(config.model.compat ? { compat: config.model.compat } : {}) }] } } };
+		const modelConfig = { providers: { context_eval: { api: protocol.api, baseUrl: `${relay.baseUrl}/model`, apiKey: "local-evaluation", models: [{ id: config.model.id, name: config.model.id, input: ["text"], reasoning: config.model.reasoning, contextWindow: config.model.contextWindow ?? 32768, maxTokens: config.model.maxTokens ?? 4096, ...(config.model.compat ? { compat: config.model.compat } : {}) }] } } };
 		await writeFile(join(agentDir, "models.json"), JSON.stringify(modelConfig), { mode: 0o600 });
 		const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), modelsStorePath: join(agentDir, "model-store.json"), allowModelNetwork: false, refreshOnCreate: false, signal: controller.signal });
 		const model = modelRuntime.getModel("context_eval", config.model.id);
@@ -283,7 +283,7 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 		});
 		const errors = [...services.diagnostics.filter(entry => entry.type === "error"), ...services.resourceLoader.getExtensions().errors];
 		if (errors.length) throw new Error("Evaluation SDK initialization failed");
-		({ session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(cwd), model, thinkingLevel: "off", tools: [...LOCAL_TOOLS, ...(arm === "openviking" ? MCP_TOOLS.map(name => `mcp__openviking__${name}`) : [])] }));
+		({ session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(cwd), model, thinkingLevel: config.model.thinkingLevel, tools: [...LOCAL_TOOLS, ...(arm === "openviking" ? MCP_TOOLS.map(name => `mcp__openviking__${name}`) : [])] }));
 		await session.bindExtensions({ mode: "rpc" });
 		controller.signal.throwIfAborted();
 		if (arm === "openviking") {

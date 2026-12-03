@@ -139,7 +139,11 @@ export interface UiSummaryFiles {
 	modified: string[];
 }
 
+export type ThinkingSetting = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export interface ThinkingStatus { mode: "auto" | "level" | "adaptive" | "single" | "fixed"; level?: string }
+
 export interface UiMessage {
+	thinkingLevel?: string;
 	origin?: "auto-reminder" | "auto-recovery";
 	autoRecovery?: { reason: "repetition" | "no-text" | "length"; attempt: number; limit: number };
 	toolText?: { incidentId: string; attempt: number };
@@ -262,9 +266,11 @@ export interface UiTraceMetric {
 	reason?: string;
 }
 export interface UiTraceRequest {
-	purpose?: "compaction";
-	observationSource?: "summary_stream";
-	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; source: "native_message" | "native_summary" };
+	purpose?: "compaction" | "thinking-classification";
+	classificationReason?: string;
+	thinkingLevel?: string;
+	observationSource?: "summary_stream" | "classification";
+	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: number; source: "native_message" | "native_summary" | "native_classification" };
 	contextTokens?: number;
 	contextTokenSource?: "sdk_estimate";
 	requestId: string;
@@ -349,7 +355,20 @@ export interface UiTraceSnapshot {
 	schemaVersion: number;
 	sessionId: string;
 	runs: UiTraceRun[];
-	hostRequests: { hostRequestId: string; conversationId: string; runId?: string; mappingStatus: string; metrics: Record<string, UiTraceMetric> }[];
+	hostRequests: {
+		hostRequestId: string;
+		conversationId: string;
+		runId?: string;
+		acceptedMs?: number;
+		consumedMs?: number;
+		settledMs?: number;
+		disposition?: "started" | "queued" | "handled";
+		terminal?: "completed" | "aborted" | "cancelled" | "handled" | "unknown";
+		mappingStatus: string;
+		reason?: string;
+		candidates?: { hostRequestId: string; acceptedMs?: number; terminal: string; runId?: string }[];
+		metrics: Record<string, UiTraceMetric>;
+	}[];
 	coverage: { provider_requests_total: number; provider_requests_matched: number; trace_coverage: number | null; scope: string };
 	persistence: { state: "ready" | "degraded"; error?: string; appendAttempts?: number; appendedRecords?: number; compactions?: number; prunedFiles?: number };
 	privacy: { containsMessageContent: false; anonymous: false; notice: string };
@@ -357,7 +376,17 @@ export interface UiTraceSnapshot {
 export type TraceResult = { type: "trace_result"; reqId: string; conversationId: string; open?: boolean; export?: "html" | "json"; trace?: UiTraceSnapshot; error?: string };
 export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" };
 
+export type EngineeringTodoStatus = "pending" | "in_progress" | "completed" | "cancelled";
+export interface EngineeringTodo {
+	taskId: string;
+	revision: number;
+	items: { id: string; title: string; status: EngineeringTodoStatus; evidence?: string }[];
+}
 export interface BackgroundCommand {
+	command?: string;
+	originatingUserEntryId?: string;
+	engineeringTaskId?: string;
+	assistantEntryId?: string;
 	nodeId?: string;
 	cwd?: string;
 	fullOutputError?: string;
@@ -388,6 +417,8 @@ export interface RemoteNodeState {
 }
 export interface UiState {
 	backgroundCommands?: BackgroundCommand[];
+	engineeringTodo: EngineeringTodo | null;
+	engineeringRequestId?: string | null;
 	tree?: UiTreeState;
 	recovery?: UiRecovery;
 	runRecovery?: UiRunRecovery | null;
@@ -424,6 +455,7 @@ export interface UiState {
 	model: UiModelInfo | null;
 	routedModel?: UiModelInfo & { thinkingLevel?: string };
 	thinkingLevel: string;
+	thinkingStatus?: ThinkingStatus | null;
 	/**
 	 * Thinking levels the CURRENT model actually supports (SDK clamps any
 	 * request outside this set). The UI must only offer these — selecting an
@@ -691,6 +723,7 @@ export type ClientMessage =
 	| { type: "list_models" }
 	| { type: "get_image_models"; reqId: string; conversationId: string }
 	| { type: "set_model"; modelId: string }
+	| { type: "set_thinking_mode"; mode: ThinkingSetting }
 	| { type: "set_thinking"; level: string }
 	| { type: "set_cwd"; path: string; requestId?: string; source?: "ui" }
 	| { type: "complete_path"; path: string }
@@ -1195,6 +1228,7 @@ export interface UiExtensionInfo {
 
 /** Full settings state pushed to the browser (settings_state). */
 export interface UiSettingsState {
+	thinkingMode?: ThinkingSetting;
 	editResendNewSession?: boolean;
 	thinkingWrap: boolean;
 	toolsWrap: boolean;
@@ -1243,7 +1277,7 @@ export type ServerMessage =
 			rev: number;
 			baseRev: number;
 			appended: UiMessage[];
-			state: Omit<UiState, "messages" | "rev"> & { rev: number };
+			state: Omit<UiState, "messages" | "engineeringTodo"> & { engineeringTodo?: EngineeringTodo | null };
 	  }
 	| {
 			// Per-project running-conversation list (see ConversationSummary):
@@ -1699,6 +1733,7 @@ export interface SystemPromptState {
 
 /** One local native Pi session with SSH-only tools, isolated from the main chat. */
 export interface NodeAgentState {
+	thinkingStatus?: ThinkingStatus | null;
 	stats?: UiState["stats"];
 	id: string;
 	cwd: string;
@@ -1812,6 +1847,7 @@ export interface PlaygroundChatRequest {
 	thinking?: string;
 }
 export interface PlaygroundChatState {
+	thinkingStatus?: ThinkingStatus | null;
 	id: string;
 	running: boolean;
 	messages: UiMessage[];

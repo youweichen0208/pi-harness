@@ -1,3 +1,4 @@
+import { thinkingMode } from "./thinking-settings.js";
 /** UI preferences and read-only views of the native pi resource loader. */
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ServerMessage } from "./protocol.js";
@@ -43,6 +44,7 @@ export class SettingsService {
 			});
 		} catch { /* The first session may still be attaching. */ }
 		this.host.emit({ type: "settings_state", settings: {
+			thinkingMode: thinkingMode(this.host.stateStore.dataDir),
 			editResendNewSession: this.settings.editResendNewSession ?? false,
 			thinkingWrap: this.settings.thinkingWrap,
 			toolsWrap: this.settings.toolsWrap,

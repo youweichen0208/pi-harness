@@ -1,3 +1,4 @@
+import { ThinkingLabel } from "./ThinkingLabel";
 import { MODEL_SOURCE_NAMES } from "./ModelSources";
 import { UiIcon } from "./UiIcon";
 import { memo, useEffect, useId, useMemo, useState } from "react";
@@ -18,7 +19,7 @@ export type ModelPickerMsg =
  *  stable while tokens stream in, so the shallow-compared memo() below keeps
  *  both toolbars idle during streaming. */
 interface Props {
-	state: Pick<UiState, "model" | "routedModel" | "conversationId" | "runSettings"> | null;
+	state: Pick<UiState, "thinkingStatus" | "model" | "routedModel" | "conversationId" | "runSettings"> | null;
 	accounts?: import("../types").ModelAccount[];
 	models: ModelInfo[];
 	modelsLoading: boolean;
@@ -104,6 +105,7 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 							{model ? model.name : t("selectModel")}
 							{state?.routedModel && <span className="chip-routed-model" title={`${state.routedModel.provider}/${state.routedModel.id}`}> → {state.routedModel.name}</span>}
 						</span>
+						<ThinkingLabel status={state?.thinkingStatus} />
 						{!compact && model?.vision && (
 							<span className="chip-vision" title={t("vision")}>
 								<UiIcon name="image" />

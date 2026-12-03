@@ -12,12 +12,12 @@ async function nativeFixture(t) {
 	const agentDir = join(root, "agent");
 	await mkdir(agentDir);
 	const files = {
-		"settings.json": { defaultProvider: "eval_native_one", defaultModel: "default-model" },
+		"settings.json": { defaultProvider: "eval_native_one", defaultModel: "default-model", defaultThinkingLevel: "low", modelThinkingLevels: { "eval_native_one/default-model": "high" } },
 		"models.json": { providers: {
 			eval_native_one: {
 				api: "anthropic-messages", baseUrl: "https://intranet.example.invalid/compatible/anthropic",
 				headers: { "X-Gateway-Key": "fixture-gateway-secret" },
-				models: [{ id: "default-model", name: "Default", input: ["text"], contextWindow: 100000, maxTokens: 8192, compat: { supportsStrictTools: false } }],
+				models: [{ id: "default-model", name: "Default", reasoning: true, input: ["text"], contextWindow: 100000, maxTokens: 8192, compat: { supportsStrictTools: false } }],
 			},
 			eval_native_two: {
 				api: "openai-completions", baseUrl: "http://10.20.30.40/v1",
@@ -48,6 +48,8 @@ test("Pi default model resolves native credentials and headers without editing o
 	const fixture = await nativeFixture(t);
 	const model = await resolvePiModel({ fromPi: true, agentDir: "agent" }, fixture.root);
 	assert.equal(model.fromPi, true);
+	assert.equal(model.reasoning, true);
+	assert.equal(model.thinkingLevel, "high");
 	assert.equal(model.provider, "eval_native_one");
 	assert.equal(model.id, "default-model");
 	assert.equal(model.api, "anthropic-messages");
@@ -65,6 +67,7 @@ test("explicit Pi provider/model and token limits override saved defaults", asyn
 	const model = await resolvePiModel({ fromPi: true, agentDir: fixture.agentDir, provider: "eval_native_two", id: "override-model", contextWindow: 32000, maxTokens: 1000 }, fixture.root);
 	assert.equal(model.provider, "eval_native_two");
 	assert.equal(model.id, "override-model");
+	assert.equal(model.thinkingLevel, "low");
 	assert.equal(model.api, "openai-completions");
 	assert.equal(model.baseUrl, "http://10.20.30.40/v1");
 	assert.equal(model.contextWindow, 32000);

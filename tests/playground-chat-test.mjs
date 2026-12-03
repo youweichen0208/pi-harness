@@ -26,8 +26,8 @@ const mock = createServer(async (req, res) => {
 	res.end("data: [DONE]\n\n");
 });
 const mockPort = await listenIsolated(mock);
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: "fixture", models: [{ id: "mock", name: "Mock", input: ["text"], contextWindow: 128000, maxTokens: 4096 }] } } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "mock" }));
+writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: "fixture", models: ["mock", "other"].map(id => ({ id, name: id, reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 4096 })) } } }));
+writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "mock", defaultThinkingLevel: "low", modelThinkingLevels: { "fixture/mock": "high" } }));
 const env = { PI_WEB_CWD: root, PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agent, PI_WEB_PLAYGROUND: "off" };
 let harness, ws, state, main, browser, events = [];
 const wait = async fn => { for (let i = 0; i < 400; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 25)); } throw Error("Timed out " + JSON.stringify(events.slice(-3)) + harness.logs); };
@@ -42,6 +42,13 @@ const send = (action, extra = {}) => ws.send(JSON.stringify({ type: "playground_
 try {
 	harness = await startIsolatedHarness({ env }); await connect();
 	send("open", { model: { provider: "fixture", id: "mock" } }); await wait(() => state);
+	assert.equal(state.thinking, "high", "a fresh Playground uses the configured model preference");
+	send("thinking", { thinking: "off" }); await wait(() => state.thinking === "off");
+	send("model", { model: { provider: "fixture", id: "other" } }); await wait(() => state.model?.id === "other");
+	assert.equal(state.thinking, "low", "a model without an override follows the configured default");
+	send("model", { model: { provider: "fixture", id: "mock" } }); await wait(() => state.model?.id === "mock");
+	assert.equal(state.thinking, "high");
+	send("thinking", { thinking: "off" }); await wait(() => state.thinking === "off");
 	assert.equal(requests.length, 0);
 	const id = state.id;
 	const context = { code: "print('UNSAVED')", parameters: '{"function":"f","args":[7]}', output: "PARTIAL_FROZEN_OUTPUT", partial: true, stale: true, truncated: true, runVersion: "run-1" };
@@ -61,7 +68,8 @@ try {
 	send("switch", { targetId: id }); await wait(() => state.id === id && state.messages.length > 0);
 	ws.close(); await harness.stop();
 	state = undefined; main = undefined; events = [];
-	harness = await startIsolatedHarness({ env }); await connect(); send("open"); await wait(() => state);
+	harness = await startIsolatedHarness({ env }); await connect(); send("open", { thinking: "high" }); await wait(() => state);
+	assert.equal(state.thinking, "off", "restart preserves the explicit Playground selection");
 	assert.equal(state.id, id); assert.equal(state.proposals.length, 1);
 	send("receipt", { requestId }); await wait(() => events.some(e => e.type === "playground_chat_result" && e.result.ok));
 	assert.equal(requests.length, 2);

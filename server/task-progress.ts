@@ -87,12 +87,16 @@ export function deriveTaskProgress(conversationId: string, messages: UiMessage[]
 			narrative = "";
 		};
 		for (const part of message.content) {
-			if (part.type === "toolCall" && typeof (part as UiToolCallBlock).id === "string") calls.push(part as UiToolCallBlock);
+			if (part.type === "toolCall" && typeof (part as UiToolCallBlock).id === "string") {
+				const call = part as UiToolCallBlock;
+				const result = results.get(call.id);
+				if (call.name !== "engineering_todo" || !result || result.isError) calls.push(call);
+			}
 			else if (part.type === "text" && typeof (part as { text?: unknown }).text === "string") { flush(); narrative = (part as { text: string }).text; }
 		}
 		flush();
 	}
-	if (isStreaming && !steps.some((step) => step.status === "running")) {
+	if (steps.length && isStreaming && !steps.some((step) => step.status === "running")) {
 		const previous = [...tail].reverse().find((message) => message.role === "assistant");
 		steps.push({ id: `${user.id}:pending`, messageId: previous?.id ?? user.id, title: "正在分析请求", status: "running", startedAt: previous?.timestamp ?? user.timestamp ?? 0, artifacts: [] });
 	}

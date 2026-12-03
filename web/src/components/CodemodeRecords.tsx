@@ -11,6 +11,7 @@ function Group({ group, index, onJump }: { group: CodemodeGroup; index: number; 
 	const t = useChatT();
 	const [open, setOpen] = useState(group.status === "running" || group.status === "queued");
 	const [all, setAll] = useState(false);
+	const visibleCalls = group.calls.filter(call => call.name !== "engineering_todo" || call.status !== "ok");
 	const failures = group.calls.filter(call => call.status === "error").length;
 	const status = group.status === "completed" ? failures ? "cmRecordsPartial" : "executionCompleted" : group.status === "failed" ? "error" : group.status === "cancelled" ? "cmCancelled" : group.status === "unfinished" ? "cmUnfinished" : group.status === "queued" ? "toolQueued" : "running";
 	const jump = () => onJump(group);
@@ -22,14 +23,14 @@ function Group({ group, index, onJump }: { group: CodemodeGroup; index: number; 
 		{group.omitted > 0 && <p className="cm-record-limit">{t("cmRecordsLimited", { shown: group.calls.length, total: group.totalCalls })}</p>}
 		{open && <div className="cm-record-content">
 			{!group.calls.length && <p className="ext-muted">{t(group.status === "running" || group.status === "queued" ? "cmWaitingCalls" : "cmNoCalls")}</p>}
-			<ul>{(all ? group.calls : group.calls.slice(-8)).map(call => <li key={call.key} data-codemode-record={call.key}>
+			<ul>{(all ? visibleCalls : visibleCalls.slice(-8)).map(call => <li key={call.key} data-codemode-record={call.key}>
 				<button type="button" className="cm-record-row" onClick={jump} title={t("taskJumpToChat")}>
 					<span className={`cm-record-mark ${call.status}`} aria-label={t(call.status === "ok" ? "done" : call.status === "error" ? "error" : call.status === "cancelled" ? "cmCancelled" : call.status === "unfinished" ? "cmUnfinished" : "running")}>{call.status === "ok" ? "✓" : call.status === "error" ? "×" : call.status === "running" ? <RunningIndicator /> : "−"}</span>
 					<span className="cm-record-description"><code>{call.name}</code><small>{call.args.replace(/\s+/g, " ").slice(0, 160)}</small></span>
 					{call.durationMs !== undefined && <small className="cm-record-duration">{commandDuration(call.durationMs)}</small>}
 				</button>
 			</li>)}</ul>
-			{group.calls.length > 8 && <button type="button" className="task-step-jump" onClick={() => setAll(value => !value)}>{t(all ? "cmCollapseCalls" : "cmMoreCalls", { n: group.calls.length - 8 })}</button>}
+			{visibleCalls.length > 8 && <button type="button" className="task-step-jump" onClick={() => setAll(value => !value)}>{t(all ? "cmCollapseCalls" : "cmMoreCalls", { n: visibleCalls.length - 8 })}</button>}
 			{group.incompleteHistory && <p className="cm-record-limit">{t("cmRecordsIncomplete")}</p>}
 			<button type="button" className="task-step-jump" onClick={jump}>{t("taskJumpToChat")} →</button>
 		</div>}

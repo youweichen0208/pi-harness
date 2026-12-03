@@ -7,16 +7,21 @@ description: Use when the user requests changes to a software project, including
 
 Deliver working software with the lightest workflow that fits the risk. Write in the user's language.
 
+A plan-only request (只做计划) applies to this entire request, including explicit skill calls and risk upgrades. Investigate read-only. Call `engineering_todo` with `action: "create"` and one pending item per future implementation outcome. The tool saves the list in the task panel. Put findings in the answer and any required design document. Deliver the plan and stop with every new item pending for a later implementation request.
+
+Before making edits, call engineering_todo with action=create when the user specifies multiple deliverables or can accept at least three distinct steps. Include every requested outcome. An explicit request for a plan also requires a list. Reading, changing and testing one fix count as one deliverable. On a continuation, get and resume the relevant list. Update items explicitly as evidence arrives, and reopen failed acceptance with a reason.
+
 ## Route
 
 - **Investigation**: when this skill is invoked to check current behavior, support or a suspected gap (“当前似乎还没做到”, “是否支持”), use Understand → Report. Treat uncertainty about present behavior as a question. Start Feature design only when the user asks to implement, fix or 补齐 the gap. If their intent remains unclear, ask whether they want analysis or implementation.
-- **Quick Fix**: a local, reversible change with clear behavior. Use Understand → Build → Verify → Evolve. Keep the work in the conversation and existing tests: no change document, no `grilling` without material ambiguity, `tdd` only when a useful automated seam exists, and Evolve only when the change produced durable knowledge worth recording.
+- **bug-fix**: reported failure or regression (修复、回归). Load bug-fix for failure evidence and same-scenario verification.
+- **small-change**: a local adjustment with a specified outcome (小改、调整). Load small-change for targeted acceptance.
 - **Feature**: new behavior, an API, or a meaningful interface decision. Use Design → Build → Verify → Evolve and one change document.
 - **Complex Change**: core architecture, cross-module behavior, persistence, compatibility, or high risk. Add the relevant specialist skills below.
 
 Upgrade the route when investigation exposes materially greater risk or uncertainty.
 
-Load a selected skill with the native read tool from its entry in `<available_skills>`. The location identifies the actual source. A user or project skill with the same name overrides the bundled copy. Respect that ownership, but do not assume the override satisfies this workflow. Surface a conflict if it requires unauthorized actions or cannot produce the stage's required evidence.
+For bug-fix or small-change, the first action after selecting the route is a native read of that skill’s SKILL.md from `<available_skills>`. Continue with the instructions returned by that read. The location identifies the actual source. A user or project skill with the same name overrides the bundled copy. Respect that ownership, but do not assume the override satisfies this workflow. Surface a conflict if it requires unauthorized actions or cannot produce the stage's required evidence.
 
 ## Investigation
 
@@ -33,7 +38,7 @@ Read the relevant AGENTS.md, project map, glossary, ADRs, and code. Investigate 
 - For complex architecture, read `architect`.
 - Identify affected public interfaces, core modules, persistence, compatibility, and platform behavior before implementation.
 
-For Feature and Complex work, maintain one change document using [the template](templates/change.md). Use an explicitly supplied location first, then the project's documented convention, then `docs/changes/<feature>.md`. Do not create a second progress tracker.
+For Feature and Complex work, maintain one change document using [the template](templates/change.md). Use an explicitly supplied location first, then the project's documented convention, then `docs/changes/<feature>.md`. Keep design, approval and acceptance contracts here. Track live implementation status in engineering_todo.
 
 Design is complete when scope, non-goals, acceptance behavior, test seams, and impact are concrete. Present that saved version and obtain confirmation before Build unless the user already approved this exact design. After explicit confirmation, immediately record the approved design revision, Goal/Design/Acceptance content fingerprint, and actual user evidence in the same change document. A slash command alone is not implementation authorization. Confirmation is a workflow agreement, not a tool-enforced lock.
 
@@ -53,7 +58,7 @@ Verification is complete when important findings are resolved and every check is
 
 ## Evolve
 
-For Feature and Complex work, read `knowledge-sync` and check the project's existing authoritative documentation. For Quick Fix, skip Evolve unless the change produced a durable fact worth recording; when it did, read `knowledge-sync` for that fact only. Archive the change document only when the project has an archive convention and every required acceptance criterion is satisfied.
+For Feature and Complex work, read `knowledge-sync` and check the project's existing authoritative documentation. For localized fixes and adjustments, skip Evolve unless the change produced a durable fact worth recording; when it did, read `knowledge-sync` for that fact only. Archive the change document only when the project has an archive convention and every required acceptance criterion is satisfied.
 
 Use `/skill:learn` or `/skill:reflect` only when the user explicitly requests knowledge distillation or durable lessons; neither is a delivery step.
 
