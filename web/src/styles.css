@@ -15008,7 +15008,7 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .bash-group { margin: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; }
 :root .design-workspace .bash-group-head { gap: 10px; min-height: 26px; padding: 3px 0; background: transparent; }
 :root .design-workspace .bash-group-head:hover { background: transparent; }
-:root .design-workspace .bash-group-head strong, :root .design-workspace .bash-group.historical-step .bash-group-head strong { color: var(--text-faint); font: 500 12.5px var(--sans); }
+:root .design-workspace .bash-group-head strong, :root .design-workspace .bash-group.historical-step .bash-group-head strong { font: 500 12.5px var(--sans); }
 :root .design-workspace .bash-group-head svg { width: 12px; height: 12px; }
 /* 编辑/写入：一行（状态点 · Edit/Write · 路径 · +N −M · 打开），点开在行下显示 diff。 */
 :root .design-workspace .change-card, :root .design-workspace .change-group { margin: 2px 0; border: 0; border-radius: 0; background: transparent; }
@@ -15042,7 +15042,7 @@ span.rich-math { display: inline-block; }
 :root .design-workspace .change-card-toggle > svg { order: 99; width: 12px; height: 12px; display: none; }
 :root .design-workspace .change-card-toggle > svg.open { display: block; }
 :root .design-workspace .change-card-toggle code { color: var(--text); font: 13px/1.7 var(--mono); }
-:root .design-workspace .change-verb { color: var(--text-dim); font: 400 14px/20px var(--command-font); }
+:root .design-workspace .change-verb { font: 400 14px/20px var(--command-font); }
 :root .design-workspace .change-state { order: -1; margin-left: 0; }
 :root .design-workspace .change-state i { width: 7px; height: 7px; }
 :root .design-workspace .change-card-body { padding: 2px 0 8px; border-top: 0; }
@@ -15606,7 +15606,7 @@ span.rich-math { display: inline-block; }
 .toolcall-read-state.run { color: var(--progress-text); }
 .toolcall-read-state .thinking-spinner { width: 10px; height: 10px; border-width: 2px; }
 .toolcall-read-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; flex: 0 1 auto; max-width: 100%; }
-.toolcall-read-title > span { flex: none; color: var(--text); font-size: 12px; }
+.toolcall-read-title > span { flex: none; color: var(--chat-activity-fg); font-size: 12px; }
 .toolcall-read-title > code { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 11.5px/1.7 var(--mono); background: var(--tool-pill-bg); color: var(--tool-pill-fg); padding: 1px 8px; border-radius: var(--r-sm); }
 .toolcall-read-title > code > svg { width: 11px; height: 11px; flex: none; }
 .toolcall-read-title > code > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -17415,7 +17415,14 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root .design-workspace .process-group-head .command-activity-label,
 .design-workspace .waiting-label,
 :root .design-workspace .thinking.live .thinking-status .thinking-label.streaming-color,
-:root .design-workspace .extension-tool-row .todo-action-label,
+/* Only action names take the bubble accent; values and state indicators have their own colors. */
+:root .design-workspace .change-verb,
+:root .design-workspace .toolcall-name > span,
+:root .design-workspace :is(.change-group-head, .read-group-head, .grep-summary-head, .tool-step-head, .codemode-head) > strong,
+:root .design-workspace .bash-group .bash-group-head > strong,
+:root .design-workspace .codemode-call > summary > code,
+:root .design-workspace .knowledge-tool .thinking-label,
+:root .design-workspace .knowledge-group > .thinking-toggle > .thinking-label,
 .design-workspace .change-state.running,
 .design-workspace .change-state.done > .change-state-icon,
 .design-workspace .knowledge-tool.ok .knowledge-tool-icon,
@@ -17551,7 +17558,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root .design-workspace .msg-body > :is(.tool-timeline, .toolcall-read, .read-group, .todo-tool-row) + .toolcall-skill,
 :root .design-workspace .messages .msg.msg-assistant.msg-continuation:has(> .msg-body > .toolcall-skill:first-child) { margin-block-start: 0; }
 :root .design-workspace .msg .toolcall-skill .toolcall-read-title { flex: 0 1 auto; align-items: center; gap: 8px; }
-:root .design-workspace .msg .toolcall-skill .toolcall-read-title > span { font: 500 14px/20px var(--sans); color: var(--chat-activity-fg); }
+:root .design-workspace .msg .toolcall-skill .toolcall-read-title > span { font: 500 14px/20px var(--sans); }
 :root .design-workspace .msg .toolcall-skill .toolcall-read-title > code { gap: 6px; padding: 2px 8px; border-radius: var(--r-md); background: color-mix(in srgb, var(--chat-activity-fg) 10%, var(--bg)); color: var(--chat-activity-fg); font: 500 13px/20px var(--sans); }
 :root .design-workspace .msg .toolcall-skill .skill-badge-icon { width: 12px; height: 12px; margin-inline: 2px; transform: rotate(45deg); stroke-width: 1.5; }
 :root .design-workspace .msg .toolcall-skill [aria-expanded="true"] .toolcall-read-title > code > span { white-space: normal; overflow-wrap: anywhere; }

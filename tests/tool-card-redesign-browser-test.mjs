@@ -16,6 +16,12 @@ try {
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
 	const card=page.locator('.extension-tool-row');
 	await card.waitFor();
+	for (const appearance of ['light', 'dark']) {
+		await page.evaluate(mode => document.documentElement.dataset.appearance = mode, appearance);
+		assert.equal(await card.locator('.change-verb').evaluate(el => getComputedStyle(el).color),
+			await card.locator('.change-state-icon svg').evaluate(el => getComputedStyle(el).color));
+	}
+	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
 	assert.equal(await card.locator('.change-card-toggle code').textContent(),'get');
 	const nameBox = await card.locator('.change-verb').boundingBox();
 	const actionBox = await card.locator('.change-card-toggle code').boundingBox();

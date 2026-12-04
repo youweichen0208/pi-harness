@@ -57,6 +57,7 @@ try {
 			const commandBox = await command.boundingBox(), skillBox = await nextSkill.boundingBox();
 			assert(Math.abs(skillBox.y - commandBox.y - commandBox.height) < 1, 'skill follows command without extra margin');
 			const commandColor = await command.locator('.process-group-summary').evaluate(el => getComputedStyle(el).color);
+			assert.equal(await read.locator('.toolcall-read-title > span').evaluate(el => getComputedStyle(el).color), commandColor);
 			for (const part of ['span', 'code']) {
 				assert.equal(await nextSkill.locator('.toolcall-read-title > ' + part).evaluate(el => getComputedStyle(el).color), commandColor);
 			}
