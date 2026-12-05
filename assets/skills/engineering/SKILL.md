@@ -9,7 +9,7 @@ Deliver working software with the lightest workflow that fits the risk. Write in
 
 A plan-only request (只做计划) applies to this entire request, including explicit skill calls and risk upgrades. Investigate read-only. Call `engineering_todo` with `action: "create"` and one pending item per future implementation outcome. The tool saves the list in the task panel. Put findings in the answer and any required design document. Deliver the plan and stop with every new item pending for a later implementation request.
 
-Before making edits, call engineering_todo with action=create when the user specifies multiple deliverables or can accept at least three distinct steps. Include every requested outcome. An explicit request for a plan also requires a list. Reading, changing and testing one fix count as one deliverable. On a continuation, get and resume the relevant list. Update items explicitly as evidence arrives, and reopen failed acceptance with a reason.
+Before making edits, call engineering_todo with action=create when the user specifies multiple deliverables or can accept at least three distinct steps. Include every requested outcome. An explicit request for a plan also requires a list. Reading, changing and testing one fix count as one deliverable. Use the list already in context across tool turns. Read it once after compaction or when item IDs are missing. Resume once when a new user request explicitly continues an unbound list. Update items explicitly as evidence arrives, and reopen failed acceptance with a reason.
 
 ## Route
 
@@ -44,7 +44,7 @@ Design is complete when scope, non-goals, acceptance behavior, test seams, and i
 
 ## Build
 
-For testable behavior, read `tdd` and deliver one vertical slice at a time. Bug fixes begin with a reproduction. Pure styling, copy, or behavior without a useful automated seam can use targeted runtime verification instead.
+For testable behavior, read `tdd` and deliver one vertical slice at a time. After design approval, complete successive slices and read-only verification in the same run. Pause for a changed design fingerprint, an unresolved blocker, or an action requiring separate authorization. The Investigation closing question applies only to that route. When a background command promises notification, finish independent work and yield until delivery. Bug fixes begin with a reproduction. Pure styling, copy, or behavior without a useful automated seam can use targeted runtime verification instead.
 
 Use the current session, model, and native tools. Reuse evidence from a selected skill instead of repeating its work. Return to Design if scope or contracts materially change.
 

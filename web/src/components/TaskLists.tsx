@@ -79,8 +79,14 @@ export function BackgroundList({ commands, messages }: { commands: BackgroundCom
 			<small>{t(commandLabels[command.state])} · {command.nodeId ?? t("progressLocal")} · {end === undefined ? t("progressUnknownDuration") : elapsedLabel((end - command.startedAt) / 1000)}</small>
 		</li>;
 	}
+	const running = commands.filter(command => command.state === "background");
+	const history = commands.filter(command => command.state !== "background");
 	return <section className="task-section task-background">
 		<button type="button" className="task-section-heading" aria-expanded={open} onClick={() => setOpen(!open)}><FiChevronRight className={open ? "open" : ""} />{t("progressBackground")}</button>
-		{open && <ul className="task-command-list">{commands.map(row)}</ul>}
+		{open && !!running.length && <ul className="task-command-list">{running.map(row)}</ul>}
+		{open && !!history.length && <details className="task-command-history">
+			<summary>{t("taskCommandHistory")} ({history.length})</summary>
+			<ul className="task-command-list">{history.map(row)}</ul>
+		</details>}
 	</section>;
 }

@@ -32,5 +32,5 @@ When the shape of that interface is in question, find `codebase-design` by name 
 ## Rules of the loop
 
 - **Red before green.** Write the failing test first, then only enough code to pass it. Don't anticipate future tests or add speculative features.
-- **One slice at a time.** One seam, one test, one minimal implementation per cycle.
+- **One slice at a time.** One seam, one test, one minimal implementation per cycle. Continue directly into the next approved slice.
 - **Refactoring is not part of the loop.** It belongs to the engineering review stage, not the red → green implementation cycle.

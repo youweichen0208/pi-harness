@@ -286,7 +286,7 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 			},
 		});
 		for (const taskName of remote ? ["bash_task", "remote_task"] : ["bash_task"]) pi.registerTool({
-			name: taskName, label: "Background commands", description: "Background commands report completion automatically. Do not poll. Read only when intermediate output is needed; pass the previous cursor for changes. Stop only when cancellation is intended. wait waits for an existing task for up to 30 seconds and returns incremental output; prefer automatic notification and yielding.",
+			name: taskName, label: "Background commands", description: "Background commands report completion automatically. After a willNotify receipt, yield when independent work is exhausted. Never loop on list, read or wait for completion. Read only when intermediate output is needed; pass the previous cursor for changes. Stop only when cancellation is intended. wait waits for an existing task for up to 30 seconds and returns incremental output; prefer automatic notification and yielding.",
 			parameters: Type.Object({ action: Type.Union([Type.Literal("list"), Type.Literal("read"), Type.Literal("wait"), Type.Literal("stop")]), id: Type.Optional(Type.String()), cursor: Type.Optional(Type.Integer({minimum: 0})), seconds: Type.Optional(Type.Number({ minimum: 0, maximum: 30, description: "Wait at most 30 seconds for this existing task; default 30." })) }),
 			async execute(_id, args, signal) {
 				if (args.action === "list") return reply([...tasks.values()].filter(({view}) => taskName !== "remote_task" || view.nodeId).map(({view}) => ({ id: view.id, state: view.state, nodeId: view.nodeId, deadlineAt: view.deadlineAt })));

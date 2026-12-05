@@ -1659,6 +1659,7 @@ const zh = {
 
 	taskTodoUpdate: "任务清单更新",
 	todoCreateList: "创建待办清单",
+	taskCommandHistory: "已结束的命令",
 	todoReadList: "查看待办清单",
 	todoResumeList: "继续待办清单",
 	todoAppendItems: "添加待办事项",
@@ -4353,6 +4354,7 @@ const en: Record<keyof typeof zh, string> = {
 
 	taskTodoUpdate: "Task list update",
 	todoCreateList: "Create to-do list",
+	taskCommandHistory: "Finished commands",
 	todoReadList: "View to-do list",
 	todoResumeList: "Resume to-do list",
 	todoAppendItems: "Add to-do items",

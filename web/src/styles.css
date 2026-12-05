@@ -17784,6 +17784,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .task-outcomes .completed > span { color: var(--green); }
 .task-outcomes .in_progress > span { color: var(--progress-text); }
 .task-outcomes .cancelled { color: var(--text-dim); text-decoration: line-through; }
+.task-command-history summary { padding: 4px 14px 8px; cursor: pointer; color: var(--text-dim); font: 12px/1.5 var(--sans); }
 .task-command-list li { display: grid; min-width: 0; gap: 2px; padding-block: 5px; }
 .task-command-list :is(button, code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: 12px/1.6 var(--mono); text-align: left; }
 .task-command-list button { border: 0; background: transparent; padding: 0; cursor: pointer; }

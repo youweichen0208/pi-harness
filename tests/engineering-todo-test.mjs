@@ -114,6 +114,12 @@ try {
 	turn = await next();
 	const a = result(turn);
 	assert.equal(a.revision, 1);
+	for (let count = 1; count <= 3; count++) {
+		todo(turn, { action: "get" });
+		turn = await next();
+		assert.equal(result(turn).taskId, a.taskId);
+		assert.equal(JSON.stringify(turn.body.messages).includes("Three consecutive identical tool calls"), count === 3);
+	}
 	const command = 'node -e "const fs=require(\'node:fs\');const timer=setInterval(()=>{if(fs.existsSync(\'release-test\')){clearInterval(timer);console.log(\'PASS A\')}},40)"';
 	const cmd = tool(turn, "bash", { command, background: true, timeout: 90 });
 	turn = await next();
@@ -230,7 +236,7 @@ try {
 	assert.equal(result(turn).taskId, b.taskId);
 	todo(turn, { action: "resume", taskId: b.taskId, revision: 4 });
 	turn = await next();
-	assert.match(JSON.stringify(turn.body.messages), /Current engineering Todo/);
+	assert.doesNotMatch(JSON.stringify(turn.body.messages), /Current engineering Todo|Read with engineering_todo get/);
 	todo(turn, { ...updateB, revision: 4, status: "completed", evidence: "Rerun passed" });
 	turn = await next();
 	assert.equal(result(turn).revision, 5);

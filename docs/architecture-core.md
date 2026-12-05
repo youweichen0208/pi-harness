@@ -337,7 +337,7 @@ Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 r
 
 普通会话的 `engineering_todo` 按 SessionManager 当前分支投影。SDK 在消息消费后写入原生 user entry，此时才选择新请求。排队、撤回、宿主提醒、压缩和后台通知都不会开始新请求。新请求初始清单为空。每次内容变化以稳定 taskId 和条目 ID 写入一个 `pi-harness:engineering-todo` custom entry。create 在同一条目写入首版与请求绑定；resume 只改绑定；append / update 只写指定清单的新版本。get 可显式读取分支上的清单，无参数时优先返回当前绑定，其次返回最近可续用清单。
 
-写入前检查当前分支上的原生助手调用、请求归属和 revision，同请求重复的工具调用 ID 返回已有结果。过期版本返回冲突及最新内容。完成项恢复待办或进行中需在 evidence 记录原因。压缩与重建后，临时 context 提示提供 taskId 和版本，模型通过 get 读取清单。全量快照发送 engineeringTodo 或 null，增量省略表示沿用，null 清除旧清单。
+写入前检查当前分支上的原生助手调用、请求归属和 revision，同请求重复的工具调用 ID 返回已有结果。过期版本返回冲突及最新内容。完成项恢复待办或进行中需在 evidence 记录原因。压缩与重建后，临时 context 提示提供 taskId 和版本，新请求可按需读取缺失的条目 ID。工具轮次不重复提示读取。当前请求连续三次相同工具和参数时，临时提示模型使用现有结果继续或等待通知。全量快照发送 engineeringTodo 或 null，增量省略表示沿用，null 清除旧清单。
 
 本机 bash 和关联节点 remote_exec 在启动时保存命令摘要、助手条目 ID、用户条目 ID 与当时绑定的 taskId。命令转后台及结束沿用原生分支记录，结果交付携带宿主核验的命令归属。跨请求结果只允许按交付的 commandId 更新原清单内容，不能改变当前请求的绑定。旧命令照常恢复，已结束的历史命令不在任务面板展示。SDK 的空闲、停止与命令终态都不会改变 Todo 条目。
 

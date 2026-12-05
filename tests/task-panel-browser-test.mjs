@@ -71,6 +71,9 @@ try {
 		backgroundCommands = [settled, { ...settled, id: 'other', nodeId: 'node-1', engineeringTaskId: 'A', state: 'background', endedAt: undefined },
 			...Array.from({length: 12}, (_, i) => ({ ...settled, id: 'old-' + i, engineeringTaskId: undefined, command: 'old command ' + i, endedAt: 1100+i }))];
 		messages = [{ ...records.find(m => m.id === 'commands'), entryId: 'source' }]; send();
+		await panel.locator('.task-command-history summary').waitFor();
+		assert.equal(await panel.locator('.task-command-list li:visible').count(), 1);
+		await panel.locator('.task-command-history summary').click();
 		await panel.locator('.task-command-list button').click();
 		assert.equal((await page.evaluate(() => window.taskJumps)).at(-1).toolCallId, 'cmd-0');
 		assert.equal(await panel.locator('.task-section').count(), 2);

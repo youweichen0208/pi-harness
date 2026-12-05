@@ -673,7 +673,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 					<button type="button" className="change-card-toggle" disabled={todoEmpty} aria-expanded={todoEmpty ? undefined : open} onClick={() => setOpen(value => !value)}>
 						<span className={`change-state ${statusClass === "ok" ? "done" : statusClass}`} aria-hidden="true"><span className="change-state-icon"><UiIcon name={isTodo ? "checklist" : "plug"} /></span></span>
 						<span className={isTodo ? "change-verb todo-action-label" : "change-verb"} title={rowLabel}>{rowLabel}</span>
-						{todoItems && <TodoProgress done={completedTodos} total={todoItems.length} />}
+						{todoItems && action !== "get" && <TodoProgress done={completedTodos} total={todoItems.length} />}
 						{todoEmpty && <small className="todo-row-count">{t("todoNoList")}</small>}
 						{!isTodo && action && <code title={action}>{action}</code>}
 						{!todoEmpty && <FiChevronRight className={open ? "open" : ""} aria-hidden="true" />}

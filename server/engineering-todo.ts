@@ -109,12 +109,30 @@ export function engineeringTodoExtension(manager: SessionManager, changed: () =>
 		pi.on("context", (event) => {
 			const { current, resumable, foreignDelivery } = todoProjection(manager);
 			const list = current || resumable;
-			if (!list) return;
-			const content = (current ? "Current engineering Todo" : "No current Todo. Prior list available for explicit resumption") +
-				` (${list.taskId}, revision ${list.revision}). Read with engineering_todo get. Resume only when the user continues that work.` +
-				(foreignDelivery ? " The background result belongs to an earlier request. Verify its output and use its commandId and original taskId for any Todo update." : "");
-			return { messages: [...event.messages.filter(m => !(m.role === "custom" && m.customType === hintType)),
-				{ role: "custom", customType: hintType, content, display: false, timestamp: 0 }] };
+			const messages = event.messages.filter(m => !(m.role === "custom" && m.customType === hintType));
+			const lastUser = messages.findLastIndex(m => m.role === "user");
+			const content: string[] = [];
+			// Recover list identity at request entry or after compaction, away from tool turns.
+			if (list && (lastUser === messages.length - 1 || !messages.slice(lastUser + 1).some(m => m.role === "assistant"))) {
+				content.push((current ? "Current engineering Todo" : "No current Todo. Prior list available for explicit resumption") +
+					` (${list.taskId}, revision ${list.revision}; ${list.items.filter(item => item.status === "completed").length}/${list.items.length} completed).`);
+			}
+			if (foreignDelivery) content.push("The background result belongs to an earlier request. Verify its output and use its commandId and original taskId for any Todo update.");
+			// Inspect the current turn only. Tool results may legitimately change between calls.
+			const signatures: string[] = [];
+			for (let i = messages.length - 1; i > lastUser && signatures.length < 3; i--) {
+				const message = messages[i];
+				if (message.role === "toolResult") continue;
+				if (message.role !== "assistant") break;
+				for (const block of [...message.content].reverse()) {
+					if (block.type === "toolCall") signatures.push(JSON.stringify([block.name, block.arguments]));
+					if (signatures.length === 3) break;
+				}
+			}
+			if (signatures.length === 3 && signatures.every(value => value === signatures[0])) {
+				content.push("Three consecutive identical tool calls. Use the available results to advance the work, change the approach, or yield for a pending notification.");
+			}
+			if (content.length) return { messages: [...messages, { role: "custom", customType: hintType, content: content.join(" "), display: false, timestamp: 0 }] };
 		});
 		pi.registerTool({
 			name: "engineering_todo", label: "Engineering Todo",
