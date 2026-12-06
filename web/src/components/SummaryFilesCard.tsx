@@ -4,6 +4,7 @@ import type { ServerMessage, UiMessage, UiSummaryFiles, UiSummaryReadRef } from 
 import { useChatT } from "../i18n";
 import { displayReadPath } from "../read-presentation";
 import { ChatTransportContext } from "../workspace-context";
+import { FullChatTools } from "../chat-tool-state";
 import { randomUuid } from "../uuid";
 import { ToolCallBlock } from "./ToolCallBlock";
 
@@ -58,7 +59,7 @@ function SummaryReadItem({ path, readRef, conversationId }: { path: string; read
 		return () => { active = false; clearTimeout(timer); window.removeEventListener("pi-tree-response", receive); };
 	}, [near, readRef, conversationId, result, failed, send, attempt]);
 	if (result && readRef) return <li ref={item} className="summary-files-read-item">
-		<ToolCallBlock block={{ type: "toolCall", id: `summary-read-${readRef.entryId}`, name: "read", argumentsText: readRef.argumentsText ?? JSON.stringify({ path }) }} view={{ result, streaming: false }} wrap />
+		<FullChatTools.Provider value={true}><ToolCallBlock block={{ type: "toolCall", id: `summary-read-${readRef.entryId}`, name: "read", argumentsText: readRef.argumentsText ?? JSON.stringify({ path }) }} view={{ result, streaming: false }} wrap /></FullChatTools.Provider>
 	</li>;
 	return <li ref={item} className="summary-files-read-item summary-files-read-pending" aria-busy={near && !failed && !!readRef || undefined}>
 		<SummaryPath path={path} onClick={failed && readRef ? () => { setFailed(false); setAttempt(value => value + 1); } : undefined} />

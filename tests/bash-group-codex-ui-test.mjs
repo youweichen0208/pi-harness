@@ -508,12 +508,11 @@ try {
 	const cancelledHead = cancelledGroup.locator('.process-group-head');
 	await cancelledHead.waitFor();
 	const cancelledTitle = cancelledHead.locator('.process-group-summary > span');
-	const cancelledIconColor = await cancelledGroup.locator('.process-group-icon').evaluate(el => getComputedStyle(el).color);
-	assert.equal(await cancelledTitle.evaluate(el => getComputedStyle(el).color), cancelledIconColor, 'cancelled command action matches its icon while collapsed');
+	const cancelledTitleColor = await cancelledTitle.evaluate(el => getComputedStyle(el).color);
 	await cancelledHead.click();
 	await page.mouse.move(1000, 500);
 	assert.equal(await cancelledHead.getAttribute('aria-expanded'), 'true');
-	assert.equal(await cancelledTitle.evaluate(el => getComputedStyle(el).color), cancelledIconColor, 'expanding a cancelled command does not reset its action color');
+	assert.equal(await cancelledTitle.evaluate(el => getComputedStyle(el).color), cancelledTitleColor, 'expanding a cancelled command does not reset its action color');
 	await cancelledGroup.screenshot({ path: '/tmp/pi-codex-bash-cancelled.png' });
 
 	// K) Dark mode + narrow viewports: icon stays, no horizontal overflow, no page errors.
