@@ -11251,6 +11251,9 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 .trace-header button { border: 0; color: var(--text); background: transparent; cursor: pointer; }
 .trace-header button:hover { background: var(--bg-elev2); }
 .trace-header button:disabled { opacity: .45; cursor: default; }
+.trace-session-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 18px; }
+.trace-session-picker select { color: var(--text); background: var(--bg); font: inherit; }
+.trace-session-picker code { color: var(--text-dim); overflow-wrap: anywhere; }
 .trace-toolbar { display: flex; align-items: center; gap: 12px; padding: 10px 18px; border-bottom: 1px solid var(--border-soft); }
 .trace-toolbar label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--bg); color: var(--text-dim); }
 .trace-toolbar input { min-width: 0; flex: 1; padding: 0; border: 0; outline: 0; color: var(--text); background: transparent; font: inherit; }
@@ -17412,7 +17415,6 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--command-status-running: var(--chat-activity-fg);
 }
 :root .design-workspace .process-group.ok > .process-group-head > .process-group-summary,
-:root .design-workspace .process-group-head .command-activity-label,
 .design-workspace .waiting-label,
 :root .design-workspace .thinking.live .thinking-status .thinking-label.streaming-color,
 /* Only action names take the bubble accent; values and state indicators have their own colors. */
@@ -17431,27 +17433,13 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .design-workspace .codemode-mark {
 	color: var(--chat-activity-fg);
 }
-@keyframes command-completed-flow {
-	from, to {
-		color: transparent;
-		background-color: var(--thinking-flow-light);
-		background-image: linear-gradient(to right, var(--thinking-flow-light), var(--chat-activity-fg));
-		background-clip: text;
-		background-repeat: no-repeat;
-		background-position: left center;
-	}
-	from { background-size: 0% 100%; }
-	to { background-size: 100% 100%; }
-}
 @keyframes thinking-flow {
 	0%, 8% { background-size: 0% 100%; }
 	82%, 100% { background-size: 100% 100%; }
 }
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
 	@supports (background-clip: text) {
-		.design-workspace .command-completed-label { animation: command-completed-flow 1.2s ease-out; }
-		.design-workspace .waiting-label,
-		:root .design-workspace .process-group.command-flow > .process-group-head .command-activity-label {
+		.design-workspace .waiting-label {
 			background-color: var(--thinking-flow-light);
 			background-image: linear-gradient(to right, var(--thinking-flow-light), var(--chat-activity-fg));
 			background-position: left center;
@@ -17847,3 +17835,77 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 @media (max-width: 900px) {
 	.node-simple-start > .node-source-card { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 }
+
+/* Ordinary chat tools share one status palette across the Web and desktop shells. */
+:root {
+	--chat-tool-text: #62626a;
+	--chat-tool-icon: #777780;
+	--chat-tool-active: #705a97;
+	--chat-tool-error: #ae4141;
+	--chat-tool-warning: #885a16;
+}
+:root[data-appearance="dark"] {
+	--chat-tool-text: #aaaab4;
+	--chat-tool-icon: #92929e;
+	--chat-tool-active: #b9a5e4;
+	--chat-tool-error: #f09898;
+	--chat-tool-warning: #e5b76a;
+}
+.normal-chat-tools {
+	--tool-row-height: 30px;
+}
+@media (pointer: coarse) {
+	.normal-chat-tools { --tool-row-height: 44px; }
+}
+.normal-chat-tools :is(.process-group, .bash-row, .change-card, .toolcall, .change-group, .read-group, .grep-summary, .knowledge-group, .knowledge-tool, .codemode-card) {
+	--chat-activity-fg: var(--chat-tool-text);
+	--tool-icon-fg: var(--chat-tool-icon);
+}
+.normal-chat-tools :is([data-tool-state="running"], [data-tool-state="background"], .change-card.running, .read-group.run, .codemode-card.run, .knowledge-tool.run, .change-group.running) {
+	--chat-activity-fg: var(--chat-tool-active);
+	--tool-icon-fg: var(--chat-tool-active);
+}
+.normal-chat-tools :is([data-tool-state="failed"], .change-card.err, .read-group.err, .codemode-card.err, .knowledge-tool.err, .change-group.err) {
+	--chat-activity-fg: var(--chat-tool-error);
+	--tool-icon-fg: var(--chat-tool-error);
+}
+.normal-chat-tools [data-tool-state="interrupted"] {
+	--chat-activity-fg: var(--chat-tool-warning);
+	--tool-icon-fg: var(--chat-tool-warning);
+}
+:root .design-workspace .normal-chat-tools .msg :is(.process-group-head, .change-card-toggle, .read-group-head, .toolcall-read-head, .grep-summary-head, .tool-step-head, .change-group-head, .codemode-head, .toolcall-head) {
+	min-height: var(--tool-row-height);
+	padding-block: 3px;
+	gap: 8px;
+	border-radius: var(--r-md);
+	font: 500 13px/20px var(--sans);
+	color: var(--chat-activity-fg);
+}
+:root .design-workspace .normal-chat-tools .msg :is(.process-group-summary, .toolcall-read-title > span, .change-verb, .bash-row-stats, .toolcall-name > span) {
+	color: var(--chat-activity-fg);
+	font: 500 13px/20px var(--sans);
+}
+:root .design-workspace .normal-chat-tools .msg :is(.change-state.done, .toolcall-read-icon, .process-group-icon, .read-group-icon) {
+	width: 16px;
+	flex: 0 0 16px;
+	color: var(--tool-icon-fg);
+}
+:root .design-workspace .normal-chat-tools .msg :is(.change-state-icon, .process-group-icon svg, .toolcall-read-icon svg) { width: 16px; height: 16px; color: var(--tool-icon-fg); }
+:root .design-workspace .normal-chat-tools .msg .process-group > .process-group-head > .process-group-chevron { width: 14px; height: 14px; color: var(--chat-tool-icon); }
+:root .design-workspace .normal-chat-tools .msg :is(.change-card-toggle, .toolcall-read-title) > code { background: var(--bg-elev2); color: var(--text); }
+:root .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot { background: var(--tool-icon-fg); animation: none; }
+:root .design-workspace .normal-chat-tools .msg :is(.process-group-head, .change-card-toggle, .toolcall-head, .read-group-head, .grep-summary-head, .tool-step-head, .change-group-head, .codemode-head, .bash-row-head):enabled:hover { background: var(--row-hover); }
+:root .design-workspace .normal-chat-tools .msg :is(button,summary):focus-visible { outline: 2px solid var(--chat-tool-active); outline-offset: 2px; }
+.normal-chat-tools :is(.bash-group-items, .read-group-items) { gap: 4px; }
+:root .design-workspace .normal-chat-tools .msg-body > :is(.tool-timeline, .read-group, .toolcall, .change-card, .change-group)
+	+ :is(.tool-timeline, .read-group, .toolcall, .change-card, .change-group) { margin-block-start: 8px; }
+:root .design-workspace .normal-chat-tools .msg.msg-assistant.msg-continuation:has(> .msg-body > :is(.tool-timeline, .toolcall-read, .read-group, .change-card):first-child) { margin-block-start: 8px; }
+:root .design-workspace .normal-chat-tools .msg .process-group-icon { height: 16px; }
+:root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row > .bash-row-head { min-height: var(--tool-row-height); background: transparent; }
+:root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row > .bash-row-head:enabled:hover { background: var(--row-hover); }
+:root .design-workspace .normal-chat-tools .process-group.open .bash-row { padding-block: 0; }
+:root .design-workspace .normal-chat-tools .process-group.open .bash-group-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+
+.handoff-record { margin-block: 0.75rem; color: var(--text-secondary); }
+.handoff-record summary { cursor: pointer; }
+.handoff-record pre { white-space: pre-wrap; overflow-wrap: anywhere; }

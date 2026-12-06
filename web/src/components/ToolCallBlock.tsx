@@ -1,3 +1,4 @@
+import { autoOpenTool, chatToolState, FullChatTools, groupToolState, toolStateLabel } from "../chat-tool-state";
 import { BrowserSnapshotCard } from "./BrowserSnapshotCard";
 import { browserAction, browserTarget } from "../browser-progress";
 import { OutputColor } from "./OutputColor";
@@ -76,20 +77,20 @@ function notifyToolHover(toolCallId: string | null) {
 /** Consecutive reads form one quiet step. Each file remains inspectable. */
 export function ReadGroup({ items, wrap }: { items: { block: UiToolCallBlock; view: ToolView }[]; wrap?: boolean }) {
 	const t = useChatT();
-	const [open, setOpen] = useState(false);
+	const [manual, setOpen] = useState<boolean>();
+	const full = useContext(FullChatTools);
+	const states = items.map(({ view }) => chatToolState(view));
 	const paths = items.map(({ block }) => readPath(block.argumentsText) ?? block.name);
-	const pending = items.some(({ view }) => view.streaming && !view.result && !view.status && !view.abandoned);
-	const skipped = items.every(({ view }) => !view.result && !view.status && view.abandoned);
-	const completed = items.every(({ view }) => view.result || view.status);
-	const failed = items.some(({ view }) => view.result?.isError || view.status?.isError);
+	const state = groupToolState(states);
+	const open = manual ?? (full || autoOpenTool(state));
 	const duration = items.reduce((sum, { view }) => sum + (toolDuration(view) ?? 0), 0);
 	if (items.length === 1) return <ToolCallBlock block={items[0].block} view={items[0].view} wrap={wrap} />;
-	return <div className={`read-group ${failed ? "err" : pending ? "run" : completed ? "ok" : "idle"}`}>
-		<button type="button" className="read-group-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+	return <div data-tool-state={state} className={`read-group ${state === "failed" ? "err" : state === "running" ? "run" : state === "success" ? "ok" : "idle"}`}>
+		<button type="button" className="read-group-head" aria-expanded={open} onClick={() => setOpen(!open)}>
 			<span aria-hidden="true">{open ? "⌄" : "›"}</span><span className="read-group-icon" aria-hidden="true"><UiIcon name="file" /></span>
 			<strong>{t("readFiles", { n: items.length })}</strong>
 			<span className="read-group-paths" title={paths.join("\n")}>{paths.map((path) => path.split("/").slice(-2).join("/")).join(", ")}</span>
-			<span className="read-group-status">{pending && !failed && <RunningIndicator />} {failed ? t("error") : pending ? t("running") : skipped ? t("toolNotExecuted") : completed ? `${t("done")}${duration ? ` · ${formatDuration(duration)}` : ""}` : t("toolQueued")}</span>
+			<span className="read-group-status">{state === "running" && <RunningIndicator />} {state === "success" ? duration ? formatDuration(duration) : "" : t(toolStateLabel[state])}</span>
 		</button>
 		{open && <div className="read-group-items">{items.map(({ block, view }) => <ToolCallBlock key={block.id} block={block} view={view} wrap={wrap} />)}</div>}
 	</div>;
@@ -97,7 +98,10 @@ export function ReadGroup({ items, wrap }: { items: { block: UiToolCallBlock; vi
 
 export function GrepSummary({ block, view, wrap }: { block: UiToolCallBlock; view: ToolView; wrap?: boolean }) {
 	const t = useChatT();
-	const [open, setOpen] = useState(false);
+	const [manual, setOpen] = useState<boolean>();
+	const state = chatToolState(view);
+	const full = useContext(FullChatTools);
+	const open = manual ?? (full || autoOpenTool(state));
 	let pattern = "";
 	let path = "";
 	try {
@@ -111,9 +115,9 @@ export function GrepSummary({ block, view, wrap }: { block: UiToolCallBlock; vie
 	const count = resultText.split("\n").filter((line) => /^\S+?:\d+[:-]/.test(line)).length;
 	const recorded = toolDuration(view);
 	const duration = recorded !== undefined ? formatDuration(recorded) : "";
-	return <div className="grep-summary">
-		<button type="button" className="grep-summary-head" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-			<span className="grep-summary-icon" aria-hidden="true"><UiIcon name="search" /></span><strong>{t("grepSearch")}</strong><code title={pattern}>{pattern || block.name}</code>
+	return <div className="grep-summary" data-tool-state={state}>
+		<button type="button" className="grep-summary-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+			<span className="grep-summary-icon" aria-hidden="true"><UiIcon name="search" /></span><strong>{t(state === "running" ? "toolSearchActive" : "grepSearch")}</strong>{state !== "running" && state !== "success" && <span>{t(toolStateLabel[state])}</span>}<code title={pattern}>{pattern || block.name}</code>
 			{path && <span title={path}>{t("grepInPath", { path: displayReadPath(path) })}</span>}
 			{view.result && !view.result.isError && <span>{count || noMatches ? t("grepMatches", { n: count }) : t("toolLineCount", { n: resultText.split("\n").filter(Boolean).length })}</span>}
 			{duration && <span className="grep-summary-time">{duration}</span>}
@@ -313,13 +317,12 @@ const KNOWLEDGE_TOOL_NAMES = new Set(Object.keys(KNOWLEDGE_TOOL_LABELS));
 
 function KnowledgeToolBlock({ block, view }: ToolCallBlockProps) {
 	const t = useChatT();
-	const abandoned = !!view.abandoned && !view.result && !view.status;
-	const running = !view.result && !view.status && view.streaming && !abandoned;
-	const complete = !!view.result || !!view.status;
-	const failed = view.result?.isError ?? view.status?.isError ?? false;
-	const state = failed ? "err" : complete ? "ok" : running ? "run" : "idle";
-	const status = failed ? t("error") : complete ? t("executionCompleted") : abandoned ? t("toolNotExecuted") : running ? t("processRunning") : t("toolQueued");
-	return <div className={`thinking knowledge-tool ${state}`} data-tool-call-id={block.id} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
+	const visual = chatToolState(view);
+	const running = visual === "running";
+	const failed = visual === "failed";
+	const state = failed ? "err" : running ? "run" : visual === "success" ? "ok" : "idle";
+	const status = t(toolStateLabel[visual]);
+	return <div className={`thinking knowledge-tool ${state}`} data-tool-state={visual} data-tool-call-id={block.id} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
 		<div className="thinking-toggle">
 			<span className="thinking-status">
 				{running ? <RunningIndicator /> : <span className="knowledge-tool-icon" aria-hidden="true"><UiIcon name={failed ? "warning" : block.name === "source_search" ? "search" : block.name === "knowledge_write" ? "edit" : "file"} /></span>}
@@ -382,7 +385,10 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const quietDelegate = acpDelegate;
 	const generic = !Object.hasOwn(TOOL_ICONS, block.name);
 	const toolRow = generic && !browser && !acpDelegate;
-	const [open, setOpen] = useState(block.skill || browser || acpDelegate || toolRow ? false : wrap);
+	const [manual, setOpen] = useState<boolean>();
+	const full = useContext(FullChatTools);
+	const visual = chatToolState(view);
+	const open = manual ?? (full === undefined ? !(block.skill || browser || acpDelegate || toolRow) && wrap : full || autoOpenTool(visual));
 	const [copyError, setCopyError] = useState(false);
 	const [copied, setCopied] = useState(false);
 	// 读取预览默认软换行（长行不再被截断/横向滚动）；bash 输出保持默认不换行。
@@ -412,7 +418,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	// A call whose message ended aborted/error and that never got a result
 	// was never executed — show that instead of a live "running" pill.
 	const abandoned = !!view.abandoned && !view.result && !view.status;
-	const running = !view.result && view.streaming && (!view.status || !!browser && view.status.running === true) && !abandoned;
+	const running = visual === "running";
 	useEffect(() => {
 		if (!running) return;
 		const start = Date.now();
@@ -424,7 +430,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	/** Command finished (tool_status fired) but the authoritative toolResult
 	 *  message hasn't landed in a snapshot yet — the model is still chewing on
 	 *  the result. */
-	const waitingModel = !view.result && !!view.status;
+	const waitingModel = visual === "finished";
 	const isError = view.result?.isError ?? view.status?.isError ?? false;
 	const isMarkdown = isMarkdownReadTarget(block);
 	// Non-markdown `read` targets still get colored like a normal code block
@@ -489,6 +495,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 					: waitingModel
 						? t(quietDelegate ? "executionCompleted" : "done")
 						: t("toolQueued");
+	if (visual !== "success") statusLabel = t(toolStateLabel[visual]);
 	const recorded = toolDuration(view);
 	const duration = recorded !== undefined ? formatDuration(recorded) : "";
 	// 参考样式：成功的行只留实测耗时，不再写「已完成 · 0.3s」；失败保留错误标签。
@@ -496,7 +503,8 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	else if (duration) statusLabel = `${statusLabel} · ${duration}`;
 	// Read rows keep failure/cancellation feedback without displaying elapsed time.
 	const readNotExecuted = abandoned && !done && !waitingModel;
-	const readStats = readNotExecuted ? t("toolNotExecuted") : isError ? t("error") : "";
+	const readStats = visual === "success" || running ? "" : t(toolStateLabel[visual]);
+	const readLabel = t(block.skill ? "skillRead" : running ? "toolReadActive" : done && !isError ? "toolReadDone" : "readVerb");
 	if (bashRun) statusLabel = bashRun.status === "partial" ? t("bashPartial", { ok: bashRun.completed, total: bashRun.steps.length }) : bashRun.status === "failed" ? t("bashFailed") : bashRun.status === "no-match" ? t("bashNoMatch") : bashRun.status === "running" ? `${t("bashRunning")}${elapsed ? ` · ${elapsed}s` : ""}` : duration || t("done");
 	else if (block.name === "bash" && isError) statusLabel = `${t("bashFailed")}${Number.isFinite(bashExit) ? ` · exit ${bashExit}` : ""}${bashDiagnostics.length ? ` · ${t("bashErrorCount", { n: bashDiagnostics.length })}` : ""}`;
 
@@ -649,28 +657,25 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const bodyContent = (<>{argsBlock}{bodyRest}</>);
 
 	return (
-		<div data-tool-call-id={browser || toolRow ? block.id : undefined} className={browser ? "change-card browser-progress" : toolRow ? `change-card transcript-tool extension-tool-row${isTodo ? " todo-tool-row" : ""} ${statusClass}${open && !(todoItems || todoEmpty) ? " tool-card" : ""}` : `toolcall ${block.name === "read" ? `toolcall-read${block.skill ? " toolcall-skill" : ""}` : ""} ${statusClass} ${block.name === "bash" ? "toolcall-bash" : ""} ${bashRun ? "toolcall-steps" : ""} ${bashDiagnostics.length ? "toolcall-diagnostics" : ""} ${quietDelegate ? "toolcall-delegate-quiet" : ""}`} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
+		<div data-tool-state={visual} data-tool-call-id={browser || toolRow ? block.id : undefined} className={browser ? "change-card browser-progress" : toolRow ? `change-card transcript-tool extension-tool-row${isTodo ? " todo-tool-row" : ""} ${statusClass}${open && !(todoItems || todoEmpty) ? " tool-card" : ""}` : `toolcall ${block.name === "read" ? `toolcall-read${block.skill ? " toolcall-skill" : ""}` : ""} ${statusClass} ${block.name === "bash" ? "toolcall-bash" : ""} ${bashRun ? "toolcall-steps" : ""} ${bashDiagnostics.length ? "toolcall-diagnostics" : ""} ${quietDelegate ? "toolcall-delegate-quiet" : ""}`} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
 			{browser ? <>
-				<button type="button" className="tool-step-head" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+				<button type="button" className="tool-step-head" aria-expanded={open} onClick={() => setOpen(!open)}>
 					<FiGlobe className="browser-step-icon" aria-hidden="true" />
 					<strong>{browser}</strong>
 					{browserSubject && <span className="browser-progress-target" title={browserSubject}>{browserSubject}</span>}
-					{/* 用户决定（2026-11）：浏览器步骤普通失败不在行内展示「Error · 时长」。
-					    与失败的 bash 同一理由——模型会自己换做法重试，失败状态留在时间线上
-					    只是噪音；点开该行仍能看到完整错误输出。响应超时保留原有的专门提示。 */}
-					{(!isError || browserTimeout) && <small className={`tool-step-state ${isError ? "failed" : ""}`}>
+					<small className={`tool-step-state ${isError ? "failed" : ""}`}>
 						{running && <RunningIndicator />}
 						{browserTimeout ? t("browserResponseTimeout") : statusLabel}
 						{browserTimeout && duration && ` · ${duration}`}
 						{running && elapsed > 0 && ` · ${elapsed}s`}
-					</small>}
+					</small>
 					<FiChevronRight className={open ? "open" : ""} aria-hidden="true" />
 				</button>
 				{open && browserTimeout && <p className="browser-progress-update"><strong>{t("browserResponseTimeout")}</strong></p>}
 				{running && output.trim() && <div className="browser-progress-update">{output.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 240)}</div>}
 			</> : toolRow ? (
 				<div className="change-card-head tool-card-head">
-					<button type="button" className="change-card-toggle" disabled={todoEmpty} aria-expanded={todoEmpty ? undefined : open} onClick={() => setOpen(value => !value)}>
+					<button type="button" className="change-card-toggle" disabled={todoEmpty} aria-expanded={todoEmpty ? undefined : open} onClick={() => setOpen(!open)}>
 						<span className={`change-state ${statusClass === "ok" ? "done" : statusClass}`} aria-hidden="true"><span className="change-state-icon"><UiIcon name={isTodo ? "checklist" : "plug"} /></span></span>
 						<span className={isTodo ? "change-verb todo-action-label" : "change-verb"} title={rowLabel}>{rowLabel}</span>
 						{todoItems && action !== "get" && <TodoProgress done={completedTodos} total={todoItems.length} />}
@@ -683,22 +688,22 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 			) : commandDisplay ? <BashCommandHeader command={commandDisplay.command} original={command!} directory={commandDisplay.directory ?? differentCommandDirectory(block.argumentsText, cwd)} running={isBashRunning} elapsed={elapsed} status={bashHeadStatus} full={fullCommand} onFull={() => { setFullCommand((value) => !value); setOpen(true); }}>
 				{bashRun && <span className="bash-view-switch"><button type="button" className={bashView === "steps" ? "active" : ""} onClick={() => setBashView("steps")}>{t("bashSteps")}</button><button type="button" className={bashView === "raw" ? "active" : ""} onClick={() => setBashView("raw")}>{t("bashRaw")}</button></span>}
 			</BashCommandHeader> : targetPath ? (
-			<button type="button" className="toolcall-head toolcall-read-head" aria-expanded={open} aria-label={block.skill ? `${t("skillRead")} ${block.skill.name}` : `${t("readVerb")} ${displayReadPath(targetPath)}`} onClick={() => setOpen((v) => !v)}>
+			<button type="button" className="toolcall-head toolcall-read-head" aria-expanded={open} aria-label={block.skill ? `${t("skillRead")} ${block.skill.name}` : `${readLabel} ${displayReadPath(targetPath)}`} onClick={() => setOpen(!open)}>
 				<span className={`toolcall-read-state ${statusClass}`} aria-hidden="true">
-					{statusClass === "run" ? <RunningIndicator /> : statusClass === "err" ? "✗" : readNotExecuted ? "−" : "✓"}
+					{statusClass === "run" ? <RunningIndicator /> : statusClass === "err" ? "✗" : readNotExecuted ? "−" : null}
 				</span>
 				<span className="toolcall-read-icon" aria-hidden="true"><UiIcon name={imageReadNotice ? "image" : "file"} /></span>
-				<span className="toolcall-read-title"><span>{block.skill ? t("skillRead") : t("readVerb")}</span><code title={block.skill?.name ?? targetPath}>{block.skill && <FiSquare className="skill-badge-icon" aria-hidden="true" />}<span>{block.skill ? block.skill.name : displayReadPath(targetPath)}</span></code></span>
+				<span className="toolcall-read-title"><span>{readLabel}</span><code title={block.skill?.name ?? targetPath}>{block.skill && <FiSquare className="skill-badge-icon" aria-hidden="true" />}<span>{block.skill ? block.skill.name : displayReadPath(targetPath)}</span></code></span>
 				{readStats && <span className="toolcall-read-stats">{readStats}</span>}
 			</button>
 			) : (
-			<button type="button" className="toolcall-head" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+			<button type="button" className="toolcall-head" aria-expanded={open} onClick={() => setOpen(!open)}>
 				<span className="toolcall-icon" aria-hidden="true">{generic ? <UiIcon name="plug" /> : toolIcon(block.name)}</span>
 				{compactBash ? <code className="bash-head-command" title={command ?? ""}>{displayBashCommand(command!, cwd)}</code> : <span className="toolcall-name" title={block.name}><span>{block.name}</span>{action && <small className="toolcall-action" title={action}>action: {action}</small>}</span>}
 				{compactBash && output && <span className="bash-head-count">{t("toolLineCount", { n: outputLines.length })}</span>}
 				<span className="toolcall-status">
 					{running && !quietDelegate && <RunningIndicator />}
-					{quietDelegate && (statusClass === "ok" ? <FiCheck aria-hidden="true" /> : statusClass === "run" ? <RunningIndicator /> : statusClass === "err" ? <FiX aria-hidden="true" /> : null)}
+					{quietDelegate && (statusClass === "run" ? <RunningIndicator /> : statusClass === "err" ? <FiX aria-hidden="true" /> : null)}
 					{statusLabel}
 
 					{exitHint && <em className="toolcall-exit">{exitHint}</em>}

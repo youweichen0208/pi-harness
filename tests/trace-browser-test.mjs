@@ -9,6 +9,7 @@ import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { scrubHostEnv } from "./lib/test-env.mjs";
+import { handoffReadInstruction, handoffReadTool } from "../dist/server/handoff.js";
 
 scrubHostEnv();
 const root = mkdtempSync(join(tmpdir(), "pi-trace-browser-"));
@@ -24,6 +25,16 @@ const model = createServer((req, res) => { void (async () => {
 	const text = body.messages.map(message => typeof message.content === "string" ? message.content : JSON.stringify(message.content)).join("\n");
 	const hasToolResult = body.messages.some(message => message.role === "tool");
 	res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" }); res.flushHeaders();
+	if (text.includes("Return Markdown with these exact level-two headings")) {
+		const summary = ["Intent", "Decisions", "Progress", "References", "Verification", "Pending", "Next Action", "Suggested Skills"].map(h => "## " + h + "\nNone").join("\n");
+		chunk(res, { role: "assistant", content: summary });
+		chunk(res, {}, "stop"); res.end("data: [DONE]\n\n"); return;
+	}
+	if (body.tools?.some(tool => (tool.function?.name ?? tool.name) === handoffReadTool) && text.includes(handoffReadInstruction)) {
+		chunk(res, { role: "assistant", content: "" });
+		chunk(res, { tool_calls: [{ index: 0, id: `handoff-${Date.now()}`, type: "function", function: { name: handoffReadTool, arguments: "{}" } }] });
+		chunk(res, {}, "tool_calls"); res.end("data: [DONE]\n\n"); return;
+	}
 	if (text.includes("HOLD_TRACE")) {
 		chunk(res, { role: "assistant", content: "Holding this run open." });
 		await new Promise(resolve => req.once("close", resolve));
@@ -34,7 +45,7 @@ const model = createServer((req, res) => { void (async () => {
 		chunk(res, { tool_calls: [{ index: 0, id: `call-${Date.now()}`, type: "function", function: { name: "bash", arguments: JSON.stringify({ command: "node -e \"setTimeout(() => process.exit(0), 50)\"" }) } }] });
 		chunk(res, {}, "tool_calls");
 	} else {
-		chunk(res, { role: "assistant", content: attack });
+		chunk(res, { role: "assistant", content: text.includes("AFTER_HANDOFF") ? "HANDOFF_READ_COMPLETE" : attack });
 		chunk(res, {}, "stop");
 	}
 	res.end("data: [DONE]\n\n");
@@ -143,7 +154,7 @@ try {
 	assert.equal(await exported.evaluate(() => globalThis.__traceExportExecuted), undefined);
 	assert.deepEqual(externalRequests, []); assert.deepEqual(dialogs, []); assert.deepEqual(exportErrors, []);
 	await exported.close();
-	await page.getByRole("button", { name: "关闭", exact: true }).click();
+	await page.locator(".trace-workbench").getByRole("button", { name: "关闭", exact: true }).click();
 	const jsonEvent = page.waitForEvent("download");
 	await send(page, "/trace-export json");
 	const jsonDownload = await jsonEvent.catch(async error => { console.error("Trace JSON export page:", await page.locator("body").innerText()); throw error; });
@@ -181,7 +192,7 @@ try {
 	assert.equal(await page.locator(".trace-span-tool").count(),20);
 	await page.setViewportSize({width:1440,height:960});
 
-	await page.getByRole("button", { name: "关闭", exact: true }).click();
+	await page.locator(".trace-workbench").getByRole("button", { name: "关闭", exact: true }).click();
 	const requestsBeforeExports = modelRequests;
 	const nativeHtmlEvent = page.waitForEvent("download");
 	await send(page, "/export");
@@ -220,7 +231,61 @@ try {
 	await openTrace(page);
 	await page.locator(".trace-run-list > button").waitFor();
 	assert.equal(await page.locator(".trace-run-list > button").count(), 1, "completed run survives a service restart");
-	await page.getByRole("button", { name: "关闭", exact: true }).click();
+	await page.locator(".trace-workbench").getByRole("button", { name: "关闭", exact: true }).click();
+	await send(page, "/skill:handoff");
+	await page.locator(".inputbox textarea").waitFor();
+	// Wait for the successor's snapshot before opening its trace.
+	await page.locator(".handoff-record").first().waitFor();
+	await page.waitForFunction(() => !document.querySelector(".inputbox textarea")?.disabled);
+	await send(page, "AFTER_HANDOFF");
+	await page.locator(".msg-assistant").filter({ hasText: "HANDOFF_READ_COMPLETE" }).waitFor();
+	await openTrace(page);
+	const picker = page.getByRole("combobox", { name: "会话段" });
+	await picker.waitFor();
+	assert.equal(await picker.inputValue(), "");
+	await page.locator(".trace-run-list > button").filter({ hasText: "1 工具" }).click();
+	await page.locator(".trace-span-tool").first().waitFor();
+	assert.match(await page.locator(".trace-workbench").innerText(), /read_handoff/);
+	await picker.selectOption({ index: 0 });
+	await page.locator(".trace-session-picker code").filter({ hasText: metadata.sessionId }).waitFor();
+	await page.locator(".trace-run-list > button").filter({ hasText: "1 工具" }).click();
+	await page.locator(".trace-span-tool").first().waitFor();
+	const archiveEvent = page.waitForEvent("download");
+	await page.getByRole("button", { name: "导出会话与 Trace HTML", exact: true }).click();
+	const archivedHtml = readFileSync(await (await archiveEvent).path(), "utf8");
+	assert(archivedHtml.includes(metadata.sessionId) && archivedHtml.includes(escapedAttack));
+	const chainEvent = page.waitForEvent("download");
+	await page.getByRole("button", { name: "导出全部会话段 JSON" }).click();
+	const chainDownload = await chainEvent;
+	assert(chainDownload.suggestedFilename().endsWith(".json"));
+	const chain = JSON.parse(readFileSync(await chainDownload.path(), "utf8"));
+	assert.deepEqual(chain.sessions.map(s => s.sessionId), [metadata.sessionId, chain.activeSessionId]);
+	assert(chain.sessions[0].runs.some(run => run.tools.some(tool => tool.toolName === "bash")));
+	assert(!JSON.stringify(chain).includes("fake-browser-secret"));
+	const chainHtmlEvent = page.waitForEvent("download");
+	await page.getByRole("button", { name: "导出全部会话段 HTML" }).click();
+	const chainHtml = await chainHtmlEvent;
+	assert(chainHtml.suggestedFilename().endsWith(".html"));
+	const offlinePath = join(root, "trace-chain.html");
+	await chainHtml.saveAs(offlinePath);
+	const offlinePage = await browser.newPage();
+	await offlinePage.goto(pathToFileURL(offlinePath).href);
+	assert.equal(await offlinePage.locator("#segment-1 h2").textContent(), "Segment 1");
+	assert.equal(await offlinePage.locator("#segment-2 h2").textContent(), "Segment 2 · Current");
+	assert(await offlinePage.locator("#segment-1 .lane").count() > 0);
+	assert((await offlinePage.locator("#segment-1 table").allTextContents()).join("").includes("bash"));
+	assert.equal(await offlinePage.locator("script, iframe").count(), 0);
+	assert(!readFileSync(offlinePath, "utf8").includes("fake-browser-secret"));
+	await offlinePage.close();
+	await picker.selectOption("");
+	await page.waitForFunction(id => {
+		const selected = document.querySelector(".trace-session-picker code")?.textContent;
+		return selected && selected !== id;
+	}, metadata.sessionId);
+	const currentEvent = page.waitForEvent("download");
+	await page.getByRole("button", { name: "导出会话与 Trace HTML", exact: true }).click();
+	assert(!readFileSync(await (await currentEvent).path(), "utf8").includes(escapedAttack));
+	await page.locator(".trace-workbench").getByRole("button", { name: "关闭", exact: true }).click();
 	await send(page, "HOLD_TRACE");
 	await page.locator(".msg-assistant").filter({ hasText: "Holding this run open." }).waitFor();
 	const interrupted = new Promise(resolve => harness.child.once("close", resolve));
@@ -231,7 +296,7 @@ try {
 	await openTrace(page);
 	await page.locator(".trace-status.status-interrupted").first().waitFor();
 	const filesBefore = readdirSync(join(data, "traces")).filter(name => name.endsWith(".jsonl")).length;
-	await page.getByRole("button", { name: "关闭", exact: true }).click();
+	await page.locator(".trace-workbench").getByRole("button", { name: "关闭", exact: true }).click();
 
 	await restart({ PI_TASK_TIMINGS: "off" });
 	await reload(page, port);

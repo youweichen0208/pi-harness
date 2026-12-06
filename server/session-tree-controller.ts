@@ -15,6 +15,7 @@ export interface SessionTreeHost {
 	runtime: () => AgentSessionRuntime;
 	active: () => boolean;
 	admitted: () => boolean;
+	activeSessionFile: (path: string) => string;
 	emit: (message: TreeResponse) => void;
 	changed: () => void;
 	replaced: () => Promise<void>;
@@ -70,7 +71,12 @@ export class SessionTreeController {
 		if (this.disposed || (requireActive && !this.host.active()) || this.validator !== validator || this.session !== session) throw new Error("对话已切换，请重新操作。");
 		this.assertWritable();
 	}
+	private assertActiveFile(): void {
+		const path = this.session.sessionFile;
+		if (path && this.host.activeSessionFile(path) !== path) throw new Error("该会话段已归档，请重新打开当前会话。");
+	}
 	assertWritable(): void {
+		this.assertActiveFile();
 		this.checkExternal();
 		if (this.external) throw new Error("会话文件已被外部修改，请重新打开后继续。");
 		if (this.validator?.blocking) throw new Error("正在校验会话文件，请稍后重试。");
@@ -126,6 +132,7 @@ export class SessionTreeController {
 		try {
 			if (request.conversationId !== this.host.conversationId || !this.host.active()) throw new Error("只能操作当前活动对话。");
 			const validate = () => {
+				this.assertActiveFile();
 				if (!this.host.active() || this.session !== session) throw new Error("对话已切换，请重新操作。");
 				this.checkExternal();
 				if (this.external) throw new Error("会话文件已被外部修改，请重新打开后继续。");
@@ -163,7 +170,7 @@ export class SessionTreeController {
 			this.operation = true; ownsOperation = true; this.host.changed();
 			if (request.type === "session_reopen") {
 				if (!session.sessionFile) throw new Error("Session file is not available");
-				const result = await this.host.runtime().switchSession(session.sessionFile);
+				const result = await this.host.runtime().switchSession(this.host.activeSessionFile(session.sessionFile));
 				if (!result.cancelled) {
 					this.watcher?.close(); this.watchPath = undefined; this.external = false;
 					await this.host.replaced(); this.bindFile();

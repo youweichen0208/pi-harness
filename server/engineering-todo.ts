@@ -42,6 +42,10 @@ function project(branch: SessionEntry[]) {
 				if (command.taskId) deliveries.set(command.id, command.taskId);
 				else deliveries.delete(command.id);
 			}
+		} else if (entry.type === "custom" && entry.customType === "pi-harness:handoff-todo") {
+			const imported = entry.data as { list: EngineeringTodo };
+			lists.set(imported.list.taskId, imported.list);
+			recent = imported.list.taskId;
 		} else if (entry.type === "custom" && entry.customType === recordType) {
 			const record = entry.data as TodoRecord | undefined;
 			if (!record?.request || !record.callId) continue;

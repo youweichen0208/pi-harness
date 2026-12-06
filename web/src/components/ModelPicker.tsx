@@ -12,6 +12,7 @@ export type ModelPickerMsg =
 	| Extract<ClientMessage, { type: "login_provider" }>
 	| { type: "list_models" }
 	| { type: "set_model"; modelId: string }
+	| Extract<ClientMessage, { type: "set_handoff" }>
 	| Extract<ClientMessage, { type: "set_cache_warming" }>
 	| Extract<ClientMessage, { type: "set_run_settings" }>;
 
@@ -64,6 +65,11 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 
 
 	const runSettings = state?.runSettings && <details className="model-run-settings"><summary>{t("modelMenuSettings")}</summary><div className="model-run-settings-body">
+		{state.runSettings.handoff && <>
+			<label><input type="checkbox" checked={state.runSettings.handoff.enabled} onChange={event => send({ type: "set_handoff", enabled: event.target.checked, thresholdPercent: state.runSettings!.handoff!.thresholdPercent })} />{t("handoffSetting")}</label>
+			<label>{t("handoffThreshold")}<select disabled={!state.runSettings.handoff.enabled} value={state.runSettings.handoff.thresholdPercent} onChange={event => send({ type: "set_handoff", enabled: true, thresholdPercent: Number(event.target.value) })}>{Array.from({ length: 31 }, (_, i) => i + 40).map(value => <option key={value} value={value}>{value}%</option>)}</select></label>
+			<p className="model-cache-hint">{t("handoffCost")}</p>
+		</>}
 		{(["autoCompaction", "autoRetry"] as const).map(key => <label key={key}>
 			<input type="checkbox" checked={state.runSettings![key]} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, [key]: event.target.checked })} />
 			{t(key === "autoCompaction" ? "conversationAutoCompaction" : "conversationAutoRetry")}

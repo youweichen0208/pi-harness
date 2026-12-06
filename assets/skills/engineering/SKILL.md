@@ -33,8 +33,7 @@ Report current behavior, the gap, its source location, confidence and the next s
 
 Read the relevant AGENTS.md, project map, glossary, ADRs, and code. Investigate facts before asking questions.
 
-- For material requirement or domain ambiguity, read `grilling`; when terms or decisions need to change, also read `domain-modeling`. When the request is already clear, design directly without an interview.
-- For interface or test-seam choices, read `codebase-design`.
+- Clarify decisions that change scope or acceptance. Check project terms against the glossary and ADRs. Identify the public interface and where its behavior can be verified.
 - For complex architecture, read `architect`.
 - Identify affected public interfaces, core modules, persistence, compatibility, and platform behavior before implementation.
 
@@ -44,7 +43,7 @@ Design is complete when scope, non-goals, acceptance behavior, test seams, and i
 
 ## Build
 
-For testable behavior, read `tdd` and deliver one vertical slice at a time. After design approval, complete successive slices and read-only verification in the same run. Pause for a changed design fingerprint, an unresolved blocker, or an action requiring separate authorization. The Investigation closing question applies only to that route. When a background command promises notification, finish independent work and yield until delivery. Bug fixes begin with a reproduction. Pure styling, copy, or behavior without a useful automated seam can use targeted runtime verification instead.
+For testable behavior, exercise a failing public behavior first and deliver one vertical slice at a time. After design approval, complete successive slices and read-only verification in the same run. Pause for a changed design fingerprint, an unresolved blocker, or an action requiring separate authorization. The Investigation closing question applies only to that route. When a background command promises notification, finish independent work and yield until delivery. Bug fixes begin with a reproduction. Pure styling, copy, or behavior without a useful automated seam can use targeted runtime verification instead.
 
 Use the current session, model, and native tools. Reuse evidence from a selected skill instead of repeating its work. Return to Design if scope or contracts materially change.
 

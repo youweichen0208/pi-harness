@@ -72,6 +72,11 @@ export function parseUserAttachments(text: string): { text: string; attachments:
 const frozen = Symbol("resolved native attachment");
 type Resolved = PromptAttachment & { [frozen]?: string };
 export const frozenAttachmentText = (attachment: PromptAttachment) => (attachment as Resolved)[frozen];
+/** Rehydrate a host-validated native excerpt saved in the local handoff inbox. */
+export function restoreFrozenAttachment(attachment: PromptAttachment, excerpt: string): PromptAttachment {
+	const restored: Resolved = { ...attachment, [frozen]: excerpt };
+	return restored;
+}
 export function resolveNativeAttachments(session: AgentSession, attachments?: PromptAttachment[]): PromptAttachment[] | undefined {
 	return attachments?.map((attachment): Resolved => {
 		if (!attachment.nativeRef || frozenAttachmentText(attachment) !== undefined) return attachment;

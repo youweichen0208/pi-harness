@@ -28,12 +28,7 @@ The helper ships [Marked 16.4.2](https://github.com/markedjs/marked/tree/v16.4.2
 
 | Bundled path | Upstream path | Pi / V2 adaptations |
 | --- | --- | --- |
-| `grilling/SKILL.md` | `skills/productivity/grilling/SKILL.md` | Scope interviews to material engineering decisions; use native read-only tools instead of subagents; format choices for the existing WebUI question cards; bound interviews with an explicit question budget: ask nothing when the requirement is clear, prefer 1–3 high-impact questions per round with a default maximum of 5, resolve low-risk reversible decisions autonomously, and stop once a sound, implementable design exists. |
-| `domain-modeling/` | `skills/engineering/domain-modeling/` | No substantive change; retain the glossary and ADR format references. |
-| `codebase-design/` | `skills/engineering/codebase-design/` | Preserve the complete fixed upstream vocabulary and DEEPENING reference, including internal and external seams; replace only the optional parallel DESIGN-IT-TWICE branch with current-session comparison. |
-| `tdd/` | `skills/engineering/tdd/` | Resolve codebase-design by name from the current session's available Skills rather than a cross-directory path; merge seam approval into the approved design and use existing public seams for quick fixes; return review to Engineering instead of the unbundled code-review Skill. |
-
-`grill-with-docs` is not vendored. At this pin it is a user-invoked wrapper that invokes `grilling` and `domain-modeling`; Engineering performs that routing directly. `implement` and `code-review` are not vendored because their automatic commit, user-invocation, or parallel-subagent orchestration conflicts with the M1 boundary.
+| `handoff/SKILL.md` | `skills/productivity/handoff/SKILL.md` | Structured Markdown for host-managed storage and session rotation. |
 
 ## Poteto pstack
 

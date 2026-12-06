@@ -84,14 +84,15 @@ try {
 		const messages = [{ id: callId, role: "assistant", timestamp: 3, content: [{ type: "toolCall", id: callId, name: "acp_delegate", argumentsText: '{"task":"Inspect the project"}' }] }];
 		if (state !== "running") messages.push({ id: `${callId}-result`, role: "toolResult", toolCallId: callId, toolName: "acp_delegate", content: [{ type: "text", text: state === "failed" ? "Delegate failed" : "Delegate completed" }], isError: state === "failed", timestamp: 4 });
 		socket.send(JSON.stringify({ type: "snapshot", state: { ...baseState, messages, isStreaming: state === "running" } }));
+		if (state === 'running') socket.send(JSON.stringify({ type: "tool_status", conversationId: baseState.conversationId, toolCallId: callId, toolName: "acp_delegate", running: true, isError: false }));
 		const delegate = page.locator(`.toolcall-delegate-quiet.${state === 'failed' ? 'err' : state === 'running' ? 'run' : 'ok'}`);
 		await delegate.waitFor();
-		assert.equal(await delegate.locator('.toolcall-body').count(), 0, `${state} defaults to collapsed`);
+		assert.equal(await delegate.locator('.toolcall-body').count(), state === 'completed' ? 0 : 1, `${state} disclosure`);
 		assert.equal(await delegate.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
 		assert.equal(await delegate.locator('.toolcall-head > .toolcall-copy').count(), 0, 'actions stay inside details');
 		if (state === 'failed') assert(await delegate.evaluate(el => el.classList.contains('err')));
 		if (state === 'running') await delegate.locator('.running-indicator').waitFor();
-		await delegate.locator('.toolcall-head').press('Enter');
+		if (state === 'completed') await delegate.locator('.toolcall-head').press('Enter');
 		await delegate.locator('.toolcall-body').waitFor();
 		await delegate.getByRole('button', { name: '复制参数', exact: true }).waitFor();
 		await delegate.locator('.toolcall-head').click();

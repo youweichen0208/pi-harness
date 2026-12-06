@@ -248,7 +248,7 @@ export class ClientStateStore {
 	/** Last-used settings-panel state for a client, or defaults. */
 	getSettings(clientId: string): ClientSettings {
 		const settings = this.load()[clientId]?.settings;
-		return { editResendNewSession: settings?.editResendNewSession ?? false, thinkingWrap: settings?.thinkingWrap ?? false, toolsWrap: settings?.toolsWrap ?? true, disabledPlugins: settings?.disabledPlugins ?? [] };
+		return { editResendNewSession: settings?.editResendNewSession ?? false, thinkingWrap: settings?.thinkingWrap ?? false, toolsWrap: settings?.toolsWrap ?? false, disabledPlugins: settings?.disabledPlugins ?? [] };
 	}
 
 	/** Persist the client's settings-panel state (partial merge). */

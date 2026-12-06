@@ -116,7 +116,7 @@ async function main() {
 	);
 
 	// 1) tool_execution_end → tool_status must arrive.
-	const status = await waitFor((m) => m.type === "tool_status", 120_000);
+	const status = await waitFor((m) => m.type === "tool_status" && !m.running, 120_000);
 	check(
 		"tool_status arrived",
 		!!status.toolCallId && status.toolName.length > 0,

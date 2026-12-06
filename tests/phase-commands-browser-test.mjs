@@ -36,8 +36,8 @@ try {
 	await page.locator('.tree-hidden-summary').click();
 	await page.locator('button.file-name[title=".flow-hidden"]').waitFor();
 	assert.equal(await page.locator('.tree-hidden-summary').count(), 0);
-	assert.equal(await page.locator('.process-group').count(), 2, 'successful calls keep their phases while failed bash attempts stay hidden');
-	assert.equal(await page.locator('.process-group-head[aria-expanded="true"]').count(), 0, 'settled groups start collapsed, including a single command');
+	assert.equal(await page.locator('.process-group').count(), 3, 'failed calls remain visible in their phase');
+	assert.equal(await page.locator('.process-group-head[aria-expanded="true"]').count(), 1, 'only the failed group starts open');
 	assert.match(await page.locator('.messages').textContent(), /实现模型层拦截/);
 	assert.match(await page.locator('.process-group-head').first().textContent(), /运行了命令|Ran commands/);
 	assert.equal(await page.locator('.process-group.ok .process-group-status svg').count(), 0);
@@ -51,8 +51,8 @@ try {
 	await single.locator('.bash-numbered-output').waitFor();
 	await single.locator('.bash-row-head').press('Enter');
 	assert.equal(await single.locator('.bash-numbered-output').count(), 0);
-	assert.equal(await page.locator('.process-group.err').count(), 0);
-	assert.equal(await page.locator('.bash-row.err').count(), 0);
+	assert.equal(await page.locator('.process-group.err').count(), 1);
+	assert.equal(await page.locator('.bash-row.err').count(), 1);
 	assert.equal(await page.locator('.command-turn-summary').count(), 0);
 	assert.equal(await page.locator('.system-event').count(), 0);
 	await page.locator('.process-group-head').first().click();
@@ -74,11 +74,12 @@ try {
 	await page.setViewportSize({width:1440,height:1000});
 	messages.push(call('running-command', '正在检查排序规则。'));
 	browserSocket.send(JSON.stringify({type:'snapshot',state:{...base,piConfigured:true,isStreaming:true,messages,streamingMessage:null,taskProgress:null}}));
+	browserSocket.send(JSON.stringify({type:'tool_status',conversationId:base.conversationId,toolCallId:'running-command',toolName:'bash',running:true,isError:false}));
 	const running = page.locator('.single-command .bash-row.run');
 	await running.waitFor();
 	assert.equal(await running.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
 	assert.equal(await running.locator('.running-indicator').count(), 0);
-	await running.locator('.bash-row-head').click();
+	assert.equal(await running.locator('.bash-row-head').getAttribute('aria-expanded'), 'true');
 	await running.locator('.bash-request-code').waitFor();
 	assert.match(await running.locator('.bash-request-code').innerText(), /echo running-command/);
 	await page.screenshot({path:'tests/scratch/message-flow-running.png'});
@@ -90,5 +91,5 @@ try {
 	assert.equal(await page.locator('.process-group.err').count(), 0);
 	assert.equal(await page.locator('.process-group-status').count(), 0);
 	assert.deepEqual(errors, []);
-	console.log('PASS merged phases, quiet success, hidden failed attempts, removed turn summary, expansion, dark and mobile');
+	console.log('PASS merged phases, quiet success, visible failed attempts, removed turn summary, expansion, dark and mobile');
 } finally { await browser?.close(); await fixture.stop(); }

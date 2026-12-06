@@ -17,7 +17,8 @@ function status(item: Item) {
 	// Calls in an aborted/errored message that never got a result were never
 	// executed (issue #66) — not "running", not "queued".
 	if (item.view.abandoned && !item.view.result && !item.view.status) return "skipped";
-	return error ? "err" : item.view.result || item.view.status ? "done" : item.view.streaming ? "running" : "pending";
+	if (!item.view.result && item.view.status?.running) return "running";
+	return error ? "err" : item.view.result ? "done" : item.view.status ? "finished" : "pending";
 }
 
 function Lines({ lines, path }: { lines: ChangeLine[]; path: string }) {
@@ -61,8 +62,7 @@ export function EditWriteCard({ item, compact = false, retried = false, live = f
 	// Show the change directly, including historical edits; an explicit collapse wins.
 	const [manual, setManual] = useState<boolean | null>(null);
 	const running = !retried && status(item) === "running";
-	const open = manual ?? (!change?.empty && (running || live || status(item) === "done"));
-	useEffect(() => { if (running) setManual(null); }, [running]);
+	const open = manual ?? (status(item) === "err" || !change?.empty && (running || live || status(item) === "done"));
 	useEffect(() => {
 		const onJump = (event: Event) => {
 			if ((event as CustomEvent<{ toolCallId?: string }>).detail?.toolCallId === item.block.id) setManual(true);
@@ -85,6 +85,7 @@ export function EditWriteCard({ item, compact = false, retried = false, live = f
 	return <div className={`change-card transcript-tool ${state}${open && !noDiff && !compact ? " tool-card" : ""}`} data-tool-call-id={item.block.id} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: item.block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
 		<div className="change-card-head tool-card-head">
 			<button type="button" className="change-card-toggle" aria-expanded={open && !noDiff} disabled={noDiff} onClick={() => setManual(!open)}>{!noDiff && <FiChevronRight className={open ? "open" : ""} />}<span className={`change-state ${state}`} aria-label={retried ? t("changeRetried") : state === "err" ? t("error") : state === "done" ? t("done") : state === "skipped" ? t("toolNotExecuted") : state === "running" ? t("running") : t("toolQueued")}>{state === "done" ? (item.block.name === "edit" ? <LuSquarePen className="change-state-icon" aria-hidden="true" /> : <LuSquarePlus className="change-state-icon" aria-hidden="true" />) : <i />}</span><span className="change-verb">{item.block.name === "edit" ? t("changeEdit") : t("changeWrite")}</span><code title={absolute}><span className="change-path-text">{path}</span></code></button>
+			{(state === "err" || state === "finished" || state === "pending" || state === "skipped") && <small>{t(state === "err" ? "toolFailedLabel" : state === "finished" ? "toolFinishedLabel" : state === "skipped" ? "toolSkippedLabel" : "toolPendingLabel")}</small>}
 			<span className="change-counts">{!change.error && <>{change.added > 0 && <span className="add">+{change.added}</span>}{change.removed > 0 && <span className="del">−{change.removed}</span>}</>}</span>
 			<details className={`change-raw${open && !noDiff && !compact ? " tool-card-actions" : ""}`}><summary aria-label={t("more")}><FiMoreHorizontal /></summary><div><strong>{t("changeRawArgs")}</strong><pre>{item.block.argumentsText}</pre>{change.output && <><strong>{t("changeRawOutput")}</strong><pre>{change.output}</pre></>}</div></details>
 		</div>
@@ -112,6 +113,8 @@ export function EditWriteGroup({ items, retriedIds }: { items: Item[]; retriedId
 	// not linger in "running" forever.
 	const done = items.every((item) => ["done", "err", "skipped"].includes(status(item)));
 	const skipped = items.every((item) => status(item) === "skipped");
+	const running = items.some(item => status(item) === "running");
+	const pending = items.some(item => status(item) === "pending");
 	const verb = items.every((item) => item.block.name === "edit") ? t("changeEdit") : items.every((item) => item.block.name === "write") ? t("changeWrite") : t("taskChanges");
-	return <div className={`change-group ${failed ? "err" : done ? "done" : "running"}`}><button type="button" className="change-group-head" aria-expanded={open} onClick={() => setOpen(!open)}><FiChevronRight className={open ? "open" : ""} /><strong>{verb} {items.length} {t("taskFiles")}</strong><span className="change-counts">{added > 0 && <span className="add">+{added}</span>}{removed > 0 && <span className="del">−{removed}</span>}</span><span className="change-state">{failed ? t("error") : skipped ? t("toolNotExecuted") : done ? t("done") : t("running")}</span></button>{open && <div className="change-group-items">{items.map((item) => <EditWriteCard key={item.block.id} item={item} compact retried={retriedIds?.has(item.block.id)} />)}</div>}</div>;
+	return <div className={`change-group ${failed ? "err" : done ? "done" : running ? "running" : "pending"}`}><button type="button" className="change-group-head" aria-expanded={open} onClick={() => setOpen(!open)}><FiChevronRight className={open ? "open" : ""} /><strong>{verb} {items.length} {t("taskFiles")}</strong><span className="change-counts">{added > 0 && <span className="add">+{added}</span>}{removed > 0 && <span className="del">−{removed}</span>}</span><span className="change-state">{failed ? t("error") : skipped ? t("toolNotExecuted") : done ? t("done") : t(running ? "toolActiveLabel" : pending ? "toolPendingLabel" : "toolFinishedLabel")}</span></button>{open && <div className="change-group-items">{items.map((item) => <EditWriteCard key={item.block.id} item={item} compact retried={retriedIds?.has(item.block.id)} />)}</div>}</div>;
 }

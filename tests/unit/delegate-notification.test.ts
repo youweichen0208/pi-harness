@@ -1,3 +1,6 @@
+import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { hasPendingDelegate } from "../../server/delegate-notification.js";
 import { expect, test } from "vitest";
 import { serializeMessage, type AgentMessage } from "../../server/serialize.js";
 
@@ -23,4 +26,22 @@ test("quoted notifications, ordinary discussion and attachments remain user mess
 	}
 	const attached: AgentMessage = { role: "user", timestamp: 123, content: [{ type: "text", text: notification }, { type: "image", data: "AAAA", mimeType: "image/png" }] };
 	expect(serializeMessage(attached, 1)?.role).toBe("user");
+});
+
+test("only consumed terminal notifications release matching background delegates", () => {
+	const manager = SessionManager.inMemory();
+	const assistant = (content: AssistantMessage["content"], stopReason: AssistantMessage["stopReason"]) => manager.appendMessage({
+		role: "assistant", api: "openai-completions", provider: "fixture", model: "test",
+		timestamp: 1, stopReason, content, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 } },
+	});
+	assistant([{ type: "toolCall", name: "acp_delegate", id: "call", arguments: {} }], "toolUse");
+	expect(hasPendingDelegate(manager.getBranch())).toBe(true);
+	manager.appendMessage({ role: "toolResult", toolName: "acp_delegate", toolCallId: "call", isError: false, timestamp: 2, content: [{ type: "text", text: "Started del_mvqe9kh7_2098" }] });
+	manager.appendMessage(message(notification.replace("del_mvqe9kh7_2098", "del_unrelated")));
+	assistant([], "stop");
+	expect(hasPendingDelegate(manager.getBranch())).toBe(true);
+	manager.appendMessage(message(notification));
+	expect(hasPendingDelegate(manager.getBranch())).toBe(true);
+	assistant([], "stop");
+	expect(hasPendingDelegate(manager.getBranch())).toBe(false);
 });

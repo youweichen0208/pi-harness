@@ -1,3 +1,4 @@
+import { FullChatTools, chatToolState, toolStateLabel } from "../chat-tool-state";
 import { FiCode, FiChevronRight } from "react-icons/fi";
 import { bashCommand } from "../bash-steps";
 import { browserAction } from "../browser-progress";
@@ -33,12 +34,14 @@ export function CodemodeCard({ block, view, wrap = true, readOnly = false }: { b
 		window.addEventListener("pi:reveal-tool", reveal);
 		return () => window.removeEventListener("pi:reveal-tool", reveal);
 	}, [block.id]);
-	const running = !done && (view.runActive ?? view.streaming);
+	const full = useContext(FullChatTools);
+	const visual = chatToolState(view);
+	const running = full === undefined ? !done && (view.runActive ?? view.streaming) : visual === "running";
 	const ticking = running && view.streaming;
 	const failed = view.result?.isError ?? view.status?.isError;
 	const singleShell = done && !failed && count === 1 && calls[0]?.name === "bash" && calls[0].status === "ok";
-	const open = manualOpen ?? (wrap && !singleShell);
-	const status = failed ? "error" : done && !view.result && (!view.status || view.status.running) ? "cmUnfinished" : done ? "done" : running ? "running" : "toolQueued";
+	const open = manualOpen ?? (full === undefined ? wrap && !singleShell : full || failed || running);
+	const status = full !== undefined ? toolStateLabel[visual] : failed ? "error" : done && !view.result && (!view.status || view.status.running) ? "cmUnfinished" : done ? "done" : running ? "running" : "toolQueued";
 	const output = view.result?.content.map(part => part.type === "text" ? part.text : "").join("\n") ?? view.liveOutput ?? "";
 	const script = codemodeScript(block.argumentsText);
 	const images = view.result?.content.filter(part => part.type === "image").map(part => "dataUrl" in part && typeof part.dataUrl === "string" && /^data:image\/(png|jpeg|gif|webp);base64,/.test(part.dataUrl) ? part.dataUrl : undefined) ?? [];
@@ -72,7 +75,7 @@ export function CodemodeCard({ block, view, wrap = true, readOnly = false }: { b
 			}
 		} catch (error) { setFeedback((error as Error).message); } finally { setSaving(false); }
 	};
-	return <section className={`codemode-card ${singleShell ? "codemode-compact" : ""} ${failed ? "err" : running ? "run" : ""}`} data-tool-call-id={block.id}>
+	return <section data-tool-state={full !== undefined ? visual : undefined} className={`codemode-card ${singleShell ? "codemode-compact" : ""} ${failed ? "err" : running ? "run" : ""}`} data-tool-call-id={block.id}>
 		{singleShell ? <button type="button" className="tool-step-head" aria-expanded={open} onClick={() => setOpen(!open)}>
 			<FiCode aria-hidden="true" />
 			<strong>{block.name}</strong>

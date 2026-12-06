@@ -19,7 +19,7 @@ try {
 	for (const appearance of ['light', 'dark']) {
 		await page.evaluate(mode => document.documentElement.dataset.appearance = mode, appearance);
 		assert.equal(await card.locator('.change-verb').evaluate(el => getComputedStyle(el).color),
-			await card.locator('.change-state-icon svg').evaluate(el => getComputedStyle(el).color));
+			await card.evaluate(el => { const probe = document.createElement('i'); probe.style.color = 'var(--chat-tool-text)'; el.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; }));
 	}
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
 	assert.equal(await card.locator('.change-card-toggle code').textContent(),'get');
@@ -53,12 +53,12 @@ try {
 	await page.reload();
 	await card.locator('.todo-action-label').waitFor();
 	assert.equal(await card.locator('.toolcall-status').count(), 0);
-	await card.getByRole('button', { name: /查看待办清单.*已完成 1\/1/ }).press('Enter');
+	await card.getByRole('button', { name: /查看待办清单/ }).press('Enter');
 	assert.equal(await card.locator('.toolcall-status').count(), 0);
 	for (const appearance of ['light', 'dark']) {
 		await page.evaluate(mode => document.documentElement.dataset.appearance = mode, appearance);
 		assert.equal(await card.locator('.change-verb').evaluate(el => getComputedStyle(el).color),
-			await card.locator('.change-state-icon svg').evaluate(el => getComputedStyle(el).color));
+			await card.evaluate(el => { const probe = document.createElement('i'); probe.style.color = 'var(--chat-tool-text)'; el.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; }));
 	}
 	assert.equal(await card.locator('.task-outcomes li').innerText(), todoTitle);
 	assert.equal(await card.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
@@ -127,14 +127,14 @@ try {
 		await page.reload();
 		await page.locator('.knowledge-group').waitFor();
 	assert.equal(await page.locator('.knowledge-group').count(), 1);
-	assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'false');
-	assert.equal(await page.locator('.knowledge-tool').first().isVisible(), false);
-	await page.locator('.knowledge-group > button').click();
+	assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'true');
+	assert.equal(await page.locator('.knowledge-tool').first().isVisible(), true);
+
 	await page.locator('.knowledge-tool').first().waitFor();
 		assert.equal(await page.locator('.knowledge-tool').first().locator('.thinking-label').innerText(), lang === 'zh' ? '查看知识来源' : 'View knowledge sources');
-		assert.match(await page.locator('.knowledge-tool.err').innerText(), /Error/);
+		assert.match(await page.locator('.knowledge-tool.err').innerText(), /Failed|执行失败/);
 		await page.locator('.knowledge-group > button').click();
-		assert.match(await page.locator('.knowledge-group > button').innerText(), /Error/);
+		assert.match(await page.locator('.knowledge-group > button').innerText(), /Failed|执行失败/);
 		await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool', { detail: { toolCallId: 'source_search' } })));
 		await page.locator('.knowledge-tool.err').waitFor();
 		assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'true');

@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { autoOpenTool, FullChatTools, groupToolState, toolStateLabel } from "../chat-tool-state";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { FiChevronRight } from "react-icons/fi";
 import { LuSquareTerminal } from "react-icons/lu";
 import { useChatT } from "../i18n";
@@ -12,12 +13,9 @@ export function ProcessGroup({ stats, currentCommandId, children }: { stats: Pro
 	const t = useChatT();
 	const [manual, setManual] = useState<boolean | null>(null);
 	const single = stats.commands === 1 && !stats.searches && !stats.thinking && !stats.failed && !stats.skipped;
-	// Unresolved failures remain visible; successful retries use the normal success state.
-	// A background task outliving the turn keeps the list open (its row is still
-	// live) without making the header itself read as running. A settled single
-	// command collapses like any other finished group (2026-11 user decision:
-	// 运行命令默认不展开).
-	const open = manual ?? (stats.running || stats.backgroundRunning || stats.failed > 0);
+	const full = useContext(FullChatTools);
+	const state = groupToolState(stats.toolStates);
+	const open = manual ?? (full || autoOpenTool(state));
 	// 收起的组只有一行摘要，行里那句「已有 30s 未收到新输出」就看不见了。命令行把自己的
 	// 实时反馈挂在 data-bash-live 上（见 BashGroup），这里用 MutationObserver 把它镜像到
 	// 组头：静默提示是计时器推出来的、不伴随用户操作，靠事件监听会漏掉。
@@ -49,28 +47,21 @@ export function ProcessGroup({ stats, currentCommandId, children }: { stats: Pro
 		stats.searches && t(stats.searches === 1 ? "processSearch" : "processSearches", { n: stats.searches }),
 	].filter(Boolean) as string[];
 	const thought = stats.running && stats.thinking > 0 && (stats.thoughtMs >= 1000 ? t("processThought", { d: elapsedLabel(stats.thoughtMs / 1000) }) : t("processThoughtUnmeasured"));
-	const state = processGroupState(stats);
-	const passed = state === "ok";
-	// The action name keeps the activity accent in every state; the command rows
-	// communicate success, failure or cancellation through their own status UI.
+	const legacyState = processGroupState(stats);
+	const summary = state === "success" ? parts.join(" · ") : t(state === "running" ? stats.commands ? "toolCommandActive" : "toolSearchActive" : toolStateLabel[state]);
 	const commandLabel = stats.commands > 0;
 	const commandFlow = commandLabel && stats.running && stats.outcomes.includes("run");
-	const activeTitle = stats.running || (passed && currentCommandId !== undefined && stats.toolIds.includes(currentCommandId));
-	// Remember a live command through the final snapshot, which can settle the whole turn.
+	const activeTitle = stats.running || (legacyState === "ok" && currentCommandId !== undefined && stats.toolIds.includes(currentCommandId));
 	const [lastActiveId, setLastActiveId] = useState<string>();
 	const activeId = currentCommandId && stats.toolIds.includes(currentCommandId) ? currentCommandId : undefined;
 	useEffect(() => {
 		if (activeId) setLastActiveId(activeId);
 	}, [activeId]);
-	const completedId = passed && stats.toolIds.includes(activeId ?? lastActiveId ?? "") ? activeId ?? lastActiveId : undefined;
-	// 29a: finished lists keep exactly the same head as running ones — one row with the
-	// terminal icon, 「运行了命令」 and the chevron. The collapse target used to swap in a
-	// chevron-less `.process-group-summary-line`, which made two settled groups that
-	// looked identical in every other way disagree on whether they had a `›`.
-	return <section className={`process-group ${state}${commandFlow ? " command-flow" : ""}${open ? " open" : ""}${single ? " single-command" : ""}`}>
+	const completedId = legacyState === "ok" && stats.toolIds.includes(activeId ?? lastActiveId ?? "") ? activeId ?? lastActiveId : undefined;
+	return <section data-tool-state={state} className={`process-group ${legacyState}${commandFlow ? " command-flow" : ""}${open ? " open" : ""}${single ? " single-command" : ""}`}>
 		<button type="button" className={`process-group-head${single ? " single-head" : ""}`} aria-expanded={open} onClick={() => setManual(!open)}>
 			<span className="process-group-icon" aria-hidden="true"><LuSquareTerminal /></span>
-			<span className={`process-group-summary${activeTitle ? " streaming-color" : ""}`}><span key={completedId} className={commandLabel ? `command-activity-label${completedId ? " command-completed-label" : ""}` : undefined}>{parts.join(" · ")}</span></span>
+			<span className={`process-group-summary${activeTitle ? " streaming-color" : ""}`}><span key={completedId} className={commandLabel ? `command-activity-label${completedId ? " command-completed-label" : ""}` : undefined}>{summary}</span></span>
 			{!open && rowFeedback && <span className={`process-group-live${commandLabel ? " command-activity-label" : ""}`}>{rowFeedback}</span>}
 			{thought && <><span className="process-group-dot" aria-hidden="true">·</span><span className={`process-group-thought${stats.running ? " streaming-color" : ""}`}>{thought}</span></>}
 			<FiChevronRight className="process-group-chevron" aria-hidden="true" />

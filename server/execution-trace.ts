@@ -17,7 +17,7 @@ export interface TraceMetric {
 }
 
 export interface ProviderRequestTrace {
-	purpose?: "compaction" | "thinking-classification";
+	purpose?: "compaction" | "thinking-classification" | "handoff";
 	classificationReason?: string;
 	thinkingLevel?: string;
 	observationSource?: "summary_stream" | "classification";
@@ -71,7 +71,7 @@ export interface HostSpan {
 }
 
 interface RunState {
-	purpose?: "compaction";
+	purpose?: "compaction" | "handoff";
 	compactions?: UiTraceCompaction[];
 	hostStats?: HostSpanStats;
 	onlineHostStats: HostSpanStats;
@@ -309,10 +309,11 @@ export class ExecutionTraceSession {
 		this.endAuxiliaryRequest(id, usage, ["cancelled", "timeout", "invalid-response"].includes(reason));
 	}
 
-	beginSummaryRequest(model: { provider: string; api: string; id: string }): string | undefined {
+	beginSummaryRequest(model: { provider: string; api: string; id: string }, purpose: "compaction" | "handoff" = "compaction", conversationId?: string): string | undefined {
+		if (purpose === "handoff" && !this.currentRun) this.startRun(this.now(), conversationId, "handoff");
 		const id = this.beforeProviderRequest(true);
 		const request = id ? this.requests.get(id) : undefined;
-		if (request) Object.assign(request, { purpose: "compaction", observationSource: "summary_stream", provider: model.provider, api: model.api, model: model.id });
+		if (request) Object.assign(request, { purpose, observationSource: "summary_stream", provider: model.provider, api: model.api, model: model.id });
 		return id;
 	}
 
@@ -323,6 +324,11 @@ export class ExecutionTraceSession {
 
 	endSummaryRequest(id: string | undefined, nativeUsage: unknown, failed: boolean): void {
 		this.endAuxiliaryRequest(id, nativeUsage, failed);
+		const run = this.currentRun;
+		if (id && run?.purpose === "handoff" && run.requestIds.includes(id)) {
+			run.aborted = failed;
+			this.closeRun(run, this.now(), failed ? "failed" : "measured");
+		}
 	}
 
 	private endAuxiliaryRequest(id: string | undefined, nativeUsage: unknown, failed: boolean): void {
@@ -598,7 +604,7 @@ export class ExecutionTraceSession {
 		};
 	}
 
-	private startRun(at: number, conversationId?: string, purpose?: "compaction"): void {
+	private startRun(at: number, conversationId?: string, purpose?: RunState["purpose"]): void {
 		if (this.currentRun && this.currentRun.agentSettledMs === undefined) this.closeRun(this.currentRun, at, "ambiguous");
 		const run: RunState = {
 			runId: randomUUID(), runSeq: ++this.runSeq, bootId: this.bootId, processId: process.pid, startedAt: new Date().toISOString(),
@@ -951,7 +957,7 @@ export class ExecutionTraceRegistry {
 		for (const run of persisted) if (typeof run.runId === "string") runsById.set(run.runId, run);
 		for (const run of live?.runs ?? []) if (typeof run.runId === "string") runsById.set(run.runId, run);
 		const matches = (run: Record<string, unknown>) => !conversationId || run.conversationId === conversationId;
-		const runs = [...runsById.values()].filter(matches).sort((a, b) => Number(a.agentStartMs ?? 0) - Number(b.agentStartMs ?? 0));
+		const runs = [...runsById.values()].filter(matches).sort((a, b) => String(a.startedAt ?? "").localeCompare(String(b.startedAt ?? "")) || Number(a.agentStartMs ?? 0) - Number(b.agentStartMs ?? 0));
 		return {
 			schemaVersion: 2,
 			sessionId,

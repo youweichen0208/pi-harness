@@ -71,6 +71,8 @@ function hasToolCall(m: UiMessage): boolean {
 }
 
 interface MessageListProps {
+	onRecoverHandoff?: (action: "withdraw" | "retry", requestId: string) => void;
+	onLoadArchive?: (conversationId: string, sessionId: string, loaded: number) => void;
 	recovery?: ToolRecoveryActions;
 	active?: boolean;
 	connected?: boolean;
@@ -124,7 +126,7 @@ function ReloadEvent({ event }: { event: ReloadStatus }) {
 	</div>;
 }
 
-export const MessageList = memo(function MessageList({ recovery, state, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = [] }: MessageListProps) {
+export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadArchive, recovery, state, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = [] }: MessageListProps) {
 	const t = useT();
 	const projectedMessages = useMemo(() => projectToolTextMessages(withoutRetiredPlans(state.messages)), [state.messages]);
 	state = { ...state, messages: projectedMessages };
@@ -192,6 +194,10 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 	expandedRef.current = expanded;
 	/** 会话内搜索栏（Ctrl+F / Cmd+F）。 */
 	const [searchOpen, setSearchOpen] = useState(false);
+	const { loaded = 0, version = 0 } = state.handoffHistory ?? {};
+	useEffect(() => {
+		if (searchOpen && loaded < version) onLoadArchive?.(state.conversationId, state.sessionId, loaded);
+	}, [searchOpen, loaded, version, state.conversationId, state.sessionId, onLoadArchive]);
 	useEffect(() => {
 		if (searchOpen) { escapeBottom(); return; }
 		// 关搜索时如果视口就在底部，重新开启贴底跟随。
@@ -231,8 +237,6 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 				const call = message.content[j];
 				if (call.type !== "toolCall") continue;
 				if (call.name !== "bash" || typeof call.id !== "string") return;
-				// Failed shell calls are filtered out of the displayed command list.
-				if (toolResults.get(call.id)?.isError ?? toolStatuses.get(call.id)?.isError) continue;
 				return call.id;
 			}
 		}
@@ -791,7 +795,14 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 
 	return (
 		<div key={`${state.conversationId}:${state.sessionId}`} className="messages-wrap">
-			<div className="messages" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
+			<div className="messages normal-chat-tools" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
+				{state.handoffHistory?.uncertainRequestId && <div>
+					<p>{t("handoffUncertain")}</p>
+					<button type="button" onClick={() => onRecoverHandoff?.("retry", state.handoffHistory!.uncertainRequestId!)}>{t("handoffRetry")}</button>
+					<button type="button" onClick={() => onRecoverHandoff?.("withdraw", state.handoffHistory!.uncertainRequestId!)}>{t("handoffRestore")}</button>
+				</div>}
+				{loaded < version && <button type="button" onClick={() => onLoadArchive?.(state.conversationId, state.sessionId, loaded)}>{t("handoffOlder")}</button>}
+				{state.handoffHistory?.pending && <p role="status">{t("handoffPending")}</p>}
 				{timeline.length === 0 && !state.streamingMessage && (
 					<div className="empty-state">
 						<div className="empty-logo-wrap"><BrandWordmark /></div>
@@ -878,7 +889,7 @@ export const MessageList = memo(function MessageList({ recovery, state, connecte
 							settledTail={m.id === lastAssistantId && !streamingHasContent && !state.streamingMessage?.content.some((block) => block.type === "toolCall")}
 						/>
 						{changeSummaries.has(m.id) && <ChangeSummaryCard files={changeSummaries.get(m.id)!} />}
-						{m.role === "assistant" && <ReplyActions message={m} last={m.id === lastAssistantId} regenerate={!state.isStreaming && connected && !state.tree?.verifying && onEdit ? () => {
+						{m.role === "assistant" && <ReplyActions message={m} last={m.id === lastAssistantId} regenerate={!m.archived && !state.isStreaming && connected && !state.tree?.verifying && onEdit ? () => {
 							const user = state.messages.slice(0, i).findLast(message => message.role === "user" && message.origin !== "auto-reminder" && message.origin !== "auto-recovery");
 							if (!user) return;
 							const text = user.questionText ?? user.content.map(block => block.type === "text" ? block.text : "").join("\n");

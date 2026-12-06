@@ -64,6 +64,8 @@ jobs:
       - run: npm ci
       - run: npm run build:server
       - run: node tests/node-workbench-test.mjs
+      - run: node tests/handoff-session-test.mjs
+      - run: node tests/handoff-runtime-test.mjs
 
   desktop-rendering:
     strategy:

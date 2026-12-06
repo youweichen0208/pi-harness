@@ -106,10 +106,11 @@ try {
 	check("native standalone extension loaded", st0.settings.extensions.some(e => e.name === "custom-footer"));
 	check("native prompt available", typeof st0.settings.effectiveSystemPrompt === "string" && st0.settings.effectiveSystemPrompt.length > 0);
 	for (const field of ["promptMode", "customSystemPrompt", "terminalToolsEnabled", "visionBridgeEnabled", "presets"]) check(`${field} removed`, !(field in st0.settings));
+	check("tools collapse by default", st0.settings.toolsWrap === false);
 	const originalPrompt = st0.settings.effectiveSystemPrompt;
-	c.send({ type: "set_settings", thinkingWrap: true, toolsWrap: false, promptMode: "replace", customSystemPrompt: "HOST_OVERRIDE_SENTINEL" });
+	c.send({ type: "set_settings", thinkingWrap: true, toolsWrap: true, promptMode: "replace", customSystemPrompt: "HOST_OVERRIDE_SENTINEL" });
 	const st1 = await c.waitFor("settings_state", 8000, m => m.settings.thinkingWrap === true);
-	check("display preferences round-trip", st1.settings.toolsWrap === false);
+	check("display preferences round-trip", st1.settings.toolsWrap === true);
 	check("legacy prompt override ignored", st1.settings.effectiveSystemPrompt === originalPrompt);
 	c.ws.close();
 	await sleep(300);
@@ -118,7 +119,7 @@ try {
 	await c.waitFor("ready");
 	await c.waitFor(["snapshot", "snapshot_delta"]);
 	const st9 = await c.waitFor("settings_state");
-	check("display preferences survive reconnect", st9.settings.thinkingWrap === true && st9.settings.toolsWrap === false);
+	check("display preferences survive reconnect", st9.settings.thinkingWrap === true && st9.settings.toolsWrap === true);
 	check("native prompt survives reconnect", st9.settings.effectiveSystemPrompt === originalPrompt);
 
 	// extensions_reload：外部变更（如终端里 pi remove 完成）后重发现扩展

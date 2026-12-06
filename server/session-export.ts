@@ -1,3 +1,5 @@
+import { writeTraceChain } from "./trace-chain-export.js";
+import { conversationBundle } from "./conversation-export.js";
 import { redactNativeHtml, redactNativeJsonl } from "./native-export-redaction.js";
 import type { RedactionSummary } from "./export-redaction.js";
 import { randomUUID, createHash } from "node:crypto";
@@ -5,7 +7,8 @@ import { chmod, mkdir, rm, stat, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 
-export type SessionExportFormat = "html" | "jsonl";
+import type { SessionExportResult } from "./protocol.js";
+export type SessionExportFormat = SessionExportResult["format"];
 export interface SessionExportDownload {
 	token: string;
 	clientId: string;
@@ -51,6 +54,7 @@ export class SessionExportService {
 		format: SessionExportFormat,
 		owned: () => boolean,
 		confirmOriginal?: (summary: RedactionSummary) => Promise<boolean>,
+		reportTrace?: (id: string, current: boolean) => Record<string, unknown>,
 	): Promise<SessionExportDownload> {
 		if (this.disposed || !owned()) throw new Error("Export conversation unavailable");
 		if (this.activeClients.has(clientId)) throw new Error("Another session export is already being prepared");
@@ -58,16 +62,19 @@ export class SessionExportService {
 		let outputPath: string | undefined;
 		try {
 			const revision = () => createHash("sha256").update(JSON.stringify({ entries: session.sessionManager.getEntries(), systemPrompt: session.systemPrompt, tools: session.getAllTools?.() })).digest("hex");
-			const preparedRevision = revision();
-			const entries = session.sessionManager.getEntries().length;
-			if (entries > this.limits.entries) throw new Error(`Session has too many entries to export (${entries})`);
-			const sessionFile = session.sessionFile;
-			if (sessionFile) {
-				try {
-					const source = await stat(sessionFile);
-					if (source.size > this.limits.sourceBytes) throw new Error("Session file is too large to export");
-				} catch (error) {
-					if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			const preparedRevision = confirmOriginal ? revision() : undefined;
+			const traceChain = format === "trace-chain" || format === "trace-chain-html";
+			if (!traceChain) {
+				const entries = session.sessionManager.getEntries().length;
+				if (entries > this.limits.entries) throw new Error(`Session has too many entries to export (${entries})`);
+				const sessionFile = session.sessionFile;
+				if (sessionFile) {
+					try {
+						const source = await stat(sessionFile);
+						if (source.size > this.limits.sourceBytes) throw new Error("Session file is too large to export");
+					} catch (error) {
+						if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+					}
 				}
 			}
 			if (this.disposed || !owned()) throw new Error("Export conversation unavailable");
@@ -75,29 +82,50 @@ export class SessionExportService {
 			await mkdir(directory, { recursive: true, mode: 0o700 });
 			await chmod(directory, 0o700);
 			const sessionId = session.sessionId;
-			outputPath = join(directory, `${randomUUID()}.${format}`);
-			if (format === "html") await session.exportToHtml(outputPath);
-			else session.exportToJsonl(outputPath);
-			await chmod(outputPath, 0o600);
-			const output = await stat(outputPath);
-			if (!output.isFile() || output.size > this.limits.outputBytes) throw new Error("Exported file is too large to download");
-			if (this.disposed || !owned()) throw new Error("Export conversation unavailable");
-			const original = await readFile(outputPath, "utf8");
-			const redacted = format === "html" ? redactNativeHtml(original) : redactNativeJsonl(original);
-			if (Buffer.byteLength(redacted.value) > this.limits.outputBytes) throw new Error("Exported file is too large to download");
-			if (confirmOriginal) {
-				const digest = createHash("sha256").update(original).digest("hex");
-				const confirmationStarted = performance.now();
-				if (!await confirmOriginal(redacted.summary)) throw new Error("Original export cancelled");
-				if (performance.now() - confirmationStarted > 60_000 || !owned() || this.disposed || revision() !== preparedRevision) throw new Error("Export content changed or confirmation expired; prepare a new export");
-				if (createHash("sha256").update(await readFile(outputPath)).digest("hex") !== digest) throw new Error("Export content changed; prepare a new export");
-			} else await writeFile(outputPath, redacted.value, { mode: 0o600 });
+			const traceFormat = format === "trace-chain-html" ? "html" : "json";
+			const extension = traceChain ? traceFormat : format === "conversation" ? "zip" : format;
+			outputPath = join(directory, `${randomUUID()}.${extension}`);
+			let summary: RedactionSummary;
+			if (traceChain) {
+				if (!reportTrace) throw Error("Trace export unavailable");
+				summary = await writeTraceChain(outputPath, this.dataDir, session.sessionFile, sessionId, traceFormat, reportTrace, this.limits.outputBytes, owned);
+			} else if (format === "conversation") {
+				const bundle = await conversationBundle(this.dataDir, session, this.limits, !!confirmOriginal);
+				if (bundle.value.length > this.limits.outputBytes) throw Error("Conversation export exceeds output limit");
+				if (confirmOriginal) {
+					const start = performance.now();
+					if (!await confirmOriginal(bundle.summary) || performance.now() - start > 60_000 || !owned() || this.disposed || revision() !== preparedRevision) throw Error("Original export cancelled or expired");
+					const check = await conversationBundle(this.dataDir, session, this.limits, true);
+					if (check.digest !== bundle.digest) throw Error("Conversation changed during confirmation");
+				}
+				await writeFile(outputPath, bundle.value, { flag: "wx", mode: 0o600 });
+				summary = bundle.summary;
+			} else {
+
+				if (format === "html") await session.exportToHtml(outputPath);
+				else session.exportToJsonl(outputPath);
+				await chmod(outputPath, 0o600);
+				const output = await stat(outputPath);
+				if (!output.isFile() || output.size > this.limits.outputBytes) throw new Error("Exported file is too large to download");
+				if (this.disposed || !owned()) throw new Error("Export conversation unavailable");
+				const original = await readFile(outputPath, "utf8");
+				const redacted = format === "html" ? redactNativeHtml(original) : redactNativeJsonl(original);
+				if (Buffer.byteLength(redacted.value) > this.limits.outputBytes) throw new Error("Exported file is too large to download");
+				if (confirmOriginal) {
+					const digest = createHash("sha256").update(original).digest("hex");
+					const confirmationStarted = performance.now();
+					if (!await confirmOriginal(redacted.summary)) throw new Error("Original export cancelled");
+					if (performance.now() - confirmationStarted > 60_000 || !owned() || this.disposed || revision() !== preparedRevision) throw new Error("Export content changed or confirmation expired; prepare a new export");
+					if (createHash("sha256").update(await readFile(outputPath)).digest("hex") !== digest) throw new Error("Export content changed; prepare a new export");
+				} else await writeFile(outputPath, redacted.value, { mode: 0o600 });
+				summary = redacted.summary;
+			}
 			if (this.disposed || !owned()) throw new Error("Export conversation unavailable");
 			const safeSession = sessionId.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "session";
 			const token = randomUUID();
 			const record: ExportRecord = {
 				token, clientId, conversationId, sessionId, path: outputPath,
-				name: `pi-session-${safeSession}.${format}`, format, redaction: redacted.summary,
+				name: `pi-${traceChain ? "trace-chain" : "session"}-${safeSession}.${extension}`, format, redaction: summary,
 				expiresAt: Date.now() + this.limits.ttlMs, used: false,
 				timer: setTimeout(() => { void this.expire(token); }, this.limits.ttlMs),
 			};

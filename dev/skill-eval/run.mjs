@@ -40,7 +40,7 @@ function prepareAgentDir() {
 }
 
 const { engineeringTodoExtension, todoProjection } = await import(resolve(pkgRoot, "dist/server/engineering-todo.js"));
-const specialistNames = ["bug-fix", "small-change", "knowledge-sync", "grilling", "domain-modeling", "codebase-design", "tdd", "architect", "blast-radius", "reflect"];
+const specialistNames = ["bug-fix", "small-change", "knowledge-sync", "handoff", "architect", "blast-radius", "reflect"];
 const slash = value => value.replaceAll("\\", "/");
 
 async function runTask(agentDir, task) {
@@ -107,7 +107,7 @@ async function runTask(agentDir, task) {
 	const specialist = specialistNames.filter(name => readSkill(name) || (invoked && name === explicit));
 	const changeDoc = writes.some(path => path.includes("docs/changes/"));
 	const route = !triggered ? "none"
-		: specialist.some(name => ["architect", "domain-modeling", "grilling"].includes(name)) ? "complex"
+		: specialist.some(name => name === "architect") ? "complex"
 		: changeDoc ? "feature" : specialist.find(name => ["bug-fix", "small-change"].includes(name)) ?? "unclassified";
 	const finalFiles = workspaceFiles(workdir);
 	const changedFiles = [...new Set([...Object.keys(initialFiles), ...Object.keys(finalFiles)])].filter(file => finalFiles[file] !== initialFiles[file]);

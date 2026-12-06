@@ -1,3 +1,4 @@
+import { FullChatTools } from "./chat-tool-state";
 import { LoadingIndicator } from "./components/LoadingIndicator";
 import { CodeWorkspace } from "./components/CodeWorkspace";
 import { langFromPath } from "./hljs-lite";
@@ -1585,7 +1586,7 @@ export function App() {
 					<div className={`view-pane ${inlinePreview ? "preview-open" : ""} ${view === "chat" ? "" : "hidden"}`}>
 						<ChatDock target={wikiFileRequest || documentPreview ? wikiChatHost : null}>
 							{conversationState ? (
-								<WorkspacePathContext.Provider value={conversationState.cwd}><ChatTransportContext.Provider value={send}><BackgroundContext.Provider value={backgroundContext}><MessageList recovery={{ ...toolRecovery, models: chat.models, onLoadModels: () => { if (!chat.models.length && !chat.modelsLoading) send({ type: "list_models" }); } }}
+								<WorkspacePathContext.Provider value={conversationState.cwd}><ChatTransportContext.Provider value={send}><BackgroundContext.Provider value={backgroundContext}><FullChatTools.Provider value={chat.settings?.toolsWrap ?? false}><MessageList onRecoverHandoff={(action, requestId) => send({ type: "recover_handoff_input", action, requestId, conversationId: conversationState.conversationId, sessionId: conversationState.sessionId })} onLoadArchive={(conversationId, sessionId, loaded) => send({ type: "load_handoff_history", conversationId, sessionId, loaded })} recovery={{ ...toolRecovery, models: chat.models, onLoadModels: () => { if (!chat.models.length && !chat.modelsLoading) send({ type: "list_models" }); } }}
 									active={!notesOpen && !scratchOpen && (view === "chat" || view === "wiki")}
 									connected={chat.ready}
 									silenceNotified={chat.agentSilence?.conversationId === conversationState.conversationId && chat.agentSilence.phase === "silent"}
@@ -1596,10 +1597,10 @@ export function App() {
 									onEdit={onEditMessage}
 									onStop={() => send({ type: "abort" })}
 									thinkingWrap={chat.settings?.thinkingWrap ?? false}
-								toolsWrap={chat.settings?.toolsWrap ?? true}
+								toolsWrap={chat.settings?.toolsWrap ?? false}
 								pendingEcho={chat.pendingEcho}
 								reloadEvents={chat.reloadEvents}
-								/></BackgroundContext.Provider></ChatTransportContext.Provider></WorkspacePathContext.Provider>
+								/></FullChatTools.Provider></BackgroundContext.Provider></ChatTransportContext.Provider></WorkspacePathContext.Provider>
 							) : (
 								<div className="boot-wait">
 									<LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} />

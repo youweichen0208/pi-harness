@@ -1,3 +1,4 @@
+import { autoOpenTool, chatToolState, FullChatTools, toolStateLabel } from "../chat-tool-state";
 import { highlightLine } from "../hljs-lite";
 import { copyText } from "../clipboard";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -45,30 +46,12 @@ function useNowTick(intervalMs: number | undefined) {
 export function stateOf(view: ToolView): "ok" | "err" | "run" | "empty" {
 	if (view.background) return ["foreground", "background"].includes(view.background.state) ? "run" : view.background.state === "done" ? "ok" : "err";
 	if (view.result) return view.result.isError ? "err" : "ok";
+	if (view.status?.running) return "run";
 	if (view.status && !view.status.running) return view.status.isError ? "err" : "ok";
 	// Calls in an aborted/errored message never executed (issue #66) — show
 	// them as empty rather than a misleading error mark.
 	if (view.abandoned) return "empty";
 	return view.streaming ? "run" : "err";
-}
-
-type CommandIndicatorState = "pending" | "running" | "success" | "background" | "failed" | "cancelled";
-function commandIndicatorState(view: ToolView, state: ReturnType<typeof stateOf>): CommandIndicatorState {
-	if (state === "empty") return "pending";
-	switch (view.background?.state) {
-		case "background": return "background";
-		case "foreground": return "running";
-		case "done": return "success";
-		case "stopped": return "cancelled";
-		case "failed":
-		case "timed_out":
-		case "interrupted": return "failed";
-	}
-	if (view.result) return view.result.isError ? "failed" : "success";
-	if (view.status) return view.status.running ? "running" : view.status.isError ? "failed" : "success";
-	if (state === "ok") return "success";
-	if (state === "err") return "failed";
-	return "pending";
 }
 
 function commandAttemptKey(item: Item) {
@@ -93,10 +76,12 @@ export function latestAttemptStates(items: Item[], _cwd: string) {
 export function BashGroup({ items, onKill, active = false, flat = false }: { items: Item[]; onKill?: () => void; active?: boolean; flat?: boolean }) {
 	const t = useChatT();
 	const cwd = useContext(WorkspacePathContext);
+	const full = useContext(FullChatTools);
 	const attempts = consecutiveAttempts(items, commandAttemptKey);
 	const [open, setOpen] = useState(active);
 	useEffect(() => setOpen(active), [active]);
 	const [all, setAll] = useState(false);
+	const showAll = full || all || attempts.slice(0, -8).some(group => autoOpenTool(chatToolState(group[group.length - 1].view)));
 	const [revealed, setRevealed] = useState<string>();
 	const latest = attempts.map(group => group[group.length - 1]);
 	const failed = latest.filter(({ view }) => stateOf(view) === "err").length;
@@ -122,8 +107,8 @@ export function BashGroup({ items, onKill, active = false, flat = false }: { ite
 			{open ? <FiChevronDown /> : <FiChevronRight />}
 		</button>}
 		{(flat || open) && <div className="bash-group-items">
-			{!all && attempts.length > 8 && <button type="button" className="bash-group-more" onClick={() => setAll(true)}>{t("bashGroupEarlier", { n: attempts.length - 8 })}</button>}
-			{(all ? attempts : attempts.slice(-8)).map((group, index, visible) => {
+			{!showAll && attempts.length > 8 && <button type="button" className="bash-group-more" onClick={() => setAll(true)}>{t("bashGroupEarlier", { n: attempts.length - 8 })}</button>}
+			{(showAll ? attempts : attempts.slice(-8)).map((group, index, visible) => {
 				const item = group[group.length - 1];
 				const previous = visible[index - 1]?.at(-1);
 				const output = comparableOutput(item);
@@ -142,13 +127,11 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 	const cwd = useContext(WorkspacePathContext);
 	const { control } = useContext(BackgroundContext);
 	const task = view.background;
+	const full = useContext(FullChatTools);
+	const visual = chatToolState(view);
 	const state = historical && !view.result ? "empty" : stateOf(view);
-	const indicator = commandIndicatorState(view, state);
-	const indicatorLabel = indicator === "pending" ? t(state === "empty" ? "toolNotExecuted" : "toolQueued")
-		: indicator === "running" ? t("running")
-			: indicator === "success" ? t("done")
-				: indicator === "background" ? t("backgroundTask")
-					: indicator === "cancelled" ? t("cancelled") : t("error");
+	const indicator = visual === "queued" ? "pending" : visual;
+	const indicatorLabel = t(visual === "success" ? "done" : toolStateLabel[visual]);
 	const output = task ? [task.output, task.error].filter(Boolean).join("\n") : view.result?.content.map((part) => part.type === "text" && typeof part.text === "string" ? part.text : "").join("") ?? view.liveOutput ?? "";
 	const lines = output ? output.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n") : [];
 	// A failed/never-executed command with no output has nothing to expand: the
@@ -157,17 +140,18 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 	// screenshot: interrupted `npm run dev`, 0 行). Retries keep their history.
 	const quietFailure = (state === "err" || state === "empty") && lines.length === 0 && !history;
 	// In a process group the group opens on failure; rows stay compact until clicked or revealed.
-	const [open, setOpen] = useState(state === "err" && !compact && !quietFailure);
+	const [manual, setOpen] = useState<boolean>();
+	const open = manual ?? (full || autoOpenTool(visual));
 	const [all, setAll] = useState(false);
 	const [showRepeated, setShowRepeated] = useState(false);
-	const outputVisible = !repeatedOutput || showRepeated || revealed;
+	const outputVisible = full || visual !== "success" || !repeatedOutput || showRepeated || revealed;
 	const [requestOpen, setRequestOpen] = useState(false);
 	const [wrapOutput, setWrapOutput] = useState(true);
 	const [copyError, setCopyError] = useState<"command" | "output" | null>(null);
 	const [copied, setCopied] = useState<"command" | "output" | null>(null);
 	const copyTimer = useRef<ReturnType<typeof setTimeout>>();
 	useEffect(() => () => clearTimeout(copyTimer.current), []);
-	useEffect(() => { if (state === "err" && !compact && !quietFailure || revealed) setOpen(true); }, [state, revealed, compact, quietFailure]);
+	useEffect(() => { if (revealed) setOpen(true); }, [revealed]);
 	useEffect(() => {
 		const jump = (event: Event) => { if ((event as CustomEvent).detail?.toolCallId === block.id) { setOpen(true); if ((event as CustomEvent).detail?.search) { setAll(true); setRequestOpen(true); } } };
 		window.addEventListener("pi:reveal-tool", jump);
@@ -187,7 +171,7 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 	const longRequest = rawCommandLines.length > 6;
 	// issue #106: a running command shows its elapsed time and latest output
 	// line right on the row, and tails (not heads) the output when expanded.
-	const executing = state === "run" && indicator !== "pending";
+	const executing = visual === "running" || visual === "background";
 	const mountedSeconds = useLiveSeconds(executing && view.connected !== false);
 	const liveSeconds = task && executing && view.connected !== false ? Math.max(0, Math.floor((Date.now() - task.startedAt) / 1000)) : mountedSeconds;
 	// 静默计时自己走：它只取决于「上次输出在多久以前」，原来只在别的状态变化时重算，
@@ -201,7 +185,7 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 				: view.lastOutputAt === undefined || !view.liveOutput ? t("waitingOutput") : ""
 		: !view.result && view.status && !view.status.running ? t("bashCommandFinished") : "";
 	const liveText = executing && view.connected !== false ? "streaming-color" : undefined; // 只用来命中静态灰样式，本身不带动画
-	const runningStats = indicator === "pending" ? t("toolQueued") : view.connected === false ? t("bashConnectionLost") : liveSeconds > 0 ? `${t("processRunning")} ${elapsedLabel(liveSeconds)}` : t("processRunning");
+	const runningStats = view.connected === false ? t("bashConnectionLost") : liveSeconds > 0 ? `${t("processRunning")} ${elapsedLabel(liveSeconds)}` : t("processRunning");
 	// 「只显示最新一行」是按运行时状态定的，不是按展开状态：组收起时行也是收起的，
 	// 那时这行 textContent 正是组头要镜像的进展；行自己展开时不再重复。
 	const liveLine = executing ? latestOutputLine(task?.output ?? view.liveOutput ?? "") : "";
@@ -232,17 +216,17 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 		setCopyError(null);
 		try { await copyText(kind === "command" ? command : output, doc); setCopied(kind); clearTimeout(copyTimer.current); copyTimer.current = setTimeout(() => setCopied(null), 1500); } catch { setCopied(null); setCopyError(kind); }
 	};
-	return <div className={`bash-row ${state}`} data-tool-call-id={block.id} data-msg-id={messageId} data-bash-live={feedback || undefined} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
+	return <div className={`bash-row ${state}`} data-tool-call-id={block.id} data-tool-state={visual} data-msg-id={messageId} data-bash-live={feedback || undefined} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
 		<button type="button" className="bash-row-head" title={command} aria-expanded={open && !quietFailure} disabled={quietFailure} onClick={() => setOpen(!open)}>
 			<span className={`command-status-dot ${indicator}`} role="img" aria-label={indicatorLabel} title={indicatorLabel} />
 			<span className="bash-row-subtitle" title={command}>{state === "ok" && !currentStep ? <span className="bash-syntax" dangerouslySetInnerHTML={{ __html: subtitleHtml }} /> : <span className={liveText ?? (state === "ok" && currentStep ? "current-command-step" : undefined)}>{subtitle}</span>}</span>
-			{state !== "ok" && <>
+			{visual !== "success" && <>
 				{attempts && <span className="bash-attempt-count">{t("commandAttempts", { n: attempts })}</span>}
 				{commandLines.length > 1 && <span className="bash-extra-lines">{t("bashExtraLines", { n: commandLines.length - 1 })}</span>}
 				{!open && feedback && <span className="bash-live-line"><span className={liveText}>{feedback}</span></span>}
 				{!feedback && liveLine && !open && <span className="bash-live-line" title={liveLine}>{liveLine}</span>}
 				{notableExitCode !== undefined && !compact && <span className="bash-row-exit">{t("bashExitCode", { n: notableExitCode })}</span>}
-				{compact ? <span className={`bash-row-stats${liveText ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && notableExitCode !== undefined ? `exit ${notableExitCode}` : (toolDuration(view) ?? 0) >= 100 ? commandDuration(toolDuration(view)!) : t("toolLineCount", { n: lines.length })}</span> : <span className={`bash-row-stats${liveText ? " streaming-color" : ""}`}>{state === "run" ? runningStats : state === "empty" && view.abandoned ? t("toolNotExecuted") : state === "err" && notableExitCode !== undefined ? t("bashExitCode", { n: notableExitCode }) : t("toolLineCount", { n: lines.length })}{toolDuration(view) !== undefined && seconds(toolDuration(view)!) ? ` · ${seconds(toolDuration(view)!)}` : ""}</span>}
+				<span className="bash-row-stats">{visual === "running" ? runningStats : t(toolStateLabel[visual])}</span>
 			</>}
 			{/* GPT-style rows reserve the chevron slot on every state and fade it in on hover/focus/expand, so revealing it never nudges the command.
 			    Quiet failures keep the slot but hide the glyph: there is nothing to expand. */}
@@ -281,7 +265,7 @@ function BashRow({ block, view, currentStep, onKill, revealed, messageId, attemp
 						{state === "run" && !task && onKill && <button type="button" onClick={onKill}>{t("stop")}</button>}
 					</div>}
 				</div>
-				{(state === "err" || state === "empty") && <footer className={`bash-shell-status ${state}`}>{state === "err" ? `✗ ${notableExitCode !== undefined ? t("bashExitCode", { n: notableExitCode }) : t("error")}` : `− ${t("toolNotExecuted")}`}</footer>}
+				{(state === "err" || state === "empty") && <footer className={`bash-shell-status ${visual}`}>{t(toolStateLabel[visual])}{notableExitCode !== undefined && ` · ${t("bashExitCode", { n: notableExitCode })}`}</footer>}
 			</section>
 			{history}
 		</div>}

@@ -23,9 +23,9 @@ export async function requestSession(root, config, options = {}) {
 	const runtime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), modelsStorePath: join(agentDir, "store.json"), allowModelNetwork: false, refreshOnCreate: false });
 	const settings = SettingsManager.inMemory({ compaction: { enabled: false, reserveTokens: 2048, keepRecentTokens: 100 }, retry: { enabled: false, provider: { maxRetries: 0 } }, cacheWarming: "off" });
 	const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime: runtime, settingsManager: settings,
-		resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noContextFiles: true, appendSystemPrompt: [], extensionFactories: [...(options.baseline ? [] : [{ name: "request-history", factory: sessionRequestHistory }]), ...(options.factories ?? [])] } });
+		resourceLoaderOptions: { noExtensions: true, noSkills: true, additionalSkillPaths: options.skillPaths, noPromptTemplates: true, noContextFiles: true, appendSystemPrompt: [], extensionFactories: [...(options.baseline ? [] : [{ name: "request-history", factory: sessionRequestHistory }]), ...(options.factories ?? [])] } });
 	const sm = options.manager ?? SessionManager.create(cwd, sessions);
-	const { session } = await createAgentSessionFromServices({ services, sessionManager: sm, model: runtime.getModel(provider, model.id), tools: options.tools ?? ["session_request_history"] });
+	const { session } = await createAgentSessionFromServices({ services, sessionManager: sm, model: runtime.getModel(provider, model.id), tools: options.tools ?? ["session_request_history"], customTools: options.customTools });
 	await session.bindExtensions({ mode: "rpc" });
 	return { session, sm, cwd, settings };
 }

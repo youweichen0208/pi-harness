@@ -1,3 +1,4 @@
+import type { ChatToolState } from "./chat-tool-state.js";
 /** What one process list did, for its one-line header (Tool Group design). */
 export interface ProcessStats {
 	commands: number;
@@ -14,6 +15,7 @@ export interface ProcessStats {
 	thoughtMs: number;
 	thinking: number;
 	toolIds: string[];
+	toolStates: ChatToolState[];
 	/** Latest command outcomes in display order. */
 	outcomes: ("ok" | "err" | "run" | "skip")[];
 	/** Prose or another step follows this list, so the turn moved on. */
@@ -34,5 +36,5 @@ export function processGroupState(stats: ProcessStats): "run" | "err" | "empty" 
 }
 
 export function emptyProcessStats(): ProcessStats {
-	return { commands: 0, searches: 0, failed: 0, running: false, backgroundRunning: false, live: false, skipped: true, thoughtMs: 0, thinking: 0, toolIds: [], outcomes: [], continued: false };
+	return { commands: 0, searches: 0, failed: 0, running: false, backgroundRunning: false, live: false, skipped: true, thoughtMs: 0, thinking: 0, toolIds: [], toolStates: [], outcomes: [], continued: false };
 }

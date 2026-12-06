@@ -18,6 +18,7 @@
 | `PI_WEB_HOST` | `127.0.0.1` | 监听地址。**默认只绑 loopback**（本地个人工具，不暴露到网络）；局域网/容器访问需显式 `0.0.0.0`（docker-compose 已内置，并同时设置 `PI_WEB_ALLOW_HOSTS`） |
 | `PI_WEB_ALLOW_ORIGINS` | 空 | 逗号分隔的额外 Origin 白名单（如 `http://localhost:5173` dev 代理、反代场景），用于绕过 WS 的 Origin/Host 同权威校验 |
 | `PI_WEB_ALLOW_HOSTS` | 空 | 请求 Host 的 hostname 白名单（逗号分隔）。**未设置且绑定 loopback 时默认只放行 `localhost` / `127.0.0.1` / `[::1]`**，防 DNS rebinding；绑定 `0.0.0.0` 或走反代时需自行设置（否则只做 Origin/Host 同权威校验） |
+| `PI_WEB_HANDOFF_MAX_TOKENS` | `4096` | 交接摘要输出的 token 硬上限，使用不小于 1024 的整数。实际请求按模型上限及源、目标窗口剩余空间裁剪。 |
 | `PI_WEB_TOKEN` | 空 | **可选共享口令鉴权**：设置后所有 HTTP/WS 请求必须携带（`Authorization: Bearer` / `X-PI-Token` 头、`?token=` 参数或 `pi_web_token` cookie 任一匹配；浏览器首次经 `?token=xxx` 进入后存 localStorage 并下发 HttpOnly cookie）；`/api/health` 保持开放供探针。前端 `web/src/auth-token.ts` 统一注入；口令变化（或换端口重启）时服务端会重发 cookie，不会被旧 cookie 挡住；比较用常量时间；`/api/health` 不再返回工作区路径。**桌面版每次启动自动生成随机口令**（`electron/server-auth.mjs`），无需配置；回归：`tests/token-auth-test.mjs`（端口 8975）、`tests/desktop-server-auth-test.mjs` |
 | `PI_WEB_PLAYGROUND` | 空 | 设为 `off`（或 `0`/`false`）时**硬关闭 Python 代码运行（Playground）并在设置页锁定为不可修改**，用于 Docker/共享部署；不设置时由 `<PI_WEB_DATA_DIR>/playground.json` 的 `enabled` 决定（首次检测到 Python 默认开启，保留已保存选择）。见 `docs/architecture-playground.md` |
 | `PI_SNAPSHOT_TIMINGS` | `summary` | 默认在真实 `ClientSession` 里有界采样快照管线 duration/count，不逐报文扫描字节。设为 `1`/`detail` 时额外统计每条 WS 消息的未压缩 JSON bytes 与分布；`off`/`0`/`false` 关闭。配合 `PI_SNAPSHOT_TIMINGS_OUT` 在 `SIGTERM`/`SIGINT` 时把按 clientId 分离的报告写成 JSON。调试口径见 `docs/architecture-core.md` |

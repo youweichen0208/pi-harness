@@ -48,6 +48,13 @@ try {
 	await menu.getByRole("textbox").fill("");
 	await menu.locator("summary").click();
 	assert(await menu.getByLabel("缓存预热 · 全局").isVisible());
+	const handoff = menu.getByLabel("自动交接上下文");
+	assert(await handoff.isChecked());
+	await menu.getByLabel("交接阈值").selectOption("60");
+	await page.waitForFunction(() => document.querySelector(".model-run-settings select")?.value === "60");
+	await handoff.click();
+	await page.waitForFunction(() => document.querySelector(".model-run-settings select:disabled") !== null);
+	assert.equal(await menu.getByLabel("交接阈值").inputValue(), "60");
 	await menu.locator("summary").click();
 	await page.screenshot({ path: "/tmp/model-menu-desktop.png" });
 	await page.setViewportSize({ width: 390, height: 844 });

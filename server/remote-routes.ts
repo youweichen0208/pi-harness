@@ -21,6 +21,7 @@ export function installRemoteRoutes(app: Express, service: AgentService, nodes: 
 				if (typeof nodeId !== "string") throw new Error("Invalid saved node");
 				if (!cs.session.isIdle || hasRunningCommand(session)) throw new Error("Finish or stop current tasks before changing the SSH node");
 				associateRemoteNode(session, nodeId || undefined);
+				cs.reevaluateHandoff();
 			} else if (action !== "state") throw new Error("Unknown remote-node action");
 			const state: RemoteNodeState = { nodes: nodes.remoteNodeChoices(), nodeId: remoteAssociation(session)?.nodeId };
 			res.json(state);

@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { engineeringAppendBase, engineeringResources, engineeringRouteMode, engineeringRoutingRule, engineeringSkillNames, engineeringSkillPath } from "../../server/engineering-skills.js";
 
-const names = ["architect", "ask", "blast-radius", "bug-fix", "codebase-design", "domain-modeling", "engineering", "grilling", "knowledge-sync", "learn", "reflect", "small-change", "tdd"] as const;
+const names = ["architect", "ask", "blast-radius", "bug-fix", "engineering", "handoff", "knowledge-sync", "learn", "reflect", "small-change"] as const;
 const roots: string[] = [];
 
 function temporary() {
@@ -50,7 +50,7 @@ afterEach(() => {
 });
 
 describe("bundled Engineering Skills", () => {
-	it("loads the thirteen bundled skills into a normal session", async () => {
+	it("loads the ten bundled skills into a normal session", async () => {
 		const cwd = temporary(), packageRoot = bundledFixture();
 		const loader = new DefaultResourceLoader({
 			cwd, agentDir: cwd, settingsManager: SettingsManager.inMemory(),
@@ -73,7 +73,7 @@ describe("bundled Engineering Skills", () => {
 		expect(loader.getSkills().skills).toEqual([]);
 	});
 
-	it.each(["engineering", "bug-fix", "small-change"])("keeps a %s user override and reports its actual path", async name => {
+	it.each(["engineering", "bug-fix", "small-change", "handoff"])("keeps a %s user override and reports its actual path", async name => {
 		const cwd = temporary(), packageRoot = bundledFixture();
 		const userSkill = join(cwd, `user-${name}.md`);
 		writeFileSync(userSkill, `---\nname: ${name}\ndescription: User-owned workflow\n---\nUser instructions.\n`);
@@ -84,7 +84,7 @@ describe("bundled Engineering Skills", () => {
 		});
 		await loader.reload();
 		const skills = loader.getSkills().skills;
-		expect(skills).toHaveLength(13);
+		expect(skills).toHaveLength(10);
 		expect(skills.filter(skill => skill.name === name)).toHaveLength(1);
 		expect(skills.find(skill => skill.name === name)?.filePath).toBe(userSkill);
 		writeFileSync(userSkill, `---\nname: ${name}\ndescription: Updated user workflow\n---\nUpdated instructions.\n`);
@@ -106,60 +106,16 @@ describe("bundled Engineering Skills", () => {
 		expect(loader.getSkills().diagnostics.some(diagnostic => diagnostic.message.includes("Engineering Skills unavailable"))).toBe(true);
 	});
 
-	it("resolves codebase-design by name across both override directions", async () => {
-		const cwd = temporary(), packageRoot = bundledFixture(), tddCopy = join(cwd, "project-tdd");
-		mkdirSync(tddCopy);
-		cpSync(engineeringSkillPath("tdd", resolve(".")), join(tddCopy, "SKILL.md"));
-		const loader = new DefaultResourceLoader({
-			cwd, agentDir: cwd, settingsManager: SettingsManager.inMemory(), noSkills: true,
-			additionalSkillPaths: [tddCopy], noExtensions: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-			...engineeringResources("normal", packageRoot),
-		});
-		await loader.reload();
-		expect(loader.getSkills().skills.find(skill => skill.name === "tdd")?.filePath).toBe(join(tddCopy, "SKILL.md"));
-		expect(loader.getSkills().skills.find(skill => skill.name === "codebase-design")?.filePath).toBe(engineeringSkillPath("codebase-design", packageRoot));
-		const tdd = readFileSync(engineeringSkillPath("tdd", resolve(".")), "utf8");
-		expect(tdd).toContain("<available_skills>");
-		expect(tdd).not.toContain("../codebase-design");
-
-		const codebaseOverride = join(cwd, "codebase-override.md");
-		writeFileSync(codebaseOverride, "---\nname: codebase-design\ndescription: Project interface vocabulary\n---\nProject instructions.\n");
-		const reverse = new DefaultResourceLoader({
-			cwd, agentDir: cwd, settingsManager: SettingsManager.inMemory(), noSkills: true,
-			additionalSkillPaths: [codebaseOverride], noExtensions: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-			...engineeringResources("normal", packageRoot),
-		});
-		await reverse.reload();
-		expect(reverse.getSkills().skills.find(skill => skill.name === "codebase-design")?.filePath).toBe(codebaseOverride);
-		expect(reverse.getSkills().skills.find(skill => skill.name === "tdd")?.filePath).toBe(engineeringSkillPath("tdd", packageRoot));
-	});
-
 	it("checks real local references and reports a deleted target with the same checker", () => {
 		const skillsRoot = resolve("assets/skills");
 		const references = localReferences(skillsRoot);
 		expect(references).toEqual(expect.arrayContaining([
 			"engineering/templates/change.md", "engineering/references/resume.md", "engineering/scripts/approval-fingerprint.mjs",
-			"domain-modeling/GLOSSARY-FORMAT.md", "domain-modeling/ADR-FORMAT.md",
-			"codebase-design/DEEPENING.md", "tdd/tests.md", "tdd/mocking.md",
 		]));
 		const copy = join(temporary(), "skills");
 		cpSync(skillsRoot, copy, { recursive: true });
 		rmSync(join(copy, "engineering/templates/change.md"));
 		expect(() => localReferences(copy)).toThrow(/engineering[\\/]templates[\\/]change\.md/);
-	});
-
-	it("bounds grilling with an explicit question budget and stop condition", () => {
-		const root = resolve(".");
-		const grilling = readFileSync(engineeringSkillPath("grilling", root), "utf8");
-		expect(grilling).toContain("## Question Budget");
-		expect(grilling).toMatch(/ask no questions/i);
-		expect(grilling).toContain("default maximum of 5");
-		expect(grilling).toMatch(/low-risk, reversible decisions autonomously/i);
-		expect(grilling).toMatch(/sound, implementable design/i);
-		expect(grilling).toMatch(/exhaustive design-tree/i);
-		expect(grilling).not.toContain("Ask the whole frontier in one round");
-		const engineering = readFileSync(engineeringSkillPath("engineering", root), "utf8");
-		expect(engineering).toMatch(/already clear/i);
 	});
 
 	it("routes explicit gap analysis to a bounded read-only investigation", () => {
@@ -191,9 +147,6 @@ describe("bundled Engineering Skills", () => {
 
 	it("preserves upstream seam vocabulary and explicit resume and standalone-copy contracts", () => {
 		const root = resolve(".");
-		const codebase = readFileSync(engineeringSkillPath("codebase-design", root), "utf8");
-		expect(codebase).toContain("internal seams");
-		expect(codebase).toContain("external seam");
 		const resume = readFileSync(join(root, "assets/skills/engineering/references/resume.md"), "utf8");
 		expect(resume).toContain("Approved revision");
 		expect(resume).toContain("Approved revision matches, but Acceptance Criteria or contracts have changed");
@@ -479,7 +432,7 @@ describe("bundled Engineering Skills", () => {
 			expect(content).not.toContain("subagent_type");
 		}
 		expect(readFileSync(engineeringSkillPath("engineering", root), "utf8").split("\n").length).toBeLessThanOrEqual(100);
-		for (const name of ["reflect", "learn", "ask"] as const) expect(readFileSync(engineeringSkillPath(name, root), "utf8")).toContain("disable-model-invocation: true");
+		for (const name of ["reflect", "learn", "ask", "handoff"] as const) expect(readFileSync(engineeringSkillPath(name, root), "utf8")).toContain("disable-model-invocation: true");
 		const notice = readFileSync(join(root, "assets/skills/THIRD_PARTY.md"), "utf8");
 		expect(notice).toContain("d1478fcb140db0b93c0c8df17bcfd311844749d0");
 		expect(notice).toContain("005d8f6e8ec057b738adcd08a08b30db0478402d");

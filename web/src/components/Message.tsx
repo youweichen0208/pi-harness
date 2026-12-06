@@ -1,3 +1,4 @@
+import { chatToolState } from "../chat-tool-state";
 import { KNOWLEDGE_TOOLS } from "../bash-groups";
 import { KnowledgeGroup } from "./KnowledgeGroup";
 import { appendComposerText } from "../composer-text";
@@ -50,7 +51,7 @@ import { isRasterImage, fileToProcessedImage } from "../image-paste";
 import { splitFrontmatter } from "../read-presentation";
 import { questionPreviewText } from "../question-markers";
 import { preserveUserTree } from "../user-message-presentation";
-import { BashGroup, latestAttemptStates, stateOf } from "./BashGroup";
+import { BashGroup, latestAttemptStates } from "./BashGroup";
 import { bashTaskCommand } from "../bash-steps";
 import { emptyProcessStats, ProcessGroup, type ProcessStats } from "./ProcessGroup";
 import { tallyRunningCommand } from "../process-stats";
@@ -284,6 +285,7 @@ export const Message = memo(function Message({
 	// under a prose paragraph). Known custom cards render on their own below, and
 	// settled failures / truncations keep their row even with `content: []`.
 	if (message.content.length === 0 && !keepsEmptyContentRow(message)) return null;
+	if (message.role === "custom" && message.customType === "pi-harness:handoff") return <details className="handoff-record" data-msg-id={message.id}><summary>{t("handoffComplete")}</summary><pre>{message.content.map(block => block.type === "text" ? block.text : "").join("\n")}</pre></details>;
 	if (message.role === "custom" && message.customType === "acp-delegate") return <DelegateNotification message={message} />;
 	if (message.origin === "auto-recovery") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t(message.autoRecovery?.reason === "no-text" ? "runRecoveryNoText" : message.autoRecovery?.reason === "length" ? "runRecoveryLengthEvent" : "runRecoveryRepetitionEvent")}{message.autoRecovery && ` · ${message.autoRecovery.attempt}/${message.autoRecovery.limit}`}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
 	if (message.origin === "auto-reminder") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t("toolReminderEvent")}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
@@ -306,7 +308,7 @@ export const Message = memo(function Message({
 		? skillBlock.userMessage ?? `skill:${skillBlock.name}`
 		: userText);
 	const canEdit =
-		message.role === "user" && !streaming && !!onEdit;
+		message.role === "user" && !message.archived && !streaming && !!onEdit;
 	/** Paste/drop handler inside the edit composer — same downscale pipeline
 	 *  as the main input bar so payloads stay under the server's cap. */
 	const addEditImageFiles = async (files: File[]) => {
@@ -409,8 +411,10 @@ export const Message = memo(function Message({
 		const push = (node: ReactNode, process = false, tally?: (stats: ProcessStats) => void) => elements.push({ node, process, tally });
 		const tallyTool = (stats: ProcessStats, view: ToolView, id: string) => {
 			stats.toolIds.push(id);
-			const failed = view.result?.isError || view.status?.isError;
-			const running = !failed && view.streaming && !view.result && !view.status && !view.abandoned;
+			const state = chatToolState(view);
+			stats.toolStates.push(state);
+			const failed = state === "failed";
+			const running = state === "running";
 			if (failed) stats.failed++;
 			else if (running) stats.running = true;
 			stats.outcomes.push(failed ? "err" : running ? "run" : view.result || view.status ? "ok" : "skip");
@@ -463,19 +467,13 @@ export const Message = memo(function Message({
 					if (next?.name !== "bash" && next?.name !== "bash_task") break;
 					calls.push(next); i++;
 				}
-				// 用户决定（2026-11）：失败的 bash 不进入对话记录。一条命令失败后
-				// 模型会自己换做法继续推进，把 `✗ exit 1` 留在时间线上既占视觉噪音，
-				// 又让人误以为任务没做完。过滤发生在渲染前，所以分组计数、折叠统计、
-				// 本轮命令总数与任务进度都自然一致，不会出现「显示 3 条实际 4 条」。
-				// 仍在运行、排队或从未执行的调用保留：它们的结论还没定。
-				const rendered = calls.filter((call) => viewFor(call).background || stateOf(viewFor(call)) !== "err");
-				if (!rendered.length) continue;
-				const items = rendered.map((item) => ({ block: item, currentStep: item.id === currentCommandId, view: { ...viewFor(item), streaming: toolsRunning ?? streaming }, messageId: toolMessageIds?.get(item.id) ?? message.id, ...(item.name === "bash_task" ? { command: bashTaskCommand(item.argumentsText) } : {}) }));
+				const items = calls.map((item) => ({ block: item, currentStep: item.id === currentCommandId, view: { ...viewFor(item), streaming: toolsRunning ?? streaming }, messageId: toolMessageIds?.get(item.id) ?? message.id, ...(item.name === "bash_task" ? { command: bashTaskCommand(item.argumentsText) } : {}) }));
 				push(<BashGroup flat active={bashActive ?? toolsRunning ?? streaming} key={first.id} items={items} onKill={onKillBash} />, true, stats => {
-					stats.commands += rendered.length;
+					stats.commands += calls.length;
 					if (bashActive ?? toolsRunning ?? streaming) stats.live = true;
-					stats.toolIds.push(...rendered.map(call => call.id));
+					stats.toolIds.push(...calls.map(call => call.id));
 					for (const { state, view } of latestAttemptStates(items, cwd)) {
+						stats.toolStates.push(chatToolState(view));
 						if (state === "err") stats.failed++;
 						// 后台命令（dev server 等）会比本轮活得更久：回合结束后它保留
 						// 自己的 Running 行，但不再让组标题和 Thought 继续流光装忙。

@@ -23,6 +23,11 @@ function downloadTrace(format: "html" | "json", trace: NonNullable<TraceResult["
 	window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+function segmentState(state: UiState | null, archiveMessages?: UiState["messages"]) {
+	if (!state || (!archiveMessages && !state.handoffHistory?.version)) return state;
+	return { ...state, messages: archiveMessages ?? state.messages.filter(message => !message.archived) };
+}
+
 export function TraceWorkbench({ state, connected, send }: { state: UiState | null; connected: boolean; send: (message: ClientMessage) => boolean }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
@@ -32,18 +37,21 @@ export function TraceWorkbench({ state, connected, send }: { state: UiState | nu
 	const [query, setQuery] = useState("");
 	const [error, setError] = useState("");
 	const [loading, setLoading] = useState(false);
-	const pending = useRef(new Set<string>());
+	const [archiveIds, setArchiveIds] = useState<string[]>([]);
+	const [archiveMessages, setArchiveMessages] = useState<UiState["messages"]>();
+	const [archiveId, setArchiveId] = useState("");
+	const pending = useRef("");
 	const stateRef = useRef(state); stateRef.current = state;
 	const dialogRef = useDialogFocus<HTMLElement>(open);
 
-	const requestTrace = useCallback(() => {
+	const requestTrace = useCallback((id: string) => {
 		const current = stateRef.current;
 		if (!current?.conversationId || !connected) return;
 		const reqId = randomUuid();
-		pending.current.add(reqId);
+		pending.current = reqId;
 		setLoading(true);
-		if (!send({ type: "trace_get", reqId, conversationId: current.conversationId })) {
-			pending.current.delete(reqId);
+		if (!send({ type: "trace_get", reqId, conversationId: current.conversationId, archiveId: id || undefined })) {
+			pending.current = "";
 			setLoading(false);
 			setError(t("traceDisconnected"));
 		}
@@ -53,13 +61,16 @@ export function TraceWorkbench({ state, connected, send }: { state: UiState | nu
 		const receive = (event: Event) => {
 			const message = (event as CustomEvent<TraceResult>).detail;
 			if (message.conversationId !== stateRef.current?.conversationId) return;
-			if (!message.open && !pending.current.has(message.reqId)) return;
-			pending.current.delete(message.reqId);
+			if (message.activeSessionId && message.activeSessionId !== stateRef.current?.sessionId) return;
+			if (!message.open && pending.current !== message.reqId) return;
+			pending.current = "";
 			setLoading(false);
-			if (message.open) setOpen(true);
-			if (message.error) setError(message.error);
+			if (message.open) { setArchiveId(""); setOpen(true); }
+			if (message.error) { setTrace(undefined); setError(message.error); }
 			if (message.trace) {
-				if (message.export) downloadTrace(message.export, message.trace, stateRef.current);
+				setArchiveIds(message.archiveIds ?? []);
+				setArchiveMessages(message.archiveMessages);
+				if (message.export) downloadTrace(message.export, message.trace, segmentState(stateRef.current, message.archiveMessages));
 				setTrace(message.trace);
 				setError("");
 				setSelectedRunId(previous => message.trace!.runs.some(run => run.runId === previous) ? previous : message.trace!.runs.at(-1)?.runId);
@@ -72,30 +83,30 @@ export function TraceWorkbench({ state, connected, send }: { state: UiState | nu
 	}, []);
 
 	useEffect(() => {
-		setTrace(undefined); setSelectedRunId(undefined); setError(""); pending.current.clear();
-		if (open) requestTrace();
-	}, [state?.conversationId]);
-	useEffect(() => { if (open) requestTrace(); }, [open]);
+		setTrace(undefined); setSelectedRunId(undefined); setError(""); pending.current = "";
+		setArchiveId(""); setArchiveIds([]); setArchiveMessages(undefined);
+		if (open) requestTrace("");
+	}, [state?.conversationId, state?.sessionId]);
+	useEffect(() => { if (open) requestTrace(archiveId); }, [open, connected]);
 	const traceRunning = state?.isStreaming || state?.backgroundCommands?.some(task => task.state === "background");
 	useEffect(() => {
-		if (!open || !traceRunning) return;
-		const timer = window.setInterval(requestTrace, 2000);
+		if (!open || archiveId || !traceRunning) return;
+		const timer = window.setInterval(() => { if (!pending.current) requestTrace(""); }, 2000);
 		return () => window.clearInterval(timer);
-	}, [open, traceRunning, requestTrace]);
+	}, [open, archiveId, traceRunning, requestTrace]);
 
-
-	const exportSummary = useMemo(() => open && trace ? redactExport({ messages: state?.messages ?? [], trace }).summary : undefined, [open, trace, state?.messages]);
+	const exportState = useMemo(() => open ? segmentState(state, archiveMessages) : null, [open, state, archiveMessages]);
+	const exportSummary = useMemo(() => open && trace ? redactExport({ messages: exportState?.messages ?? [], trace }).summary : undefined, [open, trace, exportState?.messages]);
 	const downloadOriginal = () => {
-		if (!trace || !state) return;
-		const currentTrace = trace;
-		const currentState = state;
-		const content = JSON.stringify({ conversationId: state.conversationId, messages: state.messages, trace });
+		if (!trace || !exportState) return;
 		const preparedAt = Date.now();
+		const signature = (snapshot: UiState | null) => JSON.stringify([snapshot?.conversationId, snapshot?.sessionId, snapshot?.messages, trace]);
+		const content = signature(exportState);
 		if (!window.confirm(t("traceOriginalConfirm"))) return;
-		if (Date.now() - preparedAt > 60_000 || JSON.stringify({ conversationId: stateRef.current?.conversationId, messages: stateRef.current?.messages, trace: currentTrace }) !== content) {
+		if (Date.now() - preparedAt > 60_000 || signature(segmentState(stateRef.current, archiveMessages)) !== content) {
 			setError(t("traceExportChanged")); return;
 		}
-		downloadTrace("html", currentTrace, currentState, true);
+		downloadTrace("html", trace, exportState, true);
 	};
 	const runs = useMemo(() => traceRunsFilter(trace?.runs ?? [], query), [trace, query]);
 	const selected = runs.find(run => run.runId === selectedRunId) ?? runs.at(-1);
@@ -110,17 +121,24 @@ export function TraceWorkbench({ state, connected, send }: { state: UiState | nu
 	];
 	return <div className="trace-modal-backdrop">
 		<section className="trace-workbench" ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("traceTitle")} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setOpen(false); } }}>
-			<header className="trace-header"><div><FiActivity /><strong>{t("traceTitle")}</strong><span>{state?.conversationId}</span></div><div><button className="icon-button trace-download" aria-label={t("traceExportHtml")} title={t("traceExportHtml")} disabled={!trace} onClick={() => trace && downloadTrace("html", trace, state)}><FiDownload /><span>{t("traceDownload")} HTML</span></button><button className="icon-button trace-download" aria-label={t("traceExportJson")} title={t("traceExportJson")} disabled={!trace} onClick={() => trace && downloadTrace("json", trace, state)}><FiDownload /><span>{t("traceDownload")} JSON</span></button><button className="icon-button trace-download" disabled={!trace} onClick={() => trace && downloadTrace("json", trace, state, false, true)}>{t("traceExportDetailed")}</button><button className="icon-button trace-download" disabled={!trace} onClick={downloadOriginal}>{t("traceExportOriginal")}</button><button className="icon-button" aria-label={t("refresh")} title={t("refresh")} disabled={!connected || loading} onClick={requestTrace}><FiRefreshCw /><span>{t("refresh")}</span></button><button className="icon-button" aria-label={t("close")} title={t("close")} onClick={() => setOpen(false)}><FiX /><span>{t("close")}</span></button></div></header>
+			<header className="trace-header"><div><FiActivity /><strong>{t("traceTitle")}</strong><span>{state?.conversationId}</span></div><div><button className="icon-button trace-download" aria-label={t("traceExportHtml")} title={t("traceExportHtml")} disabled={!trace} onClick={() => trace && downloadTrace("html", trace, exportState)}><FiDownload /><span>{t("traceDownload")} HTML</span></button><button className="icon-button trace-download" aria-label={t("traceExportJson")} title={t("traceExportJson")} disabled={!trace} onClick={() => trace && downloadTrace("json", trace, exportState)}><FiDownload /><span>{t("traceDownload")} JSON</span></button><button className="icon-button trace-download" disabled={!trace} onClick={() => trace && downloadTrace("json", trace, exportState, false, true)}>{t("traceExportDetailed")}</button><button className="icon-button trace-download" disabled={!trace} onClick={downloadOriginal}>{t("traceExportOriginal")}</button><button className="icon-button" aria-label={t("refresh")} title={t("refresh")} disabled={!connected || loading} onClick={() => requestTrace(archiveId)}><FiRefreshCw /><span>{t("refresh")}</span></button><button className="icon-button" aria-label={t("close")} title={t("close")} onClick={() => setOpen(false)}><FiX /><span>{t("close")}</span></button></div></header>
+			{!!archiveIds.length && <div className="trace-session-picker"><label>{t("traceSession")} <select value={archiveId} onChange={event => {
+				const id = event.target.value;
+				setArchiveId(id); setTrace(undefined); setError(""); setSelectedRunId(undefined); setQuery("");
+				requestTrace(id);
+			}}>{archiveIds.map((id, i) => <option key={id} value={id}>{t("traceSegment", { n: i + 1 })}</option>)}<option value="">{t("traceSegment", { n: archiveIds.length + 1 })} · {t("traceCurrentSession")}</option></select></label><code>{trace?.sessionId}</code>{(["html", "json"] as const).map(format => <button key={format} className="icon-button trace-download" disabled={!connected} onClick={() => {
+				if (state && !send({ type: "trace_chain_export", format, conversationId: state.conversationId, sessionId: state.sessionId })) setError(t("traceDisconnected"));
+			}}><FiDownload />{t("traceExportChain", { format: format.toUpperCase() })}</button>)}</div>}
 			{trace?.persistence.state === "degraded" && <div className="trace-warning" role="status">{t("tracePersistenceDegraded")}: {trace.persistence.error}</div>}
 			{trace && <div className="trace-privacy"><FiInfo aria-hidden="true" />{t("traceMetadataNotice")}</div>}
 			{trace?.processObservation && <div className="trace-privacy">{t("traceProcessDelay")} · p99 {formatTraceMs(trace.processObservation.p99Ms)} · max {formatTraceMs(trace.processObservation.maxMs)} · PID {trace.processObservation.processId}</div>}
 			{exportSummary && <div className="trace-privacy" role="status">{t("traceRedactionSummary", { n: exportSummary.replacements })} {Object.entries(exportSummary.counts).map(([category, count]) => `${t(({ password: "exportSecretPassword", token: "exportSecretToken", bearer: "exportSecretBearer", connection: "exportSecretConnection", private_key: "exportSecretPrivateKey" } as const)[category as "password"])}: ${count}`).join(" · ")}</div>}
 			<div className="trace-toolbar"><label><FiSearch /><input value={query} onChange={event => setQuery(event.target.value)} placeholder={t("traceSearch")} aria-label={t("traceSearch")} /></label><span>{runs.length} / {trace?.runs.length ?? 0} {t("traceRuns")}</span></div>
 			{error && <div className="trace-error" role="alert">{error}</div>}
-			{!error && !trace?.runs.length && <div className="trace-empty">{loading ? t("loading") : t("traceNoRuns")}</div>}
+			{!error && !trace?.runs.length && <div className="trace-empty">{loading ? t("loading") : t(archiveId ? "traceNoArchivedRuns" : "traceNoRuns")}</div>}
 			{!!trace?.runs.length && !selected && <div className="trace-empty">{t("traceNoMatches")}</div>}
 			{selected && <div className="trace-body">
-				<aside className="trace-run-list" aria-label={t("traceRuns")}><h3>{t("traceHistory")}</h3>{runs.map(run => <button key={run.runId} className={run.runId === selected.runId ? "selected" : ""} onClick={() => setSelectedRunId(run.runId)}><span><strong>{run.startedAt ? new Date(run.startedAt).toLocaleTimeString() : run.runId.slice(0, 8)}</strong><small>{formatTraceMs(run.aggregates.agent_active_wall_ms?.value)} · {run.requests.length} {t("traceRequests")} · {run.tools.length} {t("traceTools")}</small></span><em className={`trace-status status-${run.status}`}>{run.status}{run.requestsTruncated || run.toolsTruncated || run.hostSpanOverflow || run.requests.some(r => r.status !== "measured") ? " · ⚠" : ""}</em></button>)}</aside>
+				<aside className="trace-run-list" aria-label={t("traceRuns")}><h3>{t("traceHistory")}</h3>{runs.map(run => <button key={run.runId} className={run.runId === selected.runId ? "selected" : ""} onClick={() => setSelectedRunId(run.runId)}><span><strong>{run.purpose && run.purpose + " · "}{run.startedAt ? new Date(run.startedAt).toLocaleTimeString() : run.runId.slice(0, 8)}</strong><small>{formatTraceMs(run.aggregates.agent_active_wall_ms?.value)} · {run.requests.length} {t("traceRequests")} · {run.tools.length} {t("traceTools")}</small></span><em className={`trace-status status-${run.status}`}>{run.status}{run.requestsTruncated || run.toolsTruncated || run.hostSpanOverflow || run.requests.some(r => r.status !== "measured") ? " · ⚠" : ""}</em></button>)}</aside>
 				<main className="trace-detail">
 					<div className="trace-views">
 						<button aria-pressed={!details} onClick={() => setDetails(false)}>{t("traceOverview")}</button>

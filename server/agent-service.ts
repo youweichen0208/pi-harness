@@ -1,3 +1,7 @@
+import { hasPendingDelegate } from "./delegate-notification.js";
+import { handoffContextExtension, handoffReadToolDefinition, needsHandoffRead, stageHandoff, summarizeHandoff, validateHandoffWindow } from "./handoff.js";
+import { handoffStore } from "./handoff-store.js";
+import { remoteAssociation } from "./remote-context.js";
 import { attachAutomaticThinking, thinkingStatus } from "./automatic-thinking.js";
 import { engineeringTodoExtension, todoProjection } from "./engineering-todo.js";
 import { sessionRequestHistory } from "./session-request-history.js";
@@ -27,7 +31,7 @@ import { isSelectableProvider } from "./provider-catalog.js";
 import { modelMatchesEndpoint } from "./model-endpoint-availability.js";
 import { reloadSession, sessionReloadRevision, waitForSessionReload } from "./session-reload.js";
 import { bumpExtensionModuleCache, registerExtensionModuleScope } from "./extension-module-cache.js";
-import { resolveNativeAttachments } from "./user-attachments.js";
+import { frozenAttachmentText, resolveNativeAttachments, restoreFrozenAttachment } from "./user-attachments.js";
 import { estimateTokens } from "@earendil-works/pi-coding-agent";
 import { SessionTreeController } from "./session-tree-controller.js";
 import { SessionBranchCounts } from "./session-file-read.js";
@@ -91,6 +95,7 @@ export { QuiesceRejectedError };
  */
 import {
 	existsSync,
+	mkdirSync,
 	readFileSync,
 	rmSync,
 	statSync,
@@ -643,7 +648,7 @@ export class ClientSession {
 			// clients start in their separate persistent directory without loading ordinary history. The SDK default
 			// per-project dir (<agentDir>/sessions/--<cwd>--/, shared with the
 			// pi CLI/TUI) — or start a fresh one on first visit.
-			sessionManager: wiki ? SessionManager.create(cwd, cs.wikiChats.directory(cwd)) : SessionManager.continueRecent(cwd),
+			sessionManager: wiki ? SessionManager.create(cwd, cs.wikiChats.directory(cwd)) : cs.resumeHandoff(SessionManager.continueRecent(cwd)),
 		});
 		// The first conversation also seeds the shared
 		// ModelRuntime that every later conversation reuses.
@@ -653,6 +658,8 @@ export class ClientSession {
 		cs.convs.set(conv.id, conv);
 		cs.activeId = conv.id;
 		await cs.bindSession();
+		cs.handoffs.listeners.add(cs.handoffSettingsChanged);
+		cs.handoffs.peers.add(cs.peerBlocksHandoff);
 		return cs;
 	}
 
@@ -674,6 +681,7 @@ export class ClientSession {
 			extensionFactories.push({ name: "pi-harness-edit-diagnostics", replaceable: false, factory: editDiagnostics });
 			if (executionTrace) extensionFactories.push({ name: "pi-harness-execution-trace", replaceable: false, factory: createExecutionTraceExtension(executionTrace) });
 			if (!wiki) {
+				extensionFactories.push({ name: "pi-harness-handoff-context", replaceable: false, factory: handoffContextExtension });
 				extensionFactories.push({ name: "pi-harness-engineering-todo", replaceable: false, factory: engineeringTodoExtension(sessionManager, () => this.scheduleSnapshot()) });
 				extensionFactories.push({ name: "pi-harness-request-history", replaceable: false, factory: sessionRequestHistory });
 				const owner = () => [...this.convs.values()].find(item => item.session.sessionManager === sessionManager);
@@ -729,13 +737,225 @@ export class ClientSession {
 			// A second native reload invalidates the process-wide extension factory cache.
 			if (refreshResources) { await services.resourceLoader.reload(); refreshResources = false; }
 			const sessionServices = executionTrace ? { ...services, modelRuntime: withSummaryTrace(services.modelRuntime, executionTrace) } : services;
-			const created = await createAgentSessionFromServices({ services: sessionServices, sessionManager, model: state?.model, thinkingLevel: state?.thinkingLevel });
+			const created = await createAgentSessionFromServices({ services: sessionServices, sessionManager, model: state?.model, thinkingLevel: state?.thinkingLevel,
+				customTools: !wiki && needsHandoffRead(sessionManager) ? [handoffReadToolDefinition] : undefined });
 			attachAutomaticThinking(created.session, { dataDir: this.stateStore.dataDir, sources: this.sources, trace: executionTrace, changed: () => this.scheduleSnapshot() });
 			return { ...created, services, diagnostics: services.diagnostics };
 		};
 	}
 
-	/** Allocate a stable conversation id before constructing its runtime/tools. */
+	private get handoffs() { return handoffStore(this.stateStore.dataDir); }
+	private readonly handoffRequests = new WeakMap<Conversation, { focus: string; manual: boolean; settled: boolean; sessionId: string }>();
+	private readonly handoffControllers = new WeakMap<Conversation, AbortController>();
+	private readonly drainingHandoffs = new Set<Conversation>();
+	private readonly archivePages = new WeakMap<AgentSession, number>();
+	private readonly lastHandoffAttempt = new WeakMap<AgentSession, string>();
+	private readonly archivedMessages = new WeakMap<AgentSession, UiMessage[]>();
+
+	configureHandoff(enabled: boolean, thresholdPercent: number) {
+		if (this.activeIsWiki) return;
+		this.handoffs.configure(enabled, thresholdPercent);
+	}
+
+	private readonly handoffSettingsChanged = () => {
+		if (!this.handoffs.settings.enabled) for (const conv of this.convs.values()) {
+			if (this.handoffRequests.get(conv)?.manual) continue;
+			this.handoffControllers.get(conv)?.abort();
+			this.handoffRequests.delete(conv);
+		}
+		if (!this.disposed && this.convs.size) this.flushSnapshot();
+	};
+
+	private readonly peerBlocksHandoff = (file: string) => [...this.convs.values()].some(conv =>
+		conv.session.sessionFile === file && !this.canHandoff(conv));
+
+	reevaluateHandoff() {
+		for (const conv of this.convs.values()) if (this.handoffRequests.has(conv)) setImmediate(() => void this.tryHandoff(conv));
+	}
+
+
+	private handoffSelectionKey(cwd: string) { return JSON.stringify([this.agentDir, this.clientId, cwd]); }
+
+	private resumeHandoff(manager: SessionManager) {
+		const selected = this.handoffs.selected(this.handoffSelectionKey(manager.getCwd()));
+		const file = selected && dirname(selected) === manager.getSessionDir() ? selected : manager.getSessionFile();
+		if (!file) return manager;
+		const active = this.handoffs.active(file);
+		if (active === manager.getSessionFile()) return manager;
+		if (!existsSync(active) || !statSync(active).size) throw Error("Committed handoff session is missing");
+		return SessionManager.open(active, manager.getSessionDir(), manager.getCwd());
+	}
+
+	loadHandoffHistory(msg: Extract<ClientMessage, { type: "load_handoff_history" }>) {
+		const conv = this.conv, file = conv.session.sessionFile;
+		if (!file || conv.id !== msg.conversationId || conv.session.sessionId !== msg.sessionId || msg.loaded !== (this.archivePages.get(conv.session) ?? 1) || msg.loaded >= this.handoffs.ancestors(file).length) return;
+		this.archivePages.set(conv.session, msg.loaded + 1);
+		this.archivedMessages.delete(conv.session);
+		this.flushSnapshot(true);
+	}
+
+	private archiveState(conv: Conversation) {
+		const file = conv.session.sessionFile;
+		if (conv.wiki || !file) return undefined;
+		const links = this.handoffs.ancestors(file);
+		const pending = this.handoffRequests.has(conv);
+		const unresolved = this.drainingHandoffs.has(conv) ? [] : this.handoffs.pending(this.clientId, file).filter(input => input.status === "delivering");
+		const uncertain = unresolved.length;
+		if (!links.length && !pending && !uncertain) return undefined;
+		return { conversationKey: createHash("sha256").update(links[0]?.source ?? file).digest("hex"), version: links.length, uncertain, uncertainRequestId: unresolved[0]?.requestId, loaded: Math.min(links.length, this.archivePages.get(conv.session) ?? 1), pending };
+	}
+
+	private archiveFor(conv: Conversation): UiMessage[] {
+		const cached = this.archivedMessages.get(conv.session);
+		if (cached) return cached;
+		const messages: UiMessage[] = [];
+		const file = conv.session.sessionFile;
+		if (file) for (const segment of this.handoffs.ancestors(file).slice(-(this.archivePages.get(conv.session) ?? 1))) {
+			try {
+				if (!existsSync(segment.source)) {
+					messages.push({ archived: true, id: segment.tx + "-missing", role: "custom", customType: "handoff-error", timestamp: 0, content: [{ type: "text", text: "缺少交接历史文件 / Archived transcript missing" }] });
+					continue;
+				}
+				const manager = SessionManager.open(segment.source);
+				manager.branch(segment.leaf);
+				for (const entry of manager.buildSessionProjection().entries) {
+					for (const item of entry.messages) {
+						const message = serializeMessage(item, messages.length + 1);
+						if (message) messages.push({
+							...message, archived: true, id: segment.tx + "-" + message.id,
+							toolCallId: message.toolCallId && segment.tx + "-" + message.toolCallId,
+							content: message.content.map(block => block.type === "toolCall" ? { ...block, id: segment.tx + "-" + block.id } : block),
+						});
+					}
+				}
+				const markdown = this.handoffs.markdown(segment);
+				messages.push({ archived: true, id: segment.tx, timestamp: statSync(segment.target).birthtimeMs, role: "custom", customType: "pi-harness:handoff", content: [{ type: "text", text: markdown }] });
+			} catch { messages.push({ archived: true, id: segment.tx + "-error", role: "custom", customType: "handoff-error", timestamp: 0, content: [{ type: "text", text: "交接历史读取失败 / Archive unavailable" }] }); }
+		}
+		this.archivedMessages.set(conv.session, messages);
+		return messages;
+	}
+
+	private observeHandoffUsage(conv: Conversation, settled: boolean) {
+		const request = this.handoffRequests.get(conv);
+		if (conv.wiki || request?.manual || !this.handoffs.settings.enabled) return;
+		const usage = conv.session.getContextUsage()?.percent;
+		if (usage == null || usage < this.handoffs.settings.thresholdPercent) {
+			this.handoffRequests.delete(conv);
+			return;
+		}
+		this.handoffRequests.set(conv, { focus: "", manual: false, settled, sessionId: conv.session.sessionId });
+	}
+
+	private canHandoff(conv: Conversation) {
+		const s = conv.session;
+		return !this.disposed && !this.quiesceBlocked() && this.convs.get(conv.id) === conv && !conv.wiki && !conv.rebuilding && !needsHandoffRead(s.sessionManager)
+			&& !this.creatingConversation && !this.openingHistory && !this.restartingSession && !this.submitting.has(conv)
+			&& s.isIdle && !s.isCompacting && !s.isRetrying && !conv.runRecovery?.pending && !isRecovering(conv.recovery)
+			&& !conv.webUi.hasPendingDialog() && !conv.tree?.busy && !conv.tree?.externallyModified
+			&& !conv.queueSteering.length && !conv.queueFollowUp.length && !conv.knowledge.active && !conv.knowledge.pending.length
+			&& !hasRunningCommand(s.sessionManager) && !remoteAssociation(s.sessionManager)
+			&& !hasPendingDelegate(s.sessionManager.getBranch());
+	}
+
+	private async tryHandoff(conv: Conversation) {
+		const request = this.handoffRequests.get(conv);
+		const source = conv.session, file = source.sessionFile, leaf = source.sessionManager.getLeafId();
+		if (!request || !request.settled || !file || !leaf || request.sessionId !== source.sessionId || this.handoffs.busy.has(file) || !this.canHandoff(conv)) return;
+		const eligible = () => request.manual || (this.handoffs.settings.enabled && (source.getContextUsage()?.percent ?? -1) >= this.handoffs.settings.thresholdPercent);
+		if (!eligible()) { this.handoffRequests.delete(conv); return; }
+		const peersIdle = () => ![...this.handoffs.peers].some(blocks => blocks !== this.peerBlocksHandoff && blocks(file));
+		if (!peersIdle() || this.handoffs.hasPendingInput(file)) return;
+		const userEntry = source.sessionManager.getBranch().findLast(entry => entry.type === "message" && entry.message.role === "user");
+		if (!request.manual && (!userEntry || this.lastHandoffAttempt.get(source) === userEntry.id)) {
+			this.handoffRequests.delete(conv);
+			return;
+		}
+		if (userEntry) this.lastHandoffAttempt.set(source, userEntry.id);
+		if (this.handoffs.active(file) !== file || !existsSync(file)) { this.handoffRequests.delete(conv); return; }
+		const sourceSize = statSync(file).size;
+		const sourceModel = source.model;
+		const controller = new AbortController();
+		this.handoffControllers.set(conv, controller);
+		this.handoffs.busy.add(file);
+		const tx = randomUUID(), directory = join(this.handoffs.directory, tx);
+		let runtime: AgentSessionRuntime | undefined, committed = false;
+		try {
+			this.emit({ type: "notice", conversationId: conv.id, level: "info", text: "正在整理上下文…" });
+			const release = await this.sources?.acquire(source.modelRuntime);
+			let markdown: string;
+			try {
+				const model = source.routedModel?.model ?? source.model;
+				if (model && this.sources && !this.sources.accepts(source.modelRuntime, model.provider, model.id)) throw Error("Model source unavailable");
+				markdown = await summarizeHandoff(source, request.focus, controller.signal, this.executionTraces.forSession(source.sessionId), conv.id);
+			} finally { release?.(); }
+			mkdirSync(directory, { recursive: true, mode: 0o700 });
+			const target = join(directory, "session.jsonl");
+			const manager = stageHandoff(target, source.sessionManager.getSessionDir(), conv.cwd, markdown, { sessionId: source.sessionId, leafId: leaf });
+			const todo = todoProjection(source.sessionManager);
+			const list = todo.current || todo.resumable;
+			if (list) manager.appendCustomEntry("pi-harness:handoff-todo", { source: source.sessionId, leaf, list });
+			if (source.model) manager.appendModelChange(source.model.provider, source.model.id);
+			manager.appendThinkingLevelChange(source.thinkingLevel);
+			manager.appendSessionInfo(conv.title);
+			runtime = await createAgentSessionRuntime(this.makeRuntimeFactory(false, source), { cwd: conv.cwd, agentDir: this.agentDir, sessionManager: manager });
+			validateHandoffWindow(runtime.session, markdown);
+			controller.signal.throwIfAborted();
+			if (!eligible() || !peersIdle() || !this.canHandoff(conv) || conv.session !== source || source.model !== sourceModel || statSync(file).size !== sourceSize || source.sessionManager.getLeafId() !== leaf) throw Error("Source session changed");
+			this.handoffs.commit({ source: file, target, leaf, tx }, markdown, this.activeId === conv.id ? this.handoffSelectionKey(conv.cwd) : undefined);
+			committed = true;
+			const previous = conv.runtime;
+			conv.unsubscribe?.();
+			conv.tree?.dispose();
+			conv.tree = undefined;
+			conv.treeProjectionRevision = undefined;
+			conv.uiMessageCache.clear();
+			conv.runtime = runtime;
+			await this.bindSession(conv);
+			await previous.dispose();
+			this.invalidateLists();
+			this.emitConversations();
+		} catch (error) {
+			this.emit({ type: "notice", conversationId: conv.id, level: "warning", text: "上下文交接：" + String(error) });
+		} finally {
+			if (!committed) {
+				await runtime?.dispose();
+				rmSync(directory, { recursive: true, force: true });
+			}
+			this.handoffs.busy.delete(file);
+			this.handoffControllers.delete(conv);
+			this.handoffRequests.delete(conv);
+			this.flushSnapshot(true);
+			await this.drainHandoff(conv);
+		}
+	}
+
+	private async drainHandoff(conv: Conversation) {
+		const path = conv.session.sessionFile;
+		if (this.disposed || !path || this.conv !== conv || this.handoffs.busy.has(path) || this.drainingHandoffs.has(conv)) return;
+		this.drainingHandoffs.add(conv);
+		try {
+			const pending = () => this.handoffs.pending(this.clientId, path);
+			for (let input = pending()[0]; input?.status === "queued"; input = pending()[0]) {
+				const current = input;
+				if (this.conv !== conv || conv.session.sessionFile !== path) break;
+				this.handoffs.claim(input);
+				const attachments = current.attachments?.map((item, index) => {
+					const excerpt = current.frozenExcerpts?.[index];
+					return typeof excerpt === "string" ? restoreFrozenAttachment(item, excerpt) : item;
+				});
+				await this.deliverAcceptedPrompt(current.text, attachments, current.queue, current.requestId, undefined, result => {
+					if (result.ok) this.handoffs.finish(current);
+					else this.emit({ type: "notice", conversationId: conv.id, level: "warning", text: "交接消息待核对：" + current.text });
+				}, undefined, true);
+				this.flushSnapshot();
+			}
+		} finally {
+			this.drainingHandoffs.delete(conv);
+			if (this.handoffs.pending(this.clientId, path).some(input => input.status === "delivering")) this.flushSnapshot();
+		}
+	}
+
 	private nextConversationId(): string {
 		return `c${++this.convSeq}`;
 	}
@@ -813,6 +1033,7 @@ export class ClientSession {
 	attachSink(send: (msg: ServerMessage) => void): void {
 		this.sinks.add(send);
 		this.idleSince = 0;
+		setImmediate(() => void this.drainHandoff(this.conv));
 		for (const result of this.recalledQueues.values()) send(result);
 
 		this.providerAuth.replay();
@@ -934,6 +1155,7 @@ export class ClientSession {
 			conversationId: conv.id, runtime: () => conv.runtime,
 			active: () => this.activeId === conv.id && this.convs.get(conv.id) === conv,
 			admitted: () => !this.quiesceBlocked(),
+			activeSessionFile: path => this.handoffs.active(path),
 			emit: message => this.emit(message),
 			changed: () => { this.scheduleSnapshot(); this.scheduleSessionsRefresh(); },
 			replaced: async () => { conv.treeProjectionRevision = undefined; conv.uiMessageCache.clear(); conv.title = conv.runtime.session.sessionManager.getSessionName() || conversationTitle(conv.runtime.session); await this.bindSession(conv); this.invalidateLists(); this.flushSnapshot(true); },
@@ -978,6 +1200,7 @@ export class ClientSession {
 		}
 
 		conv.runRecovery = new RunRecoveryCoordinator(session, {
+			afterRecovery: () => { if (this.handoffRequests.has(conv)) setImmediate(() => void this.tryHandoff(conv)); },
 			current: () => !this.disposed && this.convs.get(conv.id) === conv && conv.runtime === runtime && conv.session === session,
 			admitted: () => !this.quiesceBlocked() && !conv.rebuilding && !isRecovering(conv.recovery) && !conv.tree?.busy && !conv.tree?.externallyModified && !conv.runningToolNames.size,
 			changed: () => { conv.uiMessageCache.clear(); conv.tree?.refresh(); this.scheduleSnapshot(); this.scheduleSessionsRefresh(); },
@@ -1006,6 +1229,7 @@ export class ClientSession {
 		conv.webUi.refresh();
 		this.startWidgetsTimer();
 		this.startStallTimer();
+		if (conv.session.sessionFile && this.handoffs.pending(this.clientId, conv.session.sessionFile).length) setImmediate(() => void this.drainHandoff(conv));
 
 	}
 
@@ -1044,6 +1268,7 @@ export class ClientSession {
 
 	private onEvent(conv: Conversation, event: AgentSessionEvent): void {
 		if (event.type !== "message_update") this.snapshotStats.delete(conv.session);
+		if (event.type === "turn_end" || event.type === "compaction_end") this.observeHandoffUsage(conv, false);
 		if (event.type === "compaction_start") this.executionTraces.forSession(conv.session.sessionId)?.recordCompactionConfig(conv.session.settingsManager.getCompactionSettings(conv.session.model));
 		if (event.type === "agent_start" || event.type === "compaction_start" || event.type === "compaction_end") this.executionTraces.forSession(conv.session.sessionId)?.observe(event, conv.id);
 		const contextTokens = event.type === "compaction_start" ? conv.session.getContextUsage()?.tokens ?? undefined : event.type === "compaction_end" && event.result ? conv.session.messages.reduce((total, message) => total + estimateTokens(message), 0) : undefined;
@@ -1074,11 +1299,13 @@ export class ClientSession {
 				break;
 			}
 			case "tool_execution_start": {
-				if (event.parentToolCallId) this.emit({
+				this.emit({
 					type: "tool_status", conversationId: conv.id, parentToolCallId: event.parentToolCallId,
 					toolCallId: event.toolCallId, toolName: event.toolName, isError: false, running: true,
-					skill: identifySkillRead(event.toolName, event.args, conv.cwd, conv.session.resourceLoader.getSkills().skills),
-					argumentsText: JSON.stringify(event.args)?.slice(0, 20_000),
+					...(event.parentToolCallId ? {
+						skill: identifySkillRead(event.toolName, event.args, conv.cwd, conv.session.resourceLoader.getSkills().skills),
+						argumentsText: JSON.stringify(event.args)?.slice(0, 20_000),
+					} : {}),
 				});
 				conv.runningToolNames.set(event.toolCallId, event.toolName);
 				conv.toolsExecutedSincePrompt = true;
@@ -1153,6 +1380,12 @@ export class ClientSession {
 			// A run finished or a new entry was persisted — keep the session list fresh
 			// (new chat + first message, completed turns, compaction, etc.).
 			case "agent_settled": {
+				const last = conv.session.messages.at(-1);
+				const pending = this.handoffRequests.get(conv);
+				if (event.aborted || last?.role !== "assistant" || last.stopReason !== "stop") {
+					if (!pending?.manual || event.aborted) this.handoffRequests.delete(conv);
+				} else this.observeHandoffUsage(conv, true);
+				if (this.handoffRequests.has(conv)) setImmediate(() => void this.tryHandoff(conv));
 				void this.sources?.ready(conv.session.modelRuntime).then(() => this.listModels()).catch(() => {});
 				if (this.pendingMcpReload.delete(conv.id)) void this.reloadMcpConversation(conv).catch(error => this.emit({ type: "notice", level: "error", text: `MCP reload failed: ${error.message}` }));
 
@@ -1392,7 +1625,9 @@ export class ClientSession {
 				return tree.decorate(value, entryId);
 			})
 			.filter((m): m is NonNullable<typeof m> => m !== null));
-		const rawMessages = withSessionErrors(conv.session.sessionManager, projectedMessages, (message, entryId) => this.serializeCached(message, entryId));
+		const liveMessages = withSessionErrors(conv.session.sessionManager, projectedMessages, (message, entryId) => this.serializeCached(message, entryId));
+		const archive = this.archiveFor(conv);
+		const rawMessages = archive.length ? [...archive, ...liveMessages] : liveMessages;
 		// Reuse the previous array when nothing changed: the element objects are
 		// cached (reference-stable) anyway, and a stable array reference lets the
 		// frontend memoize derived maps instead of rebuilding them every 60ms.
@@ -1501,7 +1736,8 @@ export class ClientSession {
 			isStreaming: this.session.isStreaming,
 			wiki: !!conv.wiki,
 			recovery: recoverySnapshot(conv.recovery),
-			runSettings: { autoCompaction: conv.session.autoCompactionEnabled, autoRetry: conv.session.autoRetryEnabled, cacheWarming: conv.session.settingsManager.getCacheWarmingMode(), repetitionProtection: conv.runRecovery?.protection ?? true },
+			handoffHistory: this.archiveState(conv),
+			runSettings: { ...(!conv.wiki && { handoff: this.handoffs.settings }), autoCompaction: conv.session.autoCompactionEnabled, autoRetry: conv.session.autoRetryEnabled, cacheWarming: conv.session.settingsManager.getCacheWarmingMode(), repetitionProtection: conv.runRecovery?.protection ?? true },
 			runRecovery: conv.runRecovery?.status ?? null,
 			model: model
 				? {
@@ -1625,8 +1861,24 @@ export class ClientSession {
 			return;
 		}
 		try {
-			const trace = this.executionTraces.reportSession(conv.session.sessionId, conv.id) as unknown as UiTraceSnapshot;
-			this.emit({ type: "trace_result", reqId: message.reqId, conversationId: conv.id, open: message.open, export: message.export, trace });
+			const file = conv.session.sessionFile;
+			const chain = file && !conv.wiki ? this.handoffs.ancestors(file) : [];
+			let sessionId = conv.session.sessionId;
+			let archiveMessages: UiMessage[] | undefined;
+			if (message.archiveId !== undefined) {
+				const segment = chain.find(link => link.tx === message.archiveId);
+				const source = segment && statSync(segment.source, { throwIfNoEntry: false });
+				if (!segment || !source?.isFile() || !source.size) throw Error("交接历史不可用 / Archive unavailable");
+				const manager = SessionManager.open(segment.source);
+				if (!manager.getEntry(segment.leaf)) throw Error("交接分支不可用 / Archived branch unavailable");
+				manager.branch(segment.leaf);
+				sessionId = manager.getSessionId();
+				archiveMessages = manager.buildSessionProjection().entries.flatMap(entry => entry.messages)
+					.map((item, index) => serializeMessage(item, index + 1)).filter((item): item is UiMessage => item !== null);
+			}
+			const trace = this.executionTraces.reportSession(sessionId) as unknown as UiTraceSnapshot;
+			this.emit({ type: "trace_result", reqId: message.reqId, conversationId: conv.id, open: message.open, export: message.export,
+				activeSessionId: conv.session.sessionId, archiveIds: chain.map(link => link.tx), archiveMessages, trace });
 		} catch (error) {
 			this.emit({ type: "trace_result", reqId: message.reqId, conversationId: conv.id, open: message.open, export: message.export, error: error instanceof Error ? error.message : String(error) });
 		}
@@ -1658,8 +1910,35 @@ export class ClientSession {
 	}
 
 	private readonly recalledQueues = new Map<string, Extract<ServerMessage, { type: "queue_recalled" }>>();
+	private readonly recalledHandoffs = new Map<string, () => void>();
+	recoverHandoffInput(msg: Extract<ClientMessage, { type: "recover_handoff_input" }>) {
+		const conv = this.conv, file = conv.session.sessionFile;
+		if (!file || this.drainingHandoffs.has(conv) || conv.id !== msg.conversationId || conv.session.sessionId !== msg.sessionId) return;
+		const input = this.handoffs.pending(this.clientId, file)[0];
+		if (input?.status !== "delivering" || msg.requestId !== input.requestId) return;
+		const requestId = "handoff-restore-" + input.requestId;
+		if (msg.action === "retry") {
+			if (this.recalledHandoffs.has(requestId)) return;
+			this.handoffs.retry(input);
+			void this.drainHandoff(conv);
+			return;
+		}
+		if (msg.action !== "withdraw") return;
+		const text = [input.text, ...(input.frozenExcerpts ?? []).filter(value => value != null)].join("\n\n");
+		const attachments = input.attachments?.filter((_, index) => input.frozenExcerpts?.[index] == null);
+		const result = { type: "queue_recalled" as const, conversationId: conv.id, requestId, text, images: [], attachments };
+		this.recalledQueues.set(requestId, result);
+		this.recalledHandoffs.set(requestId, () => {
+			this.handoffs.finish(input);
+			setImmediate(() => void this.drainHandoff(conv));
+		});
+		this.emit(result);
+	}
 	acknowledgeQueueRecall(conversationId: string, requestId: string): void {
-		if (this.recalledQueues.get(requestId)?.conversationId === conversationId) this.recalledQueues.delete(requestId);
+		if (this.recalledQueues.get(requestId)?.conversationId !== conversationId) return;
+		this.recalledQueues.delete(requestId);
+		const finish = this.recalledHandoffs.get(requestId);
+		if (finish) { finish(); this.recalledHandoffs.delete(requestId); this.flushSnapshot(); }
 	}
 	recallQueue(conversationId: string, requestId: string): void {
 		const conv = this.convs.get(conversationId);
@@ -1783,6 +2062,7 @@ export class ClientSession {
 	}
 
 	private scheduleSnapshot(): void {
+		for (const conv of this.convs.values()) if (this.handoffRequests.has(conv) && !this.handoffControllers.has(conv)) setImmediate(() => void this.tryHandoff(conv));
 		if (this.snapshotTimer || this.disposed) return;
 		// During active streaming the deltas carry live rendering — full snapshots
 		// are just a periodic reconciliation checkpoint, so send them far less
@@ -1797,7 +2077,15 @@ export class ClientSession {
 		}, interval);
 	}
 
-	private async exportSession(context: { conversationId: string; requestId: string }, format: SessionExportFormat, original = false): Promise<void> {
+	async exportTraceChain(message: Extract<ClientMessage, { type: "trace_chain_export" }>) {
+		if (this.convs.get(message.conversationId)?.session.sessionId !== message.sessionId) {
+			this.emit({ type: "notice", conversationId: message.conversationId, level: "error", text: "Trace 会话已切换，请刷新后重试。 / Trace session changed; refresh and retry." });
+			return;
+		}
+		await this.exportSession(message, message.format === "html" ? "trace-chain-html" : "trace-chain");
+	}
+
+	private async exportSession(context: { conversationId: string }, format: SessionExportFormat, original = false): Promise<void> {
 		const conv = this.convs.get(context.conversationId);
 		if (this.disposed || !conv || this.activeId !== conv.id) {
 			this.emit({ type: "notice", conversationId: context.conversationId, level: "error", text: "导出对话不可用" });
@@ -1808,11 +2096,12 @@ export class ClientSession {
 		try {
 			const download = await this.sessionExports.create(this.clientId, conv.id, session, format, () =>
 				!this.disposed && this.activeId === conv.id && this.convs.get(conv.id) === conv && conv.session === session && session.sessionId === sessionId,
-				original ? summary => conv.webUi.confirm("导出原文 / Export original", `原文可能包含凭据。仅确认本次内容，60 秒后失效。 / Original may contain credentials. This confirmation expires in 60 seconds.\n${JSON.stringify(summary.counts)}`, { timeout: 60_000 }) : undefined);
+				original ? summary => conv.webUi.confirm("导出原文 / Export original", `原文可能包含凭据。仅确认本次内容，60 秒后失效。 / Original may contain credentials. This confirmation expires in 60 seconds.\n${JSON.stringify(summary.counts)}`, { timeout: 60_000 }) : undefined,
+				id => this.executionTraces.reportSession(id));
 			this.emit({ type: "session_export", conversationId: conv.id, sessionId, token: download.token, name: download.name, format });
 			this.emit({
 				type: "notice", conversationId: conv.id, level: "info",
-				text: `${original ? "原文导出 / Original export" : "脱敏导出 / Redacted export"} · ${JSON.stringify(download.redaction.counts)} · ${download.redaction.replacements} 处 / occurrences. ${format === "html" ? "包含完整会话树 / Includes the full session tree." : "仅当前分支 / Current branch only."}`,
+				text: `${original ? "原文导出 / Original export" : "脱敏导出 / Redacted export"} · ${JSON.stringify(download.redaction.counts)} · ${download.redaction.replacements} 处 / occurrences. ${format === "conversation" || format === "trace-chain" || format === "trace-chain-html" ? "包含所有会话段 / Includes all sessions." : format === "html" ? "包含完整会话树 / Includes the full session tree." : "仅当前分支 / Current branch only."}`,
 			});
 		} catch (error) {
 			this.emit({ type: "notice", conversationId: conv.id, level: "error", text: `导出会话失败：${(error as Error).message}` });
@@ -2114,6 +2403,7 @@ export class ClientSession {
 		onAccepted?: (ok: boolean) => void,
 		onReceipt?: (result: PromptResult) => void,
 		fromQueue?: DeferredKnowledgePrompt,
+		fromInbox = false,
 	): Promise<void> {
 		const conv = this.conv;
 		const receiptSessionId = conv.session.sessionId;
@@ -2130,6 +2420,39 @@ export class ClientSession {
 			if (requestId) (onReceipt ?? (result => this.emit(result)))({ type: "prompt_result", requestId, conversationId: conv.id, sessionId: receiptSessionId, ok, commandExecuted, attachmentsConsumed: ok && !commandExecuted, receipt: ok ? "accepted" : sideEffectsStarted ? "unknown" : "rejected" });
 			onAccepted?.(ok);
 		};
+		const file = conv.session.sessionFile;
+		const manual = !conv.wiki && /^\/skill:handoff(?:\s|$)/.test(text.trim());
+		if (file && this.handoffs.active(file) !== file) {
+			acknowledge(false);
+			this.emitNotice("warning", "该会话已交接，请重新打开当前会话。");
+			return;
+		}
+		if (manual) {
+			if (!file || !conv.session.messages.some(item => item.role === "user") || !conv.session.resourceLoader.getSkills().skills.some(item => item.name === "handoff")) {
+				acknowledge(false); this.emitNotice("warning", "当前会话没有可交接内容或未加载 Handoff。"); return;
+			}
+			this.handoffRequests.set(conv, { focus: text.trim().slice(14).trim(), manual: true, settled: true, sessionId: conv.session.sessionId });
+			acknowledge(true, true);
+			if (!this.canHandoff(conv)) this.emitNotice("info", "交接已排队，等待当前会话空闲。");
+			await this.tryHandoff(conv);
+			return;
+		}
+		if (file && !fromInbox && (this.handoffs.busy.has(file) || this.drainingHandoffs.has(conv) || this.handoffs.pending(this.clientId, file).length > 0)) {
+			try {
+				const resolved = resolveNativeAttachments(conv.session, attachments);
+				validateEditorSnapshots(conv.cwd, resolved);
+				this.handoffs.enqueue({ client: this.clientId, requestId: requestId ?? randomUUID(), source: file, text, attachments: resolved, frozenExcerpts: resolved?.map(item => frozenAttachmentText(item) ?? null), queue });
+			} catch (error) {
+				acknowledge(false);
+				this.emitNotice("error", String(error));
+				return;
+			}
+			acknowledge(true);
+			this.emitNotice("info", "消息已排队，交接结束后发送。");
+			if (!this.handoffs.busy.has(file)) setImmediate(() => void this.drainHandoff(conv));
+			return;
+		}
+		if (!conv.wiki) this.handoffs.remember(this.handoffSelectionKey(conv.cwd), file);
 		const holdForKnowledge = !!knowledge || !!conv.knowledge.active || this.preparingKnowledge.has(conv) || conv.knowledge.pending.length > 0;
 		if (!fromQueue && holdForKnowledge && (this.submitting.has(conv) || conv.knowledge.draining || conv.knowledge.active || conv.knowledge.pending.length || conv.session.isStreaming || conv.runRecovery?.pending || conv.knowledge.nativeSteering.length || conv.knowledge.nativeFollowUp.length || (knowledge && conv.tree?.busy))) {
 			if (this.quiesceBlocked()) { acknowledge(false); return; }
@@ -2253,6 +2576,7 @@ export class ClientSession {
 		} finally {
 			const remaining = (this.submitting.get(conv) ?? 1) - 1;
 			if (remaining) this.submitting.set(conv, remaining); else this.submitting.delete(conv);
+			if (this.handoffRequests.has(conv)) setImmediate(() => void this.tryHandoff(conv));
 			if (this.preparingKnowledge.get(conv) === preparation) this.preparingKnowledge.delete(conv);
 			this.scheduleKnowledgeDrain(conv);
 		}
@@ -2292,6 +2616,8 @@ export class ClientSession {
 	 * overnight. The notice fires only on the forced-reset path.
 	 */
 	async abort(): Promise<void> {
+		this.handoffRequests.delete(this.conv);
+		this.handoffControllers.get(this.conv)?.abort();
 		stopRequestCommands(this.conv.session.sessionManager);
 		// 只停止当前智能体运行。
 		const conv = this.conv;
@@ -2790,6 +3116,8 @@ export class ClientSession {
 		if (!this.convs.has(id) || id === this.activeId) return;
 		const displaced = this.displaceActive();
 		this.activeId = id;
+		if (!this.conv.wiki) this.handoffs.remember(this.handoffSelectionKey(this.conv.cwd), this.conv.session.sessionFile);
+		setImmediate(() => void this.drainHandoff(this.conv));
 		this.scheduleKnowledgeDrain(this.conv);
 		this.cwd = this.conv.cwd;
 		// All listed conversations share the current project's cwd, so this is
@@ -2928,8 +3256,11 @@ export class ClientSession {
 			}
 			// Warm, idle runtimes are caches, not active use. Protect actual work
 			// before releasing any matching runtimes and deleting the transcript.
+			const activePath = this.handoffs.active(abs);
+			this.handoffs.assertInboxEmpty(activePath);
+			if (this.handoffs.busy.has(activePath) || [...this.handoffs.peers].some(blocks => blocks !== this.peerBlocksHandoff && blocks(activePath))) throw Error("Conversation in use");
 			const owners = [...this.convs.values()].filter((conv) =>
-				conv.session.sessionFile && resolve(conv.session.sessionFile) === abs);
+				conv.session.sessionFile && this.handoffs.active(conv.session.sessionFile) === activePath);
 			for (const conv of owners) {
 				if (
 					conv.session.isStreaming ||
@@ -2968,6 +3299,7 @@ export class ClientSession {
 				}
 			}
 			await Promise.all(owners.map((conv) => this.removeConversation(conv.id)));
+			this.handoffs.removeChain(abs);
 			rmSync(abs, { force: true });
 			this.emitConversations();
 			await this.refreshSessions();
@@ -3024,11 +3356,12 @@ export class ClientSession {
 				});
 				return;
 			}
+			const activeFile = this.handoffs.active(abs);
 			const trimmed = name.trim().slice(0, 120);
 			// A live conversation holds its own SessionManager on this file;
 			// append through that one so the two don't fight over the tail.
 			const liveConv = [...this.convs.values()].find(
-				(conv) => conv.session.sessionFile === abs,
+				(conv) => conv.session.sessionFile === activeFile,
 			);
 			if (liveConv) {
 				liveConv.tree?.assertWritable();
@@ -3036,7 +3369,7 @@ export class ClientSession {
 				liveConv.title = trimmed || conversationTitle(liveConv.session);
 				this.emitConversations();
 			} else {
-				SessionManager.open(abs).appendSessionInfo(trimmed);
+				SessionManager.open(activeFile).appendSessionInfo(trimmed);
 			}
 			await this.refreshSessions();
 		} catch (err) {
@@ -3068,7 +3401,7 @@ export class ClientSession {
 		let previousCwd = this.cwd;
 		let previousListed = false;
 		try {
-			const targetPath = resolve(path);
+			const targetPath = this.handoffs.active(path);
 
 			// A session may already be open in the running-conversation map. Reuse it
 			// instead of creating a second writer for the same JSONL transcript.
@@ -3083,7 +3416,8 @@ export class ClientSession {
 
 			const sourceStat = statSync(targetPath);
 			if (!sourceStat.isFile() || sourceStat.size === 0) throw new Error("会话文件已失效，请刷新历史列表。");
-			const sessionManager = SessionManager.open(targetPath);
+			const base = this.handoffs.ancestors(targetPath)[0]?.source;
+			const sessionManager = SessionManager.open(targetPath, base ? dirname(base) : undefined);
 			const targetCwd = sessionManager.getCwd();
 			if (!isSessionDirectory(targetCwd)) throw new Error("原项目目录已失效，请恢复原目录后重新打开此会话。");
 			const conversationId = this.nextConversationId();
@@ -3445,7 +3779,7 @@ export class ClientSession {
 					{
 						cwd: abs,
 						agentDir: this.agentDir,
-						sessionManager: SessionManager.continueRecent(abs),
+						sessionManager: this.resumeHandoff(SessionManager.continueRecent(abs)),
 					},
 				);
 				const conv = this.makeConversation(newRuntime, conversationId);
@@ -3473,7 +3807,7 @@ export class ClientSession {
 			this.files.unwatchGit();
 			this.files.unwatchDir();
 			if (source !== "ui") {
-				try { this.session.sessionManager.appendCustomEntry("pi-harness:cwd-switch", { cwd: abs }); }
+				try { this.conv.tree?.assertWritable(); this.session.sessionManager.appendCustomEntry("pi-harness:cwd-switch", { cwd: abs }); }
 				catch { /* A transcript write failure must not turn a completed switch into an error. */ }
 			}
 			const preparedAt = Date.now();
@@ -3660,11 +3994,14 @@ export class ClientSession {
 	}
 
 	async dispose(): Promise<void> {
+		for (const conv of this.convs.values()) this.handoffControllers.get(conv)?.abort();
 		this.sourceUnbind?.();
 		this.sessionExports.dispose();
 
 		ClientSession.liveClients.delete(this.clientId);
 		this.disposed = true;
+		this.handoffs.peers.delete(this.peerBlocksHandoff);
+		this.handoffs.listeners.delete(this.handoffSettingsChanged);
 		this.codeSearch.cancel();
 		// Service shutdown is one of the few legitimate PTY release points.
 		this.terminalRegistry.closeAll();

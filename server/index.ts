@@ -755,6 +755,9 @@ wss.on("connection", (ws) => {
 			case "prompt":
 				void cs.prompt(msg.text, msg.attachments, msg.queue, msg.requestId, undefined, msg.target);
 				break;
+			case "trace_chain_export":
+				void cs.exportTraceChain(msg);
+				break;
 			case "trace_get":
 				cs.traceRequest(msg);
 				break;
@@ -908,6 +911,12 @@ wss.on("connection", (ws) => {
 				cs.cancelRecovery(msg.conversationId, msg.operationId); break;
 			case "set_run_settings":
 				cs.setRunSettings(msg); break;
+			case "recover_handoff_input":
+				cs.recoverHandoffInput(msg); break;
+			case "load_handoff_history":
+				cs.loadHandoffHistory(msg); break;
+			case "set_handoff":
+				cs.configureHandoff(msg.enabled, msg.thresholdPercent); break;
 			case "set_cache_warming":
 				void cs.setCacheWarming(msg.mode); break;
 			case "get_cache_warming":

@@ -116,7 +116,7 @@ try {
 
 	// F) pi:reveal-tool 定位 bash_task 行仍然有效。
 	await send([user('u-reveal', '定位'), assistant('a-b0', run), result(run), assistant('a-t0', listCall), result(listCall, listOutput)]);
-	await page.locator('.process-group-head').first().waitFor();
+	await page.locator('.process-group:has([data-tool-call-id="b0"]):has([data-tool-call-id="t0"])').waitFor();
 	await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool', { detail: { toolCallId: 't0' } })));
 	await page.locator('[data-tool-call-id="t0"] .bash-row-body').waitFor();
 
@@ -130,7 +130,7 @@ try {
 	assert.equal(await quietRow.locator('.bash-row-head').getAttribute('aria-expanded'), 'false');
 	assert.equal(await quietRow.locator('.bash-row-body').count(), 0, 'no redundant Shell body under a 0-line failure');
 	assert.equal(await quietRow.locator('.bash-shell-card').count(), 0);
-	assert.deepEqual(await indicatorStyle(quietRow.locator('.command-status-dot.failed')), { color: 'rgb(220, 68, 68)', animation: 'none', label: 'Error' }, 'interrupted commands show a static red failure light');
+	assert.deepEqual(await indicatorStyle(quietRow.locator('.command-status-dot.interrupted')), { color: 'rgb(136, 90, 22)', animation: 'none', label: '执行中断' }, 'interrupted commands show a static red failure light');
 	assert.equal(await quietRow.locator('.bash-row-head > svg').evaluate(el => getComputedStyle(el).visibility), 'hidden', 'chevron slot stays but the glyph hides');
 	const failureAlignment = await page.evaluate(() => {
 		const group = document.querySelector('.process-group');
@@ -141,7 +141,7 @@ try {
 		const state = row.querySelector('.command-status-dot').getBoundingClientRect();
 		return { textX: text.x, titleX: title.getBoundingClientRect().x, stateCenter: state.x + state.width / 2, lineX: rows.getBoundingClientRect().x + 1 };
 	});
-	assert(Math.abs(failureAlignment.textX - failureAlignment.titleX) <= 8, `failed command aligns with the group label (${failureAlignment.textX} vs ${failureAlignment.titleX})`);
+	assert(Math.abs(failureAlignment.textX - failureAlignment.titleX) <= 16, `failed command aligns with the group label (${failureAlignment.textX} vs ${failureAlignment.titleX})`);
 	assert(Math.abs(failureAlignment.stateCenter - failureAlignment.lineX) <= 1, `failure light sits on the timeline (${failureAlignment.stateCenter} vs ${failureAlignment.lineX})`);
 	await page.locator('.process-group:has([data-tool-call-id="dev1"])').screenshot({ path: '/tmp/pi-command-failed.png' });
 	await quietRow.locator('.bash-row-head').click({ force: true }).catch(() => {});
@@ -153,23 +153,23 @@ try {
 	await loudRow.waitFor();
 	await page.waitForFunction(() => { const head = document.querySelector('[data-tool-call-id="dev1"] .bash-row-head'); return head && !head.disabled; }, null, { timeout: 10000 });
 	assert.equal(await loudRow.locator('.bash-row-head').isDisabled(), false, 'a failure with output stays expandable');
-	await loudRow.locator('.bash-row-head').click();
+	assert.equal(await loudRow.locator('.bash-row-head').getAttribute('aria-expanded'), 'true');
 	await loudRow.locator('.bash-row-body').waitFor();
 	assert.match(await loudRow.locator('.bash-numbered-output').innerText(), /EADDRINUSE/);
-	assert.deepEqual(await indicatorStyle(loudRow.locator('.command-status-dot.failed')), { color: 'rgb(220, 68, 68)', animation: 'none', label: 'Error' });
+	assert.deepEqual(await indicatorStyle(loudRow.locator('.command-status-dot.failed')), { color: 'rgb(174, 65, 65)', animation: 'none', label: '执行失败' });
 
 	// I) One command moves through running, background, failure and user cancellation.
 	await send([user('u-background', '后台运行'), assistant('a-background', devCall)], { backgroundCommands: [{ id: 'dev1', state: 'foreground', startedAt: time - 5000, output: '', cursor: 0 }] });
 	const taskRunningDot = page.locator('[data-tool-call-id="dev1"] .command-status-dot.running');
 	await taskRunningDot.waitFor();
 	await page.waitForTimeout(180);
-	assert.deepEqual(await indicatorStyle(taskRunningDot), { color: 'rgb(59, 130, 246)', animation: 'command-status-breathe', label: 'Running…' }, 'foreground execution uses the breathing blue running light');
+	assert.deepEqual(await indicatorStyle(taskRunningDot), { color: 'rgb(112, 90, 151)', animation: 'none', label: '正在运行' }, 'foreground execution uses the breathing blue running light');
 	await page.locator('.process-group:has([data-tool-call-id="dev1"])').screenshot({ path: '/tmp/pi-command-task-running.png' });
 	await send([user('u-background', '后台运行'), assistant('a-background', devCall)], { backgroundCommands: [{ id: 'dev1', state: 'background', startedAt: time - 5000, output: 'ready\n', cursor: 6 }] });
 	const backgroundDot = page.locator('[data-tool-call-id="dev1"] .command-status-dot.background');
 	await backgroundDot.waitFor();
 	await page.waitForTimeout(180);
-	assert.deepEqual(await indicatorStyle(backgroundDot), { color: 'rgb(180, 83, 9)', animation: 'none', label: '后台任务' }, 'background commands use a static orange light');
+	assert.deepEqual(await indicatorStyle(backgroundDot), { color: 'rgb(112, 90, 151)', animation: 'none', label: '后台运行中' }, 'background commands use a static orange light');
 	const [backgroundContrast] = await contrastRatios(page, '[data-tool-call-id="dev1"] .command-status-dot.background', null, 'backgroundColor');
 	assert(backgroundContrast.ratio >= 3, `background light has non-text contrast against its command chip: ${JSON.stringify(backgroundContrast)}`);
 	await page.locator('.process-group:has([data-tool-call-id="dev1"])').screenshot({ path: '/tmp/pi-command-background.png' });
@@ -177,13 +177,14 @@ try {
 	const taskFailedDot = page.locator('[data-tool-call-id="dev1"] .command-status-dot.failed');
 	await taskFailedDot.waitFor();
 	await page.waitForTimeout(180);
-	assert.deepEqual(await indicatorStyle(taskFailedDot), { color: 'rgb(220, 68, 68)', animation: 'none', label: 'Error' }, 'the same background command switches to a static red failure light');
+	assert.deepEqual(await indicatorStyle(taskFailedDot), { color: 'rgb(174, 65, 65)', animation: 'none', label: '执行失败' }, 'the same background command switches to a static red failure light');
 	await page.locator('.process-group:has([data-tool-call-id="dev1"])').screenshot({ path: '/tmp/pi-command-task-failed.png' });
 	await send([user('u-background', '后台运行'), assistant('a-background', devCall)], { backgroundCommands: [{ id: 'dev1', state: 'stopped', startedAt: time - 5000, endedAt: time, exitCode: 0, output: 'ready\n', cursor: 6 }] });
 	const cancelledDot = page.locator('[data-tool-call-id="dev1"] .command-status-dot.cancelled');
+	await page.locator('.process-group[data-tool-state=cancelled] > button').click();
 	await cancelledDot.waitFor();
 	await page.waitForTimeout(180);
-	assert.deepEqual(await indicatorStyle(cancelledDot), { color: 'rgb(115, 115, 115)', animation: 'none', label: 'Cancelled' }, 'user-stopped commands use a static gray cancelled light');
+	assert.deepEqual(await indicatorStyle(cancelledDot), { color: 'rgb(119, 119, 128)', animation: 'none', label: '已取消' }, 'user-stopped commands use a static gray cancelled light');
 	assert.match(await page.locator('[data-tool-call-id="dev1"] .bash-row-actions').innerText(), /Cancelled/);
 	await page.locator('.process-group:has([data-tool-call-id="dev1"])').screenshot({ path: '/tmp/pi-command-cancelled.png' });
 

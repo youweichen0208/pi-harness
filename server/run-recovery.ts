@@ -18,6 +18,7 @@ interface RecoveryHost {
 	current(): boolean;
 	admitted(): boolean;
 	changed(): void;
+	afterRecovery?(): void;
 	interrupt(): Promise<void>;
 	/** Acquire the same model/configuration admission used by ordinary prompts. */
 	prepare(): Promise<() => void>;
@@ -178,7 +179,7 @@ export class RunRecoveryCoordinator {
 		// registered in that callback, which would make abort wait for the retry.
 		this.timer = setTimeout(() => {
 			this.timer = undefined;
-			void this.afterSettled(epoch, root).catch(() => { if (this.epoch === epoch && this.rootId() === root && !this.cancelled) this.fail("length"); });
+			void this.afterSettled(epoch, root).catch(() => { if (this.epoch === epoch && this.rootId() === root && !this.cancelled) this.fail("length"); }).finally(() => this.host.afterRecovery?.());
 		}, 0);
 	}
 	private async afterSettled(epoch: number, root: string): Promise<void> {

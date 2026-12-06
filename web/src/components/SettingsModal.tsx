@@ -50,7 +50,7 @@ export function SettingsModal({ chat, send, onClose, onInstallPiCli, initialTab 
 					{!settings ? <p>{t("loading")}</p> : <>
 						{tab !== "appearance" && <label className="tree-edit-preference"><input type="checkbox" checked={settings.editResendNewSession ?? false} onChange={event => send({ type: "set_settings", editResendNewSession: event.target.checked })} />{t("treeEditNewSession")}</label>}
 						{tab === "prompt" && chat.state && <SystemPromptPanel key={`${chat.state.cwd}:${chat.state.conversationId}`} cwd={chat.state.cwd} conversationId={chat.state.conversationId} />}
-						{tab === "appearance" && <AppearancePanel />}
+						{tab === "appearance" && <AppearancePanel fullTools={settings.toolsWrap} onFullToolsChange={toolsWrap => send({ type: "set_settings", toolsWrap })} />}
 						{tab === "advanced" && <label>{t("thinkingFallbackSetting")} <select value={settings.thinkingMode ?? "auto"} disabled={!chat.ready} onChange={event => send({ type: "set_thinking_mode", mode: event.target.value as import("../types").ThinkingSetting })}>
 							<option value="auto">{t("thinkingAuto")}</option>
 							{Object.entries(effortLabels).map(([level, key]) => <option key={level} value={level}>{t(key)}</option>)}

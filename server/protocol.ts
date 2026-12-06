@@ -153,6 +153,7 @@ export type ThinkingSetting = "auto" | "off" | "minimal" | "low" | "medium" | "h
 export interface ThinkingStatus { mode: "auto" | "level" | "adaptive" | "single" | "fixed"; level?: string }
 
 export interface UiMessage {
+	archived?: boolean;
 	thinkingLevel?: string;
 	origin?: "auto-reminder" | "auto-recovery";
 	autoRecovery?: { reason: "repetition" | "no-text" | "length"; attempt: number; limit: number };
@@ -276,7 +277,7 @@ export interface UiTraceMetric {
 	reason?: string;
 }
 export interface UiTraceRequest {
-	purpose?: "compaction" | "thinking-classification";
+	purpose?: "compaction" | "thinking-classification" | "handoff";
 	classificationReason?: string;
 	thinkingLevel?: string;
 	observationSource?: "summary_stream" | "classification";
@@ -328,7 +329,7 @@ export interface UiTraceCompaction {
 	nextNativeInput?: number;
 }
 export interface UiTraceRun {
-	purpose?: "compaction";
+	purpose?: "compaction" | "handoff";
 	compactions?: UiTraceCompaction[];
 	backgroundSpans?: BackgroundSpan[];
 	runId: string;
@@ -383,8 +384,8 @@ export interface UiTraceSnapshot {
 	persistence: { state: "ready" | "degraded"; error?: string; appendAttempts?: number; appendedRecords?: number; compactions?: number; prunedFiles?: number };
 	privacy: { containsMessageContent: false; anonymous: false; notice: string };
 }
-export type TraceResult = { type: "trace_result"; reqId: string; conversationId: string; open?: boolean; export?: "html" | "json"; trace?: UiTraceSnapshot; error?: string };
-export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" };
+export type TraceResult = { type: "trace_result"; reqId: string; conversationId: string; open?: boolean; export?: "html" | "json"; activeSessionId?: string; archiveIds?: string[]; archiveMessages?: UiMessage[]; trace?: UiTraceSnapshot; error?: string };
+export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" | "conversation" | "trace-chain" | "trace-chain-html" };
 
 export type EngineeringTodoStatus = "pending" | "in_progress" | "completed" | "cancelled";
 export interface EngineeringTodo {
@@ -426,13 +427,14 @@ export interface RemoteNodeState {
 	nodeId?: string;
 }
 export interface UiState {
+	handoffHistory?: { conversationKey: string; version: number; loaded: number; uncertain: number; uncertainRequestId?: string; pending: boolean };
 	backgroundCommands?: BackgroundCommand[];
 	engineeringTodo: EngineeringTodo | null;
 	engineeringRequestId?: string | null;
 	tree?: UiTreeState;
 	recovery?: UiRecovery;
 	runRecovery?: UiRunRecovery | null;
-	runSettings?: { autoCompaction: boolean; autoRetry: boolean; repetitionProtection: boolean; cacheWarming?: CacheWarmingMode };
+	runSettings?: { handoff?: { enabled: boolean; thresholdPercent: number }; autoCompaction: boolean; autoRetry: boolean; repetitionProtection: boolean; cacheWarming?: CacheWarmingMode };
 	clientId: string;
 	cwd: string;
 	/** Canonical workspace key backing the terminal panel (realpath of cwd).
@@ -609,7 +611,8 @@ export type PromptResult = { type: "prompt_result"; requestId: string; ok: boole
 
 export type ClientMessage =
 	| PlaygroundChatRequest
-	| { type: "trace_get"; reqId: string; conversationId: string; open?: boolean; export?: "html" | "json" }
+	| { type: "trace_chain_export"; format?: "html" | "json"; conversationId: string; sessionId: string }
+	| { type: "trace_get"; reqId: string; conversationId: string; archiveId?: string; open?: boolean; export?: "html" | "json" }
 	| { type: "recall_queue"; conversationId: string; requestId: string }
 	| { type: "queue_recall_ack"; conversationId: string; requestId: string }
 	| TreeRequest
@@ -739,6 +742,9 @@ export type ClientMessage =
 	| { type: "complete_path"; path: string }
 	| { type: "cancel_recovery"; conversationId: string; operationId: string }
 	| { type: "set_run_settings"; conversationId: string; autoCompaction?: boolean; autoRetry?: boolean; repetitionProtection?: boolean }
+	| { type: "recover_handoff_input"; conversationId: string; sessionId: string; requestId: string; action: "withdraw" | "retry" }
+	| { type: "load_handoff_history"; conversationId: string; sessionId: string; loaded: number }
+	| { type: "set_handoff"; enabled: boolean; thresholdPercent: number }
 	| { type: "set_cache_warming"; mode: CacheWarmingMode }
 	| { type: "get_cache_warming"; conversationId: string }
 	| { type: "dialog_response"; conversationId: string; id: string; value: string | boolean | null }
@@ -1334,7 +1340,7 @@ export type ServerMessage =
 			type: "tool_status";
 			skill?: { name: string; path: string };
 			conversationId?: string;
-			/** Nested calls also send a start status before their eventual end. */
+			/** A start notification carries true. The matching end carries false. */
 			running?: boolean;
 			argumentsText?: string;
 			parentToolCallId?: string;

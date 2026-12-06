@@ -100,6 +100,8 @@ SDK `tool_execution_update.partialResult` 是累计输出快照，服务端发�
 
 ### 工具结束实时状态（`tool_status`）
 
+普通聊天在工具真正开始时复用现有 `tool_status` 发送 `running: true`。顶层调用的开始通知只携带身份与状态，嵌套调用沿用已有参数摘要。结束通知为 `running: false`，结果到达前工具行显示执行已结束，后台命令优先使用对应进程的生命周期。
+
 服务端 `onEvent` 监听 `tool_execution_start/end`（AI 调工具路径，注意区别于 `bash_execution_update`——那是 `!cmd`/终端直接执行路径专属）。`tool_execution_end` 触发时立即推 `tool_status`（toolCallId/toolName/isError/exitCode/durationMs），**先于** toolResult 快照落盘——浏览器 tool 卡片随即从「执行中」切到「已结束 · 等模型 · 耗时」，一眼区分「命令还在跑」vs「命令完了在等模型响应」。退出码统一优先读取 `structuredContent.exit_code`（含 0），其次是旧 `details.exitCode`，仅旧错误结果回退文本正则；`tool_execution_start` 时刻记在 `conv.toolStartTimes`（按对话隔离）算真实执行耗时。前端状态回落到权威 toolResult；`toolStatuses` 在结果落盘后清除，仅为 27a 命令卡保留当前 transcript 中 bash 的实测耗时，切换会话或工具移出 transcript 时清除。历史无计时记录时显示未知，不估算执行用时。
 
 ### Agent Execution Trace（默认开启）
@@ -112,7 +114,7 @@ SDK `tool_execution_update.partialResult` 是累计输出快照，服务端发�
 
 内置浏览器发现快照已失效时，工具结束记录使用 `status: "stale_snapshot"`、`isError: false`，保留本次耗时。模型需重新读取页面或截图。缺少必填参数和真正的执行异常仍按 SDK 错误处理。
 
-协议 v62 的 `trace_get`/`trace_result` 只读当前 conversation 所属 session 的内存与持久化记录。顶栏 Trace 和 `/trace` 打开 `TraceWorkbench`：run 筛选、聚合指标、模型／工具／宿主时间线及调度 gap；运行中每 2 秒刷新。`/trace-export` 和标题栏 HTML 按钮下载包含 transcript 与 Trace 的本地静态 HTML；所有不可信字段均转义，CSP 禁止脚本与外部资源。`/trace-export json` 或 JSON 按钮只下载 trace metadata，明确标注非匿名；与 OMP 的 transcript/Timeline/Trace 导出相似，但本实现额外区分 onEvent、snapshot 与 WS 宿主归因，不提供公网分享。
+协议 v74 的 `trace_get` 默认读取当前原生 Session。响应按交接顺序列出历史段标识；选择历史段时服务端从当前对话的祖先链解析标识，读取该 Session 的 Trace 与交接时分支上的正文。单段导出使用面板选中段，普通斜杠导出使用当前段。协议 v75 的整链导出按钮及 `/trace-export conversation` 按最早祖先到当前段的顺序，将各段详细 Trace 脱敏后逐段写入同一 JSON 的 `sessions` 数组，复用受控临时下载。协议 v76 支持 `/trace-export conversation html` 和面板 HTML 下载，逐段写入离线时间线与转义后的详细元数据，复用单段 HTML 的运行视图和 CSP。两种整链格式均只含调用元数据；当前段与祖先段均按 sessionId 读取全部保留 run，历史重开后的新 conversationId 不再过滤旧 run。过期 `trace_chain_export.sessionId` 返回明确错误通知，不生成下载。顶栏 Trace 和 `/trace` 打开 `TraceWorkbench`：run 筛选、聚合指标、模型／工具／宿主时间线及调度 gap；运行中每 2 秒刷新。`/trace-export` 和标题栏 HTML 按钮下载包含 transcript 与 Trace 的本地静态 HTML；所有不可信字段均转义，CSP 禁止脚本与外部资源。`/trace-export json` 或 JSON 按钮只下载 trace metadata，明确标注非匿名；与 OMP 的 transcript/Timeline/Trace 导出相似，但本实现额外区分 onEvent、snapshot 与 WS 宿主归因，不提供公网分享。
 
 协议 v64 增加 `session_export`。`/export`／`/export html` 调用原生 `exportToHtml()`，包含完整会话树、系统提示词和工具定义/结果，可能含其他分支及敏感上下文；`/export jsonl` 调用 `exportToJsonl()`，只包含当前分支。Web 不接受任意输出路径，`session-export.ts` 在生成前校验 client/conversation/session 归属、源文件大小、Entry 数和单客户端并发，再写入 `<dataDir>/exports/` 的唯一私有文件并检查最终大小。随机短期单次 token 绑定三类归属；HTTP 原子消费后以 attachment 文件流下载，完成、中断、超时、会话替换或 TTL 后清理，不能在应用 Origin 内预览执行 HTML。原生导出与 Trace 导出互不混用，均不调用模型。
 
@@ -346,3 +348,7 @@ Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 r
 ### 请求级思考档位
 
 原生会话在消费用户条目后决定出站档位。协议 v72、四入口隔离、固定回退、分类 Trace、按模型放行条件与实测记录见 [请求级思考档位](automatic-thinking.md)。
+
+### 普通对话自动交接
+
+协议 v77 的交接恢复操作绑定队首请求 ID。投递结果未知时，后续消息等待用户明确重试或撤回队首；删除保护覆盖持久收件箱。摘要使用源 Session 独立的 handoff Trace run。普通对话默认在 SDK 有效窗口使用率达到 50% 后等待稳定边界；用户也可通过 `/skill:handoff` 请求切换。宿主的续接判定完成事件与 SDK 的 settled 事件共同决定交接时机。交接中的输入由持久收件箱接收。恢复、历史分段与整聊 ZIP 契约见 [自动交接](changes/automatic-handoff.md)。

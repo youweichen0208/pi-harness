@@ -16,7 +16,7 @@ import { isSelectableProvider } from "./provider-catalog.js";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { reloadSession } from "./session-reload.js";
 import { bumpExtensionModuleCache } from "./extension-module-cache.js";
-import type { ServerMessage, SlashCommandInfo } from "./protocol.js";
+import type { ServerMessage, SessionExportResult, SlashCommandInfo } from "./protocol.js";
 import type {  } from "./plugins.js";
 
 /** ClientSession 提供给本服务的宿主能力（窄接口，便于独立测试）。 */
@@ -24,7 +24,7 @@ export interface SlashHost {
 	isModelVisible?: (provider: string) => boolean;
 	treeCommand?: (name: string, args: string, context: { conversationId: string; requestId: string }) => Promise<void>;
 	traceCommand?: (context: { conversationId: string; requestId: string }, format?: "html" | "json") => void;
-	exportCommand?: (context: { conversationId: string; requestId: string }, format: "html" | "jsonl", original?: boolean) => Promise<void>;
+	exportCommand?: (context: { conversationId: string; requestId: string }, format: SessionExportResult["format"], original?: boolean) => Promise<void>;
 	emit: (msg: ServerMessage) => void;
 	/** 当前工作目录（/cwd 无参数时回显）。 */
 	cwd: () => string;
@@ -59,8 +59,8 @@ export const NATIVE_COMMANDS: {
 }[] = [
 	{ name: "tree", description: "查看会话树与切换分支", descriptionEn: "Browse the session tree and switch branches" },
 	{ name: "trace", description: "查看当前会话执行时间线", descriptionEn: "Inspect the current session execution trace" },
-	{ name: "export", description: "原生导出会话：HTML 含完整会话树，jsonl 仅当前分支", descriptionEn: "Native session export: HTML includes the full tree; jsonl contains the current branch", argumentHint: "[html|jsonl]", argumentHintEn: "[html|jsonl]" },
-	{ name: "trace-export", description: "导出当前会话与 Trace；可用 json 仅导出 metadata", descriptionEn: "Export this session and trace; use json for metadata only", argumentHint: "[html|json]", argumentHintEn: "[html|json]" },
+	{ name: "export", description: "原生导出会话：HTML 含完整会话树，jsonl 仅当前分支", descriptionEn: "Native session export: HTML includes the full tree; jsonl contains the current branch", argumentHint: "[html|jsonl|conversation]", argumentHintEn: "[html|jsonl|conversation]" },
+	{ name: "trace-export", description: "导出当前会话与 Trace；可用 json 仅导出 metadata", descriptionEn: "Export this session and trace; use json for metadata only", argumentHint: "[html|json|conversation [html|json]]", argumentHintEn: "[html|json|conversation [html|json]]" },
 	{ name: "clone", description: "复制当前分支为新会话", descriptionEn: "Clone this branch into a new session" },
 	{ name: "fork", description: "选择用户消息派生新会话", descriptionEn: "Choose a user message to fork" },
 	{ name: "name", description: "重命名当前会话", descriptionEn: "Rename this session", argumentHint: "<名称>", argumentHintEn: "<name>" },
@@ -161,15 +161,19 @@ export class SlashCommandsService {
 				this.host.traceCommand?.(context);
 				return true;
 			case "trace-export":
+				if (/^conversation(?:\s+(?:html|json))?$/i.test(args.trim())) {
+					await this.host.exportCommand?.(context, /\shtml$/i.test(args.trim()) ? "trace-chain-html" : "trace-chain");
+					return true;
+				}
 				this.host.traceCommand?.(context, args.toLowerCase() === "json" ? "json" : "html");
 				return true;
 			case "export": {
 				const parts = args.trim().split(/\s+/).filter(Boolean);
 				const original = parts.at(-1) === "--original";
 				if (original) parts.pop();
-				const format = !parts.length || parts.length === 1 && parts[0] === "html" ? "html" : parts.length === 1 && parts[0] === "jsonl" ? "jsonl" : undefined;
+				const format = !parts.length || parts.length === 1 && parts[0] === "html" ? "html" : parts.length === 1 && parts[0] === "jsonl" ? "jsonl" : parts.length === 1 && parts[0] === "conversation" ? "conversation" : undefined;
 				if (!format) {
-					this.host.emit({ type: "notice", conversationId: context.conversationId, level: "error", text: "用法：/export [html|jsonl] [--original]。Web 导出仅支持受控下载，不接受文件路径。" });
+					this.host.emit({ type: "notice", conversationId: context.conversationId, level: "error", text: "用法：/export [html|jsonl|conversation] [--original]。Web 导出仅支持受控下载，不接受文件路径。" });
 					return true;
 				}
 				if (!this.host.exportCommand) throw new Error("Session export unavailable");

@@ -93,6 +93,7 @@
     "cross-spawn": "7.0.6",
     "electron-updater": "^6.0.0",
     "express": "^4.21.2",
+    "fflate": "0.8.2",
     "jsonc-parser": "^3.3.1",
     "katex": "0.19.1",
     "node-pty": "^1.1.0",

@@ -12,7 +12,7 @@ const LABELS = {
 	graphite: ["1e", "themeGraphite", "themeGraphiteNote"],
 } as const satisfies Record<Theme, readonly [string, string, string]>;
 
-export function AppearancePanel() {
+export function AppearancePanel({ fullTools, onFullToolsChange }: { fullTools: boolean; onFullToolsChange: (value: boolean) => void }) {
 	const t = useT();
 	const [bubble, setBubble] = useState(getBubbleColor);
 	const [state, setState] = useState<AppearanceState>(getAppearanceState);
@@ -51,6 +51,10 @@ export function AppearancePanel() {
 				<span className="bubble-color-preview" aria-hidden="true">{t("bubblePreview")}</span>
 				<span>{t(BUBBLE_LABELS[color])}</span>
 			</button>)}
+		</div>
+		<div className="appearance-follow">
+			<div><span>{t("toolsWrap")}</span><small>{t("toolsWrapDesc")}</small></div>
+			<button type="button" role="switch" className="appearance-switch" aria-label={t("toolsWrap")} aria-checked={fullTools} onClick={() => onFullToolsChange(!fullTools)}><span /></button>
 		</div>
 	</div>;
 }
