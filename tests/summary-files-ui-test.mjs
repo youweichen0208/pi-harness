@@ -19,25 +19,39 @@ mkdirSync(cwd, { recursive: true });
 const sessions = join(agent, "sessions", `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
 mkdirSync(sessions, { recursive: true });
 
+const readPaths = ["/Applications/pi.app/Contents/Resources/app/assets/skills/engineering/SKILL.md", join(cwd, "server/serialize.ts")];
 const summary = [
 	"## Goals",
 	"Keep the transcript readable.",
 	"",
 	"<read-files>",
-	join(cwd, "web/src/components/Message.tsx"),
-	join(cwd, "server/serialize.ts"),
+	...readPaths,
 	"</read-files>",
 	"",
 	"<modified-files>",
 	join(cwd, "server/protocol.ts"),
 	"</modified-files>",
 ].join("\n");
+const nativeRead = (index, parentId) => [
+	{ type: "message", id: `a-read-${index}`, parentId, timestamp: `2026-09-28T00:00:0${index + 1}.000Z`, message: {
+		role: "assistant", content: [{ type: "toolCall", id: `read-${index}`, name: "read", arguments: { path: readPaths[index] } }],
+		api: "openai-completions", provider: "fixture", model: "fixture",
+		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		stopReason: "toolUse", timestamp: Date.now(),
+	} },
+	{ type: "message", id: `r-read-${index}`, parentId: `a-read-${index}`, timestamp: `2026-09-28T00:00:0${index + 1}.500Z`, message: {
+		role: "toolResult", toolCallId: `read-${index}`, toolName: "read",
+		content: [{ type: "text", text: `HISTORICAL_READ_${index}\nconst line = ${index};\n` }], isError: false, timestamp: Date.now(),
+	} },
+];
 const id = "summary-files";
 writeFileSync(join(sessions, `2026-09-28T00-00-00-000Z_${id}.jsonl`), [
 	{ type: "session", version: 3, id, timestamp: "2026-09-28T00:00:00.000Z", cwd },
 	{ type: "message", id: "u1", parentId: null, timestamp: "2026-09-28T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text: "SUMMARY_FILES_FIXTURE" }], timestamp: Date.now() } },
-	{ type: "compaction", id: "c1", parentId: "u1", timestamp: "2026-09-28T00:00:02.000Z", summary, tokensBefore: 1234 },
-	{ type: "branch_summary", id: "b1", parentId: "c1", timestamp: "2026-09-28T00:00:03.000Z", fromId: "c1", summary: `Branch note.\n\n<modified-files>\n${join(cwd, "docs/ui-design.md")}\n</modified-files>` },
+	...nativeRead(0, "u1"),
+	...nativeRead(1, "r-read-0"),
+	{ type: "compaction", id: "c1", parentId: "r-read-1", timestamp: "2026-09-28T00:00:04.000Z", summary, tokensBefore: 1234 },
+	{ type: "branch_summary", id: "b1", parentId: "c1", timestamp: "2026-09-28T00:00:05.000Z", fromId: "c1", summary: `Branch note.\n\n<modified-files>\n${join(cwd, "docs/ui-design.md")}\n</modified-files>` },
 ].map((row) => JSON.stringify(row)).join("\n") + "\n");
 
 let server, browser;
@@ -83,19 +97,59 @@ try {
 	const groupLabels = await compaction.locator(".summary-files-label").allInnerTexts();
 	assert.deepEqual(groupLabels, ["修改文件", "读取文件"], "modified files sort before read files");
 	assert.deepEqual(await compaction.locator(".summary-files-count").allInnerTexts(), ["1", "2"]);
+	const activityColor = await page.evaluate(() => {
+		const probe = document.createElement("span");
+		probe.style.color = "var(--chat-activity-fg)";
+		probe.style.display = "none";
+		document.body.append(probe);
+		const color = getComputedStyle(probe).color;
+		probe.remove();
+		return color;
+	});
+	const headerColors = await compaction.locator(".summary-files-group > summary").evaluateAll((nodes) => nodes.map((node) => ({
+		label: getComputedStyle(node.querySelector(".summary-files-label")).color,
+		count: getComputedStyle(node.querySelector(".summary-files-count")).color,
+		chevron: getComputedStyle(node.querySelector(".summary-files-chevron")).color,
+	})));
+	for (const colors of headerColors) {
+		assert.equal(colors.label, activityColor, "summary file actions match tool activity colors");
+		assert.equal(colors.count, colors.label, "file counts inherit the group title color");
+		assert.equal(colors.chevron, colors.label, "the disclosure chevron matches the group title");
+	}
+	assert.equal(headerColors[1].label, headerColors[0].label, "modified and read group titles share one color");
+	const firstHeader = compaction.locator(".summary-files-group > summary").first();
+	await firstHeader.hover();
+	const hoverColors = await firstHeader.evaluate((node) => ({
+		label: getComputedStyle(node.querySelector(".summary-files-label")).color,
+		count: getComputedStyle(node.querySelector(".summary-files-count")).color,
+		chevron: getComputedStyle(node.querySelector(".summary-files-chevron")).color,
+	}));
+	assert.equal(hoverColors.count, hoverColors.label, "hover keeps the count and title colors together");
+	assert.equal(hoverColors.chevron, hoverColors.label, "hover keeps the chevron and title colors together");
+	assert.notEqual(hoverColors.label, headerColors[0].label, "hover still darkens the complete group header");
+	await page.mouse.move(0, 0);
 
-	// Absolute workspace paths are relativized; rows stay collapsed until expanded.
-	assert.equal(await compaction.locator(".summary-files-group").nth(1).locator(".summary-files-list").isVisible(), false, "file rows start collapsed");
-	await compaction.locator(".summary-files-group > summary").nth(1).click();
-	const rows = compaction.locator(".summary-files-group").nth(1).locator(".summary-files-list button");
+	// Historical Read results become the same open content cards as live tool rows.
+	const readGroup = compaction.locator(".summary-files-group").nth(1);
+	assert.equal(await readGroup.locator(".summary-files-list").isVisible(), false, "file rows start collapsed");
+	await readGroup.locator(":scope > summary").click();
+	const rows = readGroup.locator(".toolcall-read");
+	await rows.first().waitFor();
+	await readGroup.locator(".toolcall-read-card").nth(1).waitFor();
 	assert.equal(await rows.count(), 2);
-	assert.deepEqual(await rows.allInnerTexts(), ["web/src/components/Message.tsx", "server/serialize.ts"]);
-	assert.deepEqual(await rows.evaluateAll((nodes) => nodes.map((node) => node.title)), [join(cwd, "web/src/components/Message.tsx"), join(cwd, "server/serialize.ts")]);
+	const paths = rows.locator(".toolcall-read-title code");
+	assert.deepEqual(await paths.allInnerTexts(), readPaths);
+	assert.deepEqual(await paths.evaluateAll((nodes) => nodes.map((node) => node.title)), readPaths);
+	const readCards = rows.locator(".toolcall-read-card");
+	assert.match(await readCards.nth(0).innerText(), /HISTORICAL_READ_0/);
+	assert.match(await readCards.nth(1).innerText(), /HISTORICAL_READ_1/);
+	assert.equal(await readGroup.locator(".summary-files-path").count(), 0, "resolved reads show content instead of another path-only row");
+	await readGroup.screenshot({ path: "/tmp/pi-summary-read-history.png" });
 
 	const branch = page.locator(".summary-files").nth(1);
 	assert.deepEqual(await branch.locator(".summary-files-label").allInnerTexts(), ["修改文件"]);
 	await branch.locator(".summary-files-group > summary").click();
-	assert.deepEqual(await branch.locator(".summary-files-list button").allInnerTexts(), ["docs/ui-design.md"]);
+	assert.deepEqual(await branch.locator(".summary-files-list > li > .summary-files-path").allInnerTexts(), [join(cwd, "docs/ui-design.md")]);
 
 	assert.deepEqual(errors, [], "no page errors");
 	console.log("summary-files UI ok");

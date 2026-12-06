@@ -1387,7 +1387,8 @@ export class ClientSession {
 				// upstream entry on every call; with no metadata for an entry it
 				// could only return `{...message, entryId}`, which nothing reads.
 				const tree = conv.tree;
-				if (!value || !entryId || !tree?.hasDecoration(entryId)) return value ?? null;
+				if (!value || !entryId || !tree) return value ?? null;
+				if (!value.summaryFiles && !tree.hasDecoration(entryId)) return value;
 				return tree.decorate(value, entryId);
 			})
 			.filter((m): m is NonNullable<typeof m> => m !== null));

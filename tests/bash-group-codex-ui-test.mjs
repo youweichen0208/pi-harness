@@ -485,7 +485,22 @@ try {
 	assert.equal(await enPage.locator('.thinking.live .thinking-summary').innerText(), 'Check the current state');
 	await enContext.close();
 
-	// J) Dark mode + narrow viewports: icon stays, no horizontal overflow, no page errors.
+	// J) Cancelled / unexecuted commands keep the same action color when expanded.
+	const cancelledAssistant = { ...assistant('a-cancelled', bash('cancelled', 'gh run watch 123')), stopReason: 'aborted' };
+	await send([user('u-cancelled', '停止等待'), cancelledAssistant]);
+	const cancelledGroup = page.locator('.process-group.empty');
+	const cancelledHead = cancelledGroup.locator('.process-group-head');
+	await cancelledHead.waitFor();
+	const cancelledTitle = cancelledHead.locator('.process-group-summary > span');
+	const cancelledIconColor = await cancelledGroup.locator('.process-group-icon').evaluate(el => getComputedStyle(el).color);
+	assert.equal(await cancelledTitle.evaluate(el => getComputedStyle(el).color), cancelledIconColor, 'cancelled command action matches its icon while collapsed');
+	await cancelledHead.click();
+	await page.mouse.move(1000, 500);
+	assert.equal(await cancelledHead.getAttribute('aria-expanded'), 'true');
+	assert.equal(await cancelledTitle.evaluate(el => getComputedStyle(el).color), cancelledIconColor, 'expanding a cancelled command does not reset its action color');
+	await cancelledGroup.screenshot({ path: '/tmp/pi-codex-bash-cancelled.png' });
+
+	// K) Dark mode + narrow viewports: icon stays, no horizontal overflow, no page errors.
 	await send(pureTranscript());
 	await page.locator('.process-group-head').first().waitFor();
 	await page.evaluate(() => document.documentElement.dataset.platform = 'darwin');

@@ -16803,7 +16803,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .pg-runtime { position: relative; }
 .pg-runtime summary, .pg-studio .scratch-head .btn { cursor: pointer; padding: 7px 10px; background: var(--bg-elev); border: 1px solid var(--border-soft); border-radius: var(--r-md); }
 .pg-runtime small { position: absolute; right: 0; z-index: 2; padding: 10px; background: var(--bg-elev); border: 1px solid var(--border); border-radius: var(--r-md); }
-.pg-studio .scratch-workspace:not(.results-collapsed) { grid-template-columns: minmax(0, 1.72fr) minmax(265px, 1fr); }
+.pg-studio .scratch-workspace:not(.results-collapsed) { grid-template-columns: minmax(0, 1fr) minmax(265px, min(37%, 480px)); }
 .pg-studio :is(.scratch-code-pane,.scratch-test-pane) { box-shadow: 0 2px 8px var(--shadow-soft); }
 .pg-files { display: flex; align-items: center; overflow-x: auto; min-width: 0; margin-right: auto; }
 .pg-files .btn { flex: none; gap: 5px; }
@@ -17704,19 +17704,19 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	gap: 8px;
 	padding: 4px 8px 4px 4px;
 	border-radius: var(--r-sm);
-	color: var(--text-dim);
+	color: var(--chat-activity-fg);
 	font: 500 13px/18px var(--sans);
 	cursor: pointer;
 	list-style: none;
 }
 .summary-files-group > summary::-webkit-details-marker { display: none; }
 .summary-files-group > summary:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }
-.summary-files-chevron { flex: none; width: 14px; height: 14px; color: var(--text-faint); transition: transform 0.15s ease; }
+.summary-files-chevron { flex: none; width: 14px; height: 14px; transition: transform 0.15s ease; }
 .summary-files-group[open] > summary .summary-files-chevron { transform: rotate(90deg); }
-.summary-files-count { color: var(--text-faint); font-variant-numeric: tabular-nums; }
+.summary-files-count { font-variant-numeric: tabular-nums; }
 .summary-files-list { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 6px; padding: 0 0 0 26px; list-style: none; }
 .summary-files-list > li { min-width: 0; }
-.summary-files-list button {
+.summary-files-list > li > .summary-files-path {
 	display: block;
 	max-width: 100%;
 	padding: 2px 6px;
@@ -17731,7 +17731,11 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	text-overflow: ellipsis;
 	cursor: pointer;
 }
-.summary-files-list button:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }
+.summary-files-list > li > .summary-files-path:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }
+.summary-files-read-pending { display: flex; align-items: baseline; gap: 8px; }
+.summary-files-read-pending > small { flex: none; color: var(--text-faint); font: 11px var(--sans); }
+.summary-files-read-pending > .summary-files-preview-error { color: var(--red); }
+.summary-files-read-item > .toolcall-read { margin: 4px 0 10px; }
 
 .task-outcomes, .task-command-list { list-style: none; margin: 0; padding: 0 14px 10px; }
 .task-outcomes li { display: flex; align-items: baseline; gap: 8px; padding-block: 5px; overflow-wrap: anywhere; font: 13px/1.5 var(--sans); }

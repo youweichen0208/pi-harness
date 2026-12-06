@@ -51,7 +51,9 @@ export function ProcessGroup({ stats, currentCommandId, children }: { stats: Pro
 	const thought = stats.running && stats.thinking > 0 && (stats.thoughtMs >= 1000 ? t("processThought", { d: elapsedLabel(stats.thoughtMs / 1000) }) : t("processThoughtUnmeasured"));
 	const state = processGroupState(stats);
 	const passed = state === "ok";
-	const commandLabel = stats.commands > 0 && (passed || stats.running);
+	// The action name keeps the activity accent in every state; the command rows
+	// communicate success, failure or cancellation through their own status UI.
+	const commandLabel = stats.commands > 0;
 	const commandFlow = commandLabel && stats.running && stats.outcomes.includes("run");
 	const activeTitle = stats.running || (passed && currentCommandId !== undefined && stats.toolIds.includes(currentCommandId));
 	// Remember a live command through the final snapshot, which can settle the whole turn.

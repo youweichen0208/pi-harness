@@ -31,7 +31,7 @@ import { isKnowledgeLibraryWindow, openKnowledgeLibrary, isWikiWindow, PREFERRED
 import type { ChatReferenceRequest } from "./chat-reference";
 
 import { ProviderAuthModal } from "./components/ProviderAuthModal";
-import { BackgroundContext, WorkspacePathContext } from "./workspace-context";
+import { BackgroundContext, ChatTransportContext, WorkspacePathContext } from "./workspace-context";
 import {
 	lazy,
 	Suspense,
@@ -1585,7 +1585,7 @@ export function App() {
 					<div className={`view-pane ${inlinePreview ? "preview-open" : ""} ${view === "chat" ? "" : "hidden"}`}>
 						<ChatDock target={wikiFileRequest || documentPreview ? wikiChatHost : null}>
 							{conversationState ? (
-								<WorkspacePathContext.Provider value={conversationState.cwd}><BackgroundContext.Provider value={backgroundContext}><MessageList recovery={{ ...toolRecovery, models: chat.models, onLoadModels: () => { if (!chat.models.length && !chat.modelsLoading) send({ type: "list_models" }); } }}
+								<WorkspacePathContext.Provider value={conversationState.cwd}><ChatTransportContext.Provider value={send}><BackgroundContext.Provider value={backgroundContext}><MessageList recovery={{ ...toolRecovery, models: chat.models, onLoadModels: () => { if (!chat.models.length && !chat.modelsLoading) send({ type: "list_models" }); } }}
 									active={!notesOpen && !scratchOpen && (view === "chat" || view === "wiki")}
 									connected={chat.ready}
 									silenceNotified={chat.agentSilence?.conversationId === conversationState.conversationId && chat.agentSilence.phase === "silent"}
@@ -1599,7 +1599,7 @@ export function App() {
 								toolsWrap={chat.settings?.toolsWrap ?? true}
 								pendingEcho={chat.pendingEcho}
 								reloadEvents={chat.reloadEvents}
-								/></BackgroundContext.Provider></WorkspacePathContext.Provider>
+								/></BackgroundContext.Provider></ChatTransportContext.Provider></WorkspacePathContext.Provider>
 							) : (
 								<div className="boot-wait">
 									<LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} />

@@ -7,6 +7,7 @@ import { existsSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname } from "node:path";
 import { collectEntriesForBranchSummary, type AgentSessionRuntime } from "@earendil-works/pi-coding-agent";
 import { projectTree, treeEntryContent, treeRevision, toUiTree } from "./session-tree.js";
+import { withSummaryReadRefs } from "./summary-read-history.js";
 import type { TreeRequest, TreeResponse, UiMessage, UiTreeState } from "./protocol.js";
 
 export interface SessionTreeHost {
@@ -102,6 +103,7 @@ export class SessionTreeController {
 		if (cached?.key === key) return cached.value;
 		const value = { ...message, ...metadata };
 		const entry = this.session.sessionManager.getEntry(entryId);
+		if (value.summaryFiles && entry) value.summaryFiles = withSummaryReadRefs(value.summaryFiles, entry, this.session.sessionManager);
 		if (entry?.type === "message" && (entry.message.role === "user" || (entry.message.role === "custom" && entry.message.customType === "file"))) {
 			const content = entry.message.content;
 			const parsed = parseUserAttachments(typeof content === "string" ? content : content.filter(b => b.type === "text").map(b => b.text).join("\n"));

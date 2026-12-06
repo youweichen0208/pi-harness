@@ -94,6 +94,13 @@ try {
 	assert(mobileResults.y >= mobileCode.y + mobileCode.height, "narrow layout stacks results below code");
 	await page.waitForTimeout(200);
 	await page.screenshot({ path: "tests/scratch/playground-mobile.png" });
+	await page.setViewportSize({ width: 2600, height: 1000 });
+	await page.waitForTimeout(200);
+	const wideCode = await page.locator('.scratch-code-pane').boundingBox();
+	const wideResults = await page.locator('.scratch-test-pane').boundingBox();
+	assert(wideResults.width <= 481, `wide screens cap the results pane at 480px (got ${wideResults.width}px)`);
+	assert(wideCode.width > wideResults.width * 2, "wide screens keep the code pane dominant");
+	await page.screenshot({ path: "tests/scratch/playground-wide.png" });
 	await page.evaluate(() => localStorage.setItem("pi-harness:lang", "en"));
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await page.reload();

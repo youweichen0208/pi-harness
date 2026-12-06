@@ -134,9 +134,19 @@ export type TreeResponse =
  * (`<read-files>` / `<modified-files>` blocks). Parsed server-side so the
  * transcript can render rows instead of raw XML tags.
  */
+export interface UiSummaryReadRef {
+	/** Native toolResult entry, resolved on demand through tree_content. */
+	entryId: string;
+	toolCallId: string;
+	argumentsText?: string;
+	isError?: boolean;
+}
+
 export interface UiSummaryFiles {
 	read: string[];
 	modified: string[];
+	/** Latest matching Read before the summary, keyed by the original summary path. */
+	readRefs?: Record<string, UiSummaryReadRef>;
 }
 
 export type ThinkingSetting = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";

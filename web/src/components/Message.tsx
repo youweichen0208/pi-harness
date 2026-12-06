@@ -754,7 +754,7 @@ export const Message = memo(function Message({
 							renderContentBlocks(false)
 						)}
 						{incident && incident.last.id === message.id && incident.state === "stopped" ? <ToolRecoveryCard incident={incident} model={message.model || incident.first.model || t("unknown")} recovery={recovery?.messageId === message.id ? recovery : undefined} /> : incident?.leaks.some(m => m.id === message.id) && <div className="tool-unexecuted-inline"><span>✗</span> {t("toolUnexecutedInline")}{incident.reminders.length > 0 && <small> · {t("toolAutoReminded")}</small>}</div>}
-						{message.summaryFiles && <SummaryFilesCard files={message.summaryFiles} />}
+						{message.summaryFiles && <SummaryFilesCard files={message.summaryFiles} conversationId={conversationId} />}
 						{message.role === "user" && message.userAttachments?.map((a, i) => <details className="user-attachment-card" key={i}><summary>{a.path}</summary><pre>{a.preview}</pre></details>)}
 						{foldableUser && userOverflow && !editing && !skillBlock && <button type="button" className="user-message-expand" onClick={() => setUserExpanded(value => !value)}>{userExpanded ? t("collapseCode") : t("expandAllLines", { n: userLineCount })}</button>}
 
