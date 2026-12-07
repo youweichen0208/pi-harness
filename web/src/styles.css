@@ -17899,7 +17899,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .normal-chat-tools :is(.bash-group-items, .read-group-items) { gap: 4px; }
 :root .design-workspace .normal-chat-tools .msg-body > :is(.tool-timeline, .read-group, .toolcall, .change-card, .change-group)
 	+ :is(.tool-timeline, .read-group, .toolcall, .change-card, .change-group) { margin-block-start: 8px; }
-:root .design-workspace .normal-chat-tools .msg.msg-assistant.msg-continuation:has(> .msg-body > :is(.tool-timeline, .toolcall-read, .read-group, .change-card):first-child) { margin-block-start: 8px; }
+:root .design-workspace .normal-chat-tools .msg.msg-assistant.msg-continuation:has(> .msg-body > :is(.tool-timeline, .toolcall-read, .read-group, .change-card):first-child) { margin-block-start: 10px; }
 :root .design-workspace .normal-chat-tools .msg .process-group-icon { height: 16px; }
 :root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row > .bash-row-head { min-height: var(--tool-row-height); background: transparent; }
 :root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row > .bash-row-head:enabled:hover { background: var(--row-hover); }

@@ -3807,7 +3807,11 @@ export class ClientSession {
 			this.files.unwatchGit();
 			this.files.unwatchDir();
 			if (source !== "ui") {
-				try { this.conv.tree?.assertWritable(); this.session.sessionManager.appendCustomEntry("pi-harness:cwd-switch", { cwd: abs }); }
+				const targetSession = this.session;
+				try {
+					await this.conv.tree?.waitForVerification();
+					if (this.session === targetSession) targetSession.sessionManager.appendCustomEntry("pi-harness:cwd-switch", { cwd: abs });
+				}
 				catch { /* A transcript write failure must not turn a completed switch into an error. */ }
 			}
 			const preparedAt = Date.now();

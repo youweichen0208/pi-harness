@@ -87,6 +87,7 @@ try {
 	await tree.getByRole('button', { name: 'Close', exact: true }).click();
 	const card = page.locator('.codemode-card[data-tool-call-id="history-cm"]');
 	await card.waitFor();
+	await card.locator('.codemode-head[aria-expanded="false"]').click();
 	await card.getByRole('tab', { name: 'Script', exact: true }).click();
 	assert.match(await card.innerText(), /original script/);
 	await card.getByRole('tab', { name: 'Output', exact: true }).click();
