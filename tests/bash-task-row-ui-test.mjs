@@ -163,13 +163,21 @@ try {
 	const taskRunningDot = page.locator('[data-tool-call-id="dev1"] .command-status-dot.running');
 	await taskRunningDot.waitFor();
 	await page.waitForTimeout(180);
-	assert.deepEqual(await indicatorStyle(taskRunningDot), { color: 'rgb(112, 90, 151)', animation: 'none', label: '正在运行' }, 'foreground execution uses the breathing blue running light');
+	const activeColor = await page.evaluate(() => {
+		const probe = document.createElement('span');
+		probe.style.color = 'var(--text)';
+		document.body.append(probe);
+		const color = getComputedStyle(probe).color;
+		probe.remove();
+		return color;
+	});
+	assert.deepEqual(await indicatorStyle(taskRunningDot), { color: activeColor, animation: 'none', label: '正在运行' }, 'foreground execution uses the active theme color');
 	await page.locator('.process-group:has([data-tool-call-id="dev1"])').screenshot({ path: '/tmp/pi-command-task-running.png' });
 	await send([user('u-background', '后台运行'), assistant('a-background', devCall)], { backgroundCommands: [{ id: 'dev1', state: 'background', startedAt: time - 5000, output: 'ready\n', cursor: 6 }] });
 	const backgroundDot = page.locator('[data-tool-call-id="dev1"] .command-status-dot.background');
 	await backgroundDot.waitFor();
 	await page.waitForTimeout(180);
-	assert.deepEqual(await indicatorStyle(backgroundDot), { color: 'rgb(112, 90, 151)', animation: 'none', label: '后台运行中' }, 'background commands use a static orange light');
+	assert.deepEqual(await indicatorStyle(backgroundDot), { color: activeColor, animation: 'none', label: '后台运行中' }, 'background commands use the active theme color');
 	const [backgroundContrast] = await contrastRatios(page, '[data-tool-call-id="dev1"] .command-status-dot.background', null, 'backgroundColor');
 	assert(backgroundContrast.ratio >= 3, `background light has non-text contrast against its command chip: ${JSON.stringify(backgroundContrast)}`);
 	await page.locator('.process-group:has([data-tool-call-id="dev1"])').screenshot({ path: '/tmp/pi-command-background.png' });

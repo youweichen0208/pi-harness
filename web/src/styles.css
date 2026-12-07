@@ -17397,24 +17397,19 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--message-gray-send: #555555;
 	--message-send-fg: #ffffff;
 	--message-send: var(--message-lavender-send);
-	--chat-activity-fg: color-mix(in srgb, var(--message-send) 32%, color-mix(in srgb, var(--bubble-fg, var(--message-lavender-fg)) 62%, var(--bubble-bg)));
+	--chat-activity-fg: var(--chat-tool-text);
 }
 :root[data-bubble-color="lavender"] { --message-send: var(--message-lavender-send); }
 :root[data-bubble-color="blue"] { --message-send: var(--message-blue-send); }
 :root[data-bubble-color="mint"] { --message-send: var(--message-mint-send); }
 :root[data-bubble-color="rose"] { --message-send: var(--message-rose-send); }
 :root[data-bubble-color="gray"] { --message-send: var(--message-gray-send); }
-/* Activity glyphs and live indicators share the bubble hue. Lift small marks
-   on graphite surfaces without changing the filled composer buttons. */
-:root[data-appearance="dark"] {
-	--chat-activity-fg: color-mix(in srgb, var(--message-send) 38%, var(--bubble-fg));
-}
 .design-workspace :is(.messages, .wiki-chat-messages, .node-agent-feed) {
 	--command-status-running: var(--chat-activity-fg);
 }
 :root .design-workspace .process-group.ok > .process-group-head > .process-group-summary,
 :root .design-workspace .thinking.live .thinking-status .thinking-label.streaming-color,
-/* Only action names take the bubble accent; values and state indicators have their own colors. */
+/* Tool actions share a text color; results retain their semantic colors. */
 :root .design-workspace .change-verb,
 :root .design-workspace .toolcall-name > span,
 :root .design-workspace :is(.change-group-head, .read-group-head, .grep-summary-head, .tool-step-head, .codemode-head) > strong,
@@ -17837,14 +17832,13 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root {
 	--chat-tool-text: #62626a;
 	--chat-tool-icon: #777780;
-	--chat-tool-active: #705a97;
+	--chat-tool-active: var(--text);
 	--chat-tool-error: #ae4141;
 	--chat-tool-warning: #885a16;
 }
 :root[data-appearance="dark"] {
 	--chat-tool-text: #aaaab4;
 	--chat-tool-icon: #92929e;
-	--chat-tool-active: #b9a5e4;
 	--chat-tool-error: #f09898;
 	--chat-tool-warning: #e5b76a;
 }
