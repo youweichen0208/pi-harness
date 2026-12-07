@@ -15,7 +15,7 @@ try {
 		messages.push({ id: `call-${i}`, role: "assistant", content: [{ type: "toolCall", id: `cm-${i}`, name: "codemode", argumentsText: '{}' }] });
 		messages.push({ id: `result-${i}`, role: "toolResult", toolCallId: `cm-${i}`, toolName: "codemode", content: [{ type: "text", text: "Done" }], durationMs: 100, codemode: { totalCalls: 5, calls: Array.from({ length: 5 }, (_, n) => ({ id: `read-${i}-${n}`, name: "read", args: '{"path":"docs/navigation.md"}', status: "ok", durationMs: 6 })) } });
 	}
-	const live = { id: "live", role: "assistant", content: [{ type: "thinking", thinking: "Wait — should I also check the navigation rules?" }] };
+	const live = { id: "live", role: "assistant", content: [{ type: "thinking", thinking: "Internal text", displaySummary: "Wait — should I also check the navigation rules?" }] };
 	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, piConfigured: true, isStreaming: true, messages, streamingMessage: live, taskProgress: null } }));
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		socket = route;
@@ -68,8 +68,8 @@ try {
 		// English token prefixes and technical lines occur during ordinary reasoning.
 		// Alternate SDK deltas with authoritative snapshots, as a real run does.
 		for (const chunk of Array.from({ length: 6 }, () => ["\nWait", " — should I check the next file?", "\nnpm", " run test", "\nNow", " I can verify the result."]).flat()) {
-			live.content[0].thinking += chunk;
-			socket.send(JSON.stringify({ type: "message_delta", conversationId: base.conversationId, seq: ++seq, messageId: "live", usage: null, assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: chunk } }));
+			live.content[0].displaySummary += chunk;
+			socket.send(JSON.stringify({ type: "message_delta", conversationId: base.conversationId, seq: ++seq, messageId: "live", usage: null, assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: chunk, summaryDelta: true } }));
 			await page.waitForTimeout(70);
 			send();
 			await page.waitForTimeout(30);

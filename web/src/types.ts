@@ -25,6 +25,8 @@ export type FileContent = Extract<ServerMessage, { type: "file_content" }>;
 
 /** A tool FINISHED executing (payload of the tool_status ServerMessage). */
 export interface ToolStatus {
+	/** Local receipt of tool_execution_start, for display timing. */
+	startReceivedAt?: number;
 	skill?: { name: string; path: string };
 	conversationId?: string;
 	parentToolCallId?: string;

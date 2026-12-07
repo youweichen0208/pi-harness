@@ -57,29 +57,17 @@ try {
 		});
 	});
 	await page.goto(`http://localhost:${port}`);
-	// Failed bash calls never reach the transcript (user decision 2026-11): the
-	// model moves on to another approach, so a `✗ exit 1` row is noise. cmd-8 is
-	// the error call, so the group counts 9 rendered commands and no error row.
 	await page.locator('.process-group').first().waitFor();
-	// The group counts what is actually rendered after filtering: 10 calls minus
-	// the failed one.
-	// bash-group-codex-style 之后组头只写「运行了命令 / Ran commands」，计数只体现在
-	// 展开的 8 行（最新 8 次尝试）里，不再显示「已运行 N 条命令」。
-	assert.match(await page.locator('.process-group-head').first().innerText(), /Ran commands|运行了命令/);
-	// 29a: no right-side "N failed" badge — the group header owns the count.
-	assert.equal(await page.locator('.process-group-status').count(), 0);
-	assert.equal(await page.locator('.process-group').count(), 1);
-	assert.equal(await page.locator('.bash-group-head').count(), 0);
-	assert.equal(await page.locator('.bash-row.err').count(), 0);
-	assert.equal(await page.locator('[data-tool-call-id="cmd-8"]').count(), 0);
+	assert.match(await page.locator('.process-group-head').innerText(), /运行了 10 条命令.*1 项失败/s);
+	assert.equal(await page.locator('.bash-row.err').count(), 1);
+	assert.equal(await page.locator('[data-tool-call-id="cmd-8"].bash-row').count(), 1);
 	assert.equal(await page.locator('.process-group.err').count(), 0);
-	// A fully successful group collapses; open it to read the rows. The list caps
-	// at the latest 8 attempts, same as before the failure row was filtered out.
-	await page.locator('.process-group-head').first().click();
 	await page.locator('.bash-row').first().waitFor();
-	assert.equal(await page.locator('.bash-row').count(), 8);
+	assert.equal(await page.locator('.bash-row').count(), 4);
 	// 29a: rows are borderless; the command reads in monospace with no friendly-name span.
-	assert.equal(await page.locator('.bash-row-subtitle').first().innerText(), 'git show /Users/alice/projects/demo/src/file-1.ts');
+	assert.equal(await page.locator('.bash-row-subtitle').first().innerText(), JSON.parse(calls[0].argumentsText).command);
+	await page.locator('.bash-range-toggle').last().click();
+	await page.locator('.bash-range-toggle').first().click();
 	const last = page.locator('[data-tool-call-id="cmd-9"]');
 	await last.locator('.bash-row-head').click();
 	assert.equal(await last.locator('.bash-numbered-line').count(), 6);
@@ -96,7 +84,7 @@ try {
 	assert.equal(await page.locator('.bash-row:visible').count(), 0);
 	await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool', { detail: { toolCallId: 'cmd-0' } })));
 	await page.locator('[data-tool-call-id="cmd-0"] .bash-numbered-output').waitFor();
-	assert.equal(await page.locator('.bash-row').count(), 9);
+	assert.equal(await page.locator('.bash-row').count(), 10);
 	// Without a native plan the right panel shows the step log, labelled as such.
 	assert.match(await page.locator('.task-section-heading').first().innerText(), /^步骤\d+\/\d+$/);
 	assert.equal(await page.locator('.task-progress-meta').count(), 0);
@@ -284,10 +272,9 @@ try {
 	for (const width of [900, 390]) {
 		await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(350);
 		const box = await page.locator('.inputbox').boundingBox();
-		for (const selector of ['.composer-action.stop', '.composer-action.send']) {
-			const button = await page.locator(selector).boundingBox();
-			assert(button.x >= box.x && button.x + button.width <= box.x + box.width + 1, `English control overflow: ${selector} at ${width}`);
-		}
+		assert.equal(await page.locator('.chat-composer .composer-action').count(), 1);
+		const button = await page.locator('.composer-action.stop').boundingBox();
+		assert(button.x >= box.x && button.x + button.width <= box.x + box.width + 1, `English stop control overflow at ${width}`);
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	}
 	await page.screenshot({ path: '/tmp/pi-design16-english-mobile.png' });

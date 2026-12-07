@@ -17,6 +17,10 @@ export interface UiTextBlock {
 export interface UiThinkingBlock {
 	type: "thinking";
 	thinking: string;
+	/** Provider-authored display summary, distinct from general thinking text. */
+	displaySummary?: string;
+	segmentId?: string;
+	ended?: boolean;
 	/** Observed server duration; absent for older sessions without timing data. */
 	durationMs?: number;
 }
@@ -1330,7 +1334,7 @@ export type ServerMessage =
 			seq: number;
 			messageId: string;
 			usage: { input: number; output: number; total: number } | null;
-			assistantMessageEvent: { type: string; contentIndex?: number; delta?: string };
+			assistantMessageEvent: { type: string; contentIndex?: number; delta?: string; summaryDelta?: boolean; commandCall?: UiToolCallBlock };
 	  }
 	/** A tool FINISHED executing (SDK tool_execution_end). Unlike toolResult
 	 *  snapshot messages, this arrives the moment the command exits — before

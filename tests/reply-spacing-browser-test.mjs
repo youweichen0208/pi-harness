@@ -1,4 +1,4 @@
-/** Real message rendering, no model calls: invisible actions must not create gaps. */
+/** Real message rendering, no model calls: actions stay aligned with the reply and retain their size during feedback. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -36,27 +36,49 @@ try {
 		const box = id => document.querySelector(`.msg[data-msg-id="${id}"]`).getBoundingClientRect();
 		return { beforeCommand: box('command').top - box('before').bottom, afterCommand: box('after').top - box('command').bottom, prose: box('final').top - box('after').bottom, finalY: box('final').y };
 	});
-	// Headless Chrome reports "no pointer" until the first input event, so a fresh page
-	// renders the coarse-pointer fallback row. Send a real move first: both variants are
-	// contract-correct, but only the desktop one may be measured here.
-	await page.mouse.move(0, 0);
-	const desktop = () => page.evaluate(() => matchMedia('(hover: hover) and (pointer: fine)').matches);
-	assert.equal(await desktop(), true, 'a mouse pointer selects the desktop reply-actions variant');
-	const initial = await measure(); console.log('Message gaps:', initial);
-	assert(Math.abs(initial.beforeCommand - initial.afterCommand) <= 1, 'text → command and command → text have equal spacing');
-	assert(Math.abs(initial.prose - initial.afterCommand) <= 1, 'consecutive prose uses the same spacing');
 	const reply = page.locator('[data-lazy-id="before"] .reply-actions');
-	assert.equal(await reply.evaluate(el => getComputedStyle(el).position), 'absolute', 'reply actions float instead of taking a row');
-	await page.locator('.msg[data-msg-id="before"]').hover();
-	assert.equal(await reply.evaluate(el => getComputedStyle(el).opacity), '1');
-	assert.deepEqual(await measure(), initial, 'hover does not move messages');
-	await page.mouse.move(0, 0);
-	await reply.locator('button').first().focus();
-	assert.equal(await reply.evaluate(el => getComputedStyle(el).opacity), '1');
-	assert.deepEqual(await measure(), initial, 'keyboard focus does not move messages');
+	const button = reply.locator('button').first();
+	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+	for (const width of [1920, 1280, 375]) {
+		await page.setViewportSize({width, height: 900});
+		await page.evaluate(async () => {
+			await new Promise(requestAnimationFrame);
+			await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
+		});
+		const bounds = await reply.boundingBox();
+		const prose = await page.locator('.msg[data-msg-id="before"] .msg-text .md').boundingBox();
+		const composer = await page.locator('.chat-composer').boundingBox();
+		assert(Math.abs(bounds.x - prose.x) <= 1, JSON.stringify({width,bounds,prose}));
+		assert(composer.width <= 840);
+		assert(Math.abs(composer.x - prose.x) <= 1 && Math.abs(composer.width - prose.width) <= 1, JSON.stringify({width,composer,prose}));
+		assert.equal(await reply.evaluate(el => getComputedStyle(el).opacity), '1');
+		assert.equal(Math.round(bounds.y - prose.y - prose.height), 12);
+		const initial = await measure();
+		await button.focus();
+		assert.deepEqual(await measure(), initial);
+		const box = await button.boundingBox();
+		assert.equal(box.height, 28);
+		assert.equal(box.width, 28);
+		await button.press('Enter');
+		assert.equal(await page.evaluate(() => navigator.clipboard.readText()), messages[1].content[0].text);
+		assert.deepEqual(await button.boundingBox(), box);
+	}
+	for (const theme of ['light', 'dark']) {
+		const colors = await page.evaluate(appearance => {
+			document.documentElement.dataset.appearance = appearance;
+			const surface = (selector) => {
+				for (let el = document.querySelector(selector); el; el = el.parentElement) {
+					const color = getComputedStyle(el).backgroundColor;
+					if (color !== 'rgba(0, 0, 0, 0)') return color;
+				}
+			};
+			return [surface('.normal-chat-tools'), surface('.inputbar')];
+		}, theme);
+		assert.equal(colors[0], colors[1], theme);
+	}
 	await page.screenshot({ path: '/tmp/pi-reply-spacing.png' });
 	await page.emulateMedia({ media: 'print' });
-	console.log('PASS equal prose/tool spacing and stable hover/keyboard actions');
+	console.log('PASS reply action alignment, dimensions and keyboard copy');
 } finally {
 	await browser?.close(); await harness?.stop(); rmSync(root, { recursive: true, force: true });
 }

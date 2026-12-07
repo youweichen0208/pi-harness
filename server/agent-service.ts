@@ -43,7 +43,7 @@ import { recoveryEvent, isRecovering, recoverySnapshot } from "./recovery-state.
 import { RunRecoveryCoordinator } from "./run-recovery.js";
 import { Readable } from "node:stream";
 import { openToolOutput, toolOutputManifest, toolOutputId } from "./tool-output.js";
-import { nativeToolDetails, toolExitCode } from "./serialize.js";
+import { nativeToolDetails, streamsThoughtSummaries, toolExitCode } from "./serialize.js";
 import { flushPromptReload, getSystemPromptState, promptReloadStatus, promptUsesFile, queuePromptReload, writeSystemPromptFile } from "./system-prompt-files.js";
 import { embeddedBrowser } from "./embedded-browser.js";
 import { desktopControl, desktopSupported } from "./desktop-control.js";
@@ -152,6 +152,7 @@ import type {
 import {
 	serializeMessage,
 	contentFingerprint,
+	serializeCommandPreview,
 	serializeStreamingMessage,
 	type AgentMessage,
 } from "./serialize.js";
@@ -1425,6 +1426,11 @@ export class ClientSession {
 				if (conv.id !== this.conv.id) break;
 				const ame = event.assistantMessageEvent;
 				const m = event.message as { timestamp?: number };
+				const call = ame.type === "toolcall_end" ? ame.toolCall
+					: ame.type === "toolcall_start" || ame.type === "toolcall_delta" ? ame.partial.content[ame.contentIndex] : undefined;
+				const commandCall = call?.type === "toolCall" && call.id && (call.name === "bash" || call.name === "bash_task")
+					? serializeCommandPreview(call, ame.type === "toolcall_end") : undefined;
+				const thought = ame.type === "thinking_delta" ? ame.partial.content[ame.contentIndex] : undefined;
 				this.lastDeltaAt = Date.now();
 				this.emit({
 					type: "message_delta",
@@ -1447,7 +1453,9 @@ export class ClientSession {
 					assistantMessageEvent: {
 						type: ame.type,
 						contentIndex: "contentIndex" in ame ? ame.contentIndex : undefined,
-						delta: "delta" in ame ? ame.delta : undefined,
+						delta: "delta" in ame && !commandCall ? ame.delta : undefined,
+						commandCall,
+						summaryDelta: (ame.type === "thinking_delta" && thought?.type === "thinking" && !thought.redacted && streamsThoughtSummaries(ame.partial.api)) || undefined,
 					},
 				});
 				break;

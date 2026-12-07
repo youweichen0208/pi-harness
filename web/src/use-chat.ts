@@ -1051,7 +1051,7 @@ export function useChat() {
 					});
 					break;
 				case "tool_status":
-					dispatch({ type: "tool_status", status: msg });
+					dispatch({ type: "tool_status", status: msg.running ? { ...msg, startReceivedAt: Date.now() } : msg });
 					break;
 				case "message_delta": {
 					noteDeltaSeq(msg.conversationId, msg.seq);

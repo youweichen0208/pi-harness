@@ -151,7 +151,7 @@ try {
 		conversation = true; await page.reload(); await page.locator('.msg-text', { hasText: '职责分离' }).waitFor().catch(async error => { await page.screenshot({ path: join(output, `${prefix}-failure.png`) }); writeFileSync(join(output, `${prefix}-failure.txt`), await page.locator('body').innerText()); throw error; }); await page.evaluate(() => document.fonts.ready);
 		for (const [selector, size, weight, height] of [
 			['.msg-text .md p', '16px', '400', '28px'],
-			['.msg-text h1', '24px', '700', '33.6px'],
+			['.msg-text h1', '24px', '600', '34px'],
 		]) {
 			const actual = await page.locator(selector).last().evaluate(el => {
 				const { fontSize, fontWeight, lineHeight } = getComputedStyle(el);
@@ -161,7 +161,7 @@ try {
 		}
 		for (const selector of ['.msg-text p code', '.msg-text pre', '.msg-text pre code']) {
 			const style = await page.locator(selector).first().evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontFamily]);
-			assert.equal(style[0], '14px', selector);
+			assert.equal(style[0], selector.includes('pre') ? '13px' : '14px', selector);
 			assert.match(style[1], /JetBrains Mono.*Source Han Sans SC/, selector);
 		}
 		const rendered = await platformFonts('.msg-text h2');

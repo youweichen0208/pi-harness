@@ -11,6 +11,8 @@
  * dev. Always build new block/message/state objects.
  */
 
+import type { ServerMessage } from "../../server/protocol.js";
+
 /** Structural mirror of protocol.ts blocks we touch. */
 interface DeltaTextBlock {
 	type: "text";
@@ -19,6 +21,8 @@ interface DeltaTextBlock {
 interface DeltaThinkingBlock {
 	type: "thinking";
 	thinking?: string;
+	displaySummary?: string;
+	ended?: boolean;
 	durationMs?: number;
 }
 type DeltaContentBlock = DeltaTextBlock | DeltaThinkingBlock | { type: string };
@@ -31,14 +35,7 @@ export interface MessageDeltaUiState {
 }
 
 /** The wire shape of a message_delta (mirrors server/protocol.ts). */
-export interface MessageDeltaMsg {
-	type: "message_delta";
-	conversationId: string;
-	seq: number;
-	messageId: string;
-	usage: { input: number; output: number; total: number } | null;
-	assistantMessageEvent: { type: string; contentIndex?: number; delta?: string };
-}
+export type MessageDeltaMsg = Extract<ServerMessage, { type: "message_delta" }>;
 
 /** Apply one message_delta to the current UiState. Returns a new state object
  *  (input untouched). Non text/thinking event types only update stats. */
@@ -54,6 +51,23 @@ export function applyMessageDelta<S extends MessageDeltaUiState>(
 	const tokens =
 		msg.usage !== null ? { ...prevTokens, ...msg.usage } : prevTokens;
 	const stats = tokens === prevTokens ? ui.stats : { ...ui.stats, tokens };
+	if (ame.commandCall) {
+		const call = ame.commandCall;
+		const previous = ui.streamingMessage?.id === msg.messageId ? ui.streamingMessage : undefined;
+		const content = [...previous?.content ?? []];
+		const index = content.findIndex(block => block.type === "toolCall" && "id" in block && block.id === call.id);
+		if (index < 0) content.push(call);
+		else content[index] = call;
+		return { ...ui, stats, streamingMessage: { ...previous, id: msg.messageId, role: "assistant", content } };
+	}
+	if (ame.type === "thinking_end" && ame.contentIndex !== undefined && ui.streamingMessage?.id === msg.messageId) {
+		const index = ame.contentIndex;
+		if (ui.streamingMessage.content[index]?.type === "thinking") {
+			const content = [...ui.streamingMessage.content];
+			content[index] = { ...content[index], type: "thinking", ended: true };
+			return { ...ui, stats, streamingMessage: { ...ui.streamingMessage, content } };
+		}
+	}
 	if (ame.type !== "text_delta" && ame.type !== "thinking_delta") {
 		return stats === ui.stats ? ui : { ...ui, stats };
 	}
@@ -75,6 +89,7 @@ export function applyMessageDelta<S extends MessageDeltaUiState>(
 				? {
 						...content[idx],
 						type: "thinking",
+						...(ame.summaryDelta && { displaySummary: ((content[idx] as DeltaThinkingBlock).displaySummary ?? "") + deltaText }),
 						thinking:
 							((content[idx] as DeltaThinkingBlock).thinking ?? "") + deltaText,
 					}
@@ -87,7 +102,7 @@ export function applyMessageDelta<S extends MessageDeltaUiState>(
 		// First delta of a new block (or the model switched thinking → text).
 		content.push(
 			blockType === "thinking"
-				? { type: "thinking", thinking: deltaText }
+				? { type: "thinking", thinking: deltaText, ...(ame.summaryDelta && { displaySummary: deltaText }) }
 				: { type: "text", text: deltaText },
 		);
 	}

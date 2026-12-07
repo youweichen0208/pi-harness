@@ -15,6 +15,11 @@ export function displayReadPath(path: string): string {
 	return home ? `~${path.slice(home.length)}` : path;
 }
 
+/** Keep short paths recognizable while fitting long paths into a tool row. */
+export function toolPathLabel(path: string): string {
+	return path.length > 32 ? path.split(/[\\/]/).filter(Boolean).at(-1) ?? path : path;
+}
+
 /** Read results end with a bracketed hint from the tool ("[Showing lines 12-40
  *  of 120. Use offset=41 to continue.]"). It is an annotation, not file text:
  *  it must not decide the common indent, and it stays unindented. */

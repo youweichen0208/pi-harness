@@ -20,7 +20,9 @@ export async function contrastRatios(page, selector, pseudo = null, foregroundPr
 				const candidate = getComputedStyle(node).backgroundColor;
 				if (parse(candidate)[3] === 255) { background = candidate; break; }
 			}
-			const foregroundColor = getComputedStyle(element, pseudo)[foregroundProperty];
+			const foregroundColor = foregroundProperty.startsWith("--")
+				? getComputedStyle(element, pseudo).getPropertyValue(foregroundProperty).trim()
+				: getComputedStyle(element, pseudo)[foregroundProperty];
 			const foreground = luminance(parse(foregroundColor));
 			const surface = luminance(parse(background));
 			return { text: element.textContent?.trim() ?? "", foreground: foregroundColor, background, ratio: (Math.max(foreground, surface) + 0.05) / (Math.min(foreground, surface) + 0.05) };

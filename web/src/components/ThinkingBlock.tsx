@@ -1,50 +1,48 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useDeferredValue, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
 import { useChatT } from "../i18n";
 import { readableThinkingSummary } from "../thinking-summary";
+import { elapsedLabel } from "../bash-presentation";
+
+// Publish a new title only when a heading, sentence or line is complete.
+function stageTitle(summary: string): string | undefined {
+	const parts = summary.split(/(?<=[。！？])|(?<=[.!?])\s+|\n/);
+	const tail = parts.at(-1)?.trim();
+	if (tail && !/[。！？.!?]$/.test(tail) && !tail.endsWith("**")) parts.pop();
+	return readableThinkingSummary(parts.join("\n").replace(/\*\*/g, "")) ?? undefined;
+}
+
+export const ThinkingExpansion = createContext<Map<string, boolean> | null>(null);
 
 interface ThinkingBlockProps {
-	thinking: string;
-	/** True while the assistant is still streaming this thinking block. */
+	segmentId: string;
+	summary?: string;
 	streaming?: boolean;
 	paused?: boolean;
-	/** 设置面板「完整显示思考」开关：展开可读思考，或只显示计时与一行摘要。 */
+	durationMs?: number;
+	outcome?: "aborted" | "error";
 	wrap?: boolean;
 }
 
-/** Seconds since this live block mounted; the SDK only reports a duration once thinking ends. */
-function useLiveSeconds(active: boolean) {
-	const elapsed = useRef(0);
-	const [seconds, setSeconds] = useState(0);
-	useEffect(() => {
-		if (!active) return;
-		const started = Date.now();
-		const update = () => setSeconds(Math.floor((elapsed.current + Date.now() - started) / 1000));
-		update();
-		const timer = window.setInterval(update, 1000);
-		return () => { elapsed.current += Date.now() - started; window.clearInterval(timer); };
-	}, [active]);
-	return seconds;
-}
-
-export function ThinkingBlock({ thinking, streaming, paused = false, wrap = true }: ThinkingBlockProps) {
+export function ThinkingBlock({ segmentId, summary = "", streaming, paused, durationMs, outcome, wrap }: ThinkingBlockProps) {
 	const t = useChatT();
-	const [open, setOpen] = useState<boolean | null>(null);
-	const expanded = open ?? wrap;
-	const seconds = useLiveSeconds(!!streaming && !paused);
-	const summary = readableThinkingSummary(thinking);
-
-	if (!streaming || !thinking.trim()) return null;
-	const label = seconds < 60 ? t("thinkingLiveSeconds", { n: seconds }) : seconds < 3600 ? t("thinkingLiveMinutes", { m: Math.floor(seconds / 60), s: String(seconds % 60).padStart(2, "0") }) : t("thinkingLiveHours", { h: Math.floor(seconds / 3600), m: Math.floor((seconds % 3600) / 60) });
+	const choices = useContext(ThinkingExpansion);
+	const [manual, setOpen] = useState<boolean | undefined>(() => choices?.get(segmentId));
+	const visibleSummary = useDeferredValue(summary);
+	const expanded = manual ?? !!(streaming && wrap);
+	if (!streaming && !summary && durationMs === undefined && !outcome) return null;
+	const label = outcome ? t(outcome === "aborted" ? "thinkingStopped" : "thinkingFailed")
+		: streaming ? stageTitle(visibleSummary) || t("waitThinking")
+		: durationMs === undefined ? t("thinkingDone") : t("thinkingFor", { d: elapsedLabel(durationMs / 1000) });
 	const status = <span className="thinking-status">
-		<span className="thinking-label streaming-color">{label}</span>
+		<span data-paused={paused || undefined} className={`thinking-label${streaming ? " streaming-color live-thought-label" : ""}`}>{label}</span>
 		{summary && <FiChevronRight className="thinking-chevron" aria-hidden="true" />}
 	</span>;
-	return <div className={`thinking live${expanded && summary ? " open" : ""}`}>
-		{summary ? <button type="button" className="thinking-toggle" aria-expanded={expanded} onClick={() => setOpen(!expanded)}>
+	return <div className={`thinking thinking-stream${streaming ? " live" : ""}${expanded && summary ? " open" : ""}`}>
+		<button type="button" className="thinking-toggle" disabled={!summary} aria-expanded={summary ? expanded : undefined}
+			onClick={() => { choices?.set(segmentId, !expanded); setOpen(!expanded); }}>
 			{status}
-			{!expanded && <span className="thinking-summary">{summary}</span>}
-		</button> : status}
-		{summary && expanded && <div className="thinking-body">{thinking}</div>}
+		</button>
+		{summary && expanded && <div className="thinking-body">{visibleSummary}</div>}
 	</div>;
 }

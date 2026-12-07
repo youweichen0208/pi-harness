@@ -1,10 +1,12 @@
 import { useChangeLinks } from "../changes-context";
 import { remarkChangeLinks } from "../remark-change-links";
 import { remarkTextHighlight } from "../remark-text-highlight";
-import { memo, type ReactNode } from "react";
+import { createContext, useContext, useState, memo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import type { Components } from "react-markdown";
 import type { PluggableList } from "unified";
+import { visit } from "unist-util-visit";
+import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import { remarkHighlightBlock } from "../remark-highlight-block";
 import rehypeHighlight from "rehype-highlight";
@@ -12,6 +14,8 @@ import { common } from "lowlight";
 import { extraCodeLanguages } from "../hljs-lite";
 import { isCjkDominant } from "../text-script";
 import { remarkCjkAutolink } from "../remark-cjk-autolink";
+import { useChatT } from "../i18n";
+import { UiIcon } from "./UiIcon";
 import { CopyButton } from "./copy-button";
 import { MermaidDiagram } from "./MermaidDiagram";
 import { DesignTree } from "./DesignTree";
@@ -26,13 +30,23 @@ interface MarkdownProps {
 	fileLinks?: boolean;
 }
 
+function remarkShortTokens() {
+	return (tree: Root) => {
+		visit(tree, "inlineCode", node => {
+			if (node.value.length >= 28) return;
+			node.data ??= {};
+			node.data.hProperties = { ...node.data.hProperties, "data-short-token": true };
+		});
+	};
+}
+
 /** Shared markdown pipeline + codeblock chrome (copy button). Exported so
  *  StreamMarkdown's per-segment renderers reuse the exact same configuration
  *  as this full-document renderer — streaming preview and final render must
  *  be visually identical. */
 // remarkCjkAutolink 必须排在 remarkGfm 后面：它修的正是 gfm 自动链接把中文
 // 标点吞进 URL 的结果。
-export const remarkPlugins = [remarkGfm, remarkCjkAutolink, remarkHighlightBlock, remarkTextHighlight];
+export const remarkPlugins = [remarkGfm, remarkCjkAutolink, remarkHighlightBlock, remarkTextHighlight, remarkShortTokens];
 export const rehypePlugins: PluggableList = [
 	[rehypeHighlight, { detect: true, ignoreMissing: true, languages: { ...common, ...extraCodeLanguages } }],
 ];
@@ -72,11 +86,25 @@ function withHeadingNote(children: ReactNode): ReactNode {
 
 const headingNotes: Components = Object.fromEntries((["h1", "h2", "h3", "h4"] as const).map(Tag => [Tag, ({ node: _node, children, ...props }: JSX.IntrinsicElements["h2"] & { node?: unknown }) => <Tag {...props}>{withHeadingNote(children)}</Tag>]));
 
+export const ReplyDocument = createContext(false);
+
+const replyComponents: Components = {
+	th: ({ node: _node, children, ...props }) => <th {...props} data-sequence={!props.style?.textAlign && /^(顺序|序号|order|no\.?|#)$/i.test(codeText(children).trim()) || undefined}>{children}</th>,
+	table: ({ node: _node, ...props }) => <div className="reply-table"><table {...props} /></div>,
+	td: ({ node: _node, children, ...props }) => {
+		const value = codeText(children).trim();
+		const numeric = /^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?(?:%|\s*:\s*\d+(?:\.\d+)?)?$/.test(value);
+		const hex = /^#(?:[\da-f]{3}|[\da-f]{6})$/i.test(value);
+		return <td {...props} data-numeric={numeric && !props.style?.textAlign || undefined}>{hex && <span aria-hidden="true" className="reply-color-swatch" style={{ backgroundColor: value }} />}{children}</td>;
+	},
+};
+
 export function MarkdownBody({ text, imageSrc, sourceLines, fileLinks }: MarkdownProps) {
+	const reply = useContext(ReplyDocument);
 	const changes = useChangeLinks();
 	const links = changes && !sourceLines ? [...remarkPlugins, remarkChangeLinks(changes.files.map(file => file.path))] : remarkPlugins;
 	return (
-		<ReactMarkdown remarkPlugins={links} rehypePlugins={rehypePlugins} components={{ pre: ({ children, ...props }) => <PreWithCopy {...props} fileLinks={fileLinks}>{children}</PreWithCopy>, li: RouteListItem, a: ({ node: _node, href, children, ...props }) => {
+		<ReactMarkdown remarkPlugins={links} rehypePlugins={rehypePlugins} components={{ ...(reply ? replyComponents : {}), pre: ({ children, ...props }) => <PreWithCopy {...props} fileLinks={fileLinks}>{children}</PreWithCopy>, li: RouteListItem, a: ({ node: _node, href, children, ...props }) => {
 			const pr = /^https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)(?:[?#].*)?$/.exec(href ?? "");
 			return <a {...props} href={href} className={pr ? "pr-reference" : undefined} onClick={event => {
 				if (href?.startsWith("#pi-evidence=")) {
@@ -111,6 +139,9 @@ export const Markdown = memo(function Markdown({ text, imageSrc, sourceLines, fi
 });
 
 export function PreWithCopy({ children, fileLinks, showLanguage, ...props }: JSX.IntrinsicElements["pre"] & { fileLinks?: boolean; showLanguage?: boolean }) {
+	const reply = useContext(ReplyDocument);
+	const [wrap, setWrap] = useState(false);
+	const t = useChatT();
 	if (isMermaidCodeBlock(children)) {
 		return <MermaidDiagram code={codeText(children)} />;
 	}
@@ -121,6 +152,13 @@ export function PreWithCopy({ children, fileLinks, showLanguage, ...props }: JSX
 	// Replies draw design trees as box-drawing art; user-pasted text keeps its exact shape.
 	const tree = !fileLinks && !showLanguage ? parseTextTree(code) : null;
 	if (tree) return <DesignTree tree={tree} source={code} />;
+	if (reply) return <div className="codeblock reply-codeblock">
+		<div className="codeblock-bar"><span>{language}</span>
+			<button type="button" className="reply-wrap" aria-pressed={wrap} aria-label={t("toolWrap")} title={t("toolWrap")} onClick={() => setWrap(!wrap)}><UiIcon name="wrap" /></button>
+			<CopyButton text={code} />
+		</div>
+		<pre {...props} data-wrap={wrap || undefined}>{children}</pre>
+	</div>;
 	return (
 		<div className={`codeblock${asciiTable ? " ascii-table" : ""}`}>
 			{showLanguage ? <div className="codeblock-heading"><span>{language}</span><CopyButton text={code} label /></div> : <>

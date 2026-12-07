@@ -3,18 +3,19 @@ import { memo, useEffect, useRef, useState } from "react";
 import { FiCheck, FiCopy } from "react-icons/fi";
 import { useT } from "../i18n";
 
-export const CopyButton = memo(function CopyButton({ text, label = false }: { text: string; label?: boolean }) {
+export const CopyButton = memo(function CopyButton({ text, label = false, description, children }: { text: string; label?: boolean; description?: string; children?: React.ReactNode }) {
 	const t = useT();
 	const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
 	const timer = useRef<ReturnType<typeof setTimeout>>();
 	const attempt = useRef(0);
 	useEffect(() => () => { clearTimeout(timer.current); attempt.current++; }, []);
 	if (!text) return null;
-	const title = t(status === "copied" ? "copied" : status === "failed" ? "copyFailed" : "copy");
+	const title = status === "idle" && description ? description : t(status === "copied" ? "copied" : status === "failed" ? "copyFailed" : "copy");
 	return (
 		<button
 			type="button"
 			className="copy-btn"
+			data-copied={status === "copied" || undefined}
 			title={title}
 			aria-label={title}
 			onClick={event => {
@@ -28,7 +29,7 @@ export const CopyButton = memo(function CopyButton({ text, label = false }: { te
 				void copyText(text, event.currentTarget.ownerDocument).then(() => finish("copied"), () => finish("failed"));
 			}}
 		>
-			{status === "copied" ? <FiCheck /> : <FiCopy />}{(label || status === "failed") && <span role="status">{title}</span>}
+			{children}{status === "copied" ? <FiCheck /> : <FiCopy />}{(label || status === "failed") && <span role="status">{title}</span>}
 		</button>
 	);
 });

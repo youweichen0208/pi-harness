@@ -67,7 +67,7 @@ try {
 	await commandToggle.press('Tab');
 	await page.keyboard.press('Shift+Tab');
 	assert(await commandToggle.evaluate(el => el.matches(':focus-visible')));
-	assert.equal(await commandToggle.locator(':scope > svg').evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+	assert.equal(await commandToggle.locator('.bash-row-content > svg').evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
 	await commandToggle.press('Enter');
 	assert.equal(await commandToggle.getAttribute('aria-expanded'), 'false');
 	await commandToggle.press('Enter');
@@ -87,16 +87,16 @@ try {
 	const shellOutputStyle = await card.locator('.bash-numbered-output').evaluate(el => { const s = getComputedStyle(el); return { family: s.fontFamily, size: s.fontSize, weight: s.fontWeight, height: s.lineHeight, zoom: s.zoom, border: s.borderTopWidth, radius: s.borderTopLeftRadius }; });
 	assert.match(shellCommandStyle.family, /JetBrains Mono/);
 	assert.match(shellOutputStyle.family, /JetBrains Mono/);
-	for (const style of [shellCommandStyle, shellOutputStyle]) { assert.equal(style.size, '13px'); assert.equal(style.weight, '400'); assert.equal(style.height, '20px'); assert.equal(style.zoom, '1'); }
+	for (const style of [shellCommandStyle, shellOutputStyle]) { assert.equal(style.size, '13px'); assert.equal(style.weight, '400'); assert.equal(style.height, '21px'); assert.equal(style.zoom, '1'); }
 	assert.equal(shellOutputStyle.border, '0px');
 	assert.equal(shellOutputStyle.radius, '0px');
 	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
 	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).borderTopColor), 'rgb(236, 236, 236)');
-	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).borderTopLeftRadius), '12px');
+	assert.equal(await card.locator('.bash-shell-card').evaluate(el => getComputedStyle(el).borderTopLeftRadius), '8px');
 	assert.equal(await card.locator('.bash-shell-heading').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
 	assert.match(await card.locator('.bash-request-code').textContent(), /python3 - <<'PY'/);
 	assert.match(await card.locator('.bash-request-code').textContent(), /print\(11\)/);
-	assert.equal(await card.locator('.bash-numbered-line').count(), 6);
+	assert.equal(await card.locator('.bash-numbered-line').count(), 7);
 	await card.locator('.bash-response-card .bash-group-more').click();
 	assert.equal(await card.locator('.bash-numbered-line').count(), 20);
 	for (const theme of ['light', 'dark']) for (const width of [1440, 375]) {
@@ -110,15 +110,16 @@ try {
 			const inner = el.querySelector('.bash-shell-card').getBoundingClientRect();
 			return [inner.left - outer.left, outer.right - inner.right];
 		});
-		assert(Math.abs(insets[0] - insets[1]) <= 1, `Shell card insets match at ${width}px: ${insets}`);
+		assert(insets[0] >= 0 && insets[1] >= insets[0] - 1, `Compact Shell stays inside the row at ${width}px: ${insets}`);
 		await card.screenshot({path:`/tmp/pi-bash-detail-${theme}-${width}.png`});
 	}
-	const wrap = card.locator('button[aria-pressed]');
+	await card.locator('.bash-more-actions > summary').click();
+	const wrap = card.locator('.bash-more-actions button[aria-pressed]');
 	assert.equal(await wrap.getAttribute('aria-pressed'), 'true');
-	assert(await card.locator('.bash-numbered-output').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 	await wrap.click();
 	assert(await card.locator('.bash-numbered-output').evaluate(el => el.scrollWidth > el.clientWidth));
 	await wrap.click();
+	assert(await card.locator('.bash-numbered-output').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 	await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool',{detail:{toolCallId:'bash1',search:true}})));
 	await page.waitForFunction(() => !!document.querySelector('.bash-request-code'));
 	assert.match(await card.locator('.bash-request-code').textContent(), /print\(11\)/);
@@ -156,7 +157,7 @@ try {
 	assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
 	await toggle.click();
 	assert.equal(await card.locator('.bash-numbered-output').textContent(), collapsedText);
-	assert.equal(await card.locator('.bash-numbered-line').count(), 6);
+	assert.equal(await card.locator('.bash-numbered-line').count(), 7);
 	assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
 	await card.screenshot({path:'/tmp/pi-compact-matches.png'});
 	const pipelineMessages = structuredClone(running);
@@ -177,7 +178,7 @@ try {
 	const summary = page.locator('.process-group-head');
 	// Codex-style header drops the command count (bash-group-codex-style); the #167
 	// merge is verified by the single group above and the 26 expanded rows below.
-	assert.match(await summary.textContent(), /运行了命令|Ran commands/);
+	assert.match(await summary.textContent(), /运行了(?: \d+ 条)?命令|Ran (?:\d+ )?commands/);
 	assert.equal(await page.locator('.bash-row:visible').count(), 0);
 	for (const theme of ['light','dark']) for (const width of [1440,375]) {
 		await page.setViewportSize({width,height:1000});
@@ -201,6 +202,23 @@ try {
 	await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool',{detail:{toolCallId:'cycle-12-1',search:true}})));
 	await page.locator('[data-tool-call-id="cycle-12-1"] .bash-row-body').waitFor();
 	assert.equal(await page.locator('.bash-row:visible').count(), 26);
+	const failureId = 'failed-review';
+	const failedCommand = 'cd /workspace && echo "i18n keys parity" && grep -n ' + 'locale_'.repeat(48);
+	socket.send(JSON.stringify({type:'snapshot', state:{...baseState, messages:[running[0],
+		{id:'failed-call',role:'assistant',content:[{type:'toolCall',id:failureId,name:'bash',argumentsText:JSON.stringify({command:failedCommand})}]},
+		{id:'failed-result',role:'toolResult',toolCallId:failureId,isError:true,details:{exitCode:1},content:[{type:'text',text:'Checking translation keys'}]}
+	]}}));
+	await page.locator('.process-group-head').waitFor();
+	await page.evaluate(id => window.dispatchEvent(new CustomEvent('pi:reveal-tool', {detail:{toolCallId:id}})), failureId);
+	const failedCard = page.locator('[data-tool-call-id="failed-review"] .bash-shell-card');
+	await failedCard.locator('.bash-shell-heading .bash-shell-status.failed').waitFor();
+	assert.match(await failedCard.locator('.bash-shell-status').innerText(), /退出码 1/);
+	for (const [width,theme] of [[375,'dark'],[1440,'light']]) {
+		await page.setViewportSize({width,height:900});
+		await page.evaluate(value => document.documentElement.dataset.appearance = value, theme);
+		assert(await failedCard.locator('.bash-request-code').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+		await failedCard.screenshot({path:`/tmp/pi-shell-failure-${theme}.png`});
+	}
 	assert.deepEqual(errors, []);
 	console.log('PASS command preview, full expansion, output expansion, search reveal and responsive themes');
 } finally {

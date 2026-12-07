@@ -34,6 +34,27 @@ function delta(partial: Partial<MessageDeltaMsg> = {}): MessageDeltaMsg {
 }
 
 describe("applyMessageDelta", () => {
+	it("reveals calls in arrival order and updates the same row after a snapshot", () => {
+		const first = { type: "toolCall", name: "bash", id: "a" } as const;
+		const second = { ...first, id: "b" };
+		const ui = applyMessageDelta(makeUi(), delta({ assistantMessageEvent: { type: "toolcall_start", commandCall: first } }));
+		expect(ui.streamingMessage?.content).toEqual([first]);
+		const snapshot = makeUi({ id: "stream-100", role: "assistant", content: [first, second] });
+		const updated = { ...first, argumentsText: JSON.stringify({ command: "pwd" }) };
+		const next = applyMessageDelta(snapshot, delta({ assistantMessageEvent: { type: "toolcall_end", commandCall: updated } }));
+		expect(next.streamingMessage?.content).toEqual([updated, second]);
+		expect(snapshot.streamingMessage?.content).toEqual([first, second]);
+	});
+
+	it("accumulates only explicitly public deltas and closes the addressed segment", () => {
+		let ui = makeUi();
+		for (const [deltaText, summaryDelta] of [["private", false], ["Public ", true], ["summary.", true]] as const) {
+			ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: deltaText, summaryDelta } }));
+		}
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "thinking_end", contentIndex: 0 } }));
+		expect(ui.streamingMessage?.content[0]).toMatchObject({ displaySummary: "Public summary.", ended: true });
+	});
+
 	it("identifies a new assistant before its first snapshot arrives", () => {
 		for (const type of ["thinking_delta", "text_delta"]) {
 			const next = applyMessageDelta(makeUi(), delta({ assistantMessageEvent: { type, delta: "first" } }));

@@ -1,3 +1,4 @@
+import { ThinkingExpansion } from "./ThinkingBlock";
 import { BrandWordmark } from "./BrandWordmark";
 import { WelcomeMotto } from "./WelcomeMotto";
 import { UiIcon } from "./UiIcon";
@@ -127,6 +128,7 @@ function ReloadEvent({ event }: { event: ReloadStatus }) {
 }
 
 export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadArchive, recovery, state, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = [] }: MessageListProps) {
+	const thinkingChoices = useMemo(() => new Map<string, boolean>(), [state.conversationId, state.sessionId]);
 	const t = useT();
 	const projectedMessages = useMemo(() => projectToolTextMessages(withoutRetiredPlans(state.messages)), [state.messages]);
 	state = { ...state, messages: projectedMessages };
@@ -794,6 +796,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 	const many = markerGroups.some((group) => group.ids.length > 1);
 
 	return (
+		<ThinkingExpansion.Provider value={thinkingChoices}>
 		<div key={`${state.conversationId}:${state.sessionId}`} className="messages-wrap">
 			<div className="messages normal-chat-tools" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
 				{state.handoffHistory?.uncertainRequestId && <div>
@@ -997,6 +1000,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 				</div>
 			)}
 		</div>
+		</ThinkingExpansion.Provider>
 	);
 } , (prev, next) => {
 	if (prev.active === false && next.active === false && prev.state.conversationId === next.state.conversationId) return true;

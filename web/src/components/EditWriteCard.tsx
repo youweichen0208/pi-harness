@@ -1,9 +1,11 @@
+import { ToolCardHeader } from "./ToolCardHeader";
 import { useEffect, useMemo, useContext, useState } from "react";
 import { FiChevronRight, FiMoreHorizontal } from "react-icons/fi";
 import { LuSquarePen, LuSquarePlus } from "react-icons/lu";
 import type { UiToolCallBlock } from "../types";
 import { useChatT } from "../i18n";
 import { WorkspacePathContext } from "../workspace-context";
+import { toolPathLabel } from "../read-presentation";
 import { outputPath } from "../task-outputs";
 import { editWriteChange, clampDiffPreview, EDIT_WRITE_PREVIEW_LINES, type ChangeLine, type EditWriteChange } from "../edit-write-presentation";
 import { ChangeDiff } from "./ChangeDiff";
@@ -83,12 +85,13 @@ export function EditWriteCard({ item, compact = false, retried = false, live = f
 	const trimmed = absolute.replace(/\/+$/, "") || absolute;
 	const path = outputPath(trimmed, cwd);
 	return <div className={`change-card transcript-tool ${state}${open && !noDiff && !compact ? " tool-card" : ""}`} data-tool-call-id={item.block.id} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: item.block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
-		<div className="change-card-head tool-card-head">
-			<button type="button" className="change-card-toggle" aria-expanded={open && !noDiff} disabled={noDiff} onClick={() => setManual(!open)}>{!noDiff && <FiChevronRight className={open ? "open" : ""} />}<span className={`change-state ${state}`} aria-label={retried ? t("changeRetried") : state === "err" ? t("error") : state === "done" ? t("done") : state === "skipped" ? t("toolNotExecuted") : state === "running" ? t("running") : t("toolQueued")}>{state === "done" ? (item.block.name === "edit" ? <LuSquarePen className="change-state-icon" aria-hidden="true" /> : <LuSquarePlus className="change-state-icon" aria-hidden="true" />) : <i />}</span><span className="change-verb">{item.block.name === "edit" ? t("changeEdit") : t("changeWrite")}</span><code title={absolute}><span className="change-path-text">{path}</span></code></button>
+		<ToolCardHeader open={open} disabled={noDiff} onToggle={() => setManual(!open)} trailing={<>
 			{(state === "err" || state === "finished" || state === "pending" || state === "skipped") && <small>{t(state === "err" ? "toolFailedLabel" : state === "finished" ? "toolFinishedLabel" : state === "skipped" ? "toolSkippedLabel" : "toolPendingLabel")}</small>}
 			<span className="change-counts">{!change.error && <>{change.added > 0 && <span className="add">+{change.added}</span>}{change.removed > 0 && <span className="del">−{change.removed}</span>}</>}</span>
 			<details className={`change-raw${open && !noDiff && !compact ? " tool-card-actions" : ""}`}><summary aria-label={t("more")}><FiMoreHorizontal /></summary><div><strong>{t("changeRawArgs")}</strong><pre>{item.block.argumentsText}</pre>{change.output && <><strong>{t("changeRawOutput")}</strong><pre>{change.output}</pre></>}</div></details>
-		</div>
+		</>}>
+			<span className={`change-state ${state}`} aria-label={retried ? t("changeRetried") : state === "err" ? t("error") : state === "done" ? t("done") : state === "skipped" ? t("toolNotExecuted") : state === "running" ? t("running") : t("toolQueued")}>{state === "done" ? (item.block.name === "edit" ? <LuSquarePen className="change-state-icon" aria-hidden="true" /> : <LuSquarePlus className="change-state-icon" aria-hidden="true" />) : <i />}</span><span className="change-verb">{item.block.name === "edit" ? t("changeEdit") : t("changeWrite")}</span><code title={absolute}><span className="change-path-text">{toolPathLabel(path)}</span></code>
+		</ToolCardHeader>
 		{open && !noDiff && <ChangeBody change={change} state={state} path={path} toolId={item.block.id} />}
 		{running && <div className="thinking live change-live-status" role="status"><span className="thinking-status"><span className="thinking-label streaming-color">{t(change.kind === "edit" ? "changeEditing" : "changeWriting")}</span></span></div>}
 	</div>;

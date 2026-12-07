@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { contrastRatios } from "./lib/contrast.mjs";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
@@ -43,20 +44,79 @@ try {
 	await working.filter({ hasText: "Thinking" }).waitFor();
 	assert.equal(await working.locator(".waiting-brand").count(), 0);
 	const label = working.locator(".waiting-label");
+	// Sample pixels on the real waiting label. A moving CSS background can still
+	// paint a flat word if its highlight starts outside the clipped text.
+	const frames = [];
+	for (const fraction of [0, 0.25, 0.5, 0.75, 1]) {
+		await label.evaluate((el, fraction) => {
+			const [flow] = el.getAnimations();
+			flow.pause();
+			flow.currentTime = Number(flow.effect.getTiming().duration) * fraction;
+		}, fraction);
+		frames.push(await label.screenshot());
+	}
+	assert.equal(new Set(frames.slice(0, 4).map(frame => frame.toString("base64"))).size, 4);
+	assert(frames[0].equals(frames[4]), "the highlight should loop without jumping");
+	await label.evaluate(el => el.getAnimations()[0].play());
+	for (const theme of ["light", "dark"]) {
+		await page.evaluate(theme => document.documentElement.dataset.appearance = theme, theme);
+		const stop = page.locator(".chat-composer .composer-action.stop");
+		assert.deepEqual(await stop.evaluate(el => [el.offsetWidth, el.offsetHeight]), [32, 32]);
+		for (const palette of ["lavender", "blue", "mint", "rose", "gray"]) {
+			const expected = await page.evaluate(palette => {
+				document.documentElement.dataset.bubbleColor = palette;
+				const probe = document.createElement("span");
+				probe.style.color = `var(--message-${palette}-send)`;
+				document.body.append(probe);
+				const color = getComputedStyle(probe).color;
+				probe.remove();
+				return color;
+			}, palette);
+			const field = page.locator(".chat-composer textarea");
+			await field.fill("draft");
+			await page.waitForFunction(color =>
+				getComputedStyle(document.querySelector(".chat-composer .stop")).backgroundColor === color &&
+				getComputedStyle(document.querySelector(".inputbox.chat-composer")).borderTopColor === color, expected);
+			await field.blur();
+			await page.waitForTimeout(250);
+			const composer = page.locator(".inputbox.chat-composer");
+			assert.equal(await composer.evaluate(el => getComputedStyle(el).borderTopColor), expected);
+			await field.fill(" ");
+			await page.waitForTimeout(250);
+			const emptyColor = await composer.evaluate(el => getComputedStyle(el).borderTopColor);
+			assert.notEqual(emptyColor, expected);
+			await field.fill("");
+			await field.blur();
+			await page.waitForTimeout(250);
+			assert.equal(await composer.evaluate(el => getComputedStyle(el).borderTopColor), emptyColor);
+		}
+		const [weight, stroke] = await label.evaluate(el => {
+			const style = getComputedStyle(el);
+			return [style.fontWeight, style.webkitTextStrokeWidth];
+		});
+		assert.equal(weight, "400");
+		assert.equal(stroke, "0px");
+		await page.emulateMedia({ contrast: "more" });
+		const [sample] = await contrastRatios(page, ".trailing-working .waiting-label", null, "color");
+		assert(sample.ratio >= 4.5, JSON.stringify({ theme, ...sample }));
+		await page.emulateMedia({ contrast: "no-preference" });
+	}
 	for (const reducedMotion of ["no-preference", "reduce"]) {
 		await page.emulateMedia({ reducedMotion });
 		const styles = [];
-		for (const palette of ["lavender", "mint"]) {
+		for (const palette of ["lavender", "mint", "blue", "rose", "gray"]) {
 			styles.push(await label.evaluate((el, color) => {
 				document.documentElement.dataset.bubbleColor = color;
 				const style = getComputedStyle(el);
 				return [style.color, style.backgroundColor, style.backgroundImage, style.animationName];
 			}, palette));
 		}
-		assert.deepEqual(styles[0], styles[1], "Thinking colors must be independent of the bubble palette");
-		assert.equal(styles[0][3], reducedMotion === "reduce" ? "none" : "thinking-flow");
+		for (const style of styles) assert.deepEqual(style, styles[0], "Thinking colors must be independent of the bubble palette");
+		assert.equal(styles[0][3], reducedMotion === "reduce" ? "none" : "chat-thinking-flow");
 	}
-	await page.emulateMedia({ reducedMotion: "no-preference" });
+	await page.emulateMedia({ forcedColors: "active" });
+	assert.equal(await label.evaluate(el => getComputedStyle(el).backgroundImage), "none");
+	await page.emulateMedia({ reducedMotion: "no-preference", forcedColors: "none" });
 	// A persisted paragraph and an actively streaming paragraph both retain the cue.
 	emit({ messages: [user], streamingMessage: answer });
 	await working.filter({ hasText: "Thinking" }).waitFor();
@@ -67,6 +127,9 @@ try {
 	await page.setViewportSize({ width: 390, height: 844 });
 	await working.waitFor();
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+	await page.locator(".chat-composer textarea").fill("Follow up");
+	assert.equal(await page.locator(".chat-composer .composer-action").count(), 1);
+	assert(await page.locator(".chat-composer .stop").isEnabled());
 	// Native settle/abort clears the indicator even when the final text stays on screen.
 	emit({ isStreaming: false, messages: [user, answer], streamingMessage: null });
 	await working.waitFor({ state: "detached" });

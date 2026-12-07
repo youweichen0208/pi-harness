@@ -35,11 +35,11 @@ try {
 	assert.equal(await page.locator('button.file-name[title=".flow-hidden"]').count(), 0);
 	await page.locator('.tree-hidden-summary').click();
 	await page.locator('button.file-name[title=".flow-hidden"]').waitFor();
-	assert.equal(await page.locator('.tree-hidden-summary').count(), 0);
+	assert.equal(await page.locator('.tree-hidden-summary').getAttribute('aria-expanded'), 'true');
 	assert.equal(await page.locator('.process-group').count(), 3, 'failed calls remain visible in their phase');
 	assert.equal(await page.locator('.process-group-head[aria-expanded="true"]').count(), 1, 'only the failed group starts open');
 	assert.match(await page.locator('.messages').textContent(), /实现模型层拦截/);
-	assert.match(await page.locator('.process-group-head').first().textContent(), /运行了命令|Ran commands/);
+	assert.match(await page.locator('.process-group-head').first().textContent(), /运行了(?: \d+ 条)?命令|Ran (?:\d+ )?commands/);
 	assert.equal(await page.locator('.process-group.ok .process-group-status svg').count(), 0);
 	const single = page.locator('.process-group.single-command');
 	assert.equal(await single.count(), 1);

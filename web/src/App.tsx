@@ -211,11 +211,16 @@ function NoticeToast({
  *  cheap before the first snapshot arrives. */
 const EMPTY_MESSAGES: UiMessage[] = [];
 
+function isInlineFile(item: PendingAttachment) {
+	return item.mode === "inline" && !!item.path && !item.isDir && !item.nativeRef && !item.fileData && !item.imageData && !item.uploadPath;
+}
+
 // ---- 可拖拽面板宽度（桌面端；≤768px 抽屉模式固定宽度不受影响）----
 const PANEL_MIN = 180;
 const LEFT_PANEL_MIN = 220;
 const PANEL_MAX = 520;
 const PANEL_DEFAULT = 232;
+const FILE_PANEL_DEFAULT = 280;
 // Keep the file tree docked on compact desktop windows (e.g. 960px).
 const MIN_WORKSPACE_CHAT_WIDTH = 360;
 const browserDefaultWidth = () => Math.round(Math.min(720, Math.max(320, window.innerWidth * 0.38)));
@@ -233,7 +238,7 @@ function readPanelWidth(side: PanelSide): number {
 	}
 	if (side === "left" && Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX) return Math.max(LEFT_PANEL_MIN, v);
 	if (side === "browser") return Number.isFinite(v) && v >= PANEL_MIN ? v : browserDefaultWidth();
-	return Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX ? v : side === "editor" ? 480 : side === "right" ? 300 : PANEL_DEFAULT;
+	return Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX ? v : side === "editor" ? 480 : side === "right" ? FILE_PANEL_DEFAULT : PANEL_DEFAULT;
 }
 
 /** 面板与主区之间的拖拽分隔条：拖动改宽度，双击复位。 */
@@ -311,7 +316,7 @@ function ResizeHandle({
 			onPointerDown={onPointerDown}
 			onDoubleClick={() => {
 				if (onReset) { onReset(); return; }
-				const value = side === "browser" ? browserDefaultWidth() : side === "editor" ? 480 : side === "right" ? 300 : PANEL_DEFAULT;
+				const value = side === "browser" ? browserDefaultWidth() : side === "editor" ? 480 : side === "right" ? FILE_PANEL_DEFAULT : PANEL_DEFAULT;
 				onResize(value);
 				localStorage.setItem(panelWidthKey(side), String(value));
 			}}
@@ -1119,6 +1124,8 @@ export function App() {
 	const attachPreviewLines = useCallback((path: string, name: string, start: number, end: number) => {
 		attach(path, name, "lines", false, { start, end });
 	}, [attach]);
+	const inlineFilePaths = useMemo(() => new Set(attachments.filter(isInlineFile).map(item => item.path)), [attachments]);
+	const removeInlineFiles = (path?: string) => setAttachments(current => current.filter(item => !isInlineFile(item) || (path !== undefined && item.path !== path)));
 	const removeAttachment = (pathOrKey: string) =>
 		setAttachments((prev) =>
 			prev.filter((a) => (a.key ? a.key !== pathOrKey : a.path !== pathOrKey)),
@@ -1724,6 +1731,8 @@ export function App() {
 						>
 							<div className="file-list-host" hidden={inlinePreviewHere}>
 								<RightPanel
+									inlineFilePaths={inlineFilePaths}
+									onRemoveInlineFiles={removeInlineFiles}
 									onSearchFiles={openFileSearch}
 									active={!codePreview && !filesCollapsed && !inlinePreviewHere && !switching && (!filesOverlay || drawer === "right")}
 									send={send}

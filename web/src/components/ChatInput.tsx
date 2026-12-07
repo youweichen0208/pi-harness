@@ -13,7 +13,7 @@ import type { MutableRefObject, ReactNode } from "react";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "../current-file";
 import { mergeCurrentFile } from "../current-file";
 import { randomUuid } from "../uuid";
-import { memo, useCallback, useLayoutEffect, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useId, useLayoutEffect, useEffect, useRef, useState } from "react";
 import { FiAlertCircle, FiInfo, FiCornerUpLeft, FiPlus, FiPaperclip, FiArrowUp } from "react-icons/fi";
 import type { ClientMessage, WikiProjectReference, PromptAttachment, ServerMessage, ModelInfo, SlashCommandInfo, UiMessage, UiState } from "../types";
 import { useT, useI18n } from "../i18n";
@@ -264,6 +264,7 @@ export const ChatInput = memo(function ChatInput({
 	/** Width captured from the input box when /help opens — the modal overlays
 	 *  the whole viewport, so it must measure the chat column to match. */
 	const [helpWidth, setHelpWidth] = useState<number | undefined>(undefined);
+	const shortcutId = useId();
 	const taRef = useRef<HTMLTextAreaElement>(null);
 	const consumedReferences = useRef(new Set<string>());
 	useEffect(() => {
@@ -628,12 +629,13 @@ export const ChatInput = memo(function ChatInput({
 	};
 
 	// Both states use the same compact controls in the bottom toolbar.
+	const hasDraftContent = Boolean(text.trim()) || attachments.some(a => a.imageData || a.fileData);
 	const renderActions = () => (
 		<div className="inputbox-actions">
-			{streaming && <button type="button" className="btn composer-action stop" title={`${t("stopTask")} · Esc`} aria-label={t("stopTask")} onClick={stop}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" /></svg></button>}
-			<button type="button" className="btn composer-action send" title={t("sendTip")} aria-label={t("sendTip")}
-				disabled={!connected || verifying || attachments.some(a => a.pasteState) || (modelUnavailable && text.trim() !== "/help" && text.trim() !== "/copy") || (!text.trim() && !attachments.some(a => a.imageData || a.fileData))}
-				onClick={() => submit()}><FiArrowUp strokeWidth={3} aria-hidden="true" /></button>
+			{streaming ? <button type="button" className="btn composer-action stop" title={`${t("stopTask")} · Esc`} aria-label={t("stopTask")} onClick={stop}><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11" rx="2" /></svg></button> :
+			<button type="button" className="btn composer-action send" title={t("composerShortcutHint")} aria-describedby={shortcutId} aria-label={t("sendTip")}
+				disabled={!connected || verifying || attachments.some(a => a.pasteState) || (modelUnavailable && text.trim() !== "/help" && text.trim() !== "/copy") || !hasDraftContent}
+				onClick={() => submit()}><FiArrowUp strokeWidth={3} aria-hidden="true" /></button>}
 		</div>
 	);
 
@@ -754,7 +756,7 @@ export const ChatInput = memo(function ChatInput({
 			</div>}
 			{wikiProject && <div className="wiki-reference-chips"><button title={wikiProject.path} onClick={onRemoveWikiProject}><span>{wikiProject.workspaceName} / {wikiProject.name}</span><span aria-hidden="true">×</span></button></div>}
 			{wikiReferences && wikiReferences.length > 0 && <div className="wiki-reference-chips">{wikiReferences.filter(path => path !== autoFile?.path).map(path => <button key={path} title={path} aria-label={`${t("removeAttachment")} ${path}`} onClick={() => onRemoveWikiReference?.(path)}><span>{path.split("/").at(-1)}</span><span aria-hidden="true">×</span></button>)}</div>}
-			<div className={`inputbox chat-composer${text.length > 0 ? " has-draft" : ""}`}>
+			<div className={`inputbox chat-composer${hasDraftContent ? " has-draft" : ""}`}>
 			{receiptWarning && <div className="composer-receipt-status" role="status"><FiInfo aria-hidden="true" /> {t(receiptWarning === "unknown" ? "promptReceiptUnknown" : "promptReceiptAcceptedElsewhere")}</div>}
 			{(attachments.length > 0 || autoFile) && (
 				<div className="attach-row">
@@ -842,27 +844,22 @@ export const ChatInput = memo(function ChatInput({
 					>
 						<FiPaperclip />
 					</button>
-													<textarea
-														ref={taRef}
-														className="chat-prompt-field"
-					aria-label={t("composerPlaceholder")}
-														value={text}
-														rows={1}
-														placeholder={
-															connected
-																? t("composerShortcutPrefix") + (streaming
-																	? silentActivity ? t("placeholderModelSilent") : t("composerPlaceholder")
-																	: t(answering ? "questionPlaceholder" : "composerPlaceholder"))
-																: t("placeholderConnecting")
-														}
-														disabled={!connected}
-														onChange={(e) => {
-																setText(e.currentTarget.value);
-																updateCompletions(e.currentTarget.value);
-															}}
-														onKeyDown={onKeyDown}
-														onPaste={onPaste}
-													/>
+					<textarea
+						ref={taRef}
+						className="chat-prompt-field"
+						aria-label={t("composerPlaceholder")}
+						aria-describedby={connected ? shortcutId : undefined}
+						value={text}
+						rows={1}
+						placeholder={t(!connected ? "placeholderConnecting" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : "composerPlaceholder")}
+						disabled={!connected}
+						onChange={e => {
+							setText(e.currentTarget.value);
+							updateCompletions(e.currentTarget.value);
+						}}
+						onKeyDown={onKeyDown}
+						onPaste={onPaste}
+					/>
 				</div>
 				{/* Mobile second line: model/thinking left, file/send right — the top
 				    bar folds those away on phones (styles.css ≤768px). */}
@@ -901,6 +898,7 @@ export const ChatInput = memo(function ChatInput({
 					</div>
 				</div>
 			</div>
+			{connected && <p className="visually-hidden composer-shortcuts" id={shortcutId}>{t("composerShortcutHint")}</p>}
 		</div>
 	);
 });

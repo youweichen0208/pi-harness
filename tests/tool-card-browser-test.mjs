@@ -55,7 +55,7 @@ try {
 
 	await page.route("**/api/tool-output-list?*", route => route.fulfill({ json: [{ id: "default", name: "tree.txt", default: true }] }));
 	await page.route("**/api/tool-output?*", route => route.fulfill({ body: "Complete output", contentType: "text/plain", headers: { "content-disposition": 'attachment; filename="tree.txt"' } }));
-	const card = page.locator('.extension-tool-row');
+	const card = page.locator('.transcript-tool');
 	await card.waitFor();
 	await card.locator('.change-card-toggle').click();
 	assert.equal(await card.locator('dt').allTextContents().then(x => x.join(',')), 'domainId,kanbanId,sn');

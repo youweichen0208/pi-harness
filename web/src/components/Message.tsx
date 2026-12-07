@@ -37,7 +37,7 @@ import type {
 
 import type { LiveToolOutput } from "../live-tool-output";
 import { LeakedThinkingBlock } from "./LeakedThinkingBlock";
-import { Markdown } from "./Markdown";
+import { Markdown, ReplyDocument } from "./Markdown";
 import { StreamMarkdown } from "./StreamMarkdown";
 import { SummaryFilesCard } from "./SummaryFilesCard";
 import { ThinkingBlock } from "./ThinkingBlock";
@@ -469,10 +469,11 @@ export const Message = memo(function Message({
 				}
 				const items = calls.map((item) => ({ block: item, currentStep: item.id === currentCommandId, view: { ...viewFor(item), streaming: toolsRunning ?? streaming }, messageId: toolMessageIds?.get(item.id) ?? message.id, ...(item.name === "bash_task" ? { command: bashTaskCommand(item.argumentsText) } : {}) }));
 				push(<BashGroup flat active={bashActive ?? toolsRunning ?? streaming} key={first.id} items={items} onKill={onKillBash} />, true, stats => {
-					stats.commands += calls.length;
+					const attempts = latestAttemptStates(items, cwd);
+					stats.commands += attempts.length;
 					if (bashActive ?? toolsRunning ?? streaming) stats.live = true;
 					stats.toolIds.push(...calls.map(call => call.id));
-					for (const { state, view } of latestAttemptStates(items, cwd)) {
+					for (const { state, view } of attempts) {
 						stats.toolStates.push(chatToolState(view));
 						if (state === "err") stats.failed++;
 						// 后台命令（dev server 等）会比本轮活得更久：回合结束后它保留
@@ -510,12 +511,23 @@ export const Message = memo(function Message({
 				continue;
 			}
 			const thinking = message.role === "assistant" ? asThinking(block) : null;
-			if (thinking && !thinking.thinking.trim()) continue;
-			push(<Block key={`${message.id}-${i}`} suppressLeak={!!incident} thinkingVisible={streaming || connected === false && !!toolsRunning} thinkingPaused={connected === false} block={block} user={message.role === "user"} toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming} runActive={toolsRunning ?? streaming} abandoned={abandoned} isLast={isLast && i === message.content.length - 1} onKillBash={onKillBash} toolsWrap={toolsWrap} thinkingWrap={thinkingWrap} answerKey={answerKey} conversationId={conversationId} />, !!thinking, thinking ? stats => {
-				stats.thinking++;
-				stats.thoughtMs += thinking.durationMs ?? 0;
-				if (streaming && isLast && i === message.content.length - 1) stats.running = true;
-			} : undefined);
+			const lastBlock = i === message.content.length - 1;
+			if (thinking) {
+				if (!thinking.thinking.trim() && !thinking.displaySummary) continue;
+				const segmentId = thinking.segmentId ?? `${message.id}:${i}`;
+				const outcome = lastBlock && (message.stopReason === "aborted" || message.stopReason === "error") ? message.stopReason : undefined;
+				push(<ThinkingBlock key={segmentId} segmentId={segmentId} summary={thinking.displaySummary}
+					durationMs={thinking.durationMs} outcome={outcome} paused={connected === false} wrap={thinkingWrap}
+					streaming={!outcome && !thinking.ended && lastBlock && isLast && (streaming || connected === false && !!toolsRunning)} />, !lastBlock && !thinking.displaySummary, stats => {
+					stats.thinking++;
+					stats.thoughtMs += thinking.durationMs ?? 0;
+				});
+				continue;
+			}
+			push(<Block key={`${message.id}-${i}`} suppressLeak={!!incident} block={block} user={message.role === "user"}
+				toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming}
+				runActive={toolsRunning ?? streaming} abandoned={abandoned} isLast={isLast && lastBlock} onKillBash={onKillBash}
+				toolsWrap={toolsWrap} answerKey={answerKey} conversationId={conversationId} />);
 		}
 		const grouped: { node: ReactNode; timeline: boolean }[] = [];
 		for (let i = 0; i < elements.length; i++) {
@@ -531,7 +543,7 @@ export const Message = memo(function Message({
 			const key = `process-${isValidElement(run[0]) ? run[0].key : start}`;
 			// Thinking alone needs no summary header; any tool turns the run into a collapsible group.
 			const grouped1 = stats.commands + stats.searches > 0;
-			grouped.push({ node: grouped1 ? <ProcessGroup key={key} stats={stats} currentCommandId={currentCommandId}>{run}</ProcessGroup> : <div className="process-list" key={key}>{run}</div>, timeline: grouped1 });
+			grouped.push({ node: grouped1 ? <ProcessGroup connected={connected} key={key} stats={stats} currentCommandId={currentCommandId}>{run}</ProcessGroup> : <div className="process-list" key={key}>{run}</div>, timeline: grouped1 });
 		}
 		// 只有命令组进入时间线容器；读取等普通行直接落在正文流中。
 		const out: ReactNode[] = [];
@@ -954,8 +966,6 @@ function SkillCard({ block }: { block: SkillBlock }) {
 }
 
 function Block({
-	thinkingVisible,
-	thinkingPaused,
 	suppressLeak,
 	block,
 	user,
@@ -967,14 +977,11 @@ function Block({
 	abandoned,
 	isLast,
 	onKillBash,
-	thinkingWrap,
 	toolsWrap,
 	answerKey,
 	conversationId,
 }: {
 	block: UiContentBlock;
-	thinkingVisible?: boolean;
-	thinkingPaused?: boolean;
 	suppressLeak?: boolean;
 	user?: boolean;
 	toolResults: ReadonlyMap<string, UiMessage>;
@@ -986,8 +993,6 @@ function Block({
 	abandoned?: boolean;
 	isLast: boolean;
 	onKillBash?: () => void;
-	/** 是否展开可读思考（false = 计时下显示一行摘要）。 */
-	thinkingWrap?: boolean;
 	/** 工具调用是否默认展开（false = 默认折叠）。 */
 	toolsWrap?: boolean;
 	/** Set on the newest settled reply: its question cards accept answers (4a). */
@@ -1011,29 +1016,15 @@ function Block({
 		return (
 			<div className={`msg-text${!user && !isLast && isProcessNarration(body) ? " process-narration" : ""}`}>
 				{leak?.leaked && !suppressLeak && <LeakedThinkingBlock text={leak.leaked} />}
-				{body &&
-					(live ? (
+				{body && <ReplyDocument.Provider value={!user}>{live ? (
 						<StreamMarkdown text={user ? preserveUserTree(body) : body} />
 					) : user ? (
 						<UserTextBlock body={body} />
 					) : (
 						<ReplyMarkdown text={body} answerKey={answerKey} conversationId={conversationId} />
-					))}
+					)}</ReplyDocument.Provider>}
 				{text.truncated && <div className="trunc-note">{t("truncated")}</div>}
 			</div>
-		);
-	}
-
-	const thinking = asThinking(block);
-	if (thinking) {
-		if (!thinking.thinking.trim()) return null;
-		return (
-			<ThinkingBlock
-				thinking={thinking.thinking}
-				streaming={(thinkingVisible ?? streaming) && isLast}
-				paused={thinkingPaused}
-				wrap={thinkingWrap}
-			/>
 		);
 	}
 

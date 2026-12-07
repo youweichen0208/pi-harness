@@ -131,20 +131,20 @@ try {
 		await page.getByRole('tab', { name: '对话', exact: true }).click();
 		assert.equal(await input.inputValue(), '保留这份草稿');
 		const handle = page.locator('.resize-right:visible');
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 300);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
 		const drag = await handle.boundingBox();
 		await page.mouse.move(drag.x + drag.width / 2, drag.y + drag.height / 2);
 		await page.mouse.down();
 		await page.mouse.move(drag.x + drag.width / 2 - 40, drag.y + drag.height / 2);
 		await page.mouse.up();
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 340);
-		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '340');
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 320);
+		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '320');
 		await handle.dblclick();
 		await handle.focus();
 		await page.keyboard.press('ArrowLeft');
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 316);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 296);
 		await handle.dblclick();
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 300);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
 		await handle.focus();
 		for (let index = 0; index < 14; index++) await page.keyboard.press('ArrowLeft');
 		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '520');
@@ -154,7 +154,7 @@ try {
 		await page.waitForFunction(() => !document.querySelector('.drawer-right')?.hasAttribute('data-fluid-drawer'));
 		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 520);
 		await handle.dblclick();
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 300);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
 		assert.equal(await page.locator('.panel-right .tree-search').evaluate(el => el.getBoundingClientRect().height), 32);
 		// The native plan list is gone, so the running state now comes from a step.
 		snapshot.state.taskProgress = { id: 'layout-task', conversationId: snapshot.state.conversationId, sourceMessageId: 'user', title: '检查布局', status: 'running', startedAt: Date.now(), completed: 0, steps: [{ id: 'layout-step', messageId: 'layout-message', title: '验证任务进度', status: 'running', startedAt: Date.now(), artifacts: [{ toolCallId: 'layout-call', kind: 'bash', label: 'ls' }] }] };

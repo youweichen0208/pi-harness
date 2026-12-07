@@ -34,7 +34,7 @@ export class ThinkingTimings {
 		if (!message || !blocks) return message;
 		return { ...message, content: message.content.map((block, index) => {
 			const timing = blocks.get(index);
-			return block.type === "thinking" && timing ? { ...block, durationMs: Math.max(0, (timing.end ?? now) - timing.start) } : block;
+			return block.type === "thinking" && timing ? { ...block, ...(timing.end !== undefined && { ended: true }), durationMs: Math.max(0, (timing.end ?? now) - timing.start) } : block;
 		}) };
 	}
 }

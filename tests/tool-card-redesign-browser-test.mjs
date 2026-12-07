@@ -10,11 +10,11 @@ try {
 	const page = await browser.newPage({viewport:{width:1440,height:1000}});
 	const output = JSON.stringify({workspace:{id:'fixture',name:'pi-harness'},sources:Array.from({length:8},(_,i)=>({id:`repo:${i}`,name:`Repository ${i}`}))});
 	// Native extension calls use the Edit/Write disclosure layout.
-	const messages = [{id:'u',role:'user',timestamp:1,content:[{type:'text',text:'分析项目来源'}]},{id:'a',role:'assistant',timestamp:2,content:[{type:'toolCall',id:'sources',name:'list_sources',argumentsText:'{"action":"get"}'}]},{id:'r',role:'toolResult',toolCallId:'sources',toolName:'list_sources',timestamp:3,durationMs:50,content:[{type:'text',text:output}]}];
+	const messages = [{id:'u',role:'user',timestamp:1,content:[{type:'text',text:'分析项目来源'}]},{id:'a',role:'assistant',timestamp:2,content:[{type:'toolCall',id:'sources',name:'fixture_new_tool',argumentsText:'{"action":"get"}'}]},{id:'r',role:'toolResult',toolCallId:'sources',toolName:'fixture_new_tool',timestamp:3,durationMs:50,content:[{type:'text',text:output}]}];
 	let base, running = false;
 	await page.routeWebSocket(/\/ws(?:\?|$)/,route=>{const upstream=route.connectToServer();route.onMessage(w=>upstream.send(w));upstream.onMessage(w=>{const m=JSON.parse(String(w));if(m.type==='snapshot'||m.type==='snapshot_delta'){base={...base,...m.state};route.send(JSON.stringify({type:'snapshot',state:{...base,piConfigured:true,isStreaming:running,messages,streamingMessage:null,taskProgress:null}}));}else route.send(w);});});
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	const card=page.locator('.extension-tool-row');
+	const card=page.locator('.transcript-tool');
 	await card.waitFor();
 	for (const appearance of ['light', 'dark']) {
 		await page.evaluate(mode => document.documentElement.dataset.appearance = mode, appearance);
@@ -22,6 +22,7 @@ try {
 			await card.evaluate(el => { const probe = document.createElement('i'); probe.style.color = 'var(--chat-tool-text)'; el.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; }));
 	}
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
+	assert.equal(await card.locator('.change-verb').textContent(), 'fixture_new_tool');
 	assert.equal(await card.locator('.change-card-toggle code').textContent(),'get');
 	const nameBox = await card.locator('.change-verb').boundingBox();
 	const actionBox = await card.locator('.change-card-toggle code').boundingBox();
@@ -30,14 +31,14 @@ try {
 	assert.equal(await card.evaluate(el => getComputedStyle(el).borderLeftWidth), '0px');
 	await card.locator('.change-card-toggle').press('Enter');
 	assert(await card.locator('.hljs-attr').count()>0);
-	const toggle=card.locator('.structured-tool-code > button');
+	const toggle=card.locator('.toolcall-output-more');
 	assert.equal(await toggle.getAttribute('aria-expanded'),'false');
 	assert(!await card.locator('pre').last().textContent().then(text=>text.includes('Repository 7')));
 	await toggle.click();
-	assert.match(await card.locator('.structured-tool-code pre').innerText(),/Repository 7/);
+	assert.match(await card.locator('.toolcall-output pre').innerText(),/Repository 7/);
 	await toggle.press('Enter');
 	const downloadEvent=page.waitForEvent('download');
-	await card.locator('footer').getByRole('button',{name:'下载完整输出',exact:true}).click();
+	await card.locator('.tool-card-head').getByRole('button',{name:'下载完整输出',exact:true}).click();
 	const download=await downloadEvent;
 	assert.equal(download.suggestedFilename(),'tool-output.json');
 	assert.equal(readFileSync(await download.path(),'utf8'),output);
@@ -47,7 +48,28 @@ try {
 	await page.setViewportSize({width:390,height:844});
 	assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
 	await page.screenshot({path:'tests/scratch/tool-card-mobile.png'});
+	messages[1].content[0].name = messages[2].toolName = 'session_request_history';
+	messages[1].content[0].argumentsText = '{"limit":3000}';
+	messages[2].content[0].text = ['Request source reference only. '.repeat(24), ...Array.from({length:55}, (_, i) => 'Entry ' + i)].join('\n');
+	await page.reload();
+	const history = card.getByRole('button', {name:'读取请求历史'});
+	assert.equal(await card.locator('.toolcall-status').count(), 0);
+	await history.press('Enter');
+	assert.equal(await card.locator('.toolcall-status').count(), 0);
+	const preview = card.locator('.toolcall-output pre');
+	assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
+	assert.equal(await preview.evaluate(el => getComputedStyle(el).lineHeight), '20px');
+	for (const [theme, width] of [['light',1440], ['dark',390]]) {
+		await page.setViewportSize({width, height:900});
+		await page.evaluate(theme => document.documentElement.dataset.appearance = theme, theme);
+		assert.equal(await preview.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
+		assert.equal(await card.locator('.change-card-body .toolcall-output-label').count(), 0);
+		await card.screenshot({path:`tests/scratch/request-history-${theme}.png`});
+	}
+	await card.locator('.tool-card-footer').click();
+	assert.match(await preview.innerText(), /Entry 54/);
 	messages[1].content[0].name = messages[2].toolName = 'engineering_todo';
+	messages[1].content[0].argumentsText = '{"action":"get"}';
 	const todoTitle = '检查 server/app/services/' + 'composition_images_'.repeat(8) + '.py 及其测试';
 	messages[2].content[0].text = JSON.stringify({ items: [{ id: 'one', title: todoTitle, status: 'completed' }] });
 	await page.reload();
@@ -65,18 +87,21 @@ try {
 	for (const width of [1280, 375]) {
 		await page.setViewportSize({ width, height: 844 });
 		const list = card.locator('.task-outcomes');
-		assert(Math.abs((await list.boundingBox()).x - (await card.locator('.change-state').boundingBox()).x) < 1);
+		await page.waitForFunction(() => {
+			const row = document.querySelector('.todo-tool-row');
+			return Math.abs(row.querySelector('.task-outcomes').getBoundingClientRect().x - row.querySelector('.change-state').getBoundingClientRect().x) < 1;
+		});
 		assert(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 	}
-	assert.equal(await card.locator('.toolcall-body details, .toolcall-args, .structured-tool-output').count(), 0);
+	assert.equal(await card.locator('.toolcall-body details, .toolcall-args, .toolcall-output').count(), 0);
 	messages[2].content[0].text = output;
 	messages[1].content[0].name = 'compress';
 	messages[2].toolName = 'compress';
 	messages[2].content[0].truncated = true;
 	await page.reload();
 	await card.locator('.change-card-toggle').click();
-	await page.locator('.structured-tool-output').waitFor();
-	assert.equal(await page.locator('.structured-tool-output footer').getByRole('button',{name:'下载完整输出',exact:true}).count(),0);
+	await page.locator('.toolcall-output').waitFor();
+	assert.equal(await card.getByRole('button',{name:'下载完整输出',exact:true}).count(),0);
 	assert.equal(await card.evaluate(el => getComputedStyle(el).borderLeftWidth), '1px');
 	assert.match(await card.locator('.change-verb').innerText(), /compress/i);
 	// Knowledge tools stay as quiet Thinking-style status rows in the same transcript renderer.
@@ -101,7 +126,7 @@ try {
 	await page.locator('.knowledge-group > button').click();
 	await page.locator('.knowledge-tool').first().waitFor();
 	assert.equal(await page.locator('.knowledge-tool').count(), knowledgeCalls.length);
-	assert.equal(await page.locator('.extension-tool-row').count(), 1, 'non-knowledge generic tools keep their cards');
+	assert.equal(await page.locator('.transcript-tool').count(), 1, 'non-knowledge generic tools keep their cards');
 	for (const [name] of knowledgeCalls) {
 		const tool = page.locator(`[data-tool-call-id="${name}"]`);
 		await tool.waitFor();
@@ -110,7 +135,7 @@ try {
 		assert(!/source_|knowledge_/.test(await tool.innerText()), 'shows a readable action instead of an internal tool name');
 		assert.equal(await tool.evaluate(el => getComputedStyle(el).marginBottom), '0px');
 		assert.equal(await tool.getByRole('button').count(), 0, `${name} has no expansion or inspection action`);
-		assert.equal(await tool.locator('.toolcall-parameters,.toolcall-output,.structured-tool-output,.tool-output-download-link,pre').count(), 0, `${name} hides parameters and output`);
+		assert.equal(await tool.locator('.toolcall-parameters,.toolcall-output,.tool-output-download-link,pre').count(), 0, `${name} hides parameters and output`);
 		assert(!(await tool.innerText()).includes('Repository 0'), `${name} does not expose its result`);
 		assert.equal(await tool.evaluate(el => getComputedStyle(el).borderLeftWidth), '0px', name);
 	}

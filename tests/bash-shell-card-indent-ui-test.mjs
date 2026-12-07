@@ -113,15 +113,15 @@ try {
 	assert(group.rowsVsHead >= 8 && group.rowsVsHead <= 12, `rows indent under the header icon (got ${group.rowsVsHead})`);
 	assert(Math.abs(group.guideVsIconCenter) <= 1, `guide line hangs under the header icon centre (got ${group.guideVsIconCenter})`);
 	assert.equal(group.stateDisplay, 'block', 'the absolutely positioned status light remains visible');
-	assert.equal(group.stateWidth, '6px', 'the status light keeps its specified size');
-	assert(group.lineToText >= 26 && group.lineToText <= 34, `guide line to command text gap (got ${group.lineToText})`);
+	assert.equal(group.stateWidth, '5px', 'the status light keeps its specified size');
+	assert(Math.abs(group.lineToText - 22) <= 1, `guide line to command text gap (got ${group.lineToText})`);
 	await page.locator('.process-group.open .bash-row-head').first().click();
 	await page.locator('.process-group.open .bash-row .bash-row-body .bash-shell-card').first().waitFor();
 	const multi = await geometry(page);
 	assert.equal(multi.paddingLeft, '0px', 'iconless multi-row detail aligns with the command chip');
 	assert.equal(multi.bodyVsHead, 0, 'body block itself stays on the row line');
 	assert(Math.abs(multi.cardVsHead) <= 1, `shell card aligns with the command chip, got ${multi.cardVsHead}`);
-	assert(Math.abs(multi.cardVsLabel + 10) <= 2, `shell card sits one chip-padding left of the label, got ${multi.cardVsLabel}`);
+	assert(Math.abs(multi.cardVsLabel + 6) <= 2, `shell card sits one chip-padding left of the label, got ${multi.cardVsLabel}`);
 
 	// B) 单命令与多命令共用组头、时间线和命令胶囊，详情卡与胶囊左缘对齐。
 	const solo = bash('b-solo', 'echo solo');
@@ -132,10 +132,13 @@ try {
 	assert.equal(await page.locator('.process-group.single-command .command-status-dot.success').first().isVisible(), true, 'single command uses the same success light');
 	await page.locator('.process-group.single-command .bash-row-head').first().click();
 	await page.locator('.process-group.single-command .bash-row-body .bash-shell-card').first().waitFor();
+	const shell = page.locator('.process-group.single-command .bash-shell-card').first();
+	assert.equal(await shell.locator('.bash-shell-width').count(), 0);
+	assert(await shell.evaluate(el => el.offsetWidth > 640 && Math.abs(el.offsetWidth - el.parentElement.clientWidth) <= 1));
 	const single = await geometry(page);
 	assert.equal(single.paddingLeft, '0px', 'single-command detail aligns with the gray command block');
 	assert(Math.abs(single.cardVsHead) <= 1, `single-command shell card aligns with the block, got ${single.cardVsHead}`);
-	assert(Math.abs(single.cardVsLabel + 10) <= 2, `single-command card sits one block-padding left of the label, got ${single.cardVsLabel}`);
+	assert(Math.abs(single.cardVsLabel + 6) <= 2, `single-command card sits one block-padding left of the label, got ${single.cardVsLabel}`);
 	assert(single.bodyVsHead === 0, 'single-command body block stays on the row line');
 
 	// C) 命令 + 图片读取同轮：读取不进命令组或时间线，组头只写
@@ -143,9 +146,10 @@ try {
 	const imgRead = { type: 'toolCall', id: 'read1', name: 'read', argumentsText: JSON.stringify({ path: 'assets/icon.png' }) };
 	const imgResult = { id: 'r-read1', role: 'toolResult', toolCallId: 'read1', toolName: 'read', isError: false, toolOutputUrl: '/api/tool-output?toolCallId=read1', content: [{ type: 'text', text: 'Read image file [image/jpeg]\n[Image: original 3136x240, displayed at 2000x153. Multiply coordinates by 1.57 to map to original image.]' }, { type: 'image', dataUrl: 'data:image/png;base64,' + readFileSync('build/icon.png').toString('base64') }] };
 	await send([user('u-mixed', '跑命令再读图'), assistant('a-mixed', c1, c2, imgRead), result(c1), result(c2), imgResult]);
+	await page.locator('.toolcall-read-head[aria-expanded=false]').click();
 	await page.locator('.toolcall-read .tool-result-image img').waitFor();
 	const summaryText = await page.locator('.process-group-head').first().innerText();
-	assert.match(summaryText, /运行了命令/, 'command group keeps its label');
+	assert.match(summaryText, /运行了 2 条命令/, 'command group keeps its label');
 	assert(!/已读取/.test(summaryText), `read no longer joins the command group header (got ${summaryText})`);
 	const mixed = await page.evaluate(() => {
 		const x = sel => document.querySelector(sel).getBoundingClientRect().left;

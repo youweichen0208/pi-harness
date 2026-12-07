@@ -43,7 +43,7 @@ try {
 	await page.locator('.input-tools-left > .dropdown .chip').click();
 	assert.equal(await page.locator('.dd-thinking-levels, .dd-menu-thinking').count(), 0);
 	assert.equal(sent.some((msg) => msg.type === 'set_thinking'), false);
-	assert.equal(await page.locator('.model-run-settings input').count(), 3); // autoCompaction / autoRetry / repetitionProtection
+	assert.equal(await page.locator('.model-run-settings input').count(), state.runSettings.handoff ? 4 : 3); // Handoff is an optional fourth checkbox.
 	await page.keyboard.press('Escape');
 	await page.locator('.inputbox textarea').fill('顺便修改文件名');
 	await page.locator('.input-tools .btn.send:enabled').waitFor();
@@ -52,7 +52,13 @@ try {
 	assert.equal(await page.locator('.thinking-trigger-prefix').count(), 0, 'narrow composer has no thinking trigger');
 	assert.equal(await page.locator('.usage-cache-short').isVisible(), false, 'narrow composer hides cache summary');
 	assert.match(await page.locator('.usage-trigger').innerText(), /^(?:\d+%|—)$/, 'context percentage or unknown marker is visible outside the popover');
-	await page.locator('.usage-trigger .usage-meter').waitFor({ state: 'visible' });
+	await page.locator('.usage-trigger .usage-context-ring').waitFor({ state: 'visible' });
+	for (const [percent, level] of [[5, 'normal'], [50, 'normal'], [79.9, 'normal'], [80, 'warn'], [94.9, 'warn'], [95, 'critical']]) {
+		state = { ...state, rev: state.rev + 1, stats: { ...state.stats, contextUsage: { percent, contextWindow: 10000, tokens: percent * 100 } } };
+		socket.send(JSON.stringify({ type: 'snapshot', state }));
+		await page.locator('.usage-trigger.' + level + ' .usage-percent', { hasText: Math.floor(percent) + '%' }).waitFor();
+		assert.equal(await page.locator('.usage-context-ring circle').last().getAttribute('stroke-dasharray'), Math.floor(percent) + ' 100');
+	}
 	await page.locator('.usage-trigger').hover();
 	await page.locator('.usage-popover').waitFor({ state: 'visible' });
 	await page.locator('.usage-popover').hover();

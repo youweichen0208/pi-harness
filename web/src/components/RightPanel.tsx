@@ -1,5 +1,5 @@
 import { memo, useId, useCallback, useEffect, useRef, useState } from "react";
-import { FiChevronRight, FiFolder, FiFile, FiSearch, FiMaximize2, FiMoreHorizontal, FiPlus, FiRefreshCw, FiX } from "react-icons/fi";
+import { FiCheck, FiEyeOff, FiChevronRight, FiFolder, FiFile, FiSearch, FiMaximize2, FiMoreHorizontal, FiPlus, FiRefreshCw, FiX } from "react-icons/fi";
 import type { BackgroundCommand, EngineeringTodo, ClientMessage, FileEntry, FileListing, ScmFileEntry, TaskProgress, UiMessage } from "../types";
 import { useT } from "../i18n";
 import { mentionedHiddenDirs } from "../conversation-files";
@@ -20,6 +20,8 @@ function fileIconCategory(name: string): string {
 type AttachMode = "inline";
 interface RightPanelProps {
 	filesOnly?: boolean;
+	inlineFilePaths?: ReadonlySet<string>;
+	onRemoveInlineFiles?: (path?: string) => void;
 	selectedPath?: string;
 	taskFocusRequest?: number;
 	active: boolean;
@@ -43,9 +45,11 @@ interface RightPanelProps {
 	onPreview: (path: string, name: string) => void;
 }
 
-export const RightPanel = memo(function RightPanel({ filesOnly = false, selectedPath, taskFocusRequest = 0, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, taskProgress, engineeringTodo, engineeringRequestId, backgroundCommands, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
+export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFilePaths, onRemoveInlineFiles, selectedPath, taskFocusRequest = 0, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, taskProgress, engineeringTodo, engineeringRequestId, backgroundCommands, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
 	const t = useT();
 	const tabId = useId();
+	const [selection, setSelection] = useState<{ cwd: string; path: string }>();
+	const currentPath = selectedPath ?? (selection?.cwd === cwd ? selection.path : undefined);
 	const [tab, setTab] = useState<"files" | "task">("files");
 	const focusedRequest = useRef(0);
 	useEffect(() => {
@@ -158,6 +162,7 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, selected
 	};
 	const renderEntry = (entry: FileEntry, depth: number, virtual: boolean) => {
 		const dir = entry.type === "dir";
+		const attached = inlineFilePaths?.has(entry.path) ?? false;
 		const open = expanded.has(entry.path);
 		const count = changed.filter((change) => change.path === entry.path || (dir && change.path.startsWith(`${entry.path}/`))).length;
 		const change = !dir ? changed.find((item) => item.path === entry.path) : undefined;
@@ -165,15 +170,24 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, selected
 		if (compactTree && depth === 0 && dir && count === 0) return null;
 		const mentioned = dir && entry.name.startsWith(".") && hiddenMentioned.has(entry.name);
 		if ((!showHidden && entry.name.startsWith(".")) && !mentioned) return null;
-		return <div key={entry.path} role="treeitem" aria-expanded={dir ? open : undefined}>
-			<div className={`file-item ${dir ? "dir" : "file"}`} style={{ paddingLeft: 26 + depth * 18 }}>
-				<button type="button" aria-current={!dir && entry.path === selectedPath ? "page" : undefined} data-tree-node={entry.path} className={dir ? "file-dir-main" : "file-name"} title={entry.path} disabled={virtual && !dir} onClick={() => dir ? virtual ? setExpanded((previous) => { const next = new Set(previous); if (next.has(entry.path)) next.delete(entry.path); else next.add(entry.path); return next; }) : toggle(entry.path) : onPreview(entry.path, entry.name)}>
+		return <div key={entry.path} role="treeitem" aria-selected={entry.path === currentPath} aria-expanded={dir ? open : undefined}>
+			<div className={`file-item ${dir ? "dir" : "file"}`} style={{ paddingLeft: filesOnly ? 26 + depth * 18 : 4 + depth * 14 }}>
+				<button type="button" aria-current={entry.path === currentPath ? "page" : undefined} data-tree-node={entry.path} className={dir ? "file-dir-main" : "file-name"} title={entry.path} disabled={virtual && !dir} onClick={() => {
+					setSelection({ cwd, path: entry.path });
+					if (!dir) onPreview(entry.path, entry.name);
+					else if (!virtual) toggle(entry.path);
+					else setExpanded(previous => {
+						const next = new Set(previous);
+						if (open) next.delete(entry.path); else next.add(entry.path);
+						return next;
+					});
+				}}>
 					<span className={`tree-caret ${open ? "open" : ""}`}>{dir && <FiChevronRight />}</span>
 					{dir ? <FiFolder className="tree-entry-icon tree-icon-folder" aria-hidden="true" /> : <FiFile className={`tree-entry-icon tree-icon-${fileIconCategory(entry.name)}`} aria-hidden="true" />}
 					<span className={dir ? "file-name" : "file-name-text"}>{entry.name}</span>
 				</button>
 				{changeKind && <span className={`tree-change-badge ${changeKind.toLowerCase()}`} title={changeKind === "A" ? "Added" : changeKind === "D" ? "Deleted" : "Modified"}>{changeKind}</span>}
-				{!dir && !virtual && <button type="button" className="file-attach inline" title={t("attachInlineTip")} onClick={() => onAttach(entry.path, entry.name, "inline")}><FiPlus /></button>}
+				{!dir && !virtual && <button type="button" className="file-attach inline" aria-pressed={inlineFilePaths ? attached : undefined} aria-label={t(attached ? "removeAttachment" : "attachInlineTip") + " · " + entry.name} title={t(attached ? "removeAttachment" : "attachInlineTip")} onClick={() => attached ? onRemoveInlineFiles?.(entry.path) : onAttach(entry.path, entry.name, "inline")}>{attached ? <FiCheck /> : <FiPlus />}</button>}
 			</div>
 			{dir && open && <div role="group">{directories[entry.path] || virtual ? renderDirectory(entry.path, depth + 1) : <div className="tree-loading">{t("loading")}</div>}</div>}
 		</div>;
@@ -188,7 +202,7 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, selected
 	</>;
 	const hiddenRootEntries = directoryEntries("").filter(({ entry }) => entry.name.startsWith(".") && !(entry.type === "dir" && hiddenMentioned.has(entry.name)));
 	const otherDirectories = directoryEntries("").filter(({ entry }) => entry.type === "dir" && !changed.some((change) => change.path === entry.path || change.path.startsWith(`${entry.path}/`)) && (showHidden || !entry.name.startsWith("."))).length;
-	return <aside className="panel panel-right has-task-progress">
+	return <aside className={`panel panel-right has-task-progress${filesOnly ? "" : " workspace-file-panel"}`}>
 		{!filesOnly && <div className="right-panel-tabs" role="tablist" aria-label={t("rightPanelTabs")} onKeyDown={event => {
 			if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
 			event.preventDefault();
@@ -198,9 +212,9 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, selected
 			{(["files", "task"] as const).map(value => <button type="button" key={value} id={`${tabId}-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls={`${tabId}-${value}`} tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>{t(value === "files" ? "workspaceFiles" : "rightPanelTask")}</button>)}
 		</div>}
 		<div className="right-files-pane" role={filesOnly ? undefined : "tabpanel"} id={`${tabId}-files`} aria-labelledby={filesOnly ? undefined : `${tabId}-files-tab`} hidden={!filesOnly && tab !== "files"}>
-		<div className="panel-title"><span>{t(filesOnly ? "codeWorkspaceExplorer" : "workspaceFiles")}</span><button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")} disabled={isStreaming || !cwd} onClick={() => setCreating(value => !value)}><FiPlus /></button><button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")} onClick={refreshFiles}><FiRefreshCw /></button><div className="tree-controls" ref={controlsRef}><button type="button" className="tree-menu-trigger" aria-label={t("more")} aria-expanded={controlsOpen} onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>{controlsOpen && <div className="tree-controls-menu"><button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}><span>{t("showHiddenFiles")}</span><span className="tree-switch-track" /></button></div>}</div></div>
+		<div className="panel-title"><span>{t(filesOnly ? "codeWorkspaceExplorer" : "workspaceFiles")}</span><button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")} disabled={isStreaming || !cwd} onClick={() => setCreating(value => !value)}><FiPlus /></button><button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")} onClick={refreshFiles}><FiRefreshCw /></button><div className="tree-controls" ref={controlsRef}><button type="button" className="tree-menu-trigger" aria-label={t("more")} aria-expanded={controlsOpen} onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>{controlsOpen && <div className="tree-controls-menu"><button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}><span>{t("showHiddenFiles")}</span><span className="tree-switch-track" /></button>{onRemoveInlineFiles && <button type="button" className="tree-clear-context" disabled={!inlineFilePaths?.size} onClick={() => { onRemoveInlineFiles(); setControlsOpen(false); controlsRef.current?.querySelector("button")?.focus(); }}>{t("clearFileSelection")}</button>}</div>}</div></div>
 		{creating && <CreateFileForm key={`${cwd}:${conversationId}`} cwd={cwd} conversationId={conversationId} disabled={isStreaming} onCancel={() => setCreating(false)} onCreated={path => { setCreating(false); refreshFiles(); onPreview(path, path.split("/").at(-1)!); }} />}
-		<button type="button" className="tree-search" onClick={onSearchFiles}><FiSearch aria-hidden="true" /><span>{t("treeSearchFiles")}</span><kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ P" : "Ctrl P"}</kbd></button>
+		<button type="button" className="tree-search" onClick={onSearchFiles}><FiSearch aria-hidden="true" /><span>{t("treeSearchFiles")}</span><kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ P" : "Ctrl+P"}</kbd></button>
 		<div className="panel-body" role="tree" aria-label={t("workspaceFiles")} onKeyDown={(event) => {
 			const button = (event.target as HTMLElement).closest<HTMLButtonElement>("button[data-tree-node]");
 			if (!button) return;
@@ -228,7 +242,7 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, selected
 			<button type="button" className="tree-root file-dir-main" data-tree-node="" title={cwd} onClick={() => setRootOpen(value => !value)}><span className={`tree-caret ${rootOpen ? "open" : ""}`}><FiChevronRight /></span><FiFolder className="tree-entry-icon tree-icon-folder" aria-hidden="true" /><strong>{cwd.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || cwd}</strong></button>
 			{rootOpen && <div role="group">
 			{directories[""] ? renderDirectory("", 0) : <div className="panel-empty">{t("loading")}</div>}
-			{!showHidden && hiddenRootEntries.length > 0 && <button type="button" className="tree-hidden-summary" onClick={() => { setShowHidden(true); setShowOtherDirectories(true); }} title={hiddenRootEntries.map(({ entry }) => entry.name).join(", ")}>{t("showHiddenCount", { n: hiddenRootEntries.length })}<span>{hiddenRootEntries.slice(0, 3).map(({ entry }) => entry.name).join(", ")}{hiddenRootEntries.length > 3 ? "…" : ""}</span></button>}
+			{hiddenRootEntries.length > 0 && <button type="button" className="tree-hidden-summary" aria-expanded={showHidden} onClick={() => { setShowHidden(!showHidden); if (!showHidden) setShowOtherDirectories(true); }} title={hiddenRootEntries.map(({ entry }) => entry.name).join(", ")}><FiEyeOff aria-hidden="true" />{showHidden ? t("collapseHiddenItems") : t("showHiddenCount", { n: hiddenRootEntries.length })}<FiChevronRight className={showHidden ? "open" : ""} aria-hidden="true" /></button>}
 			{compactTree && otherDirectories > 0 && <button type="button" className="tree-other-directories" onClick={() => setShowOtherDirectories(true)}>{t("otherDirectories", { n: otherDirectories })}</button>}
 			</div>}
 			</div>

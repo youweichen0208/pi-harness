@@ -31,6 +31,7 @@ try {
 			});
 			upstream.onMessage(wire => {
 				const message = JSON.parse(String(wire));
+				if (message.type === "snapshot_delta") return;
 				if (message.type === "snapshot") {
 					Object.assign(message.state, { piConfigured: true }, overrides);
 					state = message.state;
@@ -40,11 +41,13 @@ try {
 		});
 		await page.goto(`http://127.0.0.1:${server.port}`);
 		const input = page.locator(".inputbox textarea");
-		const prefix = locale === "zh" ? "Ctrl+Enter 换行，Enter 发送 · " : "Ctrl+Enter for newline, Enter to send · ";
 		const placeholder = async expected => {
 			await page.waitForFunction(value => document.querySelector(".inputbox textarea")?.placeholder === value, expected);
 		};
-		await placeholder(prefix + (locale === "zh" ? "给 pi 发送消息…" : "Message pi…"));
+		await placeholder((locale === "zh" ? "给 pi 发送消息…" : "Message pi…"));
+		assert.equal(await page.locator(".composer-shortcuts").textContent(), locale === "zh" ? "Enter 发送 · Ctrl+Enter 换行" : "Enter to send · Ctrl+Enter for newline");
+		assert.equal(await page.locator(".composer-action.send").getAttribute("title"), await page.locator(".composer-shortcuts").textContent());
+		assert.equal(await page.locator(".composer-shortcuts").evaluate(el => el.offsetHeight), 1);
 		const emit = patch => {
 			overrides = { ...overrides, ...patch };
 			state = { ...state, ...overrides, rev: state.rev + 1 };
@@ -87,19 +90,18 @@ try {
 		}
 		await input.fill("");
 		emit({ isStreaming: true, messages: [], streamingMessage: null });
-		await placeholder(prefix + (locale === "zh" ? "给 pi 发送消息…" : "Message pi…"));
+		await placeholder((locale === "zh" ? "给 pi 发送消息…" : "Message pi…"));
 		await send("steer", "Enter", false);
 		await send("queue", "Alt+Enter", true);
 		assert.equal(await page.locator(".delivery-control, .thinking-control").count(), 0);
-		await input.fill("click steer");
-		await page.locator(".composer-action.send").click();
-		await page.waitForFunction(() => document.querySelector(".inputbox textarea").value === "");
-		assert.equal(prompts.at(-1).queue, false);
-		assert.equal(prompts.at(-1).text, "click steer");
+		emit({ isStreaming: true });
+		await input.fill("running draft");
+		await page.locator(".composer-action.stop").waitFor();
+		assert.equal(await page.locator(".composer-action.send").count(), 0);
 		socket.send(JSON.stringify({ type: "agent_silence", conversationId: state.conversationId, phase: "silent", since: Date.now() - 60000, activity: "model" }));
-		await placeholder(prefix + (locale === "zh" ? "模型暂时没有响应，可停止、重试或继续等待…" : "The model is quiet. Stop, retry, or keep waiting…"));
+		await placeholder((locale === "zh" ? "模型暂时没有响应，可停止、重试或继续等待…" : "The model is quiet. Stop, retry, or keep waiting…"));
 		emit({ isStreaming: false, messages: [{ id: "question", role: "assistant", content: [{ type: "text", text: "❓ **Q1** - **选择**：选哪个？(a) A;(b) B" }] }] });
-		await placeholder(prefix + (locale === "zh" ? "补充说明，或直接输入其他回答…" : "Add context, or type a different answer…"));
+		await placeholder((locale === "zh" ? "补充说明，或直接输入其他回答…" : "Add context, or type a different answer…"));
 		socket.close();
 		await placeholder(locale === "zh" ? "正在连接服务器…" : "Connecting to server…");
 		assert.deepEqual(errors, []);

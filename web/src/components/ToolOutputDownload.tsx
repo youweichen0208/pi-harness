@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { withToken } from "../auth-token";
 import { useT } from "../i18n";
 
-export function ToolOutputDownload({ url, compact = false }: { url: string; compact?: boolean }) {
+export function ToolOutputDownload({ url, compact = false, iconOnly = false }: { url: string; compact?: boolean; iconOnly?: boolean }) {
 	const t = useT();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<number>();
@@ -35,5 +35,11 @@ export function ToolOutputDownload({ url, compact = false }: { url: string; comp
 			else setOutputs(files);
 		} catch { fail(500); } finally { setBusy(false); }
 	};
-	return <><button type="button" className={compact ? "tool-output-download-link" : "btn"} disabled={busy} onClick={() => void select()}>{compact && <FiDownload aria-hidden="true" />}{t("toolOutputDownload")}</button>{outputs && <span className="tool-output-files"><button disabled={busy} onClick={() => void download()}>{t("toolOutputText")}</button>{outputs.map(file => <button disabled={busy} key={file.id} onClick={() => void download(file.id, file.name)}>{file.name}</button>)}</span>}{error && <span role="alert">{t(error === 404 ? "toolOutputUnavailable" : error === 401 ? "toolOutputAuth" : error === 403 ? "toolOutputDenied" : "toolOutputError")}</span>}</>;
+	return <><button type="button" className={compact ? "tool-output-download-link" : "btn"} aria-label={t("toolOutputDownload")} title={t("toolOutputDownload")} disabled={busy} onClick={() => void select()}>{compact && <FiDownload aria-hidden="true" />}{!iconOnly && t("toolOutputDownload")}</button>{outputs && <span className="tool-output-files"><button disabled={busy} onClick={() => void download()}>{t("toolOutputText")}</button>{outputs.map(file => <button disabled={busy} key={file.id} onClick={() => void download(file.id, file.name)}>{file.name}</button>)}</span>}{error && <span role="alert">{t(error === 404 ? "toolOutputUnavailable" : error === 401 ? "toolOutputAuth" : error === 403 ? "toolOutputDenied" : "toolOutputError")}</span>}</>;
+}
+
+export function downloadTextOutput(output: string, json: boolean) {
+	const objectUrl = URL.createObjectURL(new Blob([output], { type: "text/plain;charset=utf-8" }));
+	const link = document.createElement("a"); link.href = objectUrl; link.download = json ? "tool-output.json" : "tool-output.txt"; link.click();
+	setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }

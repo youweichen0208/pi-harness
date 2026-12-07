@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
  */
 import { stripAnsi } from "./ansi.js";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import type { UiContentBlock, UiMessage, UiSummaryFiles } from "./protocol.js";
+import type { UiContentBlock, UiToolCallBlock, UiMessage, UiSummaryFiles } from "./protocol.js";
 
 /** AgentMessage is not re-exported from the package root; derive it from AgentSession. */
 export type AgentMessage = AgentSession["messages"][number];
@@ -28,6 +28,21 @@ function truncate(
 ): { text: string; truncated: boolean } {
 	if (s.length <= cap) return { text: s, truncated: false };
 	return { text: `${s.slice(0, cap)}\n\n… [truncated]`, truncated: true };
+}
+
+/** Send a bounded, replaceable draft of the command without the cumulative assistant message. */
+export function serializeCommandPreview(call: { id: string; name: string; arguments: Record<string, unknown> }, complete: boolean): UiToolCallBlock {
+	const { id, name, arguments: args } = call;
+	const block: UiToolCallBlock = { type: "toolCall", id, name };
+	if (!args) return block;
+	if (complete) {
+		const { text, truncated } = truncate(JSON.stringify(args), ARGS_CAP);
+		return { ...block, argumentsText: text, argumentsTruncated: truncated };
+	}
+	if (name === "bash" && typeof args.command === "string") {
+		return { ...block, argumentsText: JSON.stringify({ command: args.command.slice(0, 512) }), argumentsTruncated: args.command.length > 512 };
+	}
+	return block;
 }
 
 /** Display-only bounds: a long session can list hundreds of files. */
@@ -145,17 +160,40 @@ function serializeUserContent(
 	});
 }
 
+export function streamsThoughtSummaries(api: string | undefined): boolean {
+	return api === "google-generative-ai" || api === "google-vertex";
+}
+
+function responseSummary(signature?: string): string | undefined {
+	if (!signature?.startsWith("{")) return;
+	try {
+		const item = JSON.parse(signature);
+		if (item?.type === "reasoning" && Array.isArray(item.summary)) {
+			return item.summary.filter((part: { type?: string; text?: string } | null) =>
+				part?.type === "summary_text" && typeof part.text === "string"
+			).map((part: { text: string }) => part.text).join("\n\n") || undefined;
+		}
+	} catch { /* Opaque signatures contain no displayable summary. */ }
+}
+
 function serializeAssistantContent(
 	content: Extract<AgentMessage, { role: "assistant" }>["content"],
+	api: string,
+	timestamp: number,
 	context?: SkillReadContext,
 ): UiContentBlock[] {
-	return content.map((b) => {
+	return content.map((b, index) => {
 		if (b.type === "text") {
 			const { text, truncated } = truncate(b.text, TEXT_CAP);
 			return { type: "text", text, truncated };
 		}
 		if (b.type === "thinking") {
-			return { type: "thinking", thinking: b.thinking };
+			let displaySummary: string | undefined;
+			if (!b.redacted) {
+				if (streamsThoughtSummaries(api)) displaySummary = b.thinking;
+				else if (["openai-responses", "azure-openai-responses", "openai-codex-responses"].includes(api)) displaySummary = responseSummary(b.thinkingSignature);
+			}
+			return { type: "thinking", segmentId: `stream-${timestamp}:${index}`, thinking: b.thinking, ...(displaySummary && { displaySummary }) };
 		}
 		if (b.type === "toolCall") {
 			if (b.arguments === undefined) {
@@ -204,7 +242,7 @@ export function serializeMessage(
 			return {
 				id: `a-${m.timestamp}-${seq}`,
 				role: "assistant",
-				content: serializeAssistantContent(m.content, context),
+				content: serializeAssistantContent(m.content, m.api, m.timestamp, context),
 				timestamp: m.timestamp,
 				model: m.model,
 				provider: m.provider,

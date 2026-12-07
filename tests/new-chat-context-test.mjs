@@ -19,7 +19,7 @@ import { engineeringResources } from "../dist/server/engineering-skills.js";
 const PROTOCOL_ONLY = process.argv.includes("--protocol-only");
 const waitForUsageReset = page => page.waitForFunction(() => {
 	const usage = document.querySelector(".usage-control");
-	return !usage || (["—", "0%"].includes(usage.querySelector(".usage-percent")?.textContent ?? "") && usage.querySelector(".usage-meter i")?.style.width === "0%");
+	return !usage || (["—", "0%"].includes(usage.querySelector(".usage-percent")?.textContent ?? "") && !usage.querySelector(".usage-context-ring circle[stroke-dasharray]"));
 });
 const PORT = Number(process.argv.slice(2).find((arg) => /^\d+$/.test(arg)) || 8967);
 const MOCK_PORT = PORT + 1;

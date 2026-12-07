@@ -29,16 +29,21 @@ export function UsagePopover({ stats, conversationId, send, onRefresh }: { stats
 		return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", escape); };
 	}, [open]);
 	const context = stats?.contextUsage;
-	const percent = context?.percent === null || context?.percent === undefined ? null : Math.round(context.percent);
+	const percent = context?.percent === null || context?.percent === undefined ? null : Math.floor(context.percent);
 	const shownPercent = percent === null ? 0 : Math.max(0, Math.min(100, percent));
+	const level = shownPercent >= 95 ? "critical" : shownPercent >= 80 ? "warn" : "normal";
+	const label = [t("usageContextTitle"), percent === null ? "—" : percent + "%", level === "critical" ? t("usageCritical") : level === "warn" ? t("usageWarning") : ""].filter(Boolean).join(" · ");
 	const sessionRate = stats ? cacheHitPercent(stats.tokens) : null;
 	const warming = stats?.cacheWarming;
 	const hasSummary = (percent !== null && percent > 0) || (sessionRate !== null && sessionRate > 0);
 	const money = (cost: number) => `$${cost.toFixed(4)}`;
 	if (!hasSummary && !warming) return null;
 	return <div className="usage-control" ref={root} onPointerEnter={() => setOpen(true)} onPointerLeave={() => { if (!pinned.current) setOpen(false); }}>
-		<button type="button" className={`usage-trigger${percent !== null && percent >= 80 ? " warn" : ""}`} aria-label={`${t("usageContextTitle")} ${percent ?? "—"}%`} aria-expanded={open} onFocus={() => setOpen(true)} onBlur={event => { if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) { setOpen(false); pinned.current = false; } }} onPointerDown={() => { pinned.current = !pinned.current; setOpen(pinned.current); }} onClick={(event) => { if (event.detail === 0) { pinned.current = !pinned.current; setOpen(pinned.current); } }}>
-			<span className="usage-meter" aria-hidden="true"><i className={percent !== null && percent >= 80 ? "warn" : ""} style={{ width: `${shownPercent}%` }} /></span>
+		<button type="button" className={`usage-trigger ${level}`} title={label} aria-label={label} aria-expanded={open} onFocus={() => setOpen(true)} onBlur={event => { if (!event.currentTarget.parentElement?.contains(event.relatedTarget)) { setOpen(false); pinned.current = false; } }} onPointerDown={() => { pinned.current = !pinned.current; setOpen(pinned.current); }} onClick={(event) => { if (event.detail === 0) { pinned.current = !pinned.current; setOpen(pinned.current); } }}>
+			<svg className="usage-context-ring" viewBox="0 0 24 24" fill="none" strokeWidth="2.5" aria-hidden="true">
+				<circle className="usage-ring-track" cx="12" cy="12" r="9" />
+				{shownPercent > 0 && <circle cx="12" cy="12" r="9" pathLength="100" stroke="currentColor" strokeDasharray={`${shownPercent} 100`} transform="rotate(-90 12 12)" />}
+			</svg>
 			<span className="usage-percent">{percent === null ? "—" : `${percent}%`}</span>
 		</button>
 		{open && <div className="usage-popover" role="dialog" aria-label={t("usageContextTitle")}>

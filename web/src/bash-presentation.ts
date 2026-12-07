@@ -61,13 +61,19 @@ export function differentCommandDirectory(argumentsText: string | undefined, cwd
 	} catch { return null; }
 }
 
-/** Only literal cd prefixes are safe to replace with a directory badge. */
-export function commandPresentation(command: string, cwd: string): { command: string; directory: string | null } {
+/** Length of a literal working-directory prefix that can be omitted from a label. */
+export function literalCdPrefixLength(command: string): number {
 	const prefix = /^\s*cd\s+(?:"([^"$`\\]+)"|'([^']+)'|([^\s;&|$`\\*?(){}<>]+))\s*&&\s*/.exec(command);
-	if (!prefix || !cwd.startsWith("/")) return { command: displayBashCommand(command, cwd), directory: null };
+	if (!prefix) return 0;
 	const literal = prefix.slice(1).find(Boolean)!;
-	if (/[$`*?\\]/.test(literal) || (prefix[1] || prefix[2]) && literal.startsWith("~") || literal === "-" || literal.startsWith("~") && !literal.startsWith("~/")) return { command: displayBashCommand(command, cwd), directory: null };
-	return { command: displayBashCommand(command.slice(prefix[0].length), cwd), directory: differentCommandDirectory(JSON.stringify({ command }), cwd) };
+	if (/[$`*?\\]/.test(literal) || (prefix[1] || prefix[2]) && literal.startsWith("~") || literal === "-" || literal.startsWith("~") && !literal.startsWith("~/")) return 0;
+	return prefix[0].length;
+}
+
+export function commandPresentation(command: string, cwd: string): { command: string; directory: string | null } {
+	const length = literalCdPrefixLength(command);
+	if (!length || !cwd.startsWith("/")) return { command: displayBashCommand(command, cwd), directory: null };
+	return { command: displayBashCommand(command.slice(length), cwd), directory: differentCommandDirectory(JSON.stringify({ command }), cwd) };
 }
 
 /** Display only: fold simple setup prefixes, keeping the executable and its arguments visible. */
