@@ -42,6 +42,21 @@ try {
 	const working = page.locator(".trailing-working .waiting-indicator");
 	await working.filter({ hasText: "Thinking" }).waitFor();
 	assert.equal(await working.locator(".waiting-brand").count(), 0);
+	const label = working.locator(".waiting-label");
+	for (const reducedMotion of ["no-preference", "reduce"]) {
+		await page.emulateMedia({ reducedMotion });
+		const styles = [];
+		for (const palette of ["lavender", "mint"]) {
+			styles.push(await label.evaluate((el, color) => {
+				document.documentElement.dataset.bubbleColor = color;
+				const style = getComputedStyle(el);
+				return [style.color, style.backgroundColor, style.backgroundImage, style.animationName];
+			}, palette));
+		}
+		assert.deepEqual(styles[0], styles[1], "Thinking colors must be independent of the bubble palette");
+		assert.equal(styles[0][3], reducedMotion === "reduce" ? "none" : "thinking-flow");
+	}
+	await page.emulateMedia({ reducedMotion: "no-preference" });
 	// A persisted paragraph and an actively streaming paragraph both retain the cue.
 	emit({ messages: [user], streamingMessage: answer });
 	await working.filter({ hasText: "Thinking" }).waitFor();

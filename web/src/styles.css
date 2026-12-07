@@ -17398,7 +17398,6 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--message-send-fg: #ffffff;
 	--message-send: var(--message-lavender-send);
 	--chat-activity-fg: color-mix(in srgb, var(--message-send) 32%, color-mix(in srgb, var(--bubble-fg, var(--message-lavender-fg)) 62%, var(--bubble-bg)));
-	--thinking-flow-light: var(--bubble-bg);
 }
 :root[data-bubble-color="lavender"] { --message-send: var(--message-lavender-send); }
 :root[data-bubble-color="blue"] { --message-send: var(--message-blue-send); }
@@ -17409,13 +17408,11 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
    on graphite surfaces without changing the filled composer buttons. */
 :root[data-appearance="dark"] {
 	--chat-activity-fg: color-mix(in srgb, var(--message-send) 38%, var(--bubble-fg));
-	--thinking-flow-light: var(--bubble-fg);
 }
 .design-workspace :is(.messages, .wiki-chat-messages, .node-agent-feed) {
 	--command-status-running: var(--chat-activity-fg);
 }
 :root .design-workspace .process-group.ok > .process-group-head > .process-group-summary,
-.design-workspace .waiting-label,
 :root .design-workspace .thinking.live .thinking-status .thinking-label.streaming-color,
 /* Only action names take the bubble accent; values and state indicators have their own colors. */
 :root .design-workspace .change-verb,
@@ -17440,8 +17437,8 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
 	@supports (background-clip: text) {
 		.design-workspace .waiting-label {
-			background-color: var(--thinking-flow-light);
-			background-image: linear-gradient(to right, var(--thinking-flow-light), var(--chat-activity-fg));
+			background-color: var(--text-faint);
+			background-image: linear-gradient(to right, var(--text-faint), var(--text));
 			background-position: left center;
 			background-repeat: no-repeat;
 			background-clip: text;
