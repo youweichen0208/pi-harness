@@ -127,7 +127,9 @@ export function discoverModels(options: DiscoveryOptions = {}): { connections: C
 		if ((configuredToken && !configuredApiKey) || (!configuredApiKey && !configuredToken && env.ANTHROPIC_AUTH_TOKEN && !env.ANTHROPIC_API_KEY)) headers.Authorization = `Bearer ${required(key)}`;
 		const selected = vars.ANTHROPIC_MODEL || config.model;
 		const aliases: ObjectValue = { opus: vars.ANTHROPIC_DEFAULT_OPUS_MODEL, sonnet: vars.ANTHROPIC_DEFAULT_SONNET_MODEL, haiku: vars.ANTHROPIC_DEFAULT_HAIKU_MODEL };
-		const models = [...new Set([selected, vars.ANTHROPIC_DEFAULT_OPUS_MODEL, vars.ANTHROPIC_DEFAULT_SONNET_MODEL, vars.ANTHROPIC_DEFAULT_HAIKU_MODEL].filter(Boolean))];
+		const options = object(config.modelPicker).options;
+		const pickerModels = Array.isArray(options) ? options.map(option => object(option).model) : [];
+		const models = [...new Set([selected, ...Object.values(aliases), ...pickerModels].filter(Boolean))];
 		if (!models.length) throw new SourceError("incomplete");
 		const imported = new Set<string>();
 		for (const value of models) attempt(() => {

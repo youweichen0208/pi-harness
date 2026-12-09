@@ -17,6 +17,7 @@ import { commandPresentation, gitStatusLine, gitStatusSummary, numberedOutputLin
 import { WorkspacePathContext } from "../workspace-context";
 import { Fragment, memo, useContext, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
+	FiAlertCircle,
 	FiCopy,
 	FiDownload,
 	FiCheck,
@@ -463,13 +464,17 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const bashRun = block.name === "bash" ? parseLabeledBashSteps(block.argumentsText, output, done || waitingModel, isError, nativeExitCode) : null;
 	const bashDiagnostics = block.name === "bash" && isError && !bashRun ? parseBashDiagnostics(output) : [];
 	const bashExit = nativeExitCode ?? Number(/(?:exited with code\s*|exit(?:ed)?\s+)(\d+)/i.exec(output)?.[1] ?? NaN);
-	const jsonPreview = useMemo(() => {
+	const jsonResult = useMemo(() => {
 		if ((!open && !zoomed) || !(toolRow || browser || acpDelegate) || !/^\s*[\[{]/.test(output)) return null;
 		try {
 			const parsed: unknown = JSON.parse(output);
-			return /\b\d{16,}\b/.test(output) ? output : JSON.stringify(parsed, null, 2);
+			return {
+				preview: /\b\d{16,}\b/.test(output) ? output : JSON.stringify(parsed, null, 2),
+				error: parsed && typeof parsed === "object" && "error" in parsed && typeof parsed.error === "string" ? parsed.error.trim() : "",
+			};
 		} catch { return null; }
 	}, [open, zoomed, toolRow, browser, acpDelegate, output]);
+	const jsonPreview = jsonResult?.preview ?? null;
 	const outputPreview = jsonPreview ?? output;
 	const outputLines = outputPreview.replace(/\r\n/g, "\n").split("\n");
 	if (outputLines.at(-1) === "") outputLines.pop();
@@ -625,7 +630,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 							<button type="button" className="read-card-zoom" aria-label={t("zoomCode")} title={t("zoomCode")} onClick={() => setZoomed(true)}><UiIcon name="maximize" /></button>
 						</div>
 					</div>}
-					{toolRow && (isError || truncated) && <div className="toolcall-output-label">{[isError && t("errorOutput"), truncated && t("toolOutputTruncated")].filter(Boolean).join(" · ")}</div>}
+					{toolRow && (isError || truncated) && <div className="toolcall-output-label">{isError && <span className="tool-output-error"><FiAlertCircle aria-hidden="true" />{jsonResult?.error || t("errorOutput")}</span>}{truncated && <span>{t("toolOutputTruncated")}</span>}</div>}
 					{!toolRow && !readCard && <div className="toolcall-output-label">
 						{isError ? t("errorOutput") : t("output")}
 						{running && (
@@ -670,7 +675,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 							))}
 						</div>
 					) : jsonPreview !== null ? (
-						<pre className="tool-card-content"><code dangerouslySetInnerHTML={{ __html: highlightLine(visibleOutput, "json") }} /></pre>
+						<pre className="tool-card-content"><code className="tool-json-syntax" dangerouslySetInnerHTML={{ __html: highlightLine(visibleOutput, "json") }} /></pre>
 					) : (
 						<pre className="tool-card-content">{readCodeText}</pre>
 					)}

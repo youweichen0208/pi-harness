@@ -146,3 +146,27 @@ it("does not send a fallback request after the first rejection is aborted", asyn
 	expect(calls).toEqual([8192]);
 	expect(reserve).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+	["https://ark.cn-beijing.volces.com/api/plan", "minimax-m4", "disabled", undefined],
+	["https://ark.cn-beijing.volces.com/api/plan/", "minimax-m4", "enabled", "enabled"],
+	["https://ark.cn-beijing.volces.com/api/plan", "deepseek-v4.1-flash", "disabled", "disabled"],
+	["https://other.example/api/plan", "minimax-m4", "disabled", "disabled"],
+])("adapts the Ark MiniMax thinking field for %s %s %s", async (baseUrl, id, mode, expected) => {
+	const m = model({ baseUrl, id, api: "anthropic-messages", reasoning: true });
+	const body = { thinking: { type: mode }, model: id };
+	const onPayload = vi.fn(async () => ({ ...body, metadata: { user_id: "test" } }));
+	const runtime = {
+		streamSimple(_model: Model<Api>, _context: Context, options: { onPayload: typeof onPayload }) {
+			return lazyStream(m, async () => (async function* () {
+				const sent = await options.onPayload();
+				expect(sent.thinking?.type).toBe(expected);
+				expect(sent.metadata.user_id).toBe("test");
+				yield { type: "done" as const, reason: "stop" as const, message: assistant(m, "stop") };
+			})());
+		},
+	} as unknown as ModelRuntime;
+	const result = await withOutputTokenFloor(runtime).streamSimple(m, context(), { onPayload }).result();
+	expect(result.stopReason).toBe("stop");
+	expect(onPayload).toHaveBeenCalledOnce();
+});

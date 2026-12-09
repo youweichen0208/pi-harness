@@ -7,7 +7,7 @@ pi-harness 使用内置 Pi SDK 执行对话，无需安装 Pi CLI。在「管理
 | 来源 | 用户级位置与覆盖 | 支持范围 |
 | --- | --- | --- |
 | Pi | SDK agentDir / `PI_CODING_AGENT_DIR` | 保留原生配置、OAuth、扩展和会话。同步不迁移目录 |
-| Claude Code | `~/.claude/settings.json` / `CLAUDE_CONFIG_DIR` | 显式 model、ANTHROPIC_MODEL、DEFAULT_*_MODEL、API_KEY、AUTH_TOKEN、BASE_URL、CUSTOM_HEADERS 与 settings.env |
+| Claude Code | `~/.claude/settings.json` / `CLAUDE_CONFIG_DIR` | 显式 model、modelPicker.options[].model、ANTHROPIC_MODEL、DEFAULT_*_MODEL、API_KEY、AUTH_TOKEN、BASE_URL、CUSTOM_HEADERS 与 settings.env |
 | Codex | `~/.codex/config.toml`、`auth.json` / `CODEX_HOME` | 显式模型、model_providers、内联 profiles 及用户目录中的 `*.config.toml`、env_key、experimental_bearer_token、OPENAI_API_KEY、http_headers、env_http_headers、model_context_window |
 | OpenCode | `~/.config/opencode/opencode.json[c]` / `XDG_CONFIG_HOME`、`OPENCODE_CONFIG_DIR`、`OPENCODE_CONFIG`；`~/.local/share/opencode/auth.json` / `XDG_DATA_HOME` | 显式 provider/models 与所选 model、API 类型凭据、options.baseURL/apiKey/headers、模型 limit/modalities/reasoning、`{env:NAME}` 和 `{file:path}` |
 

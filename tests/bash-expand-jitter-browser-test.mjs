@@ -63,6 +63,26 @@ try {
 	commandEvent('toolcall_start', draft);
 	const queued = page.locator('.bash-row[data-tool-call-id="t1"][data-tool-state="queued"]');
 	await queued.locator('.bash-row-head').waitFor();
+	const waitingLabel = page.locator('.process-group[data-tool-state="queued"] .process-group-summary .tool-live-flow');
+	await waitingLabel.waitFor();
+	const sweep = await waitingLabel.evaluate(el => {
+		const animation = el.getAnimations()[0];
+		return { gradient: getComputedStyle(el).backgroundImage, size: getComputedStyle(el).backgroundSize,
+			duration: animation.effect.getTiming().duration,
+			positions: animation.effect.getKeyframes().map(frame => frame.backgroundPositionX) };
+	});
+	assert.equal(sweep.duration, 1500);
+	assert.equal(sweep.size, '300% 100%');
+	assert.match(sweep.gradient, /rgb\(117, 117, 117\) 35%, rgb\(51, 51, 51\) 50%, rgb\(117, 117, 117\) 65%/);
+	assert.deepEqual(sweep.positions, ['100%', '0%']);
+	assert.equal(await waitingLabel.evaluate(el => getComputedStyle(el).animationName), 'chat-thinking-flow');
+	await page.emulateMedia({ reducedMotion: 'reduce' });
+	assert.equal(await waitingLabel.evaluate(el => getComputedStyle(el).animationName), 'none');
+	for (const bubble of ['mint', 'lavender']) {
+		await page.evaluate(color => { document.documentElement.dataset.bubbleColor = color; }, bubble);
+		assert.equal(await waitingLabel.evaluate(el => getComputedStyle(el).color), 'rgb(117, 117, 117)');
+	}
+	await page.emulateMedia({ reducedMotion: 'no-preference' });
 	commandEvent('toolcall_delta', { ...draft, argumentsText: JSON.stringify({ command: 'uv python' }) });
 	await queued.getByText('uv python', { exact: true }).waitFor();
 	commandEvent('toolcall_end', content[1]);
@@ -87,8 +107,7 @@ try {
 			return [css.animationName, css.backgroundImage];
 		});
 		assert.equal(style[0], 'chat-thinking-flow');
-		assert.match(style[1], /rgb\(193, 193, 193\)/);
-		assert.match(style[1], /rgb\(234, 234, 234\)/);
+		assert.match(style[1], /repeating-linear-gradient/);
 	}
 	await page.emulateMedia({ contrast: 'more' });
 	assert.equal(await animated.first().evaluate(el => getComputedStyle(el).animationName), 'none');
@@ -127,6 +146,7 @@ try {
 		messages: [...messages, live, { id: 'result', role: 'toolResult', toolCallId: 't1', content: [{ type: 'text', text: Array.from({length:20}, (_, i) => `output line ${i}`).join('\n') }] }] } }));
 	const finished = page.locator('[data-tool-call-id="t1"][data-tool-state="success"] .bash-row-head');
 	await finished.waitFor({ state: 'attached' });
+	assert.equal(await page.locator('.process-group-summary .tool-live-flow').count(), 0);
 	const group = page.locator('.process-group-head').last();
 	if (await group.getAttribute('aria-expanded') === 'false') await group.click();
 	await finished.waitFor();

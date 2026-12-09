@@ -15,6 +15,16 @@ function fixture() {
 }
 afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 describe("read-only API discovery", () => {
+	it("imports custom Claude picker models alongside the default without duplicate entries", () => {
+		const f = fixture();
+		const models = ["minimax-m4", "kimi-k3.1-pro", "deepseek-v4.1-flash", "glm-5.4"];
+		f.put(".claude/settings.json", {
+			model: models[2],
+			env: { ANTHROPIC_DEFAULT_SONNET_MODEL: models[2], ANTHROPIC_AUTH_TOKEN: "fixture-key" },
+			modelPicker: { replaceBuiltInOptions: true, options: [...models.map(model => ({ model })), { label: "Display only" }, null] },
+		});
+		expect(discoverModels(f.options).connections.map(c => c.id).sort()).toEqual([...models].sort());
+	});
 	it.each(["claude-sonnet-4-5", "codeagent/maas-glm-5.3-volcengine-codeagent[1m]"])("allows image input for Claude Code model %s (#165)", model => {
 		const f = fixture();
 		f.put(".claude/settings.json", { model, env: { ANTHROPIC_BASE_URL: "https://gateway.example/", ANTHROPIC_AUTH_TOKEN: "fixture-key" } });

@@ -6,7 +6,7 @@ import ts from "typescript";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const hexColor = /(?<![\w&])#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{4}|[\da-f]{3})\b/gi;
-const rootPalette = /^:root(?:\[data-appearance=(?:"dark"|'dark'|dark)\]|\[data-theme=(?:"(?:mist|sage|oat|graphite)"|'(?:mist|sage|oat|graphite)')\])?$/;
+const rootPalette = /^:root(?:\[data-appearance=(?:"dark"|'dark'|dark)\]|\[data-theme=(?:"(?:warm|mist|sage|oat|graphite)"|'(?:warm|mist|sage|oat|graphite)')\])?$/;
 // Settings → appearance previews re-declare a theme's tokens on a swatch element.
 const swatchPalette = /^\.theme-swatch\[data-theme="(?:warm|mist|sage|oat|graphite)"\]$/;
 const contentPalette = /^(?:--file-code-|--wiki-code-|--pg-code-)/;

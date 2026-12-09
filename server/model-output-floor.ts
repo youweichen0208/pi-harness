@@ -112,6 +112,21 @@ function invalidBudgetMessage(event: AssistantMessageEvent): string | undefined 
 	return isInvalidOutputBudgetError(message) ? message : undefined;
 }
 
+// Ark MiniMax-M4 rejects the Anthropic adapter's explicit disabled mode.
+function arkMiniMaxOptions(model: Model<Api>, options?: ModelsSimpleStreamOptions): ModelsSimpleStreamOptions | undefined {
+	if (model.api !== "anthropic-messages" || model.id !== "minimax-m4" ||
+		model.baseUrl.replace(/\/+$/, "") !== "https://ark.cn-beijing.volces.com/api/plan") return options;
+	return { ...options, onPayload: async (payload, physical) => {
+		const body = (await options?.onPayload?.(payload, physical)) ?? payload;
+		if (body && typeof body === "object" && "thinking" in body &&
+			body.thinking && typeof body.thinking === "object" && "type" in body.thinking && body.thinking.type === "disabled") {
+			const { thinking: _disabled, ...rest } = body;
+			return rest;
+		}
+		return body;
+	} };
+}
+
 const wrapped = new WeakSet<ModelRuntime>();
 const reasoningWrapped = new WeakSet<ModelRuntime>();
 
@@ -136,6 +151,7 @@ export function withOutputTokenFloor(runtime: ModelRuntime, env: NodeJS.ProcessE
 				physical = route.model;
 				requestOptions = { ...rawOptions, reasoning: route.thinkingLevel === "off" ? undefined : route.thinkingLevel };
 			}
+			requestOptions = arkMiniMaxOptions(physical, requestOptions);
 			const metadata = options.metadata?.(physical);
 			const decision = resolveOutputBudget(physical, context, metadata, env, requestOptions?.maxTokens);
 			options.onBudget?.(physical, decision, requestOptions);

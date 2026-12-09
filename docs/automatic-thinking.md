@@ -11,6 +11,8 @@
 - 已验证的 OpenAI Completions 调档路径可以在本次请求中提供 `request_thinking_upgrade`。宿主验证当前分支、助手工具调用、请求归属、可用的更高档位及是否已经升级。成功后下一次兼容调用采用新档位。该工具只写决策记录。
 - 协议 v72 的 `thinkingStatus` 为四个入口提供只读状态，`set_thinking_mode` 更新服务级偏好。未知或不能调档的模型隐藏标签。普通窗口、Wiki、节点和 Playground 保留各自的模型、消息与业务工具权限。固定设置变更通过同一服务分发，进行中的请求继续显示已经发送的档位。
 
+方舟 Agent Plan 的 MiniMax-M4 通过 Anthropic Messages 调用时，关闭思考省略顶层 `thinking`。该端点拒绝显式 `disabled`，开启时保留 SDK 的 `enabled` 参数。省略字段后由网关决定默认行为。
+
 ## 本地验收
 
 在 `npm run build` 后运行以下三个脚本，它们也已加入默认 smoke。

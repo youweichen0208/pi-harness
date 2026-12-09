@@ -17,7 +17,7 @@ try {
 	const card=page.locator('.transcript-tool');
 	await card.waitFor();
 	for (const appearance of ['light', 'dark']) {
-		await page.evaluate(mode => document.documentElement.dataset.appearance = mode, appearance);
+		await page.evaluate(mode => {document.documentElement.dataset.appearance = mode; document.documentElement.dataset.theme = mode === 'light' ? 'warm' : 'graphite';}, appearance);
 		assert.equal(await card.locator('.change-verb').evaluate(el => getComputedStyle(el).color),
 			await card.evaluate(el => { const probe = document.createElement('i'); probe.style.color = 'var(--chat-tool-text)'; el.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; }));
 	}
@@ -68,6 +68,23 @@ try {
 	}
 	await card.locator('.tool-card-footer').click();
 	assert.match(await preview.innerText(), /Entry 54/);
+	messages[2].isError = true;
+	messages[2].content[0].text = '{"error":"Revision conflict","revision":6,"active":true}';
+	await page.reload();
+	const errorToggle = card.locator('.change-card-toggle');
+	if (await errorToggle.getAttribute('aria-expanded') === 'false') await errorToggle.click();
+	assert.equal(await card.locator('.tool-output-error').innerText(), 'Revision conflict');
+	assert.equal(await card.locator('.toolcall-output-more').count(), 0);
+	for (const [appearance, expected] of [
+		['light', ['rgb(152, 104, 1)', 'rgb(80, 115, 47)', 'rgb(152, 104, 1)', 'rgb(47, 111, 158)', 'rgb(174, 65, 65)']],
+		['dark', ['rgb(145, 196, 245)', 'rgb(163, 211, 173)', 'rgb(232, 190, 128)', 'rgb(211, 180, 243)', 'rgb(239, 146, 146)']],
+	]) {
+		await page.evaluate(mode => {document.documentElement.dataset.appearance = mode; document.documentElement.dataset.theme = mode === 'light' ? 'warm' : 'graphite';}, appearance);
+		const colors = await Promise.all(['.hljs-attr', '.hljs-string', '.hljs-number', '.hljs-literal', '.tool-output-error'].map(selector =>
+			card.locator(selector).first().evaluate(el => getComputedStyle(el).color)));
+		assert.deepEqual(colors, expected);
+	}
+	delete messages[2].isError;
 	messages[1].content[0].name = messages[2].toolName = 'engineering_todo';
 	messages[1].content[0].argumentsText = '{"action":"get"}';
 	const todoTitle = '检查 server/app/services/' + 'composition_images_'.repeat(8) + '.py 及其测试';
@@ -78,7 +95,7 @@ try {
 	await card.getByRole('button', { name: /查看待办清单/ }).press('Enter');
 	assert.equal(await card.locator('.toolcall-status').count(), 0);
 	for (const appearance of ['light', 'dark']) {
-		await page.evaluate(mode => document.documentElement.dataset.appearance = mode, appearance);
+		await page.evaluate(mode => {document.documentElement.dataset.appearance = mode; document.documentElement.dataset.theme = mode === 'light' ? 'warm' : 'graphite';}, appearance);
 		assert.equal(await card.locator('.change-verb').evaluate(el => getComputedStyle(el).color),
 			await card.evaluate(el => { const probe = document.createElement('i'); probe.style.color = 'var(--chat-tool-text)'; el.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; }));
 	}

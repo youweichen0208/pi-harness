@@ -1,5 +1,9 @@
 # 发布流程
 
+## 2.12.6 简白等待提示与模型兼容性
+
+调整等待流光、Claude Code 模型发现和 MiniMax-M4 请求兼容性。[发布说明](../.github/release-notes/v2.12.6.md)
+
 ## 2.12.5 聊天工具布局与运行反馈
 
 更新命令摘要、后台任务、Shell 自适应布局与 Thinking 流光。[发布说明](../.github/release-notes/v2.12.5.md)

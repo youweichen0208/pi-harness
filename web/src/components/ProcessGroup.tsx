@@ -58,7 +58,7 @@ export function ProcessGroup({ stats, currentCommandId, connected = true, childr
 		summary = t(toolStateLabel[state]);
 	}
 	const commandLabel = stats.commands > 0;
-	const commandFlow = commandLabel && connected && (running > 0 || background > 0);
+	const commandFlow = commandLabel && connected && (running > 0 || background > 0 || state === "queued");
 	if (!connected && (running || background)) summary = t("bashConnectionLost");
 	const activeTitle = stats.running || (legacyState === "ok" && currentCommandId !== undefined && stats.toolIds.includes(currentCommandId));
 	const [lastActiveId, setLastActiveId] = useState<string>();

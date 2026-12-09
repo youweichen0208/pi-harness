@@ -18187,11 +18187,11 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) and (prefers-contrast: no-preference) {
 	@supports (background-clip: text) {
 		:root .design-workspace .normal-chat-tools :is(.waiting-label,.thinking.live .thinking-status .live-thought-label.streaming-color,.tool-live-flow):not([data-paused]) {
-			background-image: repeating-linear-gradient(90deg, var(--thinking-flow-peak) 0%, var(--thinking-flow-base) 16% 34%, var(--thinking-flow-peak) 50%);
-			background-size: 200% 100%;
+			background-image: var(--thinking-flow-image, repeating-linear-gradient(90deg, var(--thinking-flow-peak) 0%, var(--thinking-flow-base) 16% 34%, var(--thinking-flow-peak) 50%));
+			background-size: var(--thinking-flow-width, 200%) 100%;
 			background-clip: text;
 			color: transparent;
-			animation: chat-thinking-flow 3.2s linear infinite;
+			animation: chat-thinking-flow var(--thinking-flow-duration, 3.2s) linear infinite;
 		}
 	}
 }
@@ -18442,3 +18442,97 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	overflow-y: hidden;
 }
 :root .design-workspace .bash-shell-card .bash-numbered-line { min-height: 1lh; }
+
+/* Chat code uses the same semantic palette on every syntax surface. */
+:root {
+	--syntax-text: #454545;
+	--syntax-key: #245c96;
+	--syntax-string: #39734f;
+	--syntax-number: #98611b;
+	--syntax-keyword: #79529d;
+	--syntax-comment: #707070;
+	--syntax-error: #b54444;
+}
+:root[data-appearance="dark"] {
+	--syntax-text: #dedede;
+	--syntax-key: #91c4f5;
+	--syntax-string: #a3d3ad;
+	--syntax-number: #e8be80;
+	--syntax-keyword: #d3b4f3;
+	--syntax-comment: #b4b4b4;
+	--syntax-error: #ef9292;
+}
+:is(.tool-json-syntax, .codeblock code.hljs, .bash-syntax) { color: var(--syntax-text); }
+:is(.tool-json-syntax, .codeblock code.hljs, .bash-syntax) :is(.hljs-attr, .hljs-attribute, .hljs-property, .hljs-title, .hljs-built_in, .hljs-name, .hljs-section) { color: var(--syntax-key); }
+:is(.tool-json-syntax, .codeblock code.hljs, .bash-syntax) :is(.hljs-string, .hljs-regexp) { color: var(--syntax-string); }
+:is(.tool-json-syntax, .codeblock code.hljs, .bash-syntax) :is(.hljs-number, .hljs-symbol, .hljs-bullet) { color: var(--syntax-number); }
+:is(.tool-json-syntax, .codeblock code.hljs, .bash-syntax) :is(.hljs-keyword, .hljs-literal, .hljs-type, .hljs-selector-tag) { color: var(--syntax-keyword); }
+:is(.tool-json-syntax, .codeblock code.hljs, .bash-syntax) :is(.hljs-comment, .hljs-quote, .hljs-meta, .hljs-doctag) { color: var(--syntax-comment); }
+:is(.tool-json-syntax, .codeblock code.hljs, .bash-syntax) :is(.hljs-punctuation, .hljs-operator, .hljs-subst, .hljs-params, .hljs-variable, .hljs-template-variable) { color: var(--syntax-text); }
+.tool-output-error { text-transform: none; display: inline-flex; align-items: baseline; gap: 6px; overflow-wrap: anywhere; color: var(--syntax-error); }
+.tool-output-error svg { flex: none; align-self: center; }
+
+/* 简白 shares the v2.12.0 workspace and chat palette. */
+:root[data-theme="warm"] {
+	--command-track: #e5e7eb;
+	--chat-tool-text: #62626a;
+	--chat-tool-icon: #777780;
+	--chat-tool-active: #705a97;
+	--command-active-fg: var(--chat-tool-active);
+	--chat-tool-error: #ae4141;
+	--chat-activity-fg: color-mix(in srgb, var(--message-send) 32%, color-mix(in srgb, var(--bubble-fg) 62%, var(--bubble-bg)));
+	--chat-surface: var(--bg);
+	--chat-prose: var(--text);
+	--chat-subtask-text: var(--chat-tool-text);
+	--chat-row-hover: var(--row-hover);
+	--chat-table-head: var(--bg-elev);
+	--chat-inline-code-bg: var(--code-chip-bg);
+	--chat-inline-code-fg: var(--text);
+	--chat-waiting-text: #757575;
+	--thinking-fg: var(--chat-tool-text);
+	--thinking-flow-base: var(--chat-tool-text);
+	--thinking-flow-peak: color-mix(in srgb, var(--chat-tool-text) 80%, var(--bg));
+	--explorer-bg: var(--bg-elev);
+	--explorer-text: var(--text);
+	--explorer-selected: var(--row-active);
+	--explorer-hover: var(--row-hover);
+	--explorer-search: var(--bg-elev2);
+	--explorer-folder: color-mix(in srgb, var(--yellow) 75%, var(--yellow-fg));
+	--explorer-document: var(--accent);
+	--explorer-config: var(--yellow-fg);
+	--explorer-code: var(--green);
+	--syntax-text: var(--code-fg);
+	--syntax-key: var(--code-number);
+	--syntax-string: var(--code-string);
+	--syntax-number: var(--code-number);
+	--syntax-keyword: var(--code-keyword);
+	--syntax-comment: var(--code-comment);
+	--syntax-error: var(--chat-tool-error);
+}
+:root[data-theme="warm"] .design-workspace .inputbox.chat-composer:not(.has-draft),
+:root[data-theme="warm"] .design-workspace .inputbox.chat-composer.has-draft:not(:focus-within) { border-color: var(--input-border); }
+:root[data-theme="warm"] .chat-composer .usage-trigger.normal { color: var(--text-dim); }
+:root[data-theme="warm"] .normal-chat-tools :is(.process-group,.bash-row):is([data-tool-state="running"],[data-tool-state="background"]) {
+	--chat-activity-fg: var(--chat-tool-active);
+	--tool-icon-fg: var(--chat-tool-active);
+}
+:root[data-theme="warm"] .normal-chat-tools :is(.process-group,.bash-row)[data-tool-state="interrupted"] {
+	--chat-activity-fg: var(--chat-tool-warning);
+	--tool-icon-fg: var(--chat-tool-warning);
+}
+:root[data-theme="warm"] .normal-chat-tools :is([data-tool-state="running"],[data-tool-state="background"]) .tool-live-flow { --thinking-fg: var(--chat-tool-active); --thinking-flow-base: var(--chat-tool-active); }
+:root[data-theme="warm"] .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.background { background: var(--command-status-background); }
+:root[data-theme="warm"] .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.success { background: var(--command-status-success); }
+:root[data-theme="warm"] .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.failed { background: var(--command-status-failed); }
+:root[data-theme="warm"] :is(.tool-json-syntax,.codeblock code.hljs) :is(.hljs-property,.hljs-title,.hljs-built_in,.hljs-section) { color: var(--code-title); }
+:root[data-theme="warm"] :is(.tool-json-syntax,.codeblock code.hljs) :is(.hljs-name,.hljs-variable,.hljs-template-variable) { color: var(--code-variable); }
+:root[data-theme="warm"] .bash-syntax :is(.hljs-title,.hljs-built_in,.hljs-keyword,.hljs-literal) { color: var(--link); }
+:root[data-theme="warm"] .bash-syntax .hljs-string { color: var(--progress-text); }
+:root[data-theme="warm"] .bash-syntax :is(.hljs-variable,.hljs-number) { color: var(--red); }
+
+:root[data-theme="warm"] .normal-chat-tools :is(.waiting-label, .thinking.live .live-thought-label, .process-group[data-tool-state="queued"] > .process-group-head .tool-live-flow) {
+	--thinking-fg: var(--chat-waiting-text);
+	--thinking-flow-duration: 1.5s;
+	--thinking-flow-width: 300%;
+	--thinking-flow-image: linear-gradient(90deg, var(--chat-waiting-text) 35%, var(--text) 50%, var(--chat-waiting-text) 65%);
+}
