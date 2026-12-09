@@ -391,6 +391,27 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		}
 		return state();
 	});
+	/** After a stale failure, hand back a fresh read so the model can retry without another round trip. */
+	async function freshObservation(msg) {
+		const wc = current();
+		if (msg.client !== getClient() || !msg.owner || !wc) return undefined;
+		if (!(msg.global === true || (owner === msg.owner && shown && bounds && getWindow()?.isVisible()))) return undefined;
+		if (wc.isLoadingMainFrame()) return undefined;
+		const page = wc.getURL();
+		if (!page || page === "about:blank") return undefined;
+		try { url(page); } catch { return undefined; }
+		const token = randomUUID();
+		const args = ["read", "{}", token].map(value => JSON.stringify(value)).join(",");
+		const response = await wc.executeJavaScriptInIsolatedWorld(1001, [{
+			code: `(() => { try { return { value: (${pageAction.toString()})(${args},${staleSnapshot.toString()}) }; }
+				catch (error) { return { error: String(error.message || error), stale: error.name === "StaleBrowserSnapshot" }; } })()`,
+		}]);
+		if (response.error) return undefined;
+		invalidate();
+		snapshot = token;
+		const { text, ...observation } = response.value;
+		return { snapshot: token, ...observation, hint: [observation.hint, "Fresh snapshot attached; retry with it. Screenshot input (clickAt, scrollAt, type, key) still needs view."].filter(Boolean).join(" ") };
+	}
 	async function execute(msg) {
 		let wc = current();
 		const a = msg.args.action === "find" ? { ...msg.args, query: (msg.args.query ?? msg.args.text)?.trim() } : msg.args;
@@ -403,7 +424,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		const visible = () => !!(shown && bounds && getWindow()?.isVisible() && wc);
 		if (msg.client !== getClient() || !msg.owner || !wc || (!global && (!visible() || !owner || owner !== msg.owner)))
 			throw Error("Browser control is inactive. Ask the user to open the Browser panel in this conversation, then retry.");
-		if (global && !background && !visible()) throw Error("The Browser panel must be visible for screenshots, element input and confirmed actions.");
+		if (global && !background && !visible()) throw Error("The Browser panel must be visible for screenshots, element input and confirmed actions. Ask the user to open the Browser panel in this conversation, then retry.");
 		if (a.action === "find" && !a.query) throw Error("Provide text to find using query (or text).");
 		if (["fill", "type"].includes(a.action) && typeof a.text !== "string") throw Error("Missing input text.");
 		if (a.action === "key" && !["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp"].includes(a.key)) throw Error("Unsupported key.");
@@ -412,10 +433,14 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		if (!blank) url(wc.getURL());
 		const signal = requests.get(msg.id).signal;
 		const observe = ["read", "view", "find", "tabs"].includes(a.action);
-		if (!observe && !a.snapshot?.trim()) throw Error("Missing snapshot. Pass the exact snapshot returned by the latest read or view.");
-		if (!observe && a.snapshot !== snapshot) throw staleSnapshot("Page changed. Read the active tab again. For screenshot input, use view again and pass its snapshot.");
-		const token = observe ? randomUUID() : snapshot;
-		if (observe) {
+		// URL-only actions never reference page elements. find and tabs do not change the
+		// page either, so they keep the current token instead of invalidating it.
+		const urlOnly = ["openTab", "navigate", "selectTab"].includes(a.action);
+		const rotate = a.action === "read" || a.action === "view";
+		if (!observe && !urlOnly && !a.snapshot?.trim()) throw Error("Missing snapshot. Pass the exact snapshot returned by the latest read or view.");
+		if (!observe && !urlOnly && a.snapshot !== snapshot) throw staleSnapshot("Page changed. Read the active tab again. For screenshot input, use view again and pass its snapshot.");
+		const token = rotate ? randomUUID() : snapshot;
+		if (rotate) {
 			invalidate();
 			snapshot = token;
 		}
@@ -434,7 +459,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			return response.value;
 		}
 		async function approve(target) {
-			if (!visible()) throw Error("The Browser panel must be visible to confirm this action.");
+			if (!visible()) throw Error("The Browser panel must be visible to confirm this action. Ask the user to open the Browser panel in this conversation, then retry.");
 			check();
 			const accepted = await new Promise(resolve => {
 				const cancel = () => confirmation?.finish(false);
@@ -470,7 +495,6 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			select(a.tab);
 			return "Tab selected";
 		}
-		if (a.purpose && ["fill", "navigate", "openTab"].includes(a.action)) await approve(a.url || a.action);
 		if (a.action === "openTab") {
 			let destination;
 			try { destination = a.url && url(a.url); }
@@ -508,7 +532,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			const location = { fractionX: a.x / shot.width, fractionY: a.y / shot.height };
 			const target = a.action === "clickAt" ? await run("inspectPoint", location) : undefined;
 			check();
-			if (target?.confirm || a.key === "Enter" || a.purpose)
+			if (target?.confirm || a.key === "Enter")
 				await approve(target ? `${target.label} (${a.x}, ${a.y})` : [a.key || a.action, shot.focus].filter(Boolean).join(" · "));
 			getWindow().focus();
 			if (pointer) {
@@ -538,7 +562,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		if (a.action === "click") {
 			const target = await run("inspect");
 			check();
-			if (target.confirm || a.purpose) await approve(target.label);
+			if (target.confirm) await approve(target.label);
 			data = { ...a, expected: target };
 		}
 		const result = await run(a.action, data);
@@ -570,9 +594,11 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 				requests.set(msg.id, new AbortController());
 				execute(msg).then(
 					result => reply({ result }),
-					err => err.name === "StaleBrowserSnapshot"
-						? reply({ result: { status: "stale_snapshot", message: err.message } })
-						: reply({ error: err.message }),
+					async err => {
+						if (err.name !== "StaleBrowserSnapshot") return reply({ error: err.message });
+						const fresh = await freshObservation(msg).catch(() => undefined);
+						reply({ result: { status: "stale_snapshot", message: err.message, ...(fresh ?? {}) } });
+					},
 				).finally(() => requests.delete(msg.id));
 			});
 		},

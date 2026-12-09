@@ -243,10 +243,11 @@ try {
 	const token = result.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i)[0];
 	assert.match(
 		await tool(
-			"text(await tools.embedded_browser(" + JSON.stringify({ action: "fill", snapshot: token, element: 1, text: "Saved314" }) + "));",
+			"text(await tools.embedded_browser(" + JSON.stringify({ action: "fill", snapshot: token, element: 1, text: "Saved314", purpose: "Fill the account name" }) + "));",
 		),
 		/Done/,
 	);
+	assert.equal(await page.locator(".browser-confirmation").count(), 0, "purpose alone does not request a confirmation");
 	const fresh = (await tool(read)).match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i)[0];
 	const clickSave = snapshot => tool("text(await tools.embedded_browser(" + JSON.stringify({ action: "click", snapshot, element: 2 }) + "));");
 	const cancelled = clickSave(fresh);
@@ -349,13 +350,13 @@ try {
 		return { status: response.status, body: await response.json() };
 	}
 	assert.match(await direct({action:"find", query:"DistantResult"}), /DistantResult/);
-	assert.match(await direct({action:"clickAt", x:10, y:10}), /snapshot: missing|missing snapshot/i);
+	assert.match(await direct({action:"clickAt", x:10, y:10}), /Missing snapshot\. Required for click, fill, type, key, scroll, clickAt and scrollAt/, "a missing snapshot fails in execute with recovery guidance, not in the SDK validator");
 	assert.match(await direct({action:"find", query:"  "}), /Provide text to find/);
 	const getToken = result => result.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i)[0];
 	const tabs = JSON.parse(JSON.parse(await direct({action:"tabs"})));
 	const visualUrl = "http://127.0.0.1:" + site.address().port + "/visual";
 	const nextSlow = slowRequestCount + 1;
-	const opening = direct({action:"openTab", snapshot:tabs.snapshot, url:siteOrigin + "/slow#/sso?RelayState=fixture"});
+	const opening = direct({action:"openTab", url:siteOrigin + "/slow#/sso?RelayState=fixture"});
 	await waitForSlowRequest(nextSlow);
 	await enterUrl("/visual");
 	assert.match(await opening, /interrupted/);
@@ -380,7 +381,11 @@ try {
 	const inputSnapshot = getToken(await direct({action:"view"}));
 	assert.match(await direct({action:"type", text:"example", snapshot:inputSnapshot}), /Done/);
 	assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getTitle() === "Canvas clicked").executeJavaScript("document.querySelector('input').value")), "example");
-	assert.match(await direct({action:"type", text:"outdated", snapshot:inputSnapshot}), /Read the active tab again/);
+	const stale = JSON.parse(JSON.parse(await direct({action:"type", text:"outdated", snapshot:inputSnapshot})));
+	assert.match(stale.message, /Read the active tab again/);
+	assert.match(stale.snapshot, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i, "a stale reply carries a fresh snapshot");
+	assert.ok(Array.isArray(stale.elements) && stale.elements.length > 0, "a stale reply carries the current elements");
+	assert.match(stale.hint, /view/);
 	const press = direct({action:"key", key:"Enter", snapshot:getToken(await direct({action:"view"}))});
 	await confirmation.getByRole("button").last().click();
 	assert.match(await press, /Done/);
@@ -391,8 +396,9 @@ try {
 	assert.match(overview.hint, /view/);
 	assert.match(await direct({action:"fill", snapshot:overview.snapshot, element:overview.elements.find(el => el.role === "button").id, text:"test"}), /Unsupported field/);
 	const refreshed = JSON.parse(JSON.parse(await direct({action:"read"})));
+	assert.match(await direct({action:"find", query:"Details"}), /Details/);
 	const expand = refreshed.elements.find(el => el.label === "Details");
-	assert.match(await direct({action:"click", element:expand.id, snapshot:refreshed.snapshot}), /Done/);
+	assert.match(await direct({action:"click", element:expand.id, snapshot:refreshed.snapshot}), /Done/, "find keeps the read snapshot usable");
 	const expanded = JSON.parse(JSON.parse(await direct({action:"read"})));
 	assert.match(await direct({action:"click", element:expanded.elements.find(el => el.label === "Next").id, snapshot:expanded.snapshot}), /Done/);
 	assert.match(await direct({action:"read"}), /Second page result/);
@@ -404,7 +410,8 @@ try {
 	assert.match(framed.hint, /cross-origin/);
 	const nestedField = framed.elements.find(element => element.label === "Nested field");
 	assert(nestedField.frame > 0);
-	assert.match(await direct({action:"fill", snapshot:framed.snapshot, element:nestedField.id, text:"nested-value"}), /Done/);
+	assert.match(await direct({action:"fill", snapshot:framed.snapshot, element:nestedField.id, text:"nested-value", purpose:"Fill the nested field"}), /Done/);
+	assert.equal(await page.locator(".browser-confirmation").count(), 0, "purpose does not request a confirmation for fill");
 	assert.match(await direct({action:"find", query:"DEEP FRAME"}), /DEEP FRAME/);
 
 	await direct({action:"selectTab", tab:tabs.active, snapshot:getToken(await direct({action:"tabs"}))});
@@ -462,14 +469,19 @@ try {
 		{ action: "scrollAt", snapshot: hiddenVisual.snapshot, x: 10, y: 10, direction: "down" },
 		{ action: "type", snapshot: hiddenVisual.snapshot, text: "hidden" },
 		{ action: "key", snapshot: hiddenVisual.snapshot, key: "Tab" },
-		{ action: "navigate", snapshot: hiddenVisual.snapshot, url: siteOrigin + "/page2", purpose: "Hidden confirmation must fail" },
 	]) assert.match(await direct(args), /visible/, JSON.stringify(args));
+	assert.match(await direct({ action: "fill", snapshot: hiddenVisual.snapshot, element: 1, text: "hidden" }), /Ask the user to open the Browser panel in this conversation, then retry/);
 	assert.equal(await page.locator(".browser-confirmation").count(), 0);
-	assert.match(await direct({ action: "openTab", snapshot: hiddenVisual.snapshot, url: siteOrigin + "/page2" }), /Tab opened/);
+	// URL-only actions need no snapshot, and purpose no longer forces a confirmation.
+	assert.match(await direct({ action: "navigate", url: siteOrigin + "/page2", purpose: "Background navigation" }), /Navigated/);
+	await waitGuest("Second page");
+	assert.match(await direct({ action: "navigate", url: visualUrl }), /Navigated/);
+	await waitGuest("Visual");
+	assert.match(await direct({ action: "openTab", url: siteOrigin + "/page2" }), /Tab opened/);
 	await waitGuest("Second page");
 	const backgroundTabs = JSON.parse(JSON.parse(await direct({ action: "tabs" })));
 	const targetTab = backgroundTabs.tabs.find(tab => tab.title === "Visual");
-	assert.match(await direct({ action: "selectTab", snapshot: backgroundTabs.snapshot, tab: targetTab.id }), /Tab selected/);
+	assert.match(await direct({ action: "selectTab", tab: targetTab.id }), /Tab selected/);
 	assert.match(await direct({ action: "read" }), /Visual/);
 	const otherWeb = await connectClient("other-web-client");
 	assert.match(await clientTool(otherWeb, { action: "read" }), /inactive/);

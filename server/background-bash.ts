@@ -104,12 +104,24 @@ const backgroundContinuation = [
 	"Sleep commands remain valid for legitimate execution requirements, such as retry backoff, timed tests, or service initialization.",
 ].join(" ");
 const backgroundNote = `Running in the background. Completion will be delivered automatically on this conversation branch; do not poll. Silence alone does not indicate a hung command. ${backgroundContinuation}`;
+/** Probe batching and Windows path semantics describe the local shell only. */
+const localBashGuidelines = (platform: NodeJS.Platform) => [
+	"Batch independent probes: when several probes read the same file or data, combine them into one script and print every slice in a single command; issue tool calls that do not depend on each other in parallel instead of one per request.",
+	...(platform === "win32" ? [
+		"On Windows this shell is Git Bash/MSYS: /tmp and other MSYS paths are not visible to native Windows programs (python, cmd, powershell). Use workspace-relative paths, or cygpath -w when handing a path to a native program.",
+		"Windows reserved device names (NUL, CON, AUX, PRN, COM1-9, LPT1-9) cannot be created or removed through ordinary paths: git ignores them and ordinary delete commands fail. Check for them before stash/clean/delete, and remove them with a \\\\?\\ prefixed path.",
+	] : []),
+];
 const backgroundPromptGuidelines = [
 	"When asked to wait, monitor, or be notified on completion or failure, run a command that stays alive until that event and set background: true immediately. A one-shot status query is not monitoring.",
 	"For GitHub Actions, use gh run watch <id> --exit-status rather than a one-time gh run view.",
 	"Promise automatic completion notification only after receiving a background task ID and willNotify: true. Giving the user a command to run does not start an agent-managed monitor.",
 	backgroundContinuation,
 ];
+/** Local shells add probe batching and Windows path guidance; remote nodes keep the background rules only. */
+export function bashPromptGuidelines(native: { promptGuidelines?: string[] } | undefined, isRemote: boolean, platform: NodeJS.Platform = process.platform): string[] {
+	return [...(isRemote ? [] : [...(native?.promptGuidelines ?? []), ...localBashGuidelines(platform)]), ...backgroundPromptGuidelines];
+}
 function taskReport(task: Task, cursor?: number) {
 	const v = task.view;
 	const willNotify = v.state === "background" && !task.suppressDelivery;
@@ -189,7 +201,7 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 			name: isRemote ? "remote_exec" : "bash",
 			label: isRemote ? "Remote execution" : native.label,
 			description: `${isRemote ? "Execute on the user's associated saved SSH node, using an independent shell with explicit absolute cwd (default: node directory). No shell state is retained between commands. Write or unknown commands require user confirmation. Requires POSIX Python 3 on the node." : native.description} Set background: true for long-running commands to return a task ID immediately; background completion is delivered automatically. Commands still running after 30 seconds move to the background automatically. Tasks expire after the user-configured lifetime (default two hours); timeout can only shorten it.`,
-			promptGuidelines: [...(isRemote ? [] : native.promptGuidelines ?? []), ...backgroundPromptGuidelines],
+			promptGuidelines: bashPromptGuidelines(native, isRemote),
 			// Inherit the native Bash loadout, including configurations that omit Bash.
 			defaultActive: isRemote,
 			parameters: Type.Object({ ...native.parameters.properties, cwd: Type.Optional(Type.String({ description: "Remote absolute working directory; defaults to the associated node directory." })), background: Type.Optional(Type.Boolean({ description: "Run in the background and return a task ID immediately. Completion is delivered automatically; do not poll." })) }),

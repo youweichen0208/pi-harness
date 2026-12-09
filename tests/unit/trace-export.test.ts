@@ -63,6 +63,20 @@ it("redacts transcript credentials by default and retains them only in explicit 
 	expect(privateState.messages[0].content[0]).toMatchObject({ text: "password=fake-trace-secret\nRepeated: fake-trace-secret" });
 });
 
+it("counts failed tool calls per tool name in the compact diagnostic export", () => {
+	const tools: UiTraceSnapshot["runs"][number]["tools"] = [
+		{ toolCallId: "tool-1", toolName: "embedded_browser", startMs: 1, endMs: 2, status: "failed", isError: true },
+		{ toolCallId: "tool-2", toolName: "embedded_browser", startMs: 2, endMs: 3, status: "failed", isError: true },
+		{ toolCallId: "tool-3", toolName: "bash", startMs: 3, endMs: 4, status: "failed", isError: true },
+		{ toolCallId: "tool-4", toolName: "edit", startMs: 4, endMs: 5, status: "failed", isError: true, failureCategory: "exact_match" },
+		{ toolCallId: "tool-5", toolName: "bash", startMs: 5, endMs: 6, status: "measured" },
+		{ toolCallId: "tool-6", toolName: "embedded_browser", startMs: 6, endMs: 7, status: "stale_snapshot" },
+	];
+	const [run] = summarizeTrace({ ...trace, runs: [{ ...trace.runs[0], tools }] }).runs;
+	expect(run.toolFailures).toEqual({ embedded_browser: 2, bash: 1, edit: 1 });
+	expect(run.editFailures).toEqual({ exact_match: 1 });
+});
+
 it("keeps queued request outcomes and candidates in the compact diagnostic export", () => {
 	const request: UiTraceSnapshot["hostRequests"][number] = {
 		hostRequestId: "queued", conversationId: "conversation", acceptedMs: 10,

@@ -22,6 +22,9 @@ export function summarizeTrace(trace: UiTraceSnapshot) {
 				const category = tool.failureCategory ?? "unknown";
 				counts[category] = (counts[category] ?? 0) + 1; return counts;
 			}, {}),
+			toolFailures: run.tools.filter(tool => tool.isError).reduce<Record<string, number>>((counts, tool) => {
+				counts[tool.toolName] = (counts[tool.toolName] ?? 0) + 1; return counts;
+			}, {}),
 			usage: run.requests.map(request => ({ requestId: request.requestId, purpose: request.purpose, observationSource: request.observationSource, usage: request.usage, contextTokens: request.contextTokens, contextTokenSource: request.contextTokenSource })),
 		})),
 	};

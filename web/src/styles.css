@@ -17810,7 +17810,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--chat-inline-code-bg: #eceef1;
 	--chat-tool-icon: #85858c;
 	--chat-tool-active: var(--text);
-	--command-active-fg: #76619d;
+	--command-active-fg: var(--progress-text);
 	--chat-tool-error: #b54444;
 	--chat-tool-warning: #885a16;
 }
@@ -17824,7 +17824,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--chat-status-neutral: var(--chat-tool-icon);
 	--chat-row-hover: var(--row-hover);
 	--chat-tool-icon: #92929e;
-	--command-active-fg: #b9a5e4;
+	--command-active-fg: var(--progress-text);
 	--chat-tool-error: #f09898;
 	--chat-tool-warning: #e5b76a;
 }
@@ -18477,8 +18477,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--command-track: #e5e7eb;
 	--chat-tool-text: #62626a;
 	--chat-tool-icon: #777780;
-	--chat-tool-active: #705a97;
-	--command-active-fg: var(--chat-tool-active);
+	--command-active-fg: var(--progress-text);
 	--chat-tool-error: #ae4141;
 	--chat-activity-fg: color-mix(in srgb, var(--message-send) 32%, color-mix(in srgb, var(--bubble-fg) 62%, var(--bubble-bg)));
 	--chat-surface: var(--bg);
@@ -18512,15 +18511,10 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root[data-theme="warm"] .design-workspace .inputbox.chat-composer:not(.has-draft),
 :root[data-theme="warm"] .design-workspace .inputbox.chat-composer.has-draft:not(:focus-within) { border-color: var(--input-border); }
 :root[data-theme="warm"] .chat-composer .usage-trigger.normal { color: var(--text-dim); }
-:root[data-theme="warm"] .normal-chat-tools :is(.process-group,.bash-row):is([data-tool-state="running"],[data-tool-state="background"]) {
-	--chat-activity-fg: var(--chat-tool-active);
-	--tool-icon-fg: var(--chat-tool-active);
-}
 :root[data-theme="warm"] .normal-chat-tools :is(.process-group,.bash-row)[data-tool-state="interrupted"] {
 	--chat-activity-fg: var(--chat-tool-warning);
 	--tool-icon-fg: var(--chat-tool-warning);
 }
-:root[data-theme="warm"] .normal-chat-tools :is([data-tool-state="running"],[data-tool-state="background"]) .tool-live-flow { --thinking-fg: var(--chat-tool-active); --thinking-flow-base: var(--chat-tool-active); }
 :root[data-theme="warm"] .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.background { background: var(--command-status-background); }
 :root[data-theme="warm"] .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.success { background: var(--command-status-success); }
 :root[data-theme="warm"] .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.failed { background: var(--command-status-failed); }
