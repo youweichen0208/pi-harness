@@ -1,47 +1,5 @@
 import { splitCommandChain } from "./bash-steps.js";
-import { compactCommandLabel, literalCdPrefixLength } from "./bash-presentation.js";
-
-const reviewLabels = [
-	["smoke runner: which tests are aggregated", "reviewSmokeCoverage"],
-	["e2e browser tests not in ci", "reviewCiBrowserTests"],
-	["todo/loose-end docs/changes", "reviewPendingChanges"],
-	["index.ts structure: does it do too much?", "reviewEntryStructure"],
-	["clientsession 4k lines: method count & largest methods", "reviewSessionMethods"],
-	["use-chat.ts reducer complexity", "reviewChatReducer"],
-	["top-level sdk dep surface: which server files import pi sdk", "reviewSdkImports"],
-	["i18n keys parity zh/en", "reviewLocaleParity"],
-	["i18n structure", "reviewLocaleStructure"],
-	["accessibility / a11y basics in web", "reviewWebAccessibility"],
-	["en key count", "reviewEnglishKeys"],
-	["is a11y tested at all?", "reviewAccessibilityTests"],
-	["hardcoded chinese strings in web components (outside i18n)", "reviewComponentLiterals"],
-	["server hardcoded zh user-facing (should be ok?)", "reviewServerLiterals"],
-	["server zh messages returned as error/text to client", "reviewClientMessages"],
-	["deps: unmaintained / risk", "reviewDependencyHealth"],
-	["security: command execution surfaces", "reviewCommandEntryPoints"],
-	["extension loading: arbitrary code exec from plugins dir", "reviewPluginExecution"],
-	["html escaping in highlight paths", "reviewHighlightEscaping"],
-	["bashgroup subtitlehtml source", "reviewSubtitleSource"],
-] as const;
-type CommandLabelKey = typeof reviewLabels[number][1] | "processSmokeTest" | "processTypecheck" | "processVitest";
-const reviewHeadings = new Map<string, CommandLabelKey>(reviewLabels);
-
-/** Read an explicit heading or a known script invocation, retaining the exact fallback. */
-export function transcriptCommandLabel(command: string, t: (key: CommandLabelKey) => string): string {
-	const action = command.slice(literalCdPrefixLength(command)).trim();
-	const heading = /^echo[ \t]+(["'])(={2,}|═+)[ \t]+([^"'$`\\\r\n]+?)[ \t]+\2\1[ \t]*&&\s*\S/.exec(action);
-	const title = heading?.[3].trim();
-	if (title) {
-		const key = reviewHeadings.get(title.toLowerCase().replace(/\s+/g, " "));
-		return key ? t(key) : title;
-	}
-	if (/^node[ \t]+(?:\.\/)?tests\/run-smoke\.mjs(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*tail[ \t]+(?:-n[ \t]+|-)[0-9]+)?$/.test(action)) return t("processSmokeTest");
-	// Recognize common verification pipelines only when every shell token matches.
-	const invocation = action.startsWith("(") && action.endsWith(")") ? action.slice(1, -1).trim() : action;
-	if (/^npm run typecheck(?: 2>&1)?(?: \| tail -\d+)?(?:; echo "TYPECHECK_EXIT=\$\?")?$/.test(invocation)) return t("processTypecheck");
-	if (/^npx vitest run(?: 2>&1)?(?: \| tail -\d+)?$/.test(invocation)) return t("processVitest");
-	return command;
-}
+import { compactCommandLabel } from "./bash-presentation.js";
 
 /** Conservative display inference. Never execute or rewrite the underlying shell. */
 export function commandReading(command: string, english = false): { title: string; command: string; path?: string } {

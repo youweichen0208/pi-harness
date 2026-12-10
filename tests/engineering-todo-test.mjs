@@ -55,8 +55,8 @@ function prompt(text, queue = false) {
 	send({ type: "prompt", text, queue, requestId, conversationId: state.conversationId });
 	return requestId;
 }
-async function start() {
-	harness = await startIsolatedHarness({ env: { HOME: root, USERPROFILE: root, PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: agent } });
+async function start(guard = "1") {
+	harness = await startIsolatedHarness({ env: { PI_WEB_TOOL_LOOP_GUARD: guard, HOME: root, USERPROFILE: root, PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: agent } });
 	state = undefined;
 	ws = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
 	ws.on("message", raw => {
@@ -289,6 +289,17 @@ try {
 	}
 	answer(turn);
 	await idle();
+	ws.close(); await harness.stop();
+	await start("0");
+	prompt("Read the fixture three times with the result guard disabled");
+	turn = await next();
+	for (let count = 1; count <= 3; count++) {
+		tool(turn, "read", { path: "fixture.js" });
+		turn = await next();
+		assert.doesNotMatch(JSON.stringify(turn.body.messages.findLast(m => m.role === "tool")), /Repeated call guard/);
+		assert.equal(JSON.stringify(turn.body.messages).includes("Three consecutive identical tool calls"), count === 3);
+	}
+	answer(turn); await idle();
 	console.log("PASS consumed requests, background verification, CAS, idempotence, branch edit, restart and compaction");
 } finally {
 	ws?.terminate();

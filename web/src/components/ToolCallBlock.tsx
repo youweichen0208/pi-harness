@@ -515,7 +515,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const todoPlainError = todoFailed && !todoConflict && !!output.trim() && !output.includes("\n") ? output.trim() : undefined;
 	const completedTodos = todoItems?.filter(item => item.status === "completed").length ?? 0;
 	const todoEmpty = isTodo && done && !isError && action === "get" && output.trim() === "null";
-	const groupedTodo = "groupedTodo" in block && block.groupedTodo === true;
+	const groupedTodo = block.groupedTodo === true;
 	const rowLabel = isTodo ? t(groupedTodo ? "todoUpdateItem" : todoActions.get(action) ?? "progressTodo")
 		: block.name === "session_request_history" ? t("readRequestHistory") : block.name;
 

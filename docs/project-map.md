@@ -141,3 +141,5 @@ pi-harness/
 | `SearchBar.tsx` | 会话内搜索栏（Ctrl+F，CSS Custom Highlight API 高亮） |
 | `Markdown.tsx` / `Dropdown.tsx` / `copy-button.tsx` / `SoundSettings.tsx` | 通用件 |
 | `PlaygroundRun.tsx` / `PlaygroundScratch.tsx` | Python 代码块运行控件与结果区、左栏极简草稿页；Run 状态在 `playground-run-store.ts`（组件重挂载不丢）；详见 `docs/architecture-playground.md` |
+
+重复与空结果检测见 `server/tool-loop-guard.ts`。连续清单在 `web/src/todo-transcript.ts` 聚合。命令目的与原始命令的展示由 `web/src/components/BashSummary.tsx` 负责。

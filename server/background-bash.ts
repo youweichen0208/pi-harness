@@ -220,7 +220,7 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 				else signal?.addEventListener("abort", abort, { once: true });
 				const startedAt = Date.now();
 				const deadlineAt = taskDeadline(startedAt, getDocumentSettings().backgroundMaxSeconds, args.timeout);
-				const view: BackgroundCommand = { id, command: args.command.slice(0, 512), originatingUserEntryId: assistantEntryId ? request : undefined, engineeringTaskId: assistantEntryId ? current?.taskId : undefined, assistantEntryId, state: "foreground", startedAt, deadlineAt, output: "", cursor: 0, ...(lease ? { nodeId: lease.nodeId, cwd: args.cwd ?? lease.cwd } : {}) };
+				const view: BackgroundCommand = { id, command: args.command.slice(0, 512), description: args.description?.trim().slice(0, 512), originatingUserEntryId: assistantEntryId ? request : undefined, engineeringTaskId: assistantEntryId ? current?.taskId : undefined, assistantEntryId, state: "foreground", startedAt, deadlineAt, output: "", cursor: 0, ...(lease ? { nodeId: lease.nodeId, cwd: args.cwd ?? lease.cwd } : {}) };
 				let timedOut = false;
 				let remoteResult: RemoteExecutionResult | undefined;
 				const clearDeadline = enforceTaskDeadline(isRemote ? undefined : deadlineAt, () => { timedOut = true; controller.abort(); });

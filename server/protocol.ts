@@ -26,6 +26,8 @@ export interface UiThinkingBlock {
 }
 
 export interface UiToolCallBlock {
+	/** Browser-only projection of consecutive updates to the same Todo list. */
+	groupedTodo?: boolean;
 	skill?: { name: string; path: string };
 	type: "toolCall";
 	id: string;
@@ -398,6 +400,7 @@ export interface EngineeringTodo {
 	items: { id: string; title: string; status: EngineeringTodoStatus; evidence?: string }[];
 }
 export interface BackgroundCommand {
+	description?: string;
 	command?: string;
 	originatingUserEntryId?: string;
 	engineeringTaskId?: string;
@@ -1336,7 +1339,7 @@ export type ServerMessage =
 			usage: { input: number; output: number; total: number } | null;
 			assistantMessageEvent: { type: string; contentIndex?: number; delta?: string; summaryDelta?: boolean; /** Bounded draft of the call being generated (bash/bash_task command
 			 *  preview, or a parseable write/edit argument preview). The client
-			 *  replaces the block by call id; execution state comes from tool_status. */ toolCall?: UiToolCallBlock };
+			 *  replaces the block by call id; execution state comes from tool_status. */ toolCall?: UiToolCallBlock; /** Legacy bash preview for v77 clients. */ commandCall?: UiToolCallBlock };
 	  }
 	/** A tool FINISHED executing (SDK tool_execution_end). Unlike toolResult
 	 *  snapshot messages, this arrives the moment the command exits — before

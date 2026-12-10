@@ -18198,7 +18198,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--thinking-fg: #404040;
 	--thinking-flow-base: #c1c1c1;
 	--thinking-flow-peak: #eaeaea;
-	/* Streaming "Thinking" and the settled "Thought for" row share ChatGPT's grays (#b3b3b3 → #8c8c8c). */
+	/* Live and collapsed Thinking labels share ChatGPT's grays (#b3b3b3 → #8c8c8c). */
 	--chat-thinking-base: #b3b3b3;
 	--chat-thought-text: #8c8c8c;
 }

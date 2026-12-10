@@ -51,8 +51,8 @@ export function applyMessageDelta<S extends MessageDeltaUiState>(
 	const tokens =
 		msg.usage !== null ? { ...prevTokens, ...msg.usage } : prevTokens;
 	const stats = tokens === prevTokens ? ui.stats : { ...ui.stats, tokens };
-	if (ame.toolCall) {
-		const call = ame.toolCall;
+	const call = ame.toolCall ?? ame.commandCall;
+	if (call) {
 		const previous = ui.streamingMessage?.id === msg.messageId ? ui.streamingMessage : undefined;
 		const content = [...previous?.content ?? []];
 		const index = content.findIndex(block => block.type === "toolCall" && "id" in block && block.id === call.id);

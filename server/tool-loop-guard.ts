@@ -9,10 +9,10 @@ export const LOOP_GUARD_SKIPPED_TOOLS: ReadonlySet<string> = new Set(["engineeri
 const SEARCH_TOOL = /(^|[_-])(search|grep|find|query)$/i;
 const SEARCH_COMMAND = /(?:^|[|;&(]\s*)(?:sudo\s+)?(?:rg|grep|egrep|fgrep|ag|ack|fd|find|git\s+grep)\s/;
 /** Search tools report "no matches" as exit code 1; any other status line is a real failure. */
-const NO_MATCH_STATUS = /^(?:Command exited with code 1|SSH command exit: 1)$/;
+const NO_MATCH_STATUS = /^Command exited with code 1$/;
 const NATIVE_EMPTY = /^(?:No matches found|No files found matching pattern)$/i;
 
-interface ResultLike { content?: { type: string; text?: string }[] }
+interface ResultLike { toolName?: string; content?: { type: string; text?: string }[] }
 
 const normalizeText = (value: string) => value.trim().replace(/\s+/g, " ");
 function canonical(value: unknown): unknown {
@@ -33,13 +33,21 @@ export function toolCallSignature(toolName: string, input: Record<string, unknow
 /** Search tools, and shells whose command runs a search in any pipeline segment. */
 export function isSearchCall(toolName: string, input: Record<string, unknown>): boolean {
 	if (toolName === "grep" || toolName === "find" || SEARCH_TOOL.test(toolName)) return true;
-	if (toolName !== "bash" && toolName !== "powershell" && toolName !== "remote_command") return false;
+	if (toolName !== "bash" && toolName !== "powershell" && toolName !== "remote_exec") return false;
 	return typeof input?.command === "string" && SEARCH_COMMAND.test(input.command);
 }
 
 /** No output at all, or only the "no matches" status a search tool reports. */
 export function isEmptyResult(event: ResultLike): boolean {
 	const content = event.content ?? [];
+	if (event.toolName === "remote_exec") {
+		if (content.length !== 1 || content[0].type !== "text") return false;
+		try {
+			const result = JSON.parse(content[0].text ?? "");
+			return (result?.state === "done" || (result?.state === "failed" && result.exitCode === 1))
+				&& !result.error && typeof result.output === "string" && !result.output.trim();
+		} catch { return false; }
+	}
 	if (!content.length) return true;
 	if (content.some(part => part.type !== "text")) return false;
 	const lines = content.flatMap(part => (part.text ?? "").replace(/\r\n?/g, "\n").split("\n"));

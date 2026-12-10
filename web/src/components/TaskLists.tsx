@@ -89,7 +89,7 @@ export function BackgroundList({ commands, messages }: { commands: BackgroundCom
 	function row(command: BackgroundCommand) {
 		const message = command.assistantEntryId && calls.get(command.assistantEntryId);
 		const jump = message && message.content.some(b => b.type === "toolCall" && b.id === command.id && b.name === (command.nodeId ? "remote_exec" : "bash"));
-		const label = command.command?.replace(/\s+/g, " ").trim() || command.id;
+		const label = command.description || command.command?.replace(/\s+/g, " ").trim() || command.id;
 		const active = command.state === "background" || command.state === "foreground";
 		const state = t(commandLabels[command.state]);
 		return <li key={command.id} data-state={command.state}>

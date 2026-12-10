@@ -1470,6 +1470,7 @@ export class ClientSession {
 						contentIndex: "contentIndex" in ame ? ame.contentIndex : undefined,
 						delta: "delta" in ame && !toolCall ? ame.delta : undefined,
 						toolCall,
+						commandCall: toolCall && (toolCall.name === "bash" || toolCall.name === "bash_task") ? toolCall : undefined,
 						summaryDelta: (ame.type === "thinking_delta" && thought?.type === "thinking" && !thought.redacted && streamsThoughtSummaries(ame.partial.api)) || undefined,
 					},
 				});

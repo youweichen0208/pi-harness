@@ -3,7 +3,7 @@ import { type ExtensionFactory, type SessionEntry, type SessionManager } from "@
 import { Type, type Static } from "typebox";
 import type { EngineeringTodo } from "./protocol.js";
 import { effectiveUserText } from "./consumed-request.js";
-import { LOOP_GUARD_SKIPPED_TOOLS } from "./tool-loop-guard.js";
+import { LOOP_GUARD_SKIPPED_TOOLS, toolLoopGuardEnabled } from "./tool-loop-guard.js";
 
 const recordType = "pi-harness:engineering-todo";
 const hintType = "pi-harness:engineering-todo-context";
@@ -165,7 +165,7 @@ export function engineeringTodoExtension(manager: SessionManager, changed: () =>
 					if (signatures.length === 3) break;
 				}
 			}
-			if (signatures.length === 3 && signatures.every(value => value === signatures[0]) && LOOP_GUARD_SKIPPED_TOOLS.has(repeatedTool)) {
+			if (signatures.length === 3 && signatures.every(value => value === signatures[0]) && (!toolLoopGuardEnabled() || LOOP_GUARD_SKIPPED_TOOLS.has(repeatedTool))) {
 				content.push("Three consecutive identical tool calls. Use the available results to advance the work, change the approach, or yield for a pending notification.");
 			}
 			if (content.length) return { messages: [...messages, { role: "custom", customType: hintType, content: content.join(" "), display: false, timestamp: 0 }] };

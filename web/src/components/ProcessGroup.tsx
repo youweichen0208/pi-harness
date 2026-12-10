@@ -11,7 +11,7 @@ export { emptyProcessStats, type ProcessStats } from "../process-stats";
 export function ProcessGroup({ stats, currentCommandId, connected = true, children }: { connected?: boolean; stats: ProcessStats; currentCommandId?: string; children: ReactNode }) {
 	const t = useChatT();
 	const [manual, setManual] = useState<boolean | null>(null);
-	const single = stats.commands === 1 && !stats.searches && !stats.thinking && !stats.failed && !stats.skipped;
+	const single = stats.commands === 1 && !stats.searches && !stats.failed && !stats.skipped;
 	const full = useContext(FullChatTools);
 	const background = stats.toolStates.filter(state => state === "background").length;
 	const running = stats.toolStates.filter(state => state === "running").length;

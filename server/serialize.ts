@@ -78,7 +78,9 @@ function boundStrings(value: unknown, budget: { left: number }): { value: unknow
 	if (value && typeof value === "object") {
 		let truncated = false;
 		// fromEntries uses CreateDataProperty, so a literal "__proto__" key stays data.
-		const entries = Object.entries(value).map(([key, item]) => { const bound = boundStrings(item, budget); truncated ||= bound.truncated; return [key, bound.value] as const; });
+		// Keep the file identity and replacement visible when a large oldText exhausts the budget.
+		const priority = (key: string) => key === "path" || key === "file_path" ? 0 : key === "newText" ? 1 : 2;
+		const entries = Object.entries(value).sort(([a], [b]) => priority(a) - priority(b)).map(([key, item]) => { const bound = boundStrings(item, budget); truncated ||= bound.truncated; return [key, bound.value] as const; });
 		return { value: Object.fromEntries(entries), truncated };
 	}
 	return { value, truncated: false };

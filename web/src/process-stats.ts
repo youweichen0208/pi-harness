@@ -12,8 +12,6 @@ export interface ProcessStats {
 	live: boolean;
 	/** Every tool was abandoned with its aborted message (issue #66). */
 	skipped: boolean;
-	thoughtMs: number;
-	thinking: number;
 	toolIds: string[];
 	toolStates: ChatToolState[];
 	/** Latest command outcomes in display order. */
@@ -36,5 +34,5 @@ export function processGroupState(stats: ProcessStats): "run" | "err" | "empty" 
 }
 
 export function emptyProcessStats(): ProcessStats {
-	return { commands: 0, searches: 0, failed: 0, running: false, backgroundRunning: false, live: false, skipped: true, thoughtMs: 0, thinking: 0, toolIds: [], toolStates: [], outcomes: [], continued: false };
+	return { commands: 0, searches: 0, failed: 0, running: false, backgroundRunning: false, live: false, skipped: true, toolIds: [], toolStates: [], outcomes: [], continued: false };
 }

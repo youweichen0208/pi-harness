@@ -66,6 +66,16 @@ describe("tool loop guard", () => {
 		expect(isEmptyResult(image)).toBe(false);
 	});
 
+	it("recognizes remote search receipts and separates no matches from SSH failures", () => {
+		expect(isSearchCall("remote_exec", { command: "rg item src" })).toBe(true);
+		const empty = (state: string, exitCode: number, output: string) => isEmptyResult({ toolName: "remote_exec",
+			content: [{ type: "text", text: JSON.stringify({ state, exitCode, output }) }] });
+		expect(empty("failed", 1, "")).toBe(true);
+		expect(empty("failed", 2, "")).toBe(false);
+		expect(empty("interrupted", 1, "")).toBe(false);
+		expect(empty("done", 0, "matched")).toBe(false);
+	});
+
 	it("hints once on the third consecutive identical call and keeps the original result", () => {
 		const { end } = harness();
 		const event = bash("rg -n TODO src", "src/a.ts:1:TODO", { details: { truncation: undefined }, structuredContent: { exit_code: 0 }, usage: { input: 1, output: 2 } });

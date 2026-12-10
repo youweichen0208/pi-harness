@@ -16,6 +16,13 @@ describe("serializeChangePreview", () => {
 		expect(parse(block.argumentsText)).toEqual({ file_path: "a.ts", edits: [{ oldText: "old", newText: "ne" }] });
 	});
 
+	it("retains the path and replacement when oldText exceeds the preview budget", () => {
+		const edits = [{ oldText: "x".repeat(30_000), newText: "y".repeat(500) }];
+		const result = serializeChangePreview({ id: "e", name: "edit", arguments: { edits, path: "file.ts" } });
+		expect(JSON.parse(result.argumentsText!)).toMatchObject({ path: "file.ts", edits: [{ newText: edits[0].newText }] });
+		expect(result.argumentsTruncated).toBe(true);
+	});
+
 	it("trims over-budget strings instead of breaking the JSON", () => {
 		const content = "x".repeat(60_000);
 		const block = serializeChangePreview({ id: "w1", name: "write", arguments: { file_path: "a.ts", content } });
