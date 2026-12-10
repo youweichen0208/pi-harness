@@ -122,9 +122,9 @@ try {
 	assert.equal(await page.locator('.waiting-brand').count(),0);
 	assert.equal(await page.locator('.waiting-duration').count(),0);
 	await page.clock.runFor(3700);
-	assert.equal(await page.locator('.waiting-duration').innerText(),'4 sec');
+	assert.equal(await page.locator('.waiting-duration').count(),0);
 	await page.clock.runFor(61000);
-	assert.equal(await page.locator('.waiting-duration').innerText(),'1 min 05 sec');
+	assert.equal(await page.locator('.waiting-duration').count(),0);
 	await page.locator('.waiting-stop').click();
 	assert.equal(submitted.at(-1).type,'abort');
 	await page.emulateMedia({reducedMotion:'reduce'});

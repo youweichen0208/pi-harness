@@ -31,7 +31,7 @@ OpenAI 代理由 `server/openai-proxy.ts` 在服务启动时安装，默认关�
 
 ### `message_delta` 实时增量通道
 
-活动对话的 bash / bash_task 通过可选 commandCall 随增量发送调用身份。bash 生成中最多显示命令开头 512 个字符，参数结束时使用快照相同的大小限制。客户端按调用 ID 替换草稿，执行状态由工具生命周期确认。
+活动对话的 bash / bash_task 与 write / edit 通过可选 `toolCall`（原 `commandCall`）随增量发送调用草稿，客户端按调用 ID 替换。bash 生成中最多显示命令开头 512 个字符，参数结束时使用快照相同的大小限制。write / edit 的草稿是**累计参数预览**：`serializeChangePreview` 裁剪超预算的字符串字段（`content` / `edits[].oldText` / `edits[].newText`）与数组长度，保持 JSON 可解析（整串截断会让前端 `JSON.parse` 失败、卡片空白），超预算时置 `argumentsTruncated`；`toolcall_start` / `toolcall_end` 必发，中间 `toolcall_delta` 按每对话 60ms 节流（`changePreviewDue`，跳过的增量不影响 seq 链，下一份预览自带最新全文）。执行状态仍由工具生命周期确认。回归：`tests/write-stream-ui-test.mjs`、`tests/unit/change-preview.test.ts`。
 
 `message_update` 事件 → 只对**活动对话**推 `message_delta`（`conversationId` + 每对话单调 `seq` + `messageId = stream-<ts>`（与 `serializeStreamingMessage` 的稳定 id 一致）+ 实时 usage + 剥离 `partial` 后的 thinking/text delta）。它**不经 snapshot 通道**——`send()` 背压只丢 snapshot，增量永远可达，大会话不再因背压停更。前端 `applyMessageDelta`（`web/src/message-delta.ts` 纯函数、不可变——StrictMode 双调 reducer 会把原地 mutation 加倍）patch `streamingMessage` + `stats.tokens`；seq 缺口触发防抖 `get_state` 重同步；snapshot 权威收敛。首个增量先于快照到达时，新建流式消息必须带 `role: "assistant"`，确保思考块和命令归入同一回复，避免快照补齐前出现空白头部与间距跳变。
 
@@ -321,6 +321,8 @@ Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 r
 
 `edit-diagnostics.ts` 使用原生 `tool_result` 钩子，在明确的匹配、重复匹配或重叠错误后追加只读诊断：最多读 256KiB 普通 UTF-8 文件、扫描前 8192 行，最多展示 3 个 edit 的各 3 个候选窗口。JSON 引号让 Tab/空格可见，候选包含行号与相邻锚点；正文约 6k 字符封顶，大文件/二进制/不可读取时保留原错误并建议定向 read。候选只是相似行，不是已确认匹配；原生匹配、已有空白/换行归一化和重叠保护不变。没有参数改写、自动容错写入或宿主重放。连续失败按会话/路径计数（最多 64 路径），成功 read/edit 后清零，重复失败明确要求重读。嵌套 Codemode 的原生 edit 同样走该钩子。
 
+`tool-loop-guard.ts` 使用同一 `tool_result` 钩子做只读纠偏（#220）：同一轮内连续 3 次「同名工具 + 规范化参数」调用时，第 3 次结果追加一次提示，同一签名每轮至多一次；连续 2 次搜索类调用返回空结果（去掉 `Command exited with code 1`／`SSH command exit: 1` 状态行后无输出，或原生 `No matches found`／`No files found matching pattern`）时，第 2 次追加提示并清零计数。搜索类指原生 `grep`／`find`、名称以 `search|grep|find|query` 结尾的工具，以及命令任一管道段以 `rg|grep|egrep|fgrep|ag|ack|fd|find|git grep` 开头的 shell 调用；`ls`／`read` 不算。提示只追加到 `content` 末尾，不改原始输出、`isError`、`details` 与 `structuredContent`，不阻断、不重试、不改参数。嵌套 Codemode 调用与 `engineering_todo`／`bash_task`／`remote_task` 不计数；用户消息开始与 `agent_settled` 清零。`PI_WEB_TOOL_LOOP_GUARD=0` 关闭。`engineering-todo.ts` 的 context 纠偏「Three consecutive identical tool calls」只保留给本护栏跳过的 `engineering_todo`／`bash_task`／`remote_task`，其余工具不再重复注入，同一模式只出现一条提示。验收入口：`tests/unit/tool-loop-guard.test.ts` 与 `tests/engineering-todo-test.mjs`。
+
 验收入口：`tests/context-edit-contract-test.mjs` 检查真实 SDK 错误返回、一次修正、Trace 分类和超 100k 输入完整发送；真实模型语料见 `dev/issue-206-live-eval.mjs` 与 `docs/issue-203-206-verification.md`。`tests/unit/context-policy.test.ts` 对照原生 SettingsManager 验证压缩默认值与显式配置一致；100k 仅为历史固定负载评测目标，不是运行时限制。
 
 ### 当前分支请求来源核对
@@ -341,7 +343,7 @@ Trace HTML 的内嵌 metadata 与默认 JSON 导出使用精简摘要，保留 r
 
 普通会话的 `engineering_todo` 按 SessionManager 当前分支投影。SDK 在消息消费后写入原生 user entry，此时才选择新请求。排队、撤回、宿主提醒、压缩和后台通知都不会开始新请求。新请求初始清单为空。每次内容变化以稳定 taskId 和条目 ID 写入一个 `pi-harness:engineering-todo` custom entry。create 在同一条目写入首版与请求绑定；resume 只改绑定；append / update 只写指定清单的新版本。get 可显式读取分支上的清单，无参数时优先返回当前绑定，其次返回最近可续用清单。
 
-写入前检查当前分支上的原生助手调用、请求归属和 revision，同请求重复的工具调用 ID 返回已有结果。过期版本返回冲突及最新内容。完成项恢复待办或进行中需在 evidence 记录原因。压缩与重建后，临时 context 提示提供 taskId 和版本，新请求可按需读取缺失的条目 ID。工具轮次不重复提示读取。当前请求连续三次相同工具和参数时，临时提示模型使用现有结果继续或等待通知。全量快照发送 engineeringTodo 或 null，增量省略表示沿用，null 清除旧清单。
+写入前检查当前分支上的原生助手调用、请求归属和 revision，同请求重复的工具调用 ID 返回已有结果。过期版本返回冲突及最新内容。完成项恢复待办或进行中需在 evidence 记录原因。压缩与重建后，临时 context 提示提供 taskId 和版本，新请求可按需读取缺失的条目 ID。工具轮次不重复提示读取；但当前请求绑定的清单仍有未完成项、且模型连续三个含工具调用的助手轮次没有调用 `engineering_todo` 时，临时 context 提示一次 taskId、当前 revision 与未完成项数，要求按该 revision 标记进行中与已验证完成项。每三个静默轮次最多一次；清单全部完成、只有文本轮次或未绑定清单时不提示。当前请求连续三次相同工具和参数时，临时提示模型使用现有结果继续或等待通知。全量快照发送 engineeringTodo 或 null，增量省略表示沿用，null 清除旧清单。
 
 本机 bash 和关联节点 remote_exec 在启动时保存命令摘要、助手条目 ID、用户条目 ID 与当时绑定的 taskId。命令转后台及结束沿用原生分支记录，结果交付携带宿主核验的命令归属。跨请求结果只允许按交付的 commandId 更新原清单内容，不能改变当前请求的绑定。旧命令照常恢复，已结束的历史命令不在任务面板展示。SDK 的空闲、停止与命令终态都不会改变 Todo 条目。
 

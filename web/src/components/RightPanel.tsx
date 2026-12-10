@@ -242,8 +242,10 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 			<button type="button" className="tree-root file-dir-main" data-tree-node="" title={cwd} onClick={() => setRootOpen(value => !value)}><span className={`tree-caret ${rootOpen ? "open" : ""}`}><FiChevronRight /></span><FiFolder className="tree-entry-icon tree-icon-folder" aria-hidden="true" /><strong>{cwd.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || cwd}</strong></button>
 			{rootOpen && <div role="group">
 			{directories[""] ? renderDirectory("", 0) : <div className="panel-empty">{t("loading")}</div>}
-			{hiddenRootEntries.length > 0 && <button type="button" className="tree-hidden-summary" aria-expanded={showHidden} onClick={() => { setShowHidden(!showHidden); if (!showHidden) setShowOtherDirectories(true); }} title={hiddenRootEntries.map(({ entry }) => entry.name).join(", ")}><FiEyeOff aria-hidden="true" />{showHidden ? t("collapseHiddenItems") : t("showHiddenCount", { n: hiddenRootEntries.length })}<FiChevronRight className={showHidden ? "open" : ""} aria-hidden="true" /></button>}
-			{compactTree && otherDirectories > 0 && <button type="button" className="tree-other-directories" onClick={() => setShowOtherDirectories(true)}>{t("otherDirectories", { n: otherDirectories })}</button>}
+			{(hiddenRootEntries.length > 0 || (compactTree && otherDirectories > 0)) && <div className="tree-aux-group">
+			{hiddenRootEntries.length > 0 && <button type="button" className="tree-hidden-summary" aria-expanded={showHidden} onClick={() => { setShowHidden(!showHidden); if (!showHidden) setShowOtherDirectories(true); }} title={hiddenRootEntries.map(({ entry }) => entry.name).join(", ")}><FiEyeOff aria-hidden="true" />{showHidden ? t("collapseHiddenItems") : t("showHiddenCount", { n: hiddenRootEntries.length })}{!showHidden && <FiChevronRight aria-hidden="true" />}</button>}
+			{compactTree && otherDirectories > 0 && <button type="button" className="tree-other-directories" onClick={() => setShowOtherDirectories(true)}><FiFolder aria-hidden="true" />{t("otherDirectories", { n: otherDirectories })}</button>}
+			</div>}
 			</div>}
 			</div>
 		</div>

@@ -28,7 +28,7 @@ function Lines({ lines, path }: { lines: ChangeLine[]; path: string }) {
 	return <ChangeDiff file={{ path, lines, added: 0, removed: 0, counted: false }} gaps={gaps} expandGap={id => setGaps(previous => new Set([...previous, id]))} />;
 }
 
-function ChangeBody({ change, state, path, toolId }: { change: EditWriteChange; state: string; path: string; toolId: string }) {
+function ChangeBody({ change, state, path, toolId, generating = false }: { change: EditWriteChange; state: string; path: string; toolId: string; generating?: boolean }) {
 	const t = useChatT();
 	const [expanded, setExpanded] = useState(false);
 	// 一次编辑/写入可能几百行：内联卡片默认只给前 EDIT_WRITE_PREVIEW_LINES 行，
@@ -47,7 +47,7 @@ function ChangeBody({ change, state, path, toolId }: { change: EditWriteChange; 
 	const failure = change.errorText.split("\n").find((line) => line.trim()) || t("changeFailed");
 	return <div className="change-card-body tool-card-content">
 		{change.error && <div className="change-error">{failure}</div>}
-		{change.empty ? <div className="change-empty">{change.error ? t("changeNoOriginal") : change.kind === "write" ? `${t("emptyFile")} (${change.path.split("/").at(-1)})` : state === "done" ? t("changeNoDiff") : state === "skipped" ? t("changeNotExecuted") : t("changeWaiting")}</div> : change.hunks.map((hunk, index) => {
+		{change.empty ? <div className="change-empty">{change.error ? t("changeNoOriginal") : generating ? t("changeWaiting") : change.kind === "write" ? `${t("emptyFile")} (${change.path.split("/").at(-1)})` : state === "done" ? t("changeNoDiff") : state === "skipped" ? t("changeNotExecuted") : t("changeWaiting")}</div> : change.hunks.map((hunk, index) => {
 			if (remaining <= 0) return null;
 			const visible = hunk.lines.slice(0, remaining);
 			remaining -= visible.length;
@@ -64,7 +64,15 @@ export function EditWriteCard({ item, compact = false, retried = false, live = f
 	// Show the change directly, including historical edits; an explicit collapse wins.
 	const [manual, setManual] = useState<boolean | null>(null);
 	const running = !retried && status(item) === "running";
-	const open = manual ?? (status(item) === "err" || !change?.empty && (running || live || status(item) === "done"));
+	// 参数生成期：模型还在写 tool call，既没有 tool_status 也没有 result。卡片跟着
+	// message_delta 的参数预览展开，绿色代码随生成逐段出现，而不是等工具跑完一次性
+	// 铺开（docs/ui-design.md「参数生成期即展开」）。参数还没到时先显示「正在接收编辑
+	// 参数…」，避免卡片过一会儿才弹开。未执行的调用是 skipped，不会落到这里。
+	const generating = !retried && status(item) === "pending" && item.view.streaming;
+	// 工具已结束（tool_status end）但结果消息还没落盘：这一小段窗口里如果折叠，卡片会
+	// 「收起 → 结果到达后再展开」闪一下（真实模型实测到过）。运行中保持展开。
+	const finishedLive = !retried && status(item) === "finished" && item.view.streaming && !change?.empty;
+	const open = manual ?? (status(item) === "err" || generating || finishedLive || !change?.empty && (running || live || status(item) === "done"));
 	useEffect(() => {
 		const onJump = (event: Event) => {
 			if ((event as CustomEvent<{ toolCallId?: string }>).detail?.toolCallId === item.block.id) setManual(true);
@@ -86,14 +94,13 @@ export function EditWriteCard({ item, compact = false, retried = false, live = f
 	const path = outputPath(trimmed, cwd);
 	return <div className={`change-card transcript-tool ${state}${open && !noDiff && !compact ? " tool-card" : ""}`} data-tool-call-id={item.block.id} onMouseEnter={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: item.block.id } }))} onMouseLeave={() => window.dispatchEvent(new CustomEvent("pi:tool-hover", { detail: { toolCallId: null } }))}>
 		<ToolCardHeader open={open} disabled={noDiff} onToggle={() => setManual(!open)} trailing={<>
-			{(state === "err" || state === "finished" || state === "pending" || state === "skipped") && <small>{t(state === "err" ? "toolFailedLabel" : state === "finished" ? "toolFinishedLabel" : state === "skipped" ? "toolSkippedLabel" : "toolPendingLabel")}</small>}
+			{(state === "err" || state === "skipped") && <small>{t(state === "err" ? "toolFailedLabel" : "toolSkippedLabel")}</small>}
 			<span className="change-counts">{!change.error && <>{change.added > 0 && <span className="add">+{change.added}</span>}{change.removed > 0 && <span className="del">−{change.removed}</span>}</>}</span>
 			<details className={`change-raw${open && !noDiff && !compact ? " tool-card-actions" : ""}`}><summary aria-label={t("more")}><FiMoreHorizontal /></summary><div><strong>{t("changeRawArgs")}</strong><pre>{item.block.argumentsText}</pre>{change.output && <><strong>{t("changeRawOutput")}</strong><pre>{change.output}</pre></>}</div></details>
 		</>}>
-			<span className={`change-state ${state}`} aria-label={retried ? t("changeRetried") : state === "err" ? t("error") : state === "done" ? t("done") : state === "skipped" ? t("toolNotExecuted") : state === "running" ? t("running") : t("toolQueued")}>{state === "done" ? (item.block.name === "edit" ? <LuSquarePen className="change-state-icon" aria-hidden="true" /> : <LuSquarePlus className="change-state-icon" aria-hidden="true" />) : <i />}</span><span className="change-verb">{item.block.name === "edit" ? t("changeEdit") : t("changeWrite")}</span><code title={absolute}><span className="change-path-text">{toolPathLabel(path)}</span></code>
+			<span className={`change-state ${state}`} aria-label={retried ? t("changeRetried") : state === "err" ? t("error") : state === "done" ? t("done") : state === "skipped" ? t("toolNotExecuted") : state === "running" ? t("running") : t("toolQueued")}>{state === "done" ? (item.block.name === "edit" ? <LuSquarePen className="change-state-icon" aria-hidden="true" /> : <LuSquarePlus className="change-state-icon" aria-hidden="true" />) : <i />}</span><span className={`change-verb${running || state === "pending" ? " tool-live-flow" : ""}`}>{item.block.name === "edit" ? t("changeEdit") : t("changeWrite")}</span><code title={absolute}><span className="change-path-text">{toolPathLabel(path)}</span></code>
 		</ToolCardHeader>
-		{open && !noDiff && <ChangeBody change={change} state={state} path={path} toolId={item.block.id} />}
-		{running && <div className="thinking live change-live-status" role="status"><span className="thinking-status"><span className="thinking-label streaming-color">{t(change.kind === "edit" ? "changeEditing" : "changeWriting")}</span></span></div>}
+		{open && !noDiff && <ChangeBody change={change} state={state} path={path} toolId={item.block.id} generating={generating} />}
 	</div>;
 }
 
@@ -119,5 +126,5 @@ export function EditWriteGroup({ items, retriedIds }: { items: Item[]; retriedId
 	const running = items.some(item => status(item) === "running");
 	const pending = items.some(item => status(item) === "pending");
 	const verb = items.every((item) => item.block.name === "edit") ? t("changeEdit") : items.every((item) => item.block.name === "write") ? t("changeWrite") : t("taskChanges");
-	return <div className={`change-group ${failed ? "err" : done ? "done" : running ? "running" : "pending"}`}><button type="button" className="change-group-head" aria-expanded={open} onClick={() => setOpen(!open)}><FiChevronRight className={open ? "open" : ""} /><strong>{verb} {items.length} {t("taskFiles")}</strong><span className="change-counts">{added > 0 && <span className="add">+{added}</span>}{removed > 0 && <span className="del">−{removed}</span>}</span><span className="change-state">{failed ? t("error") : skipped ? t("toolNotExecuted") : done ? t("done") : t(running ? "toolActiveLabel" : pending ? "toolPendingLabel" : "toolFinishedLabel")}</span></button>{open && <div className="change-group-items">{items.map((item) => <EditWriteCard key={item.block.id} item={item} compact retried={retriedIds?.has(item.block.id)} />)}</div>}</div>;
+	return <div className={`change-group ${failed ? "err" : done ? "done" : running ? "running" : "pending"}`}><button type="button" className="change-group-head" aria-expanded={open} onClick={() => setOpen(!open)}><FiChevronRight className={open ? "open" : ""} /><strong className={running || pending ? "tool-live-flow" : undefined}>{verb} {items.length} {t("taskFiles")}</strong><span className="change-counts">{added > 0 && <span className="add">+{added}</span>}{removed > 0 && <span className="del">−{removed}</span>}</span>{(failed || skipped) && <span className="change-state">{t(failed ? "error" : "toolNotExecuted")}</span>}</button>{open && <div className="change-group-items">{items.map((item) => <EditWriteCard key={item.block.id} item={item} compact retried={retriedIds?.has(item.block.id)} />)}</div>}</div>;
 }

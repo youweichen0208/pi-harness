@@ -25,7 +25,7 @@ For bug-fix or small-change, the first action after selecting the route is a nat
 
 ## Investigation
 
-Inspect the relevant local configuration and source. Use read for individual files and batch independent searches or reads with codemode when available. Work from the session cwd or use explicit paths. Count each underlying tool operation toward a maximum of 15, including operations in a batch. Report as soon as the first blocking fact is established, at the budget limit, or after two minutes without a user-visible finding, whichever comes first.
+Inspect the relevant local configuration and source. Use read for individual files and batch independent searches or reads with codemode when available. In each codemode batch, use `text(value)` or `return value` to report the finding, including an explicit “no matches” for a search that found none. If you create a temporary scanner, run it in the same batch and report its result. If a previous batch produced no output, check what it already created before repeating any work. Work from the session cwd or use explicit paths. Count each underlying tool operation toward a maximum of 15, including operations in a batch. Report as soon as the first blocking fact is established, at the budget limit, or after two minutes without a user-visible finding, whichever comes first.
 
 Report current behavior, the gap, its source location, confidence and the next step. Identify any runtime fact that local sources cannot establish. Obtain explicit approval before SSH, SSHRemote or external service probes. End by asking whether to stop with the analysis or proceed with implementation. Until the user requests implementation, stay read-only and skip Design, Build and change documents.
 

@@ -45,6 +45,67 @@ export function serializeCommandPreview(call: { id: string; name: string; argume
 	return block;
 }
 
+/** write / edit 参数预览的最小发送间隔。预览是累计值（不是增量），按时间
+ *  合并中间 token 即可，不必每 token 重发一整份参数。 */
+export const CHANGE_PREVIEW_INTERVAL_MS = 60;
+
+/** toolcall_start / toolcall_end 必须发（前者建卡、后者给最终参数）；只有
+ *  中间的 toolcall_delta 按间隔节流，跳过的不影响客户端（下一份是累计值）。 */
+export function changePreviewDue(last: number | undefined, type: string, now: number, interval = CHANGE_PREVIEW_INTERVAL_MS): boolean {
+	if (type !== "toolcall_delta") return true;
+	return last === undefined || now - last >= interval;
+}
+
+/** Arrays are bounded too: thousands of tiny edits overflow the cap on
+ *  structure alone, and a bare block would blank a card that has content. */
+const PREVIEW_MAX_ITEMS = 128;
+
+/** Shrink string content to a total budget while keeping the value valid JSON.
+ *  Cutting the serialized text instead would make JSON.parse fail on the
+ *  client and blank the card mid-stream. */
+function boundStrings(value: unknown, budget: { left: number }): { value: unknown; truncated: boolean } {
+	if (typeof value === "string") {
+		if (value.length <= budget.left) { budget.left -= value.length; return { value, truncated: false }; }
+		const cut = value.slice(0, Math.max(0, budget.left));
+		budget.left = 0;
+		return { value: cut, truncated: true };
+	}
+	if (Array.isArray(value)) {
+		let truncated = value.length > PREVIEW_MAX_ITEMS;
+		const items = value.slice(0, PREVIEW_MAX_ITEMS).map((item) => { const bound = boundStrings(item, budget); truncated ||= bound.truncated; return bound.value; });
+		return { value: items, truncated };
+	}
+	if (value && typeof value === "object") {
+		let truncated = false;
+		// fromEntries uses CreateDataProperty, so a literal "__proto__" key stays data.
+		const entries = Object.entries(value).map(([key, item]) => { const bound = boundStrings(item, budget); truncated ||= bound.truncated; return [key, bound.value] as const; });
+		return { value: Object.fromEntries(entries), truncated };
+	}
+	return { value, truncated: false };
+}
+
+/** Bounded, always-parseable preview of a write / edit call's arguments.
+ *
+ *  The SDK streams tool-call arguments as a PARTIAL object, so the card can
+ *  show the code while the model is still writing it. Unlike the snapshot
+ *  path (truncate() appends a marker and breaks JSON), this keeps the text
+ *  parseable: over-budget string fields are trimmed and flagged instead. */
+export function serializeChangePreview(call: { id: string; name: string; arguments?: unknown }): UiToolCallBlock {
+	const block: UiToolCallBlock = { type: "toolCall", id: call.id, name: call.name };
+	const args = call.arguments;
+	if (!args || typeof args !== "object" || Array.isArray(args)) return block;
+	// Structural overhead (keys, many small edits) can exceed the cap on its
+	// own: retry with less string content, then none, before giving up.
+	for (const left of [ARGS_CAP, Math.floor(ARGS_CAP / 4), 0]) {
+		const { value, truncated } = boundStrings(args, { left });
+		let text: string;
+		try { text = JSON.stringify(value); } catch { return block; }
+		if (typeof text !== "string" || text.length > ARGS_CAP) continue;
+		return { ...block, argumentsText: text, ...(truncated ? { argumentsTruncated: true } : {}) };
+	}
+	return block;
+}
+
 /** Display-only bounds: a long session can list hundreds of files. */
 const SUMMARY_FILE_CAP = 200;
 const SUMMARY_PATH_CAP = 512;

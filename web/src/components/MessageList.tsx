@@ -1,3 +1,4 @@
+import { groupTodoTranscript, projectLiveTodo } from "../todo-transcript";
 import { ThinkingExpansion } from "./ThinkingBlock";
 import { BrandWordmark } from "./BrandWordmark";
 import { WelcomeMotto } from "./WelcomeMotto";
@@ -34,6 +35,11 @@ import { retriedEditIds as findRetriedEditIds } from "../edit-write-presentation
 
 import { parseSkillBlock } from "../skill-block";
 import { isEmptyReply } from "../collapsed-groups";
+
+/** Activity rows are thinking blocks and tool calls; prose, edits and errors keep the 10px rhythm. */
+const isActivityRowBlock = (block: UiMessage["content"][number] | undefined) => !!block && (block.type === "thinking" || block.type === "toolCall");
+const startsWithActivityRow = (message: UiMessage) => message.role === "assistant" && isActivityRowBlock(message.content[0]);
+const endsWithActivityRow = (message: UiMessage) => message.role === "assistant" && isActivityRowBlock(message.content.at(-1));
 import { messageTimeGaps } from "../time-gaps";
 import { LazyMount } from "./LazyMount";
 import {
@@ -131,7 +137,8 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 	const thinkingChoices = useMemo(() => new Map<string, boolean>(), [state.conversationId, state.sessionId]);
 	const t = useT();
 	const projectedMessages = useMemo(() => projectToolTextMessages(withoutRetiredPlans(state.messages)), [state.messages]);
-	state = { ...state, messages: projectedMessages };
+	const todos = useMemo(() => groupTodoTranscript(projectedMessages, state.isStreaming), [projectedMessages, state.isStreaming]);
+	state = { ...state, messages: todos.messages, streamingMessage: projectLiveTodo(state.streamingMessage, todos.tailTaskId) };
 	const incidentState = useMemo(() => toolTextIncidents(state.streamingMessage ? [...state.messages, state.streamingMessage] : state.messages, state.isStreaming), [state.messages, state.streamingMessage, state.isStreaming]);
 	const incidentFor = new Map(incidentState.incidents.flatMap(incident => [...incident.leaks, incident.last].map(message => [message.id, incident] as const)));
 	const timeline = useMemo(() => {
@@ -275,6 +282,20 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 	const foldedAnswers = useMemo(() => ({ heads: new Map<string, { ids: string[]; count: number }>(), hidden: new Set<string>() }), []);
 	const settledGroups = useMemo(() => groupBashMessages(state.messages, 0, new Set(timeGaps.keys())), [state.messages, timeGaps]);
 	const bashGroups = useMemo(() => withStreamingMessage(settledGroups, state.messages, state.streamingMessage), [settledGroups, state.messages, state.streamingMessage]);
+	/** Two activity rows that meet across messages sit 4px apart (docs/ui-design.md 29d/29e). */
+	const activityAdjacent = useMemo(() => {
+		const byId = new Map(messages.map((message) => [message.id, message]));
+		const flags = new Map<string, boolean>();
+		for (const message of messages) {
+			if (message.role !== "assistant") continue;
+			const previousId = predecessors.get(message.id);
+			if (!previousId) continue;
+			const previous = bashGroups.projected.get(previousId) ?? byId.get(previousId);
+			const current = bashGroups.projected.get(message.id) ?? message;
+			if (previous && endsWithActivityRow(previous) && startsWithActivityRow(current)) flags.set(message.id, true);
+		}
+		return flags;
+	}, [messages, predecessors, bashGroups]);
 	/** Replies after which the agent kept going in the same turn. */
 	const turnContinues = useMemo(() => {
 		const continues = new Set<string>();
@@ -867,6 +888,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 								// Persisted history is rendered directly; its predecessor already shows the header.
 								return true;
 							})()}
+							activityAdjacent={activityAdjacent.get(m.id)}
 							qnIndex={qIdx}
 							qnActive={qIdx !== undefined ? qIdx === activeIdx : undefined}
 							onJump={jumpTo}
@@ -907,6 +929,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 						key={state.streamingMessage.id}
 						message={bashGroups.projected.get(state.streamingMessage.id) ?? state.streamingMessage}
 						continuation={!!predecessors.get(state.streamingMessage.id)}
+						activityAdjacent={activityAdjacent.get(state.streamingMessage.id)}
 						toolResults={toolResults}
 						retriedEditIds={retriedEditIds}
 						liveOutputs={

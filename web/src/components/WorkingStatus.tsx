@@ -1,24 +1,22 @@
 import type { UiState, ToolStatus } from "../types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useChatT } from "../i18n";
 import { conversationWait, type WaitStage } from "../waiting-indicator";
 
 function WaitingIndicator({ stage, onStop }: { stage: WaitStage; onStop?: () => void }) {
 	const t = useChatT();
-	const started = useRef(Date.now());
-	const [elapsed, setElapsed] = useState(0);
+	const [visible, setVisible] = useState(false);
+	const [canStop, setCanStop] = useState(false);
 	useEffect(() => {
-		const update = () => setElapsed(Date.now() - started.current);
-		const appearance = window.setTimeout(update, stage.delay);
-		const timer = window.setInterval(update, 250);
-		return () => { window.clearTimeout(appearance); window.clearInterval(timer); };
+		const appearance = window.setTimeout(() => setVisible(true), stage.delay);
+		const stop = window.setTimeout(() => setCanStop(true), 60_000);
+		return () => { window.clearTimeout(appearance); window.clearTimeout(stop); };
 	}, [stage.delay]);
-	if (elapsed < stage.delay) return null;
-	const seconds = Math.floor(elapsed / 1000);
+	if (!visible) return null;
 	return <div className="waiting-indicator" role="status">
 		<span className="waiting-label">{t(stage.label)}</span>
-		{seconds >= 4 && <span className="waiting-duration" aria-live="off">{seconds < 60 ? t("waitSeconds", { n: seconds }) : t("waitMinutes", { m: Math.floor(seconds / 60), s: String(seconds % 60).padStart(2, "0") })}</span>}
-		{seconds >= 60 && onStop && <button className="waiting-stop" onClick={onStop}>· {t("waitStop")}</button>}
+
+		{canStop && onStop && <button className="waiting-stop" onClick={onStop}>· {t("waitStop")}</button>}
 	</div>;
 }
 

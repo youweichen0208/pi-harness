@@ -37,13 +37,30 @@ describe("applyMessageDelta", () => {
 	it("reveals calls in arrival order and updates the same row after a snapshot", () => {
 		const first = { type: "toolCall", name: "bash", id: "a" } as const;
 		const second = { ...first, id: "b" };
-		const ui = applyMessageDelta(makeUi(), delta({ assistantMessageEvent: { type: "toolcall_start", commandCall: first } }));
+		const ui = applyMessageDelta(makeUi(), delta({ assistantMessageEvent: { type: "toolcall_start", toolCall: first } }));
 		expect(ui.streamingMessage?.content).toEqual([first]);
 		const snapshot = makeUi({ id: "stream-100", role: "assistant", content: [first, second] });
 		const updated = { ...first, argumentsText: JSON.stringify({ command: "pwd" }) };
-		const next = applyMessageDelta(snapshot, delta({ assistantMessageEvent: { type: "toolcall_end", commandCall: updated } }));
+		const next = applyMessageDelta(snapshot, delta({ assistantMessageEvent: { type: "toolcall_end", toolCall: updated } }));
 		expect(next.streamingMessage?.content).toEqual([updated, second]);
 		expect(snapshot.streamingMessage?.content).toEqual([first, second]);
+	});
+
+	it("grows a write call in place as argument previews arrive", () => {
+		const draft = { type: "toolCall", name: "write", id: "w1" } as const;
+		const preview = (lines: number) => ({
+			...draft,
+			argumentsText: JSON.stringify({ file_path: "a.ts", content: Array.from({ length: lines }, (_, i) => `line ${i + 1}`).join("\n") }),
+		});
+		let ui = applyMessageDelta(makeUi(), delta({ assistantMessageEvent: { type: "toolcall_start", toolCall: draft } }));
+		expect(ui.streamingMessage?.content).toEqual([draft]);
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "toolcall_delta", toolCall: preview(2) } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "toolcall_delta", toolCall: preview(5) } }));
+		expect(ui.streamingMessage?.content).toEqual([preview(5)]);
+		// A later call is appended, never replacing the earlier row.
+		const edit = { type: "toolCall", name: "edit", id: "e1" } as const;
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "toolcall_start", toolCall: edit } }));
+		expect(ui.streamingMessage?.content).toEqual([preview(5), edit]);
 	});
 
 	it("accumulates only explicitly public deltas and closes the addressed segment", () => {

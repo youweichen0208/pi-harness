@@ -10,6 +10,10 @@ import { startIsolatedHarness } from './lib/isolated-server.mjs';
 import { deriveTaskProgress } from '../dist/server/task-progress.js';
 const root = mkdtempSync(join(tmpdir(), 'pi-cm-records-'));
 const user = { id: 'u', role: 'user', content: [{ type: 'text', text: 'Inspect the project' }] };
+const readMessages = [
+	{ id: 'read-call', role: 'assistant', content: [{ type: 'toolCall', name: 'read', id: 'read', argumentsText: '{"path":"codemode.md"}' }] },
+	{ id: 'read-result', role: 'toolResult', toolName: 'read', toolCallId: 'read', content: [{ type: 'text', text: 'Example' }] },
+];
 const assistant = { id: 'a', role: 'assistant', content: [{ type: 'toolCall', name: 'codemode', id: 'cm', argumentsText: JSON.stringify({ code: 'await Promise.all([tools.read({path:"a"}), tools.read({path:"b"})]);' }) }] };
 const calls = count => Array.from({ length: count }, (_, i) => ({ id: 'cm/?', name: i % 2 ? 'models.classify' : 'read', args: `{"path":"file-${i}.ts"}`, status: 'running' }));
 let harness, browser;
@@ -23,7 +27,7 @@ try {
 		const errors = [];
 		page.on('pageerror', error => errors.push(error.message));
 		page.on('console', message => { if (message.type() === 'error' && /same key|unique.*key/i.test(message.text())) errors.push(message.text()); });
-		let socket, base, revision = 0, sequence = 0, messages = [user, assistant], streaming = true;
+		let socket, base, revision = 0, sequence = 0, messages = [user, ...readMessages, assistant], streaming = true;
 		const send = () => {
 			const task = deriveTaskProgress(base.conversationId, messages, null, streaming);
 			socket.send(JSON.stringify({ type: 'snapshot', state: { ...base, rev: ++revision, messages, streamingMessage: null, isStreaming: streaming, piConfigured: true, taskProgress: task } }));
@@ -39,11 +43,27 @@ try {
 		const sidebar = page.locator('.task-progress:visible');
 		const chatCard = page.locator('.codemode-card[data-tool-call-id="cm"]');
 		await chatCard.waitFor({ state: 'attached' });
+		const header = chatCard.locator('.codemode-head');
+		const iconX = async locator => locator.evaluate(el => el.getBoundingClientRect().x);
+		assert.equal(await iconX(header.locator('svg')), await iconX(page.locator('.toolcall-read-icon svg').first()), 'Codemode and read icons align');
+		assert.equal(await chatCard.evaluate(el => getComputedStyle(el).borderLeftWidth), '0px');
+		const initial = await header.getAttribute('aria-expanded');
+		await header.focus();
+		await header.press('Enter');
+		assert.notEqual(await header.getAttribute('aria-expanded'), initial);
+		await header.press('Space');
+		assert.equal(await header.getAttribute('aria-expanded'), initial);
 		delta(calls(12));
 		assert.equal(await sidebar.locator('.task-section').count(), 0);
-		messages = [user, assistant, { id: 'r', role: 'toolResult', toolName: 'codemode', toolCallId: 'cm', content: [], codemode: { calls: calls(13), totalCalls: 13 } }];
+		messages = [user, ...readMessages, assistant, { id: 'r', role: 'toolResult', toolName: 'codemode', toolCallId: 'cm', durationMs: 100, content: [], codemode: { calls: [...calls(12), { id: "nested-shell", name: "bash", args: JSON.stringify({ command: "echo checked", description: "Verify the file" }), status: "ok", durationMs: 100 }], totalCalls: 13 } }];
 		streaming = false; send();
-		await page.locator('.codemode-card[data-tool-call-id="cm"]:not(.run)').waitFor({ state: 'attached' });
+		await page.locator('.codemode-card[data-tool-call-id="cm"][data-tool-state="success"]').waitFor({ state: 'attached' });
+		assert.equal((await header.innerText()).trim(), 'codemode');
+		if (await header.getAttribute('aria-expanded') === 'false') await header.press('Enter');
+		const nested = chatCard.locator('.codemode-bash');
+		assert.equal((await nested.locator('summary').innerText()).trim().includes('Verify the file'), true);
+		await nested.locator('summary').press('Enter');
+		assert.equal(await nested.locator('pre').innerText(), 'echo checked');
 		assert.equal(await sidebar.locator('.task-section').count(), 0);
 		assert.deepEqual(errors, []);
 		await page.close();

@@ -248,6 +248,47 @@ try {
 	await navigate(bEntry.id);
 	await until(() => state.engineeringTodo?.taskId === a.taskId, "return to A before B was consumed");
 	assert.equal(state.engineeringTodo.revision, 1, "late update from the abandoned path stays on that path");
+	// #220: a tool the loop guard covers gets one hint in the tool result and no context nudge.
+	prompt("Repeat a read three times");
+	turn = await next();
+	for (let count = 1; count <= 3; count++) {
+		tool(turn, "read", { path: "fixture.js" });
+		turn = await next();
+		const toolMessage = JSON.stringify(turn.body.messages.findLast(m => m.role === "tool"));
+		assert.match(toolMessage, /export const label/);
+		assert.equal(/Repeated call guard/.test(toolMessage), count === 3, "the tool result carries the hint only on the third identical call");
+		assert.doesNotMatch(JSON.stringify(turn.body.messages), /Three consecutive identical tool calls/, "the context nudge stays off for guarded tools");
+	}
+	answer(turn);
+	await idle();
+	// Mid-run reminder: the entry hint never repeats during tool turns, so a bound list with
+	// open items is nudged once the model leaves it untouched for three tool turns.
+	prompt("Keep working without updating the list");
+	turn = await next();
+	todo(turn, { action: "create", items: ["Silent work"] });
+	turn = await next();
+	const silentList = result(turn);
+	for (let count = 1; count <= 4; count++) {
+		tool(turn, "read", { path: "fixture.js" });
+		turn = await next();
+		assert.equal(/is still at revision/.test(JSON.stringify(turn.body.messages)), count === 3, "the reminder fires only on the third silent tool turn");
+	}
+	todo(turn, { action: "update", taskId: silentList.taskId, revision: 1, itemId: silentList.items[0].id, status: "in_progress" });
+	turn = await next();
+	assert.equal(result(turn).items[0].status, "in_progress");
+	tool(turn, "read", { path: "fixture.js" });
+	turn = await next();
+	assert.doesNotMatch(JSON.stringify(turn.body.messages), /is still at revision/, "an update resets the silent count");
+	todo(turn, { action: "update", taskId: silentList.taskId, revision: 2, itemId: silentList.items[0].id, status: "completed", evidence: "Fixture verified" });
+	turn = await next();
+	assert.equal(result(turn).items[0].status, "completed");
+	for (let count = 1; count <= 3; count++) {
+		tool(turn, "read", { path: "fixture.js" });
+		turn = await next();
+		assert.doesNotMatch(JSON.stringify(turn.body.messages), /is still at revision/, "a finished list is never reminded");
+	}
+	answer(turn);
+	await idle();
 	console.log("PASS consumed requests, background verification, CAS, idempotence, branch edit, restart and compaction");
 } finally {
 	ws?.terminate();

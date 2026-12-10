@@ -20,7 +20,7 @@ export function conversationWait(messages: readonly UiMessage[], completed: Read
 	for (let i = turn.length - 1; i >= 0; i--) {
 		const message = turn[i];
 		// Tool results / completed calls: the live row already ran; no phase label.
-		if (message.role === "toolResult") return null;
+		if (message.role === "toolResult") return thinking(message.id);
 		if (message.role !== "assistant") continue;
 		for (const block of [...message.content].reverse()) {
 			if (block.type === "toolCall" && typeof block.id === "string") return null;

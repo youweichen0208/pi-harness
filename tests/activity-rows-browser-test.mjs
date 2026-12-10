@@ -65,10 +65,10 @@ try {
 			const gaps = centers.slice(1).map((y, i) => y - centers[i]);
 			const titles = await Promise.all(heads.map(head => head.locator('.process-group-summary, .toolcall-read-title, .todo-action-label').boundingBox()));
 			assert(titles.every(title => Math.abs(title.x - titles[0].x) < 1), `mixed activity titles: ${titles.map(title => title.x)}`);
-			assert(gaps.every(gap => Math.abs(gap - 38) < 1), `mixed activity spacing: ${gaps}`);
+			assert(gaps.every(gap => Math.abs(gap - 32) < 1), `mixed activity spacing: ${gaps}`);
 			const nextSkill = page.locator('.toolcall-skill > button').nth(1);
 			const commandBox = await command.boundingBox(), skillBox = await nextSkill.boundingBox();
-			assert(Math.abs(skillBox.y - commandBox.y - commandBox.height - 8) < 1, 'skill follows command without extra margin');
+			assert(Math.abs(skillBox.y - commandBox.y - commandBox.height - 4) < 1, 'skill follows command without extra margin');
 			const commandColor = await command.locator('.process-group-summary').evaluate(el => getComputedStyle(el).color);
 			assert.equal(await read.locator('.toolcall-read-title > span').evaluate(el => getComputedStyle(el).color), commandColor);
 			for (const part of ['span']) {
@@ -77,8 +77,8 @@ try {
 			await command.hover();
 			const [a, b] = await Promise.all([skill.locator('.toolcall-read-title').boundingBox(), command.locator('.process-group-summary').boundingBox()]);
 			assert(Math.abs(a.x - b.x) < 1, `skill and command labels align: ${JSON.stringify({a,b,width,theme})}`);
-			assert((await skill.boundingBox()).height >= 30);
-			assert((await command.boundingBox()).height >= 30);
+			assert((await skill.boundingBox()).height >= 28);
+			assert((await command.boundingBox()).height >= 28);
 			const head = await command.boundingBox(), arrow = await command.locator('.process-group-chevron').boundingBox();
 			assert(head.x + head.width - arrow.x - arrow.width <= 9, 'chevron is right-aligned');
 			assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));

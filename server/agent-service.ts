@@ -7,6 +7,7 @@ import { engineeringTodoExtension, todoProjection } from "./engineering-todo.js"
 import { sessionRequestHistory } from "./session-request-history.js";
 import { withSummaryTrace } from "./summary-trace.js";
 import { editDiagnostics } from "./edit-diagnostics.js";
+import { toolLoopGuard } from "./tool-loop-guard.js";
 import { identifySkillRead } from "./skill-read.js";
 import { backgroundBash, commandViews, hasRunningCommand, stopRequestCommands } from "./background-bash.js";
 import { getDocumentSettings } from "./document-extension-settings.js";
@@ -153,6 +154,8 @@ import {
 	serializeMessage,
 	contentFingerprint,
 	serializeCommandPreview,
+	serializeChangePreview,
+	changePreviewDue,
 	serializeStreamingMessage,
 	type AgentMessage,
 } from "./serialize.js";
@@ -680,6 +683,7 @@ export class ClientSession {
 			const executionTrace = this.executionTraces.forSession(sessionManager.getSessionId());
 			const extensionFactories = nativeToolExtensions();
 			extensionFactories.push({ name: "pi-harness-edit-diagnostics", replaceable: false, factory: editDiagnostics });
+			extensionFactories.push({ name: "pi-harness-tool-loop-guard", replaceable: false, factory: toolLoopGuard });
 			if (executionTrace) extensionFactories.push({ name: "pi-harness-execution-trace", replaceable: false, factory: createExecutionTraceExtension(executionTrace) });
 			if (!wiki) {
 				extensionFactories.push({ name: "pi-harness-handoff-context", replaceable: false, factory: handoffContextExtension });
@@ -1428,10 +1432,20 @@ export class ClientSession {
 				const m = event.message as { timestamp?: number };
 				const call = ame.type === "toolcall_end" ? ame.toolCall
 					: ame.type === "toolcall_start" || ame.type === "toolcall_delta" ? ame.partial.content[ame.contentIndex] : undefined;
-				const commandCall = call?.type === "toolCall" && call.id && (call.name === "bash" || call.name === "bash_task")
-					? serializeCommandPreview(call, ame.type === "toolcall_end") : undefined;
+				const isChange = !!call && call.type === "toolCall" && (call.name === "write" || call.name === "edit");
+				const now = Date.now();
+				this.lastDeltaAt = now;
+				// write / edit 预览是累计参数（不是增量）：中间 token 按间隔合并，
+				// 跳过的不会让客户端缺内容，下一份预览自带最新全文。
+				if (isChange && !changePreviewDue(conv.changePreviewAt, ame.type, now)) break;
+				if (isChange) conv.changePreviewAt = now;
+				const toolCall = (() => {
+					if (!call || call.type !== "toolCall" || !call.id) return undefined;
+					if (call.name === "bash" || call.name === "bash_task") return serializeCommandPreview(call, ame.type === "toolcall_end");
+					if (call.name === "write" || call.name === "edit") return serializeChangePreview(call);
+					return undefined;
+				})();
 				const thought = ame.type === "thinking_delta" ? ame.partial.content[ame.contentIndex] : undefined;
-				this.lastDeltaAt = Date.now();
 				this.emit({
 					type: "message_delta",
 					conversationId: conv.id,
@@ -1453,8 +1467,8 @@ export class ClientSession {
 					assistantMessageEvent: {
 						type: ame.type,
 						contentIndex: "contentIndex" in ame ? ame.contentIndex : undefined,
-						delta: "delta" in ame && !commandCall ? ame.delta : undefined,
-						commandCall,
+						delta: "delta" in ame && !toolCall ? ame.delta : undefined,
+						toolCall,
 						summaryDelta: (ame.type === "thinking_delta" && thought?.type === "thinking" && !thought.redacted && streamsThoughtSummaries(ame.partial.api)) || undefined,
 					},
 				});

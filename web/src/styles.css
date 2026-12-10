@@ -8992,7 +8992,7 @@ img.brand-logo, img.empty-logo { background: transparent; object-fit: contain; }
 .design-workspace .msg-assistant .msg-role::before { content: "π"; width: 20px; height: 20px; display: inline-grid; place-items: center; border-radius: var(--r-sm); background: var(--accent); color: var(--accent-fg); font-size: 12px; margin-right: 8px; }
 .design-workspace .msg-model { font: 11.5px var(--mono); color: var(--text-faint); }
 .design-workspace .msg-meta { align-items: center; font-size: 12.5px; gap: 8px; margin-bottom: 10px; }
-.design-workspace .thinking { border: 0; background: transparent; margin: 4px 0 10px; }
+.design-workspace .thinking { border: 0; background: transparent; margin: 4px 0; }
 .design-workspace .thinking-toggle { padding: 2px 0; font-size: 13px; background: transparent; }
 .design-workspace .thinking-icon { display: none; }
 .design-workspace .thinking-body { border: 0; border-left: 2px solid var(--border); padding: 0 0 0 12px; margin: 6px 0 0 12px; background: transparent; font: italic 13px/1.6 var(--sans); }
@@ -10315,9 +10315,8 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 .wiki-load-more { display: block; width: 100%; padding: 8px; border: none; background: transparent; color: var(--wiki-accent) !important; font-size: 11px !important; text-align: left; overflow: hidden; text-overflow: ellipsis; }
 
 /* Codemode — native call trace, script and returned output */
-.codemode-card { border: 1px solid var(--border); border-radius: var(--r-md); overflow: hidden; background: var(--bg); margin: 8px 0; font-size: 12px; min-width: 0; }
-.codemode-head { display: flex; align-items: center; gap: 10px; width: 100%; padding: 13px 16px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.codemode-mark { color: var(--accent); font-family: var(--mono); font-weight: 700; }
+.codemode-card { min-width: 0; font-size: 12px; }
+.codemode-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 0; border: 0; background: transparent; color: inherit; text-align: start; cursor: pointer; }
 .codemode-head strong { font-family: var(--mono); font-size: 13px; }
 .codemode-state { color: var(--green); font-size: 11px; }
 .codemode-card.err .codemode-state, .codemode-call.error .codemode-call-dot { color: var(--red); }
@@ -10345,6 +10344,12 @@ html.pi-desktop-linux .design-workspace .desktop-window-controls { height: 44px;
 .codemode-call.cancelled .codemode-call-dot { color: var(--text-faint); }
 .codemode-args { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-faint); font-family: var(--mono); font-size: 10px; }
 .codemode-call > pre { padding: 8px 20px 12px 35px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.codemode-bash > summary { min-height: 30px; padding-block: 3px; gap: 12px; }
+.codemode-bash .codemode-call-dot { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: currentColor; font-size: 0; }
+.codemode-bash .codemode-args { flex: 0 1 auto; min-width: 0; color: var(--chat-activity-fg); font: 400 13px/20px var(--sans); }
+.codemode-bash[open] .codemode-args { visibility: visible; }
+.codemode-bash-arrow { width: 12px; height: 12px; flex: none; }
+.codemode-bash[open] .codemode-bash-arrow { transform: rotate(90deg); }
 .codemode-expand { background: none; border: 0; color: var(--accent); padding: 8px 16px; cursor: pointer; font-size: 11px; }
 .codemode-empty, .codemode-body > p { padding: 12px 16px; color: var(--text-faint); }
 .codemode-error-note { margin: 0; padding: 10px 16px; color: var(--red); background: var(--red-soft); font-size: 11px; }
@@ -12679,6 +12684,8 @@ pre.wiki-mermaid-source-hidden > .fp-mermaid-preview { padding-bottom: 0; }
 :root .design-workspace .process-group .process-list { margin: 0; padding: 6px 0; border: 0; border-top: 1px solid var(--border-soft); border-radius: 0; background: transparent; }
 :root .design-workspace .process-group .process-list > * + *, :root .design-workspace .process-group .process-list .bash-row, :root .design-workspace .process-group .process-list .bash-group-items > .bash-row:first-child { border-top: 0; }
 :root .design-workspace .process-group .process-list :is(.thinking-toggle, .bash-row-head, .read-group-head, .grep-summary-head) { min-height: 30px; padding: 5px 14px 5px 6px; font-size: 12.5px; }
+/* 组内思考行与顶层活动行同度量：28px、13px。 */
+:root .design-workspace .process-group .process-list .thinking-toggle { min-height: 28px; padding: 0 14px 0 6px; font-size: 13px; }
 :root .design-workspace .process-group .bash-row-head :is(.bash-readable-title, .bash-command-secondary, code) { font-family: var(--mono); font-size: 12.5px; }
 :root .design-workspace .process-group .bash-row-stats { font: 12px var(--sans); color: var(--text-faint); }
 :root .design-workspace .process-group .bash-row.err .bash-row-stats { color: var(--red); }
@@ -16233,7 +16240,6 @@ span.rich-math { display: inline-block; }
 	.browser-detail-head { flex-wrap: wrap; gap: 6px; }
 	.browser-detail-head .delegate-tool-actions { margin-left: 0; }
 }
-.codemode-card.codemode-compact { margin: 2px 0; background: transparent; border: 0; }
 .codemode-compact > :is(.codemode-tabs, .codemode-body) { margin-inline: var(--step-content-start) var(--step-padding); }
 .codemode-compact > .codemode-tabs, .codemode-compact .codemode-call summary { padding-inline: 0; }
 .codemode-call[open] > pre { margin-block-end: 8px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--output-bg); }
@@ -17396,9 +17402,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .design-workspace .change-state.running,
 .design-workspace .change-state.done > .change-state-icon,
 .design-workspace .knowledge-tool.ok .knowledge-tool-icon,
-.design-workspace .tool-step-head > .browser-step-icon,
-.design-workspace .codemode-compact .tool-step-head > svg:first-child,
-.design-workspace .codemode-mark {
+.design-workspace .tool-step-head > .browser-step-icon {
 	color: var(--chat-activity-fg);
 }
 @keyframes thinking-flow {
@@ -17481,11 +17485,14 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root .design-workspace .msg .process-group > .process-group-head:is(:hover, :focus-visible) { background: var(--row-hover); color: var(--text); }
 :root .design-workspace .msg .toolcall-skill > .toolcall-read-head:active,
 :root .design-workspace .msg .process-group > .process-group-head:active { background: var(--row-active); }
-/* Use the same 44px activity row and 10px separation within a message and across continuations. */
+/* Use the same 28px activity row and 4px separation within a message and across continuations. */
 :root .design-workspace .msg-body > .tool-timeline > .process-group,
 :root .design-workspace .msg-body > :is(.toolcall-read, .read-group, .todo-tool-row) { margin: 0; }
-:root .design-workspace .msg-body > :is(.tool-timeline, .toolcall-read, .read-group, .todo-tool-row)
-	+ :is(.tool-timeline, .toolcall-read, .read-group, .todo-tool-row) { margin-block-start: 10px; }
+:root .design-workspace .msg-body > .process-list { margin: 4px 0; }
+:root .design-workspace .msg-body > :is(.tool-timeline, .toolcall-read, .read-group, .todo-tool-row, .thinking, .process-list)
+	+ :is(.tool-timeline, .toolcall-read, .read-group, .todo-tool-row, .thinking, .process-list) { margin-block-start: 4px; }
+/* 顶层过程列表里的思考行与其它活动行同度量、同左线。 */
+:root .design-workspace .msg-body > .process-list .thinking-toggle { min-height: 28px; padding: 0; font-size: 13px; }
 :root .design-workspace .msg .todo-tool-row > .change-card-head { padding-block: 0; }
 :root .design-workspace .msg-body > .read-group > .read-group-head,
 :root .design-workspace .msg-body > .toolcall-read > .toolcall-read-head { min-height: 44px; gap: 12px; }
@@ -17674,53 +17681,124 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	height: 4px;
 	overflow: hidden;
 	border-radius: var(--r-sm);
-	background: color-mix(in srgb, var(--chat-activity-fg) 20%, transparent);
+	background: var(--border);
 }
-.todo-progress-track > i { background: var(--chat-activity-fg); }
-:is(.todo-tool-row, .engineering-list) > .task-outcomes {
+.todo-progress-track > i { background: var(--progress-text); }
+.todo-tool-row > .task-outcomes {
 	box-sizing: border-box;
 	width: fit-content;
 	max-width: 100%;
 	margin: 0 0 10px;
 	padding: 3px 12px;
 	border-radius: var(--r-md);
-	background: color-mix(in srgb, var(--chat-activity-fg) 5%, var(--bg));
+	background: var(--bg-elev2);
 }
-:is(.todo-tool-row, .engineering-list) > .task-outcomes li {
+.todo-tool-row > .task-outcomes li {
 	display: grid;
 	grid-template-columns: 14px minmax(0, 1fr);
 	align-items: start;
 	padding-block: 7px;
 	line-height: 1.55;
 }
-:is(.todo-tool-row, .engineering-list) > .task-outcomes li + li { border-block-start: 1px solid var(--border-soft); }
-:is(.todo-tool-row, .engineering-list) > .task-outcomes li > span { margin-top: 4px; }
-:is(.todo-tool-row, .engineering-list) > .task-outcomes li.in_progress { font-weight: 600; }
-:is(.todo-tool-row, .engineering-list) > .task-outcomes li.in_progress > span { color: var(--chat-activity-fg); }
-:is(.todo-tool-row, .engineering-list) > .task-outcomes li.completed { color: var(--text-dim); }
-.engineering-list { padding-inline: 12px; }
-.engineering-list > .task-outcomes { width: 100%; }
-.engineering-list .task-section-heading {
-	min-height: 44px;
-	padding: 6px 0;
-	color: var(--chat-activity-fg);
-	font-size: 13px;
-	letter-spacing: normal;
-}
-.engineering-list .task-section-heading > svg:first-child { width: 16px; height: 16px; }
-.engineering-list .task-section-heading > svg:last-child { color: var(--text-faint); }
+.todo-tool-row > .task-outcomes li + li { border-block-start: 1px solid var(--border-soft); }
+.todo-tool-row > .task-outcomes li > span { margin-top: 4px; }
+.todo-tool-row > .task-outcomes li.in_progress { font-weight: 600; }
+.todo-tool-row > .task-outcomes li.completed { color: var(--text-dim); }
 @media (max-width: 480px) {
 	.todo-progress-track { display: none; }
 }
 .task-outcomes .completed > span { color: var(--green); }
 .task-outcomes .in_progress > span { color: var(--progress-text); }
 .task-outcomes .cancelled { color: var(--text-dim); text-decoration: line-through; }
-.task-command-history summary { padding: 4px 14px 8px; cursor: pointer; color: var(--text-dim); font: 12px/1.5 var(--sans); }
-.task-command-list li { display: grid; min-width: 0; gap: 2px; padding-block: 5px; }
-.task-command-list :is(button, code) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font: 12px/1.6 var(--mono); text-align: left; }
-.task-command-list button { border: 0; background: transparent; padding: 0; cursor: pointer; }
-.task-command-list button:hover { text-decoration: underline; }
+
+/* ---- Right panel task page: plain sections on one left rail (icon / mark / dot, then text) ---- */
+.task-sections .task-section-heading {
+	min-height: 40px;
+	padding: 10px 14px 8px;
+	gap: 8px;
+	color: var(--text);
+	font: 600 13px/1.5 var(--sans);
+	letter-spacing: normal;
+}
+.task-sections .task-section-heading:hover { background: var(--row-hover); }
+.task-sections .task-section-heading > .ui-icon { width: 16px; height: 16px; color: var(--text-dim); }
+.task-sections .task-section-heading > svg:last-child { width: 12px; height: 12px; color: var(--text-faint); }
+.task-sections .task-section-count { display: inline-flex; align-items: center; font-variant-numeric: tabular-nums; }
+.task-background .task-section-count { color: var(--command-status-background); }
+.engineering-list > .task-outcomes { width: auto; margin: 0; padding: 0 14px 6px; }
+.engineering-list > .task-outcomes li {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr);
+	align-items: start;
+	column-gap: 8px;
+	padding-block: 8px;
+	line-height: 1.55;
+}
+.engineering-list > .task-outcomes li + li { border-block-start: 1px solid var(--border-soft); }
+.engineering-list > .task-outcomes li > span { justify-self: center; margin-top: 4px; }
+.engineering-list > .task-outcomes li.in_progress { font-weight: 600; }
+.engineering-list > .task-outcomes li.in_progress > span { color: var(--progress-text); }
+.engineering-list > .task-outcomes li.completed { color: var(--text-dim); }
+.engineering-list .todo-progress-track { width: 36px; }
+
+.task-command-history summary {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr);
+	align-items: center;
+	column-gap: 8px;
+	padding: 6px 14px;
+	color: var(--text-dim);
+	font: 12px/1.5 var(--sans);
+	cursor: pointer;
+	list-style: none;
+}
+.task-command-history summary::-webkit-details-marker { display: none; }
+.task-command-history summary > svg { justify-self: center; width: 12px; height: 12px; color: var(--text-faint); transition: transform .15s; }
+.task-command-history[open] > summary > svg { transform: rotate(90deg); }
+.task-command-history summary:hover { color: var(--text); }
+.task-command-list { padding: 0 14px 8px; }
+.task-command-list li {
+	display: grid;
+	grid-template-columns: 16px minmax(0, 1fr);
+	align-items: start;
+	column-gap: 8px;
+	padding-block: 6px;
+}
+.task-command-list li > .command-status-dot { justify-self: center; margin-top: 7px; }
+.task-command-body { display: grid; min-width: 0; gap: 1px; }
+.task-command-list :is(button, code) { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--text); font: 12px/1.6 var(--mono); text-align: left; }
+.task-command-list :is(button, code) > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-command-list button { padding: 0; border: 0; background: transparent; cursor: pointer; }
+.task-command-list button > .ui-icon { flex: none; width: 12px; height: 12px; color: var(--accent); opacity: 0; transition: opacity .15s; }
+.task-command-list button:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
+.task-command-list button:is(:hover, :focus-visible) > .ui-icon { opacity: 1; }
 .task-command-list small { color: var(--text-dim); overflow-wrap: anywhere; font: 11px/1.5 var(--sans); }
+.task-command-list :is([data-state="failed"], [data-state="interrupted"], [data-state="timed_out"]) .task-command-state { color: var(--red); }
+
+/* A rejected Todo update answers with the list as it is now: show that list, keep the JSON folded. */
+.todo-conflict { display: grid; gap: 10px; padding: 10px 12px 12px; }
+.todo-conflict > .tool-output-error { margin: 0; font: 12px/1.5 var(--sans); }
+.todo-conflict-revision { color: var(--text-dim); }
+.normal-chat-tools .transcript-tool .todo-conflict > .toolcall-args { margin: 0; padding: 0; }
+.todo-conflict .todo-current-list > .toolcall-section-label { margin-bottom: 2px; }
+.todo-conflict .task-outcomes { width: 100%; margin: 0; padding: 0; background: none; border-radius: 0; }
+.todo-raw-output > summary { display: inline-flex; align-items: center; gap: 4px; color: var(--text-dim); font: 12px/1.5 var(--sans); cursor: pointer; list-style: none; }
+.todo-raw-output > summary::-webkit-details-marker { display: none; }
+.todo-raw-output > summary > svg { width: 12px; height: 12px; transition: transform .15s; }
+.todo-raw-output[open] > summary > svg { transform: rotate(90deg); }
+.todo-raw-output > summary:hover { color: var(--text); }
+.todo-raw-output > .toolcall-output { margin-top: 6px; }
+.transcript-tool .todo-conflict .toolcall-output-label { padding-inline: 0; }
+.transcript-tool .todo-conflict .toolcall-output pre.tool-card-content { padding: 8px 0; }
+.normal-chat-tools .transcript-tool .toolcall-parameters.todo-parameters { display: grid; gap: 6px; }
+.todo-parameters .todo-parameter-status { display: inline-flex; align-items: center; gap: 5px; }
+.todo-parameter-status > .todo-status-mark { display: inline-flex; }
+.todo-parameter-status > .todo-status-mark > svg { width: 13px; height: 13px; }
+.todo-parameter-status.completed { color: var(--green); }
+.todo-parameter-status.in_progress { color: var(--progress-text); }
+.todo-parameter-status.cancelled { color: var(--text-faint); }
+.todo-parameters .todo-parameter-ids { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-faint); font: 11px/1.5 var(--mono); }
+.todo-parameters ul { margin: 0; padding-left: 18px; }
 .task-history-heading { padding-top: 6px; }
 
 .thinking-level-label {
@@ -17829,7 +17907,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--chat-tool-warning: #e5b76a;
 }
 .normal-chat-tools {
-	--tool-row-height: 30px;
+	--tool-row-height: 28px;
 }
 @media (pointer: coarse) {
 	.normal-chat-tools { --tool-row-height: 44px; }
@@ -17855,12 +17933,12 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	padding-block: 3px;
 	gap: 8px;
 	border-radius: var(--r-md);
-	font: 500 13px/20px var(--sans);
+	font: 400 13px/20px var(--sans);
 	color: var(--chat-activity-fg);
 }
 :root .design-workspace .normal-chat-tools .msg :is(.process-group-summary, .toolcall-read-title > span, .change-verb, .bash-row-stats, .toolcall-name > span) {
 	color: var(--chat-activity-fg);
-	font: 500 13px/20px var(--sans);
+	font: 400 13px/20px var(--sans);
 }
 :root .design-workspace .normal-chat-tools .msg :is(.change-state.done, .toolcall-read-icon, .process-group-icon, .read-group-icon) {
 	width: 16px;
@@ -17868,6 +17946,8 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	color: var(--tool-icon-fg);
 }
 :root .design-workspace .normal-chat-tools .msg :is(.change-state-icon, .process-group-icon svg, .toolcall-read-icon svg) { width: 16px; height: 16px; color: var(--tool-icon-fg); }
+/* 待办行图标与命令组图标同为 16px（默认 14px）。 */
+:root .design-workspace .normal-chat-tools .msg .todo-tool-row .change-state > .change-state-icon svg { width: 16px; height: 16px; }
 :root .design-workspace .normal-chat-tools .msg .process-group > .process-group-head > .process-group-chevron { width: 12px; height: 12px; color: var(--chat-tool-icon); }
 :root .design-workspace .normal-chat-tools .msg :is(.change-card-toggle, .toolcall-read-title) > code { background: var(--bg-elev2); color: var(--text); }
 :root .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot { background: var(--tool-icon-fg); animation: none; }
@@ -17877,6 +17957,8 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root .design-workspace .normal-chat-tools .msg-body > :is(.tool-timeline, .read-group, .toolcall, .change-card, .change-group)
 	+ :is(.tool-timeline, .read-group, .toolcall, .change-card, .change-group) { margin-block-start: 4px; }
 :root .design-workspace .normal-chat-tools .msg.msg-assistant.msg-continuation:has(> .msg-body > :is(.tool-timeline, .toolcall-read, .read-group, .change-card):first-child) { margin-block-start: 10px; }
+/* 两个活动行踺消息相邻时收紧到 4px（docs/ui-design.md：两个过程块相邻 4px）；正文之后仍是 10px。 */
+:root .design-workspace .normal-chat-tools .msg.msg-assistant.msg-continuation.msg-activity-adjacent:has(> .msg-body > :is(.tool-timeline, .toolcall-read, .read-group, .todo-tool-row, .change-card, .thinking, .process-list):first-child) { margin-block-start: 4px; }
 :root .design-workspace .normal-chat-tools .msg .process-group-icon { height: 16px; }
 :root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row > .bash-row-head { min-height: var(--tool-row-height); background: transparent; }
 :root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row > .bash-row-head:enabled:hover { background: var(--row-hover); }
@@ -17907,7 +17989,8 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	background: var(--bg-elev2);
 }
 :root .design-workspace .normal-chat-tools .process-group.open > .process-group-rows { margin-inline-start: var(--command-tree-margin); padding-inline-start: var(--command-tree-padding); padding-top: 4px; }
-:root .design-workspace .normal-chat-tools .process-group.open .command-status-dot { width: 5px; height: 5px; flex-basis: 5px; left: -19px; }
+:root .design-workspace .normal-chat-tools .process-group.open:has(.bash-row) > .process-group-rows { padding-inline-start: 14.5px; }
+:root .design-workspace .normal-chat-tools .process-group.open .command-status-dot { width: 6px; height: 6px; flex: 0 0 6px; left: -18px; }
 :root .design-workspace .normal-chat-tools .process-group .bash-row-subtitle { color: var(--chat-tool-text); }
 :root .design-workspace .normal-chat-tools .process-group.open .bash-row.ok .bash-row-body { margin-top: 4px; }
 :root .design-workspace .normal-chat-tools .bash-row[data-tool-state="background"]:has(.bash-background-detail) {
@@ -17915,7 +17998,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	border-radius: var(--r-md);
 	background: color-mix(in srgb, var(--command-active-fg) 5%, var(--bg));
 }
-:root .design-workspace .normal-chat-tools .bash-row:has(.bash-background-detail) .command-status-dot { left: -31px; }
+:root .design-workspace .normal-chat-tools .bash-row:has(.bash-background-detail) .command-status-dot { left: -30px; }
 .bash-background-detail .bash-detail-controls { margin-inline-start: auto; }
 .bash-background-detail .bash-shell-command { background: var(--bg-elev2); border-radius: var(--r-sm); padding: 4px 8px; }
 .bash-background-detail .bash-empty-output { color: var(--text-faint); font: 12px/20px var(--sans); }
@@ -17963,13 +18046,15 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 
 :root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row > .bash-row-head {
 	width: 100%;
-	min-height: 28px;
+	min-height: 30px;
 	border-radius: var(--r-sm);
 }
 :root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row > .bash-row-head:enabled:hover { background: transparent; }
 :root .design-workspace .normal-chat-tools .msg .bash-row .bash-row-content > svg:last-child { width: 12px; height: 12px; margin: 0; }
 :root .design-workspace .normal-chat-tools .msg .process-group .bash-row .bash-row-subtitle { color: var(--chat-subtask-text); font-size: 13px; font-weight: 400; }
-:root .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot:is(.success, .finished, .failed) { background: var(--chat-status-neutral); }
+:root .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.finished { background: var(--chat-status-neutral); }
+:root .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.success { background: var(--command-status-success); }
+:root .design-workspace .normal-chat-tools .msg .bash-row .command-status-dot.failed { background: var(--command-status-failed); }
 :root .design-workspace .normal-chat-tools .msg :is(.toolcall-read, .toolcall-skill) .toolcall-read-title > code,
 :root .design-workspace .normal-chat-tools .msg .change-card-toggle > code {
 	box-sizing: border-box;
@@ -18005,12 +18090,13 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 
 .bash-row-content {
 	display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0;
-	padding-inline: 6px; min-height: 24px; border-radius: var(--r-sm);
+	padding-inline: 0 6px; min-height: 24px; border-radius: var(--r-sm);
 }
 :root .design-workspace .normal-chat-tools .process-group.open .bash-row > .bash-row-head {
 	justify-content: flex-start; padding-block: 2px;
 }
-:root .design-workspace .normal-chat-tools .bash-row-head:is(:enabled:hover, [aria-expanded="true"]) .bash-row-content { background: var(--chat-row-hover); }
+/* 悬停才给命令摘要底色；展开后不再常驻深色 pill（展开态由下方 Shell 卡与箭头方向表达）。 */
+:root .design-workspace .normal-chat-tools .bash-row-head:enabled:hover .bash-row-content { background: var(--chat-row-hover); }
 :root .design-workspace .normal-chat-tools .bash-row-content > .bash-row-stats { margin-inline-start: 0; }
 :root .design-workspace .normal-chat-tools .bash-range-toggle { justify-self: start; }
 
@@ -18112,11 +18198,16 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--thinking-fg: #404040;
 	--thinking-flow-base: #c1c1c1;
 	--thinking-flow-peak: #eaeaea;
+	/* Streaming "Thinking" and the settled "Thought for" row share ChatGPT's grays (#b3b3b3 → #8c8c8c). */
+	--chat-thinking-base: #b3b3b3;
+	--chat-thought-text: #8c8c8c;
 }
 :root[data-appearance="dark"] {
 	--thinking-fg: #a6a6a6;
 	--thinking-flow-base: var(--thinking-fg);
 	--thinking-flow-peak: #e0e0e0;
+	--chat-thinking-base: #6b7078;
+	--chat-thought-text: var(--text-faint);
 }
 :root .design-workspace .normal-chat-tools .msg-assistant .msg-text > .md h1 { font-size: 24px; line-height: 34px; font-weight: 600; }
 :root .design-workspace .normal-chat-tools .msg-assistant .msg-text > .md h2 { font-size: 20px; line-height: 30px; font-weight: 600; }
@@ -18324,9 +18415,9 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 .workspace-file-panel .tree-clear-context:enabled:hover { background: var(--row-hover); }
 :root .design-workspace .workspace-file-panel .tree-search { margin: 4px 8px 8px; padding: 0 8px; height: 32px; min-height: 32px; gap: 8px; font-size: 13px; background: var(--explorer-search); border-radius: var(--r-sm); }
 :root .design-workspace .workspace-file-panel .panel-body { padding: 0 8px 8px; }
-:root .design-workspace .workspace-file-panel :is(.tree-root,.file-item) { box-sizing: border-box; height: 28px; min-height: 28px; gap: 8px; padding-right: 4px; border-radius: var(--r-sm); }
+:root .design-workspace .workspace-file-panel :is(.tree-root,.file-item) { box-sizing: border-box; height: 28px; min-height: 28px; gap: 6px; padding-right: 4px; border-radius: var(--r-sm); }
 :root .design-workspace .workspace-file-panel .tree-root { padding-left: 4px; }
-:root .design-workspace .workspace-file-panel :is(.file-item > .file-name,.file-dir-main) { gap: 8px; font: 400 13px/20px var(--sans); color: var(--explorer-text); }
+:root .design-workspace .workspace-file-panel :is(.file-item > .file-name,.file-dir-main) { gap: 6px; font: 400 13px/20px var(--sans); color: var(--explorer-text); }
 .workspace-file-panel .file-dir-main .file-name { color: inherit; font: inherit; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 :root .design-workspace .workspace-file-panel .tree-caret,
 :root .design-workspace .workspace-file-panel .tree-caret svg { width: 12px; height: 12px; }
@@ -18354,9 +18445,27 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 @media (hover: none) {
 	:root .design-workspace .workspace-file-panel .file-attach.inline { opacity: 1; }
 }
-.workspace-file-panel .tree-hidden-summary { width: fit-content; max-width: 100%; align-items: center; margin: 8px 0; padding: 5px 4px; border: 0; font-size: 12px; }
-.tree-hidden-summary svg { flex: none; width: 14px; height: 14px; }
-.tree-hidden-summary svg.open { transform: rotate(90deg); }
+/* 隐藏项与其余目录共用同一辅助操作行；箭头只在真正可展开时出现。 */
+.workspace-file-panel .tree-aux-group { margin-top: 8px; }
+.workspace-file-panel :is(.tree-hidden-summary,.tree-other-directories) {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	width: 100%;
+	height: 28px;
+	min-height: 28px;
+	margin: 0;
+	padding: 0 4px;
+	border: 0;
+	border-radius: var(--r-sm);
+	background: transparent;
+	color: var(--text-faint);
+	font: 400 12px/20px var(--sans);
+	text-align: left;
+	cursor: pointer;
+}
+.workspace-file-panel :is(.tree-hidden-summary,.tree-other-directories):hover { background: var(--explorer-hover); color: var(--text-faint); }
+.workspace-file-panel :is(.tree-hidden-summary,.tree-other-directories) svg { flex: none; width: 14px; height: 14px; }
 .workspace-file-panel button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Align tool details with the shared disclosure header. */
@@ -18400,16 +18509,26 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 }
 :root .design-workspace .thinking-stream .thinking-status .thinking-label {
 	flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
-	font: 500 14px/28px var(--sans);
+	font: 400 13px/28px var(--sans);
 }
+:root .design-workspace .thinking-stream .thinking-status .thinking-label:not(.streaming-color) { color: var(--chat-thought-text); }
+/* Thinking starts at the timeline edge in both waiting and streaming states. */
 :root .design-workspace .thinking-stream .thinking-toggle { max-width: 100%; padding: 0; }
 :root .design-workspace .thinking-stream .thinking-toggle:disabled { opacity: 1; cursor: default; background: transparent; }
 :root .design-workspace .thinking-stream .thinking-chevron { flex: none; width: 12px; height: 12px; }
 :root .design-workspace .thinking-stream .thinking-body {
 	max-height: none; overflow: visible; white-space: pre-wrap; overflow-wrap: anywhere;
-	margin: 6px 0 12px; padding: 0 12px; border-left: 1px solid var(--border);
+	margin: 0; padding: 0; border: 0; color: var(--text-dim);
 	font: 400 13px/22px var(--sans);
 }
+
+.thinking-stream .thinking-preview {
+	display: flex; flex-direction: column; justify-content: flex-end; height: 22px; overflow: hidden;
+	color: var(--text-dim); font: 400 13px/22px var(--sans);
+	white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.thinking-preview > span { flex: none; }
+.normal-chat-tools .waiting-indicator { padding-inline-start: 0; }
 
 .normal-chat-tools .bash-output-feedback {
 	display: flex;
@@ -18524,9 +18643,21 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 :root[data-theme="warm"] .bash-syntax .hljs-string { color: var(--progress-text); }
 :root[data-theme="warm"] .bash-syntax :is(.hljs-variable,.hljs-number) { color: var(--red); }
 
-:root[data-theme="warm"] .normal-chat-tools :is(.waiting-label, .thinking.live .live-thought-label, .process-group[data-tool-state="queued"] > .process-group-head .tool-live-flow) {
+:root[data-theme="warm"] .normal-chat-tools :is(.waiting-label, .thinking.live .live-thought-label) {
+	--thinking-fg: var(--chat-waiting-text);
+}
+:root[data-theme="warm"] .normal-chat-tools .process-group[data-tool-state="queued"] > .process-group-head .tool-live-flow {
 	--thinking-fg: var(--chat-waiting-text);
 	--thinking-flow-duration: 1.5s;
 	--thinking-flow-width: 300%;
 	--thinking-flow-image: linear-gradient(90deg, var(--chat-waiting-text) 35%, var(--text) 50%, var(--chat-waiting-text) 65%);
+}
+/* Thinking rows stream like ChatGPT: a light base, and one soft wave that dips to the settled
+   "Thought for" color and back (the band stays inside the middle third, so the loop never jumps). */
+:root .design-workspace .normal-chat-tools :is(.waiting-label, .thinking.live .live-thought-label) {
+	--thinking-flow-base: var(--chat-thinking-base);
+	--thinking-flow-peak: var(--chat-thought-text);
+	--thinking-flow-image: linear-gradient(90deg, var(--chat-thinking-base) 33%, var(--chat-thought-text) 50%, var(--chat-thinking-base) 67%);
+	--thinking-flow-width: 300%;
+	--thinking-flow-duration: 2s;
 }

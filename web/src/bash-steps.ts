@@ -20,6 +20,13 @@ export interface BashStepRun {
 
 export interface BashDiagnostic { path: string; line: number; column?: number; message: string }
 
+export function bashDescription(argumentsText?: string): string | undefined {
+	try {
+		const value = JSON.parse(argumentsText ?? "").description;
+		return typeof value === "string" ? value.trim().replace(/\s+/g, " ") || undefined : undefined;
+	} catch { return undefined; }
+}
+
 export function bashCommand(argumentsText?: string): string | null {
 	try {
 		const args: unknown = JSON.parse(argumentsText ?? "");

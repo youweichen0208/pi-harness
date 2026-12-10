@@ -3,6 +3,7 @@ import { type ExtensionFactory, type SessionEntry, type SessionManager } from "@
 import { Type, type Static } from "typebox";
 import type { EngineeringTodo } from "./protocol.js";
 import { effectiveUserText } from "./consumed-request.js";
+import { LOOP_GUARD_SKIPPED_TOOLS } from "./tool-loop-guard.js";
 
 const recordType = "pi-harness:engineering-todo";
 const hintType = "pi-harness:engineering-todo-context";
@@ -122,18 +123,49 @@ export function engineeringTodoExtension(manager: SessionManager, changed: () =>
 					` (${list.taskId}, revision ${list.revision}; ${list.items.filter(item => item.status === "completed").length}/${list.items.length} completed).`);
 			}
 			if (foreignDelivery) content.push("The background result belongs to an earlier request. Verify its output and use its commandId and original taskId for any Todo update.");
+			// The entry hint never repeats during tool turns, so a long run can finish with a
+			// list that never moved and never showed which item is in flight. Count the tool
+			// turns since the model last touched the bound list and remind at most every third
+			// one, while items remain open. Text-only turns and finished lists are never nagged.
+			if (current) {
+				let silent = 0;
+				for (let i = messages.length - 1; i > lastUser; i--) {
+					const message = messages[i];
+					if (message.role !== "assistant") continue;
+					let calls = 0;
+					let touched = false;
+					for (const block of message.content) {
+						if (block.type !== "toolCall") continue;
+						calls++;
+						if (block.name === "engineering_todo") touched = true;
+					}
+					if (!calls) continue;
+					if (touched) break;
+					silent++;
+				}
+				const open = current.items.filter(item => item.status === "pending" || item.status === "in_progress").length;
+				if (open && silent >= 3 && silent % 3 === 0) {
+					content.push(`Engineering Todo ${current.taskId} is still at revision ${current.revision} with ${open} unfinished item(s). Keep it current with update at that revision: mark the item you are working on in_progress and the verified ones completed.`);
+				}
+			}
 			// Inspect the current turn only. Tool results may legitimately change between calls.
+			// The tool-loop guard hints in the tool result for every other tool; this nudge stays
+			// for the tools that guard skips, so one pattern never produces two hints.
 			const signatures: string[] = [];
+			let repeatedTool = "";
 			for (let i = messages.length - 1; i > lastUser && signatures.length < 3; i--) {
 				const message = messages[i];
 				if (message.role === "toolResult") continue;
 				if (message.role !== "assistant") break;
 				for (const block of [...message.content].reverse()) {
-					if (block.type === "toolCall") signatures.push(JSON.stringify([block.name, block.arguments]));
+					if (block.type === "toolCall") {
+						signatures.push(JSON.stringify([block.name, block.arguments]));
+						repeatedTool = block.name;
+					}
 					if (signatures.length === 3) break;
 				}
 			}
-			if (signatures.length === 3 && signatures.every(value => value === signatures[0])) {
+			if (signatures.length === 3 && signatures.every(value => value === signatures[0]) && LOOP_GUARD_SKIPPED_TOOLS.has(repeatedTool)) {
 				content.push("Three consecutive identical tool calls. Use the available results to advance the work, change the approach, or yield for a pending notification.");
 			}
 			if (content.length) return { messages: [...messages, { role: "custom", customType: hintType, content: content.join(" "), display: false, timestamp: 0 }] };

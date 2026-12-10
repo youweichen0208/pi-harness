@@ -200,11 +200,13 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 			...native,
 			name: isRemote ? "remote_exec" : "bash",
 			label: isRemote ? "Remote execution" : native.label,
-			description: `${isRemote ? "Execute on the user's associated saved SSH node, using an independent shell with explicit absolute cwd (default: node directory). No shell state is retained between commands. Write or unknown commands require user confirmation. Requires POSIX Python 3 on the node." : native.description} Set background: true for long-running commands to return a task ID immediately; background completion is delivered automatically. Commands still running after 30 seconds move to the background automatically. Tasks expire after the user-configured lifetime (default two hours); timeout can only shorten it.`,
+			description: `${isRemote ? "Execute on the user's associated saved SSH node, using an independent shell with explicit absolute cwd (default: node directory). No shell state is retained between commands. Write or unknown commands require user confirmation. Requires POSIX Python 3 on the node." : native.description} Include a short description of the command's purpose in the user's language. Set background: true for long-running commands to return a task ID immediately; background completion is delivered automatically. Commands still running after 30 seconds move to the background automatically. Tasks expire after the user-configured lifetime (default two hours); timeout can only shorten it.`,
 			promptGuidelines: bashPromptGuidelines(native, isRemote),
 			// Inherit the native Bash loadout, including configurations that omit Bash.
 			defaultActive: isRemote,
-			parameters: Type.Object({ ...native.parameters.properties, cwd: Type.Optional(Type.String({ description: "Remote absolute working directory; defaults to the associated node directory." })), background: Type.Optional(Type.Boolean({ description: "Run in the background and return a task ID immediately. Completion is delivered automatically; do not poll." })) }),
+			parameters: Type.Object({ ...native.parameters.properties,
+				description: Type.Optional(Type.String({ description: "Briefly describe the purpose of this command in the user's language for the chat transcript." })),
+				cwd: Type.Optional(Type.String({ description: "Remote absolute working directory; defaults to the associated node directory." })), background: Type.Optional(Type.Boolean({ description: "Run in the background and return a task ID immediately. Completion is delivered automatically; do not poll." })) }),
 			async execute(id, args, signal, update, ctx) {
 				const nested = id.includes("/");
 				const { request, current, assistant } = todoProjection(session);
@@ -272,7 +274,7 @@ export function backgroundBash(session: SessionManager, settings: SettingsManage
 					if (!closed) changed();
 					task.finished = undefined;
 				};
-				const executeLocal = () => tool.execute(id, args, controller.signal, result => {
+				const executeLocal = () => tool.execute(id, { command: args.command, timeout: args.timeout }, controller.signal, result => {
 					view.fullOutputError = result.details?.fullOutputError?.slice(0, 4096);
 					view.fullOutputPath = view.fullOutputError ? undefined : result.details?.fullOutputPath;
 					if (view.state === "foreground") update?.(result);

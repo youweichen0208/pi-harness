@@ -482,7 +482,7 @@ const zh = {
 	bashCopyOutput: "复制输出",
 	bashReceivingOutput: "正在接收输出",
 	bashWaitingFirstOutput: "尚未收到输出，部分命令会在结束时才输出。",
-	bashNoOutputFor: "已有 {time} 未收到新输出",
+	bashNoOutputFor: "暂未收到新输出",
 	bashConnectionLost: "连接已断开，执行状态待确认",
 	bashCommandFinished: "命令已结束",
 	bashCommandCount: "{n} 条命令",
@@ -1641,6 +1641,7 @@ const zh = {
 	progressCompleted: "已完成",
 	progressDetails: "执行详情",
 	progressBackground: "后台任务",
+	progressRunningCount: "{count} 个运行中",
 	progressHistory: "历史命令",
 	progressMore: "查看更多",
 	progressLocal: "本机",
@@ -1718,6 +1719,13 @@ const zh = {
 	todoAppendItems: "添加待办事项",
 	todoUpdateItem: "更新待办事项",
 	todoNoList: "暂无清单",
+	todoCurrentRevision: "当前 revision {revision}",
+	todoCurrentList: "当前清单",
+	todoRawOutput: "原始输出 · {n} 行",
+	todoParameterStatus: "状态",
+	todoParameterTitle: "标题",
+	todoParameterEvidence: "证据",
+	todoParameterItems: "新增条目",
 
 	executionCompleted: "已完成",
 
@@ -2659,7 +2667,7 @@ const zh = {
 	settingsMessageDisplay: "消息显示",
 	thinkingWrap: "完整显示思考",
 	thinkingWrapDesc:
-		"开启：展开可读思考并自动换行；关闭：计时下只显示一行可读摘要。没有可读摘要时仅显示用时，完成后的思考始终隐藏",
+		"思考时默认展开完整摘要。关闭后逐字显示最新一行。结束后可点击查看完整摘要。",
 	toolsWrap: "完整显示工具",
 	toolsWrapDesc:
 		"开启后默认展开工具详情。关闭后，运行中和失败的工具自动展开，成功后收起。",
@@ -3244,7 +3252,7 @@ const en: Record<keyof typeof zh, string> = {
 	bashCopyOutput: "Copy output",
 	bashReceivingOutput: "Receiving output",
 	bashWaitingFirstOutput: "Still waiting for output. Some commands only print when they finish.",
-	bashNoOutputFor: "No new output for {time}",
+	bashNoOutputFor: "No new output yet",
 	bashConnectionLost: "Disconnected · execution status unconfirmed",
 	bashCommandFinished: "Command finished",
 	bashCommandCount: "{n} commands",
@@ -4403,6 +4411,7 @@ const en: Record<keyof typeof zh, string> = {
 	progressCompleted: "Completed",
 	progressDetails: "Execution details",
 	progressBackground: "Background tasks",
+	progressRunningCount: "{count} running",
 	progressHistory: "Command history",
 	progressMore: "Show more",
 	progressLocal: "Local",
@@ -4480,6 +4489,13 @@ const en: Record<keyof typeof zh, string> = {
 	todoAppendItems: "Add to-do items",
 	todoUpdateItem: "Update to-do item",
 	todoNoList: "No list yet",
+	todoCurrentRevision: "Current revision {revision}",
+	todoCurrentList: "Current list",
+	todoRawOutput: "Raw output · {n} lines",
+	todoParameterStatus: "Status",
+	todoParameterTitle: "Title",
+	todoParameterEvidence: "Evidence",
+	todoParameterItems: "New items",
 
 	executionCompleted: "Completed",
 
@@ -5432,7 +5448,7 @@ const en: Record<keyof typeof zh, string> = {
 	settingsMessageDisplay: "Message display",
 	thinkingWrap: "Show full thinking",
 	thinkingWrapDesc:
-		"On: expand and wrap readable thinking; Off: show one optional summary below the elapsed time. Technical-only content shows elapsed time alone; settled thinking stays hidden",
+		"Expand the live summary by default. When off, show the latest line as it arrives. Select Thinking after completion to read the summary.",
 	toolsWrap: "Show full tools",
 	toolsWrapDesc:
 		"Expand tool details by default. When off, running and failed tools expand automatically and successful tools collapse.",

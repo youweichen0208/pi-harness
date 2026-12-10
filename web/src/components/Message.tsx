@@ -138,6 +138,8 @@ interface MessageProps {
 	currentCommandId?: string;
 	toolMessageIds?: ReadonlyMap<string, string>;
 	continuation?: boolean;
+	/** Previous assistant message also ends with an activity row: tighten the gap to 4px. */
+	activityAdjacent?: boolean;
 	conversationId?: string;
 	message: UiMessage;
 	/** toolResult messages by toolCallId (precomputed in MessageList, memoized). */
@@ -200,6 +202,7 @@ export const Message = memo(function Message({
 	currentCommandId,
 	toolMessageIds,
 	continuation,
+	activityAdjacent,
 	conversationId,
 	message,
 	toolResults,
@@ -516,12 +519,11 @@ export const Message = memo(function Message({
 				if (!thinking.thinking.trim() && !thinking.displaySummary) continue;
 				const segmentId = thinking.segmentId ?? `${message.id}:${i}`;
 				const outcome = lastBlock && (message.stopReason === "aborted" || message.stopReason === "error") ? message.stopReason : undefined;
-				push(<ThinkingBlock key={segmentId} segmentId={segmentId} summary={thinking.displaySummary}
-					durationMs={thinking.durationMs} outcome={outcome} paused={connected === false} wrap={thinkingWrap}
-					streaming={!outcome && !thinking.ended && lastBlock && isLast && (streaming || connected === false && !!toolsRunning)} />, !lastBlock && !thinking.displaySummary, stats => {
-					stats.thinking++;
-					stats.thoughtMs += thinking.durationMs ?? 0;
-				});
+				const live = !outcome && !thinking.ended && lastBlock && isLast && (streaming || connected === false && !!toolsRunning);
+				if (live || outcome || thinking.displaySummary) {
+					push(<ThinkingBlock key={`${segmentId}:${live ? "live" : "settled"}`} segmentId={`${segmentId}:${live ? "live" : "settled"}`} summary={thinking.displaySummary}
+						outcome={outcome} paused={connected === false} wrap={thinkingWrap} streaming={live} />);
+				}
 				continue;
 			}
 			push(<Block key={`${message.id}-${i}`} suppressLeak={!!incident} block={block} user={message.role === "user"}
@@ -560,7 +562,7 @@ export const Message = memo(function Message({
 
 	return (
 		<div
-			className={`msg msg-${message.role}${isGoalReview ? " msg-goal-review" : ""}${continuation ? " msg-continuation" : ""}`}
+			className={`msg msg-${message.role}${isGoalReview ? " msg-goal-review" : ""}${continuation ? " msg-continuation" : ""}${activityAdjacent ? " msg-activity-adjacent" : ""}`}
 			data-role={message.role}
 			data-msg-id={message.id}
 		>

@@ -1,4 +1,4 @@
-import { autoOpenTool, FullChatTools, chatToolState, groupToolState, toolStateLabel } from "../chat-tool-state";
+import { autoOpenTool, FullChatTools, chatToolState, groupToolState, showToolOutcome, toolStateLabel } from "../chat-tool-state";
 import { useContext, useEffect, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
 import { useChatT } from "../i18n";
@@ -22,8 +22,8 @@ export function KnowledgeGroup({ items }: { items: ComponentProps<typeof ToolCal
 	const open = manual ?? (full || autoOpenTool(state));
 	return <section className="knowledge-group" data-tool-state={state}>
 		<button type="button" className="thinking-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-			<span className="thinking-label">{t("knowledgeToolInvestigate")} · {items.length}</span>
-			<span className="toolcall-status">{t(toolStateLabel[state])}</span>
+			<span className={`thinking-label${state === "running" || state === "queued" ? " tool-live-flow" : ""}`}>{t("knowledgeToolInvestigate")} · {items.length}</span>
+			{showToolOutcome(state) && <span className="toolcall-status">{t(toolStateLabel[state])}</span>}
 			<FiChevronRight aria-hidden="true" />
 		</button>
 		<div hidden={!open}>{items.map(item => <ToolCallBlock key={item.block.id} {...item} />)}</div>

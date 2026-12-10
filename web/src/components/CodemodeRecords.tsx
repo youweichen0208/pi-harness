@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
 import { useChatT } from "../i18n";
 import type { CodemodeGroup } from "../codemode-records";
-import { commandDuration } from "../bash-presentation";
 
 function Group({ group, index, onJump }: { group: CodemodeGroup; index: number; onJump: (group: CodemodeGroup) => void }) {
 	const t = useChatT();
@@ -17,8 +16,8 @@ function Group({ group, index, onJump }: { group: CodemodeGroup; index: number; 
 	const jump = () => onJump(group);
 	return <div className="cm-record-group" data-codemode-group={group.id}>
 		<button type="button" className="cm-record-heading" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-			<FiChevronRight className={open ? "open" : ""}/><strong>Codemode {index + 1}</strong><span>{t(group.countKnown ? "cmRecordsCount" : "cmRecordsReceived", { n: group.totalCalls })}</span>
-			<small className={`cm-record-status ${group.status}`}>{t(status)}{group.durationMs !== undefined && ` · ${commandDuration(group.durationMs)}`}</small>
+			<FiChevronRight className={open ? "open" : ""}/><strong className={group.status === "running" || group.status === "queued" ? "tool-live-flow" : undefined}>Codemode {index + 1}</strong><span>{t(group.countKnown ? "cmRecordsCount" : "cmRecordsReceived", { n: group.totalCalls })}</span>
+			{(failures > 0 || ["failed", "cancelled", "unfinished"].includes(group.status)) && <small className={`cm-record-status ${group.status}`}>{t(status)}</small>}
 		</button>
 		{group.omitted > 0 && <p className="cm-record-limit">{t("cmRecordsLimited", { shown: group.calls.length, total: group.totalCalls })}</p>}
 		{open && <div className="cm-record-content">
@@ -27,7 +26,6 @@ function Group({ group, index, onJump }: { group: CodemodeGroup; index: number; 
 				<button type="button" className="cm-record-row" onClick={jump} title={t("taskJumpToChat")}>
 					<span className={`cm-record-mark ${call.status}`} aria-label={t(call.status === "ok" ? "done" : call.status === "error" ? "error" : call.status === "cancelled" ? "cmCancelled" : call.status === "unfinished" ? "cmUnfinished" : "running")}>{call.status === "ok" ? "✓" : call.status === "error" ? "×" : call.status === "running" ? <RunningIndicator /> : "−"}</span>
 					<span className="cm-record-description"><code>{call.name}</code><small>{call.args.replace(/\s+/g, " ").slice(0, 160)}</small></span>
-					{call.durationMs !== undefined && <small className="cm-record-duration">{commandDuration(call.durationMs)}</small>}
 				</button>
 			</li>)}</ul>
 			{visibleCalls.length > 8 && <button type="button" className="task-step-jump" onClick={() => setAll(value => !value)}>{t(all ? "cmCollapseCalls" : "cmMoreCalls", { n: visibleCalls.length - 8 })}</button>}

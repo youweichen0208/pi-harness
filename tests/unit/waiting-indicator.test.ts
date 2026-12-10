@@ -26,11 +26,11 @@ it("visible thinking retains its own indicator, empty thinking gets a Thinking s
 	expect(conversationWait([user, { id: "next", role: "assistant", content: [{ type: "thinking", thinking: "Reasoning" }] }], empty)).toBeNull();
 	expect(conversationWait([user, { id: "next", role: "assistant", content: [{ type: "thinking", thinking: "" }] }], empty)).toEqual(thinking("next"));
 });
-it("never narrates tool phases: running, completed and read results all defer to the live row", () => {
+it("shows Thinking in the silent gap after the tool returns", () => {
 	expect(conversationWait([user, tool], empty)).toBeNull();
 	expect(conversationWait([user, tool], new Map([["t", {}]]))).toBeNull();
-	expect(conversationWait([user, tool, result], empty)).toBeNull();
-	expect(conversationWait([user, tool, { ...result, toolName: "read" }], empty)).toBeNull();
+	expect(conversationWait([user, tool, result], empty)).toEqual(thinking("r"));
+	expect(conversationWait([user, tool, { ...result, toolName: "read" }], empty)).toEqual(thinking("r"));
 });
 it("does not revive long test/build commands as waiting labels", () => {
 	for (const command of ['echo "npm test"', 'echo "example; npm test"', 'cat build.ts', 'sed -n "1,4p" tests.ts', "npm run build"]) {
@@ -40,5 +40,5 @@ it("does not revive long test/build commands as waiting labels", () => {
 it("defers SSH commands and file reads to their live rows too", () => {
 	const command = { ...tool, content: [{ type: "toolCall", id: "t", name: "remote_command", argumentsText: '{"command":"npm test"}' }] };
 	expect(conversationWait([user, command], empty)).toBeNull();
-	expect(conversationWait([user, { ...result, toolName: "remote_read" }], empty)).toBeNull();
+	expect(conversationWait([user, { ...result, toolName: "remote_read" }], empty)).toEqual(thinking("r"));
 });

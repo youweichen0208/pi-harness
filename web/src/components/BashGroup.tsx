@@ -1,21 +1,21 @@
-import { autoOpenTool, chatToolState, FullChatTools, toolStateLabel } from "../chat-tool-state";
+import { autoOpenTool, chatToolState, FullChatTools, showToolOutcome, toolStateLabel } from "../chat-tool-state";
 import { highlightLine } from "../hljs-lite";
 import { copyText } from "../clipboard";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FiCheck, FiMoreHorizontal, FiChevronDown, FiChevronRight, FiCopy } from "react-icons/fi";
 import { LuCircleAlert, LuSquareTerminal, LuWrapText } from "react-icons/lu";
-import { transcriptCommandLabel, consecutiveAttempts } from "../command-reading";
+import { consecutiveAttempts } from "../command-reading";
 import { useT } from "../i18n";
 import { WorkspacePathContext } from "../workspace-context";
-import { bashCommand } from "../bash-steps";
-import { commandPresentation, isLikelyErrorLine, commandDuration, elapsedLabel } from "../bash-presentation";
+import { BashSummary } from "./BashSummary";
+import { bashCommand, bashDescription } from "../bash-steps";
+import { commandPresentation, isLikelyErrorLine } from "../bash-presentation";
 import { latestOutputLine, outputSilenceSeconds } from "../live-tool-output";
 import type { UiToolCallBlock } from "../types";
-import { toolDuration, type ToolView } from "./ToolCallBlock";
+import type { ToolView } from "./ToolCallBlock";
 import { ToolOutputDownload } from "./ToolOutputDownload";
 
 type Item = { currentStep?: boolean; messageId?: string; /** Display command for calls that are not literal shell commands (`bash_task`). */ command?: string; block: UiToolCallBlock; view: ToolView };
-const seconds = (ms: number) => ms < 1000 ? "" : commandDuration(ms);
 
 /** Wall clock that re-renders on an interval, or a single read when `intervalMs` is undefined. */
 function useNowTick(intervalMs: number | undefined) {
@@ -86,8 +86,6 @@ export function BashGroup({ items, onKill, active = false, flat = false }: { ite
 	const running = latest.some(({ view }) => stateOf(view) === "run");
 	const skipped = latest.length > 0 && latest.every(({ view }) => view.abandoned && !view.result && !view.status);
 	const state = failed ? "err" : running ? "run" : skipped ? "empty" : "ok";
-	const durations = items.map(({ view }) => toolDuration(view));
-	const measured = durations.every((ms) => ms !== undefined);
 	useEffect(() => {
 		const jump = (event: Event) => {
 			const id = (event as CustomEvent<{ toolCallId?: string }>).detail?.toolCallId;
@@ -103,9 +101,8 @@ export function BashGroup({ items, onKill, active = false, flat = false }: { ite
 	return <section ref={container} className={`bash-group ${state} ${!open ? "historical-step" : ""}`}>
 		{!flat && <button type="button" className="bash-group-head" aria-expanded={open} onClick={() => setOpen(!open)}>
 			<span className={`bash-state ${state}`} aria-label={t(failed ? "error" : running ? "running" : skipped ? "toolNotExecuted" : "done")}>{failed ? "✗" : running ? <LuSquareTerminal className="bash-row-icon" aria-hidden="true" /> : skipped ? "−" : "✓"}</span>
-			<strong>{!open ? transcriptCommandLabel(items[0].command ?? bashCommand(items[0].block.argumentsText) ?? items[0].block.argumentsText ?? "bash", t) : t(running ? "bashGroupRunning" : "bashGroupCount", { n: items.length })}</strong>{!open && items.length > 1 && <span className="bash-group-count">{t("changesCommands", { n: items.length })}</span>}
+			<strong className={running ? "tool-live-flow" : undefined}>{!open ? bashDescription(items[0].block.argumentsText) ?? items[0].command ?? bashCommand(items[0].block.argumentsText) ?? "bash" : t(running ? "changesCommands" : "bashGroupCount", { n: items.length })}</strong>{!open && items.length > 1 && <span className="bash-group-count">{t("changesCommands", { n: items.length })}</span>}
 			{failed > 0 && <span className="bash-state err">{t("bashGroupFailed", { n: failed })}</span>}
-			{measured && seconds(durations.reduce<number>((sum, ms) => sum + (ms ?? 0), 0)) && <span className="bash-group-duration">{seconds(durations.reduce<number>((sum, ms) => sum + (ms ?? 0), 0))}</span>}
 			{open ? <FiChevronDown /> : <FiChevronRight />}
 		</button>}
 		{(flat || open) && <div className="bash-group-items">
@@ -154,7 +151,8 @@ function BashRow({ block, view, currentStep, onKill, revealed, searchTarget, mes
 	// repeated the command in a Shell card under an 「✗ Error」 footer (user
 	// screenshot: interrupted `npm run dev`, 0 行). Retries keep their history.
 	const command = commandOverride ?? bashCommand(block.argumentsText) ?? block.argumentsText ?? "bash";
-	const subtitle = transcriptCommandLabel(command, t);
+	const description = bashDescription(block.argumentsText);
+	const subtitle = description ?? command;
 	const quietFailure = visual !== "failed" && subtitle === command && (state === "err" || state === "empty") && lines.length === 0 && !history;
 	// In a process group the group opens on failure; rows stay compact until clicked or revealed.
 	const [manual, setOpen] = useState<boolean>();
@@ -197,13 +195,8 @@ function BashRow({ block, view, currentStep, onKill, revealed, searchTarget, mes
 	const outputTime = task?.lastOutputAtMs ?? view.lastOutputAt;
 	const quietSeconds = outputSilenceSeconds(outputTime, now);
 	const feedback = !executing ? "" : !online ? t("bashConnectionLost")
-		: visual === "background" ? t("backgroundRunning")
-		: quietSeconds !== undefined ? t("bashNoOutputFor", { time: elapsedLabel(quietSeconds) })
-		: !output && (liveSeconds ?? 0) >= 30 ? t("bashWaitingFirstOutput")
-		: outputTime !== undefined ? t("bashReceivingOutput") : t("waitingOutput");
-	const runningStats = liveSeconds === undefined ? t(toolStateLabel[visual]) : t("bashRunningElapsed", { n: liveSeconds });
-	const clock = executing && online && liveSeconds !== undefined
-		? [Math.floor(liveSeconds / 60), liveSeconds % 60].map(n => String(n).padStart(2, "0")).join(":") : undefined;
+		: quietSeconds !== undefined ? t("bashNoOutputFor")
+		: !output && (liveSeconds ?? 0) >= 30 ? t("bashWaitingFirstOutput") : "";
 	// 「只显示最新一行」是按运行时状态定的，不是按展开状态：组收起时行也是收起的，
 	// 那时这行 textContent 正是组头要镜像的进展；行自己展开时不再重复。
 	const liveLine = executing ? latestOutputLine(task?.output ?? view.liveOutput ?? "") : "";
@@ -242,14 +235,14 @@ function BashRow({ block, view, currentStep, onKill, revealed, searchTarget, mes
 		<button type="button" className="bash-row-head" title={command} aria-label={failureLabel && `${subtitle} · ${failureLabel}`} aria-expanded={open && !quietFailure} disabled={quietFailure} onClick={() => setOpen(!open)}>
 			<span className={`command-status-dot ${indicator}`} role="img" aria-label={indicatorLabel} title={indicatorLabel} />
 			<span className="bash-row-content">
-				<span className="bash-row-subtitle" data-summary={subtitle !== command || undefined} data-expanded-command={commandInHeader ? longRequest && !requestOpen ? "clamped" : "full" : undefined} title={subtitle}><span className={executing && online ? "tool-live-flow" : state === "ok" && currentStep ? "current-command-step" : undefined}>{subtitle}</span></span>
+				<span className="bash-row-subtitle" data-summary={subtitle !== command || undefined} data-expanded-command={commandInHeader ? longRequest && !requestOpen ? "clamped" : "full" : undefined} title={subtitle}><BashSummary command={command} description={description} className={(executing || visual === "queued") && online ? "tool-live-flow" : state === "ok" && currentStep ? "current-command-step" : undefined} /></span>
 				{failureLabel && <span className="bash-failure-icon" title={failureLabel}><LuCircleAlert size={14} strokeWidth={1.5} aria-hidden="true" /></span>}
 				{visual !== "success" && <>
 					{attempts && <span className="bash-attempt-count">{t("commandAttempts", { n: attempts })}</span>}
 					{commandLines.length > 1 && <span className="bash-extra-lines">{t("bashExtraLines", { n: commandLines.length - 1 })}</span>}
 					{!open && visual !== "background" && collapsedFeedback && online && <span className="bash-live-line" title={collapsedFeedback}>{collapsedFeedback}</span>}
 					{!failureLabel && notableExitCode !== undefined && !compact && <span className="bash-row-exit">{t("bashExitCode", { n: notableExitCode })}</span>}
-					{!failureLabel && visual !== "finished" && !backgroundOpen && <span className="bash-row-stats">{visual === "background" && online ? [feedback, clock].filter(Boolean).join(" · ") : executing ? online ? runningStats : t("bashConnectionLost") : t(toolStateLabel[visual])}</span>}
+					{!failureLabel && showToolOutcome(visual) && <span className="bash-row-stats">{t(toolStateLabel[visual])}</span>}
 				</>}
 				{/* GPT-style rows reserve the chevron slot on every state and fade it in on hover/focus/expand, so revealing it never nudges the command.
 				    Quiet failures keep the slot but hide the glyph: there is nothing to expand. */}
@@ -261,10 +254,10 @@ function BashRow({ block, view, currentStep, onKill, revealed, searchTarget, mes
 			{display.directory && <div className="bash-row-directory">{t("bashGroupCwd", { path: display.directory })}</div>}
 			<section className={backgroundOpen ? "bash-background-detail" : "bash-detail-card bash-shell-card tool-card"}>
 				<header className="bash-detail-heading bash-shell-heading tool-card-head">{backgroundOpen
-					? <span className="bash-background-status">{feedback}{clock && <time className="tool-live-clock">{clock}</time>}</span>
+					? <span className="bash-background-status">Shell</span>
 					: <strong>Shell</strong>}
 					<div className="bash-detail-controls tool-card-actions">
-					{!executing && visual !== "success" && visual !== "finished" && <span className={`bash-shell-status ${visual}`}>{failureLabel || t(toolStateLabel[visual])}</span>}
+					{showToolOutcome(visual) && <span className={`bash-shell-status ${visual}`}>{failureLabel || t(toolStateLabel[visual])}</span>}
 					<button type="button" className={`bash-shell-copy${copied === "command" ? " copied" : ""}${copyError === "command" ? " copy-error" : ""}`} aria-label={t(copyError === "command" ? "copyFailed" : copied === "command" ? "copied" : "bashCopyCommand")} title={t("bashCopyCommand")} onClick={event => void copy("command", event.currentTarget.ownerDocument)}>{copied === "command" ? <FiCheck aria-hidden="true" /> : <FiCopy aria-hidden="true" />}{t(copyError === "command" ? "copyFailed" : copied === "command" ? "copied" : "bashCopyCommand")}</button>
 					<details className="bash-more-actions" onBlur={event => {
 						if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
@@ -295,10 +288,9 @@ function BashRow({ block, view, currentStep, onKill, revealed, searchTarget, mes
 						{state === "run" && !task && onKill && <button type="button" onClick={onKill}>{t("stop")}</button>}
 					</div>}
 				</div>
-				{executing && !backgroundOpen && <div className="bash-output-feedback">
+				{executing && feedback && !backgroundOpen && <div className="bash-output-feedback">
 					{online && <span className="tool-live-spinner" aria-hidden="true" />}
 					<span>{feedback}</span>
-					{clock && <span className="tool-live-clock">{clock}</span>}
 				</div>}
 			</section>
 			{history}

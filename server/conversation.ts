@@ -89,6 +89,9 @@ export interface Conversation {
 	/** Monotonic sequence for message_delta/tool_delta pushes of this conversation —
 	 *  a gap on the client triggers a get_state resync. */
 	deltaSeq: number;
+	/** Last write / edit argument preview sent on message_delta (epoch ms).
+	 *  Previews are cumulative, so intermediate deltas are coalesced by time. */
+	changePreviewAt?: number;
 	// PTYs do NOT live here: terminals are workspace-owned (see
 	// terminal-registry.ts). Deleting a conversation must never kill a shell.
 	// Per-conversation serialization caches. Message ids derive from

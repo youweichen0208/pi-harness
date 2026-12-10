@@ -1334,7 +1334,9 @@ export type ServerMessage =
 			seq: number;
 			messageId: string;
 			usage: { input: number; output: number; total: number } | null;
-			assistantMessageEvent: { type: string; contentIndex?: number; delta?: string; summaryDelta?: boolean; commandCall?: UiToolCallBlock };
+			assistantMessageEvent: { type: string; contentIndex?: number; delta?: string; summaryDelta?: boolean; /** Bounded draft of the call being generated (bash/bash_task command
+			 *  preview, or a parseable write/edit argument preview). The client
+			 *  replaces the block by call id; execution state comes from tool_status. */ toolCall?: UiToolCallBlock };
 	  }
 	/** A tool FINISHED executing (SDK tool_execution_end). Unlike toolResult
 	 *  snapshot messages, this arrives the moment the command exits — before

@@ -1,20 +1,40 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { FiCheckCircle, FiCircle, FiClock, FiMinusCircle, FiChevronRight } from "react-icons/fi";
 import { UiIcon } from "./UiIcon";
 import { useT } from "../i18n";
 import type { BackgroundCommand, EngineeringTodo, UiMessage } from "../types";
-import { elapsedLabel } from "../bash-presentation";
 
 const marks = { pending: FiCircle, completed: FiCheckCircle, in_progress: FiClock, cancelled: FiMinusCircle };
-const todoLabels = { pending: "todoPending", completed: "progressCompleted", in_progress: "taskStepCurrent", cancelled: "progressCancelled" } as const;
+export const todoLabels = { pending: "todoPending", completed: "progressCompleted", in_progress: "taskStepCurrent", cancelled: "progressCancelled" } as const;
+export type TodoStatus = keyof typeof marks;
+
+export function isTodoStatus(value: unknown): value is TodoStatus {
+	return typeof value === "string" && Object.hasOwn(marks, value);
+}
+
+function todoItems(value: unknown): EngineeringTodo["items"] | undefined {
+	return Array.isArray(value) && value.every(item => item && typeof item.id === "string" &&
+		typeof item.title === "string" && isTodoStatus(item.status) &&
+		(item.evidence === undefined || typeof item.evidence === "string")) ? value : undefined;
+}
 
 export function parseTodoItems(output: string): EngineeringTodo["items"] | undefined {
+	try { return todoItems(JSON.parse(output)?.items); } catch { /* Partial or legacy output stays available in tool details. */ }
+}
+
+/** A rejected update answers with the list as it is now; the chat shows that list instead of its JSON. */
+export function parseTodoConflict(output: string): { error: string; revision?: number; items: EngineeringTodo["items"] } | undefined {
 	try {
-		const items = JSON.parse(output)?.items;
-		if (Array.isArray(items) && items.every(item => item && typeof item.id === "string" &&
-			typeof item.title === "string" && Object.hasOwn(marks, item.status) &&
-			(item.evidence === undefined || typeof item.evidence === "string"))) return items;
-	} catch { /* Partial or legacy output stays available in tool details. */ }
+		const parsed = JSON.parse(output) as { error?: unknown; current?: { revision?: unknown; items?: unknown } } | null;
+		const items = todoItems(parsed?.current?.items);
+		if (typeof parsed?.error !== "string" || !items) return undefined;
+		return { error: parsed.error.trim(), revision: typeof parsed.current?.revision === "number" ? parsed.current.revision : undefined, items };
+	} catch { /* Other failures keep their plain error text. */ }
+}
+
+export function TodoStatusMark({ status }: { status: TodoStatus }) {
+	const Mark = marks[status];
+	return <span className={`todo-status-mark ${status}`} aria-hidden="true"><Mark /></span>;
 }
 
 export function TodoItems({ items }: { items: EngineeringTodo["items"] }) {
@@ -56,36 +76,41 @@ const commandLabels = {
 	foreground: "progressRunning", background: "progressBackgroundRunning", done: "progressCompleted", failed: "progressFailed",
 	interrupted: "progressInterrupted", timed_out: "progressTimeout", stopped: "progressStopped",
 } as const;
+/** The panel reuses the chat command status dots, so a command reads the same in both places. */
+const commandDots = {
+	foreground: "running", background: "background", done: "success",
+	failed: "failed", interrupted: "failed", timed_out: "failed", stopped: "cancelled",
+} as const;
 
 export function BackgroundList({ commands, messages }: { commands: BackgroundCommand[]; messages: UiMessage[] }) {
 	const t = useT();
 	const [open, setOpen] = useState(true);
-	const [now, setNow] = useState(Date.now);
 	const calls = useMemo(() => new Map(messages.filter(m => m.role === "assistant" && m.entryId).map(m => [m.entryId!, m])), [messages]);
-	const ticking = open && commands.some(command => command.state === "background");
-	useEffect(() => {
-		if (!ticking) return;
-		setNow(Date.now());
-		const timer = window.setInterval(() => setNow(Date.now()), 1000);
-		return () => clearInterval(timer);
-	}, [ticking]);
 	function row(command: BackgroundCommand) {
 		const message = command.assistantEntryId && calls.get(command.assistantEntryId);
 		const jump = message && message.content.some(b => b.type === "toolCall" && b.id === command.id && b.name === (command.nodeId ? "remote_exec" : "bash"));
 		const label = command.command?.replace(/\s+/g, " ").trim() || command.id;
-		const end = command.endedAt ?? (command.state === "background" || command.state === "foreground" ? now : undefined);
-		return <li key={command.id}>
-			{jump ? <button type="button" title={label} onClick={() => window.dispatchEvent(new CustomEvent("pi:jump-tool", { detail: { messageId: message.id, toolCallId: command.id } }))}>{label}</button> : <code title={label}>{label}</code>}
-			<small>{t(commandLabels[command.state])} · {command.nodeId ?? t("progressLocal")} · {end === undefined ? t("progressUnknownDuration") : elapsedLabel((end - command.startedAt) / 1000)}</small>
+		const active = command.state === "background" || command.state === "foreground";
+		const state = t(commandLabels[command.state]);
+		return <li key={command.id} data-state={command.state}>
+			<span className={`command-status-dot ${commandDots[command.state]}`} role="img" aria-label={state} title={state} />
+			<div className="task-command-body">
+				{jump ? <button type="button" title={label} onClick={() => window.dispatchEvent(new CustomEvent("pi:jump-tool", { detail: { messageId: message.id, toolCallId: command.id } }))}><span className={active ? "tool-live-flow" : undefined}>{label}</span><UiIcon name="external" /></button> : <code title={label}><span className={active ? "tool-live-flow" : undefined}>{label}</span></code>}
+				<small>{!active && command.state !== "done" && <span className="task-command-state">{state} · </span>}{command.nodeId ?? t("progressLocal")}</small>
+			</div>
 		</li>;
 	}
 	const running = commands.filter(command => command.state === "background");
 	const history = commands.filter(command => command.state !== "background");
 	return <section className="task-section task-background">
-		<button type="button" className="task-section-heading" aria-expanded={open} onClick={() => setOpen(!open)}><FiChevronRight className={open ? "open" : ""} />{t("progressBackground")}</button>
+		<button type="button" className="task-section-heading" aria-expanded={open} onClick={() => setOpen(!open)}>
+			<UiIcon name="squareTerminal" />{t("progressBackground")}
+			<span className="task-section-count">{running.length ? t("progressRunningCount", { count: running.length }) : null}</span>
+			<FiChevronRight aria-hidden="true" className={open ? "open" : ""} />
+		</button>
 		{open && !!running.length && <ul className="task-command-list">{running.map(row)}</ul>}
 		{open && !!history.length && <details className="task-command-history">
-			<summary>{t("taskCommandHistory")} ({history.length})</summary>
+			<summary><FiChevronRight aria-hidden="true" /><span>{t("taskCommandHistory")} ({history.length})</span></summary>
 			<ul className="task-command-list">{history.map(row)}</ul>
 		</details>}
 	</section>;

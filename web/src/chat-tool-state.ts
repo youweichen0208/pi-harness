@@ -42,6 +42,10 @@ export const toolStateLabel = {
 	finished: "toolFinishedLabel", skipped: "toolSkippedLabel", queued: "toolPendingLabel", unknown: "toolUnknownLabel",
 } as const;
 
+export function showToolOutcome(state: ChatToolState) {
+	return state === "failed" || state === "interrupted" || state === "cancelled" || state === "skipped" || state === "unknown";
+}
+
 export function autoOpenTool(state: ChatToolState) {
 	return state === "running" || state === "background" || state === "failed" || state === "interrupted";
 }

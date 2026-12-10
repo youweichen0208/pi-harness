@@ -32,7 +32,7 @@ try {
 	page.setDefaultTimeout(12000);
 	await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fixture`);
 	console.log("DBG", JSON.stringify(await page.evaluate(() => ({ live: !!document.querySelector('.process-group-live'), attr: document.querySelector('.bash-row')?.getAttribute('data-bash-live'), groupOpen: document.querySelector('.process-group')?.className, text: document.body.innerText }))));
-	await page.getByText(/No new output for|未收到新输出/).waitFor();
+	await page.getByText(/No new output yet|未收到新输出/).waitFor();
 	assert.equal(await page.locator(".bash-group").count(), 1);
 	assert.equal(await page.getByRole("button", { name: /在终端|terminal/i }).count(), 0);
 	assert.equal(await page.locator(".bash-detail-card button").count() > 0, true);
@@ -51,16 +51,16 @@ try {
 	await page.evaluate(() => window.renderCommand({lastOutputAt:Date.now(),liveOutput:'[2/104] next'}));
 	// 静默提示在收起行上；展开后由卡内 .bash-output-feedback 承担，两者互斥。
 
-	await page.getByText(/Receiving output|正在接收输出/).waitFor();
-	assert.equal(await page.locator(".bash-output-feedback .tool-live-spinner").count(), 1);
+	await page.locator(".bash-output-feedback").waitFor({state:"detached"});
+	assert.equal(await page.locator(".bash-output-feedback .tool-live-spinner").count(), 0);
 	await page.evaluate(() => window.renderCommand({connected:false}));
 	await page.getByText(/execution status unconfirmed|执行状态待确认/).first().waitFor();
 	assert.equal(await page.locator(".tool-live-spinner, .tool-live-clock").count(), 0);
 	await page.evaluate(() => window.renderCommand({lastOutputAt:undefined}, 'remounted'));
-	await page.getByText(/Waiting for output|等待输出/).first().waitFor();
+	await page.locator(".bash-row .tool-live-flow").first().waitFor();
 	await page.clock.install();
 	await page.evaluate(() => window.renderCommand({lastOutputAt:undefined, liveOutput:''}, 'first-output'));
-	await page.getByText(/Waiting for output|等待输出/).first().waitFor();
+	await page.locator(".bash-row .tool-live-flow").first().waitFor();
 	await page.clock.fastForward(31000);
 	await page.getByText(/部分命令会在结束时才输出|Some commands only print/).first().waitFor();
 	await page.evaluate(() => window.renderCommand({lastOutputAt:Date.now(),liveOutput:'received'}, 'first-output'));

@@ -59,7 +59,7 @@ try {
 	const send = payload => { seq += 1; socket.send(JSON.stringify({ ...payload, conversationId: baseline.conversationId, seq })); };
 
 	const draft = { type: 'toolCall', id: 't1', name: 'bash' };
-	const commandEvent = (type, commandCall) => send({ type: 'message_delta', messageId: live.id, usage: null, assistantMessageEvent: { type, contentIndex: 1, commandCall } });
+	const commandEvent = (type, toolCall) => send({ type: 'message_delta', messageId: live.id, usage: null, assistantMessageEvent: { type, contentIndex: 1, toolCall } });
 	commandEvent('toolcall_start', draft);
 	const queued = page.locator('.bash-row[data-tool-call-id="t1"][data-tool-state="queued"]');
 	await queued.locator('.bash-row-head').waitFor();

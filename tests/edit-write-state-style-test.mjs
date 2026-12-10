@@ -34,12 +34,12 @@ try {
 		await page.evaluate(tool=>window.renderState('done',tool),tool);await page.locator('.change-card.done').waitFor();const completed=await appearance();assert.equal(await page.locator(".change-live-status").count(),0);
 		for(const state of ['running','error']) {
 			await page.evaluate(({state,tool})=>window.renderState(state,tool),{state,tool});await page.locator(`.change-card.${state==='error'?'err':state}`).waitFor();
-			assert.equal(await page.locator('.change-live-status').count(),state==='running'?1:0);
+			assert.equal(await page.locator('.change-live-status').count(),0);
 			await page.evaluate(() => { document.documentElement.dataset.bubbleColor = 'lavender'; });
 			const colors = await readToolColors();
 			await page.evaluate(() => { document.documentElement.dataset.bubbleColor = 'mint'; });
 			assert.deepEqual(await readToolColors(), colors);
-			if(state==='running') assert.equal(await page.locator('.change-live-status').textContent(),tool==='edit'?'Editing':'Writing');
+			if(state==='running') assert.equal(await page.locator('.change-verb.tool-live-flow').count(),1);
 			const originalOnly=state==='error'&&tool==='edit';const actual=await appearance(originalOnly?'context':'add');await page.screenshot({path:join(tmpdir(),`pi-${tool}-${state}-${theme}.png`)});
 			if(originalOnly) { assert.equal(actual.font,completed.font); assert.equal(actual.color,completed.color); assert.notEqual(actual.background,completed.background); }
 			else assert.deepEqual(actual,completed,`${tool}/${state}/${theme}: diff appearance must match completion`);
