@@ -97,3 +97,7 @@ Evidence: revision 1 由用户消息「按设计做」（2026-12-09）批准；r
 - **与既有 #215 纠偏的重复已按方案 A′ 处理**：`engineering-todo.ts` 的 context 纠偏收窄为只覆盖 `engineering_todo`／`bash_task`／`remote_task`（跳过名单从 `tool-loop-guard.ts` 导出为单一来源），其余工具只由本护栏在工具结果里提示。
 - issue 建议 4 的真实模型 A/B（`dev/skill-eval/`）未做。
 - 工作区同时存在另一处进行中的改动（`server/protocol.ts`、`server/serialize.ts`、`web/src/message-delta.ts`、`docs/changes/write-edit-streaming.md` 等），非本次改动，未触碰。
+
+### #220 真实模型复核
+
+MiniMax-M4 在同一合成任务、同一两次空搜索历史下作出下一步工具选择。按 off/on/on/off 顺序，仅切换第二条结果末尾的真实护栏提示。开启时两次均扩大到项目根目录并改搜 migrat（各一次调用）；关闭时一次并行搜 migrat 和 config，一次扩大目录但再次搜 config_migrator。保留目前默认值与关闭开关。本次四个样本只测下一步决策，不能推断任务耗时或总体成功率。
