@@ -37,7 +37,7 @@ OpenAI 代理由 `server/openai-proxy.ts` 在服务启动时安装，默认关�
 
 输入框用量入口使用 SDK `getSessionStats()` 的当前上下文总量、窗口大小和累计 token 用量；每条 assistant 消息仍序列化其模型返回的 `input/cacheRead/cacheWrite/output`。弹窗只显示上下文窗口总量与缓存命中率，后者按 `cacheRead / (input + cacheRead + cacheWrite)` 计算。模型接口不返回「系统提示、工具、对话、附件」四类上下文精确值；`server/context-breakdown.ts` 保留归一化估算供协议数据使用，界面不展示分类估算。缓存数据不能推断服务商缓存失效的具体原因。
 
-同时：delta 活跃期（1.5s 内有增量）snapshot 降为**事件驱动检查点**——agent_settled / tool_execution_end 立即 flush，其余事件走 2s 兜底定时器（增量负责流畅度、快照只做边界校准）。单测：`tests/unit/message-delta.test.ts`。
+同时：delta 活跃期（1.5s 内有增量）snapshot 降为**事件驱动检查点**——agent_settled 立即 flush，tool_execution_end 立即推状态并在 60ms 内合并快照；纯文本和思考增量直接更新客户端，其他流式事件触发 2s 兜底（增量负责流畅度、快照只做边界校准）。单测：`tests/unit/message-delta.test.ts`。
 
 ### Codemode 持久展示记录
 

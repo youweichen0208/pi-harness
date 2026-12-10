@@ -176,7 +176,7 @@ const SNAPSHOT_INTERVAL_MS = 60;
 /** While assistant deltas are flowing, live rendering is carried by
  *  message_delta — full snapshots become pure reconciliation checkpoints, so
  *  send them on a slow event-driven cadence (see flushSnapshot call-sites:
- *  agent_settled / tool_execution_end always checkpoint immediately). */
+ *  agent_settled flushes immediately; tool boundaries share a short checkpoint). */
 const STREAMING_SNAPSHOT_INTERVAL_MS = 2000;
 /** Deltas newer than this keep the streaming (low-frequency) snapshot cadence. */
 const DELTA_ACTIVE_WINDOW_MS = 1500;
@@ -550,6 +550,7 @@ export class ClientSession {
 	/** Timestamp of the most recent message_delta push — while fresh, snapshots
 	 *  use the slower STREAMING_SNAPSHOT_INTERVAL_MS cadence. */
 	private lastDeltaAt = 0;
+	private snapshotDueAt = 0;
 	private sessionsTimer: ReturnType<typeof setTimeout> | null = null;
 	private version = 0;
 	/** Snapshot revision counter (see emitSnapshotNow / protocol snapshot_delta). */
@@ -1480,8 +1481,13 @@ export class ClientSession {
 		// Snapshot checkpoint policy: deltas carry live rendering during streaming;
 		// full snapshots are reconciliation checkpoints taken immediately at
 		// run/tool boundaries and on a slow timer otherwise.
-		if (event.type === "agent_settled" || event.type === "tool_execution_end") {
+		if (event.type === "agent_settled") {
 			this.flushSnapshot();
+		} else if (event.type === "tool_execution_end") {
+			this.scheduleSnapshot(SNAPSHOT_INTERVAL_MS);
+		} else if (event.type === "message_update" && (event.assistantMessageEvent.type === "text_delta" || event.assistantMessageEvent.type === "thinking_delta")) {
+			// These deltas are directly applicable. Structural events and get_state reconcile.
+			return;
 		} else {
 			this.scheduleSnapshot();
 		}
@@ -1512,12 +1518,17 @@ export class ClientSession {
 	private toolContentSeq = 0;
 	private metadataHashSnapshotMs = 0;
 	private collectingMetadataHash = false;
+	private skillCacheKey(): string {
+		const skills = this.conv.session.resourceLoader.getSkills().skills;
+		return createHash("sha256").update(JSON.stringify(skills.map(s => [s.name, s.filePath]))).digest("hex");
+	}
+
 	/** Serialize a persisted message with a STABLE id + cached object reference.
 	 *
 	 *  `contentKey` lets currentMessages() pass the key it already computed for
 	 *  this message: the identity is exactly the same string, but a big session
 	 *  re-walks every message twice per snapshot otherwise. */
-	private serializeCached(m: AgentMessage, entryId?: string, occurrence = 0, contentKey?: string): UiMessage | null {
+	private serializeCached(m: AgentMessage, entryId?: string, occurrence = 0, contentKey?: string, skillKey = this.skillCacheKey()): UiMessage | null {
 		const conv = this.conv;
 		const timings = this.timings;
 		const t0 = timings.enabled ? performance.now() : -1;
@@ -1564,7 +1575,7 @@ export class ClientSession {
 				}
 			}
 		}
-		const cacheKey = `${key}#${n}${toolRevision}#${JSON.stringify(conv.session.resourceLoader.getSkills().skills.map(s => [s.name, s.filePath]))}`;
+		const cacheKey = `${key}#${n}${toolRevision}#${skillKey}`;
 		const tl = timings.enabled ? performance.now() : -1;
 		const cached = conv.uiMessageCache.get(cacheKey);
 		if (tl >= 0) {
@@ -1633,11 +1644,12 @@ export class ClientSession {
 			conv.treeProjectionRevision = tree.revision;
 		}
 		const occurrences = new Map<string, number>();
+		const skillKey = this.skillCacheKey();
 		const projectedMessages = projectToolTextMessages(conv.session.agent.state.messages
 			.map((m) => {
 				const key = messageKey(m), index = occurrences.get(key) ?? 0; occurrences.set(key, index + 1);
 				const entryId = conv.treeEntryIds?.get(key)?.[index];
-				const value = this.serializeCached(m, entryId, index, key);
+				const value = this.serializeCached(m, entryId, index, key, skillKey);
 				// decorate() JSON-stringifies the tree metadata and re-reads the
 				// upstream entry on every call; with no metadata for an entry it
 				// could only return `{...message, entryId}`, which nothing reads.
@@ -2083,16 +2095,21 @@ export class ClientSession {
 		this.emitSnapshotNow(forceFull);
 	}
 
-	private scheduleSnapshot(): void {
+	private scheduleSnapshot(delay?: number): void {
 		for (const conv of this.convs.values()) if (this.handoffRequests.has(conv) && !this.handoffControllers.has(conv)) setImmediate(() => void this.tryHandoff(conv));
-		if (this.snapshotTimer || this.disposed) return;
+		if (this.disposed) return;
 		// During active streaming the deltas carry live rendering — full snapshots
 		// are just a periodic reconciliation checkpoint, so send them far less
 		// often (they serialize the whole session; big sessions made this path OOM).
-		const interval =
-			Date.now() - this.lastDeltaAt < DELTA_ACTIVE_WINDOW_MS
+		const interval = delay ?? (Date.now() - this.lastDeltaAt < DELTA_ACTIVE_WINDOW_MS
 				? STREAMING_SNAPSHOT_INTERVAL_MS
-				: SNAPSHOT_INTERVAL_MS;
+				: SNAPSHOT_INTERVAL_MS);
+		const due = Date.now() + interval;
+		if (this.snapshotTimer) {
+			if (due >= this.snapshotDueAt) return;
+			clearTimeout(this.snapshotTimer);
+		}
+		this.snapshotDueAt = due;
 		this.snapshotTimer = setTimeout(() => {
 			this.snapshotTimer = null;
 			this.emitSnapshotNow();
