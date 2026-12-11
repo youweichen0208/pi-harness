@@ -12717,7 +12717,7 @@ pre.wiki-mermaid-source-hidden > .fp-mermaid-preview { padding-bottom: 0; }
 /* Back to bottom: a round arrow on the composer's top edge, never over the transcript text. */
 :root .design-workspace .inputbar > .scroll-bottom { top: -14px; right: calc(max(var(--composer-gutter, 20px), calc((100% - var(--chat-max)) / 2)) + 14px); width: 28px; height: 28px; padding: 0; justify-content: center; border-radius: 50%; }
 :root .design-workspace .inputbar > .scroll-bottom svg { width: 14px; height: 14px; }
-:root .design-workspace .inputbar > .scroll-bottom { top: -34px; right: max(2px, calc(max(var(--composer-gutter, 20px), calc((100% - var(--chat-max)) / 2)) - 32px)); }
+:root .design-workspace .inputbar > .scroll-bottom { top: -34px; right: max(32px, var(--composer-gutter, 20px), calc((100% - var(--chat-max)) / 2)); }
 
 /* ---- Code search (⌘P): code / file-name modes, grouped hits, preview around the hit ---- */
 .cs-modal { display: flex; flex-direction: column; width: min(980px, 94vw); height: min(640px, 78vh); border: 1px solid var(--border); border-radius: var(--r-lg); background: var(--bg-elev2); box-shadow: 0 18px 60px color-mix(in srgb, var(--shadow-color) 45%, transparent); overflow: hidden; }
@@ -17876,7 +17876,7 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 
 /* Ordinary chat tools share one status palette across the Web and desktop shells. */
 :root {
-	--chat-tool-text: #707078;
+	--chat-tool-text: #63636b;
 	--chat-subtask-text: #64646c;
 	--chat-status-neutral: #a1a1a8;
 	--chat-row-hover: #e9ebee;
@@ -18660,4 +18660,102 @@ html[data-platform="win32"] :is(.settings-tab-label, .input-tools .chip, .reply-
 	--thinking-flow-image: linear-gradient(90deg, var(--chat-thinking-base) 33%, var(--chat-thought-text) 50%, var(--chat-thinking-base) 67%);
 	--thinking-flow-width: 300%;
 	--thinking-flow-duration: 2s;
+}
+
+.trace-meta, .trace-badge { color: var(--text-dim); font-size: 11px; }
+.trace-badge { padding: 1px 5px; background: var(--bg-elev2); border-radius: var(--r-sm); }
+.trace-conclusion { margin-block: 12px 8px; }
+.trace-conclusion > small { display: block; margin-block-end: 4px; color: var(--text-dim); font: 500 12px/16px var(--sans); }
+.command-duration { margin-inline-start: auto; white-space: nowrap; }
+:root .design-workspace .normal-chat-tools .generic-tool.tool-card { margin-block: 4px; border-radius: var(--r-md); }
+:root .design-workspace .normal-chat-tools .generic-tool.tool-card > .tool-card-head { box-sizing: border-box; min-height: 32px; padding: 1px 10px; }
+:root .design-workspace .normal-chat-tools .generic-tool.tool-card > .tool-card-content { padding: 6px 10px; }
+.normal-chat-tools .generic-tool .toolcall-parameters dl { gap: 4px 12px; }
+
+/* Shared dimensions keep actions aligned when a step changes state. */
+.normal-chat-tools {
+	--trace-rail: color-mix(in srgb, var(--text-dim) 34%, var(--bg));
+	--trace-error-border: color-mix(in srgb, var(--chat-tool-error) 42%, var(--bg));
+	--trace-error-bg: color-mix(in srgb, var(--chat-tool-error) 7%, var(--bg));
+	--trace-code-font: "JetBrains Mono", "SFMono-Regular", var(--mono);
+}
+:root .design-workspace .normal-chat-tools .msg :is(.tool-card, .transcript-tool, .bash-background-detail) {
+	border-radius: var(--r-md);
+}
+:root .design-workspace .normal-chat-tools .msg :is(.tool-card-head, .generic-tool.tool-card > .tool-card-head, .codemode-head) {
+	box-sizing: border-box; min-height: 36px; padding: 0 12px; align-items: center;
+}
+:root .design-workspace .normal-chat-tools .msg .tool-card-head > .change-card-toggle {
+	min-height: 34px; padding-inline: 0;
+}
+.normal-chat-tools .tool-card-actions { margin-inline-start: auto; align-items: center; }
+.normal-chat-tools :is(.tool-card pre, .tool-card code, .command-duration, .change-counts) { font-family: var(--trace-code-font); font-variant-numeric: tabular-nums; }
+.normal-chat-tools .trace-command-source > summary { cursor: pointer; padding: 6px 12px; color: var(--text-dim); font: 500 12px/18px var(--sans); }
+.normal-chat-tools .trace-command-source pre { max-width: 100%; overflow: auto; }
+:root .design-workspace .normal-chat-tools .process-group.open > .process-group-rows { border-inline-start: 1.5px solid var(--trace-rail); }
+:root .design-workspace .normal-chat-tools .msg .process-group.open .bash-row .command-status-dot {
+	display: grid; place-items: center; width: 14px; height: 14px; flex-basis: 14px; left: -22px;
+	box-shadow: 0 0 0 2px var(--bg);
+}
+:root .design-workspace .normal-chat-tools .msg .bash-row:has(.bash-background-detail) .command-status-dot { left: -34px; }
+.normal-chat-tools .command-status-dot > svg { width: 12px; height: 12px; stroke-width: 2.5; color: var(--bg); }
+:root .design-workspace .normal-chat-tools .msg .bash-row[data-tool-state="failed"] .bash-shell-card { border: 1px solid var(--trace-error-border); }
+:root .design-workspace .normal-chat-tools .msg .bash-row[data-tool-state="failed"] .bash-response-card { background: var(--trace-error-bg); }
+:root .design-workspace .normal-chat-tools .msg .bash-row .bash-failure-icon {
+	display: inline-flex; width: auto; flex: none; font: 600 12px/18px var(--sans); color: var(--chat-tool-error);
+}
+:root .design-workspace .normal-chat-tools .bash-shell-heading .bash-copy-error {
+	display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--chat-tool-error);
+}
+.normal-chat-tools .bash-copy-error svg { width: 14px; }
+:root .design-workspace .normal-chat-tools .msg .change-card:has(.change-path-text) .change-state.done { color: var(--accent); }
+.normal-chat-tools .msg-body > .tool-timeline::before { content: none; }
+.normal-chat-tools .change-card-toggle > .todo-progress { margin-inline-start: auto; }
+.normal-chat-tools .change-card-head > .change-raw.tool-card-actions { margin-inline-start: 0; }
+:root .design-workspace .normal-chat-tools .msg :is(.process-group-head, .toolcall-read-head, .read-group-head, .grep-summary-head, .tool-step-head, .change-group-head) {
+	min-height: 36px; padding-inline: 12px;
+}
+:root .design-workspace .normal-chat-tools .msg .change-card:has(.change-path-text) .change-state.done { --tool-icon-fg: var(--link); }
+:root .design-workspace .normal-chat-tools .msg :is(.process-group > .process-group-head, .toolcall-skill > .toolcall-read-head, .todo-tool-row .change-card-toggle) {
+	margin-inline: 0; width: 100%; max-width: 100%;
+}
+:root .design-workspace .normal-chat-tools .msg .tool-card-head > .change-card-toggle { flex: 1 1 auto; }
+/* Align the expanded card frame with the preceding tool icon. */
+.normal-chat-tools .msg-body > .transcript-tool.tool-card:has(.change-path-text) {
+	margin-inline-start: 12px;
+	width: calc(100% - 12px);
+}
+/* The 3px change marker plus this gutter meets the 36px header text inset. */
+.normal-chat-tools .change-card-body .diff-unified .changes-line-number {
+	flex-basis: max(33px, var(--diff-number-width));
+	width: max(33px, var(--diff-number-width));
+	padding-inline: 1px 0;
+	text-align: center;
+	font-variant-numeric: tabular-nums;
+}
+.normal-chat-tools .todo-tool-row > .task-outcomes { margin-inline: 12px; max-width: calc(100% - 24px); }
+:root .design-workspace .normal-chat-tools .msg .process-group-head > .process-group-chevron { margin-inline-start: auto; }
+:root .design-workspace .normal-chat-tools .process-group.open > .process-group-rows { margin-inline-start: calc(var(--command-tree-margin) + 12px); }
+:root .design-workspace .normal-chat-tools .msg .transcript-tool:is(.err, [data-tool-state="failed"]).tool-card { border: 1px solid var(--trace-error-border); }
+.normal-chat-tools .transcript-tool[data-tool-state="failed"] .toolcall-output { background: var(--trace-error-bg); }
+
+.trace-meta.trace-duration-slow { color: var(--chat-tool-warning); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.trace-conclusion .md .report-context-note { margin-block: 10px; border-inline-start: 2px solid var(--border); padding-inline-start: 10px; color: var(--text-dim); font-size: .92em; }
+
+.search-query-preview { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px/18px var(--mono); color: var(--text-dim); }
+.search-tool-card .trace-meta, .search-tool-card .trace-badge { flex: none; }
+.search-tool-args { display: grid; gap: 5px; min-width: 0; }
+.search-tool-args > div { display: flex; align-items: center; justify-content: space-between; color: var(--text-dim); font: 12px var(--mono); }
+.search-tool-args > code, .search-tool-results pre { display: block; margin: 0; padding: 7px 10px; border-radius: var(--r-sm); background: var(--bg-elev2); white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); }
+.search-tool-args > small { justify-self: start; padding: 2px 6px; background: var(--bg-elev2); border-radius: var(--r-sm); color: var(--text-dim); font: 11px/16px var(--mono); }
+.search-no-hits { display: flex; align-items: flex-start; gap: 8px; margin-block: 8px 2px; padding: 9px 10px; border: 1px solid var(--border-soft); border-radius: var(--r-md); background: var(--bg-elev); }
+.search-no-hits svg { flex: none; color: var(--text-dim); }
+.search-no-hits strong, .search-tool-results code { font-size: 13px; }
+.search-no-hits p, .search-tool-results p { margin: 3px 0; color: var(--text-dim); font: 12px/1.5 var(--sans); }
+.search-tool-results ul { margin: 8px 0 0; padding: 0; list-style: none; }
+.search-tool-results li { padding-block: 7px; border-top: 1px solid var(--border-soft); overflow-wrap: anywhere; }
+.search-tool-results summary { cursor: pointer; font-size: 12px; color: var(--link); }
+.search-tool-args .copy-btn, .search-tool-card .tool-card-actions .copy-btn {
+	position: static; opacity: 1; display: inline-flex; align-items: center; gap: 5px;
+	width: auto; min-height: 24px; padding: 2px 5px; color: var(--text-dim); font: 12px var(--sans);
 }

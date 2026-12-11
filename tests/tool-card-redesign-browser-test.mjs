@@ -201,12 +201,11 @@ try {
 	for (const lang of ['zh', 'en']) {
 		await page.evaluate(lang => localStorage.setItem('pi-harness:lang', lang), lang);
 		await page.reload();
-		const status = page.locator('.toolcall-status');
-		await status.waitFor();
+		const pending = page.locator('.generic-tool[data-tool-state="queued"]');
+		await pending.waitFor();
+		assert.equal(await pending.locator('.toolcall-status').count(), 0);
 		for (const width of [1440, 390]) {
 			await page.setViewportSize({width,height:900});
-			const layout = await status.evaluate(el => ({display:getComputedStyle(el).display,gap:getComputedStyle(el).gap,width:el.getBoundingClientRect().width}));
-			assert(['flex', 'inline-flex'].includes(layout.display)); assert.equal(layout.gap, '6px'); assert(layout.width > 20);
 			assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 		}
 	}

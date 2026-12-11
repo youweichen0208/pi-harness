@@ -244,13 +244,19 @@ app.post("/api/markdown-image", (req, res) => {
  * Content-Disposition: attachment so the browser saves it instead of
  * rendering. Path is validated against the workspace root either way.
  */
-app.get(["/api/tool-output", "/api/tool-output-list"], async (req, res) => {
+app.get(["/api/tool-output", "/api/tool-output-list", "/api/tool-search-schema"], async (req, res) => {
 	if (!originAllowed(req)) { res.status(403).end("Forbidden"); return; }
 	const { clientId, conversationId, toolCallId } = req.query;
 	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof toolCallId !== "string") { res.status(400).end("Invalid request"); return; }
 	try {
 		const cs = service.get(clientId);
 		if (!cs) { res.status(403).end("Output access denied"); return; }
+		if (req.path === "/api/tool-search-schema") {
+			const schema = typeof req.query.name === "string" && cs.searchToolSchema(conversationId, toolCallId, req.query.name);
+			if (!schema) { res.sendStatus(404); return; }
+			res.setHeader("Cache-Control", "no-store");
+			res.json(schema); return;
+		}
 		if (req.path === "/api/tool-output-list") {
 			res.json((await cs.listToolOutputs(conversationId, toolCallId)).map(({ id, name, default: isDefault }) => ({ id, name, default: isDefault }))); return;
 		}

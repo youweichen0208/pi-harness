@@ -29,6 +29,10 @@ import {
 	FiX,
 } from "react-icons/fi";
 import type { ToolStatus, UiMessage, UiTextBlock, UiToolCallBlock } from "../types";
+import { searchMatches, searchArguments } from "../tool-search-presentation";
+import { ToolSearchResults } from "./ToolSearchResults";
+import { TraceDuration, TraceMeta } from "./TraceMeta";
+import { emptyToolResult, summarizeTrace, traceDuration } from "../trace-groups";
 import { useChatT, useT } from "../i18n";
 import { Markdown } from "./Markdown";
 import { highlightLine, highlightLines, langFromPath } from "../hljs-lite";
@@ -77,18 +81,18 @@ export function ReadGroup({ items, wrap }: { items: { block: UiToolCallBlock; vi
 	const [manual, setOpen] = useState<boolean>();
 	const full = useContext(FullChatTools);
 	const states = items.map(({ view }) => chatToolState(view));
-	const paths = items.map(({ block }) => readPath(block.argumentsText) ?? block.name);
 	const state = groupToolState(states);
-	const open = manual ?? (full || autoOpenTool(state));
+	const summary = summarizeTrace(items.map(item => item.view));
+	const open = manual ?? (full || summary.empty > 0 || autoOpenTool(state));
 
 	if (items.length === 1) return <ToolCallBlock block={items[0].block} view={items[0].view} wrap={wrap} />;
-	return <div data-tool-state={state} className={`read-group ${state === "failed" ? "err" : state === "running" ? "run" : state === "success" ? "ok" : "idle"}`}>
-		<button type="button" className="read-group-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-			<span aria-hidden="true">{open ? "⌄" : "›"}</span><span className="read-group-icon" aria-hidden="true"><UiIcon name="file" /></span>
-			<strong className={state === "queued" || state === "running" ? "tool-live-flow" : undefined}>{t("readFiles", { n: items.length })}</strong>
-			<span className="read-group-paths" title={paths.join("\n")}>{paths.map((path) => path.split("/").slice(-2).join("/")).join(", ")}</span>
+	return <div data-tool-state={state} className={`read-group transcript-tool generic-tool${open ? " tool-card" : ""} ${state === "failed" ? "err" : state === "running" ? "run" : state === "success" ? "ok" : "idle"}`}>
+		<ToolCardHeader open={open} onToggle={() => setOpen(!open)}>
+			<span className="read-group-icon" aria-hidden="true"><UiIcon name="file" /></span>
+			<span className={`change-verb${state === "queued" || state === "running" ? " tool-live-flow" : ""}`}>{t("readFiles", { n: items.length })}</span>
+			<TraceMeta summary={summary} showDuration={false} />
 			{showToolOutcome(state) && <span className="read-group-status">{t(toolStateLabel[state])}</span>}
-		</button>
+		</ToolCardHeader>
 		{open && <div className="read-group-items">{items.map(({ block, view }) => <ToolCallBlock key={block.id} block={block} view={view} wrap={wrap} />)}</div>}
 	</div>;
 }
@@ -515,6 +519,12 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const todoPlainError = todoFailed && !todoConflict && !!output.trim() && !output.includes("\n") ? output.trim() : undefined;
 	const completedTodos = todoItems?.filter(item => item.status === "completed").length ?? 0;
 	const todoEmpty = isTodo && done && !isError && action === "get" && output.trim() === "null";
+	const search = block.name === "tool_search";
+	const queryArgs = useMemo(() => search ? searchArguments(block.argumentsText) : undefined, [search, block.argumentsText]);
+	const matches = useMemo(() => search && view.result && !isError && !truncated ? searchMatches(output) : undefined,
+		[search, view.result, isError, truncated, output]);
+	const searchTime = search ? traceDuration(view) : undefined;
+	const empty = !search && toolRow && !isTodo && emptyToolResult(view.result);
 	const groupedTodo = block.groupedTodo === true;
 	const rowLabel = isTodo ? t(groupedTodo ? "todoUpdateItem" : todoActions.get(action) ?? "progressTodo")
 		: block.name === "session_request_history" ? t("readRequestHistory") : block.name;
@@ -565,7 +575,11 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	// the two views can never drift apart.
 	const argsBlock = block.argumentsText && (!targetPath || zoomed) && (!compactBash || fullCommand || zoomed) ? (
 				<div className="toolcall-args">
-					{toolRow || browser || acpDelegate ? <ToolArguments text={block.argumentsText} /> : targetPath ? (
+					{queryArgs ? <div className="search-tool-args">
+						<div><span>query</span><CopyButton text={queryArgs.query} description={t("searchCopyQuery")} label /></div>
+						<code>{queryArgs.query}</code>
+						{queryArgs.limit !== undefined && <small>limit: {queryArgs.limit}</small>}
+					</div> : toolRow || browser || acpDelegate ? <ToolArguments text={block.argumentsText} /> : targetPath ? (
 						<button type="button" className="toolcall-read-path" title={targetPath} onClick={() => setZoomed(true)}>{displayReadPath(targetPath)}</button>
 					) : block.name === "bash" && block.argumentsText.startsWith("{") ? (
 						<div className="bash-command-preview"><TerminalCommand args={block.argumentsText} cwd={cwd} /></div>
@@ -586,7 +600,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const fullOutputError = (view.result?.details as { fullOutputError?: string } | undefined)?.fullOutputError;
 	const outputActions = (
 		<div className="tool-card-actions">
-			<CopyButton text={output} description={t("bashCopyOutput")} />
+			<CopyButton text={output} description={t(search ? "searchCopyResults" : "bashCopyOutput")} />
 			{view.result?.toolOutputUrl ? <ToolOutputDownload url={view.result.toolOutputUrl} compact iconOnly={toolRow} /> : done && !truncated &&
 				<button type="button" aria-label={t("toolOutputDownload")} title={t("toolOutputDownload")} onClick={() => downloadTextOutput(output, jsonPreview !== null)}><FiDownload aria-hidden="true" /></button>}
 		</div>
@@ -611,7 +625,9 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 				<a href={url} target="_blank" rel="noreferrer" className="tool-result-image" aria-label={t("zoomCode")}><img src={url} alt={targetPath || t("toolResultImage")} loading="lazy" /></a>
 				<div className="tool-image-actions"><a href={url} download={`generated-${index}.png`}>{t("downloadImage")}</a></div>
 			</div>)}
-			{output.length > 0 && !imageReadNotice && (block.name === "bash" ? bashRun && bashView === "steps" ? <BashSteps run={bashRun} wrap={lineWrap} /> : bashDiagnostics.length > 0 ? <BashFailure diagnostics={bashDiagnostics} output={output} wrap={lineWrap} /> : <BashOutput output={output} wrap={lineWrap} cwd={differentCommandDirectory(block.argumentsText, cwd) ?? ""} searchOutput={searchOutputKind(block.argumentsText)} command={commandDisplay?.command ?? ""} /> : block.skill && readCard && isMarkdown && !isError ? <SkillReadPreview path={block.skill.path} source={output} lines={outputLines.length} /> : (
+			{empty && output.trim() && <small className="trace-meta">{output.trim()}</small>}
+			{matches && <ToolSearchResults matches={matches} raw={output} outputUrl={view.result?.toolOutputUrl} />}
+			{!matches && !empty && output.length > 0 && !imageReadNotice && (block.name === "bash" ? bashRun && bashView === "steps" ? <BashSteps run={bashRun} wrap={lineWrap} /> : bashDiagnostics.length > 0 ? <BashFailure diagnostics={bashDiagnostics} output={output} wrap={lineWrap} /> : <BashOutput output={output} wrap={lineWrap} cwd={differentCommandDirectory(block.argumentsText, cwd) ?? ""} searchOutput={searchOutputKind(block.argumentsText)} command={commandDisplay?.command ?? ""} /> : block.skill && readCard && isMarkdown && !isError ? <SkillReadPreview path={block.skill.path} source={output} lines={outputLines.length} /> : (
 				<div className={`toolcall-output${readCard ? " toolcall-read-card tool-card" : ""}`}>
 					{readCard && <div className="read-card-head tool-card-head">
 						<UiIcon name="file" />
@@ -692,7 +708,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 	const bodyContent = (<>{todoArgsBlock ?? argsBlock}{bodyRest}</>);
 
 	return (
-		<div data-tool-state={visual} data-tool-call-id={browser || toolRow ? block.id : undefined} className={browser ? "change-card browser-progress" : toolRow ? `change-card transcript-tool${isTodo ? " todo-tool-row" : ""} ${statusClass}${open && !(todoItems || todoEmpty) ? " tool-card" : ""}` : `toolcall ${block.name === "read" ? `toolcall-read${block.skill ? " toolcall-skill" : ""}` : ""} ${statusClass} ${block.name === "bash" ? "toolcall-bash" : ""} ${bashRun ? "toolcall-steps" : ""} ${bashDiagnostics.length ? "toolcall-diagnostics" : ""} ${quietDelegate ? "toolcall-delegate-quiet" : ""}`} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
+		<div data-tool-state={visual} data-tool-call-id={browser || toolRow ? block.id : undefined} className={browser ? "change-card browser-progress" : toolRow ? `change-card transcript-tool generic-tool${search ? " search-tool-card" : ""}${isTodo ? " todo-tool-row" : ""} ${statusClass}${open && !(todoItems || todoEmpty) ? " tool-card" : ""}` : `toolcall ${block.name === "read" ? `toolcall-read${block.skill ? " toolcall-skill" : ""}` : ""} ${statusClass} ${block.name === "bash" ? "toolcall-bash" : ""} ${bashRun ? "toolcall-steps" : ""} ${bashDiagnostics.length ? "toolcall-diagnostics" : ""} ${quietDelegate ? "toolcall-delegate-quiet" : ""}`} onMouseEnter={() => notifyToolHover(block.id)} onMouseLeave={() => notifyToolHover(null)}>
 			{browser ? <>
 				<button type="button" className="tool-step-head" aria-expanded={open} onClick={() => setOpen(!open)}>
 					<FiGlobe className="browser-step-icon" aria-hidden="true" />
@@ -708,8 +724,12 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 					{statusLabel && <span className="toolcall-status">{running && <RunningIndicator />}{statusLabel}{exitHint && <em className="toolcall-exit">{exitHint}</em>}</span>}
 					{open && output && !todoItems && !todoEmpty && outputActions}
 				</>}>
-						<span className={`change-state ${statusClass === "ok" ? "done" : statusClass}`} aria-hidden="true"><span className="change-state-icon">{isTodo ? <UiIcon name="checklist" /> : toolIcon(block.name)}</span></span>
+						<span className={`change-state ${statusClass === "ok" ? "done" : statusClass}`} aria-hidden="true"><span className="change-state-icon">{isTodo ? <UiIcon name="checklist" /> : search ? <UiIcon name="search" /> : toolIcon(block.name)}</span></span>
 						<span className={`change-verb ${isTodo ? "todo-action-label" : ""} ${activityClass ?? ""}`} title={isTodo ? rowLabel : block.name}>{rowLabel}</span>
+						{search && !open && queryArgs && <span className="search-query-preview" title={queryArgs.query}>{queryArgs.query}</span>}
+						{matches && <small className="trace-badge">{matches.length ? t(matches.length === 1 ? "searchOneHit" : "searchHitCount", { n: matches.length }) : t("traceEmpty")}</small>}
+						{searchTime !== undefined && <TraceDuration ms={searchTime} />}
+						{empty && <small className="trace-badge" title={output.trim()}>{t("traceEmpty")}</small>}
 						{todoItems && (groupedTodo || action !== "get") && <TodoProgress done={completedTodos} total={todoItems.length} />}
 						{todoEmpty && <small className="todo-row-count">{t("todoNoList")}</small>}
 						{!isTodo && action && <code title={action}>{action}</code>}
@@ -722,7 +742,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 					{statusClass === "run" ? <RunningIndicator /> : statusClass === "err" ? "✗" : readNotExecuted ? "−" : null}
 				</span>
 				<span className="toolcall-read-icon" aria-hidden="true"><UiIcon name={imageReadNotice ? "image" : "file"} /></span>
-				<span className="toolcall-read-title"><span className={activityClass}>{readLabel}</span><code title={block.skill?.name ?? targetPath}>{block.skill && <FiSquare className="skill-badge-icon" aria-hidden="true" />}<span>{block.skill ? block.skill.name : toolPathLabel(displayReadPath(targetPath))}</span></code></span>
+				<span className="toolcall-read-title"><span className={activityClass}>{readLabel}</span><code title={block.skill?.name ?? targetPath}>{block.skill && <FiSquare className="skill-badge-icon" aria-hidden="true" />}<span>{block.skill ? block.skill.name : toolPathLabel(displayReadPath(targetPath), displayReadPath(cwd))}</span></code></span>
 				{readStats && <span className="toolcall-read-stats">{readStats}</span>}
 			</button>
 			) : (
@@ -770,7 +790,7 @@ function RegularToolCallBlock({ block, view, wrap = true }: ToolCallBlockProps) 
 				</div>
 			)}
 			{nestedCalls?.calls.filter(call => call.skill).map(call => <details key={call.id} className="tool-nested-call" data-parent-tool-call-id={block.id}>
-				<summary>◇ {t("skillRead")} · {call.skill!.name} · {call.status === "unfinished" ? (view.result || !view.streaming ? t("cancelled") : t("running")) : call.status === "error" ? t("error") : t("ok")}</summary>
+				<summary>◇ {t("skillRead")} · {call.skill!.name} · {call.status === "unfinished" ? (view.result || !view.streaming ? t("cancelled") : t("running")) : call.status === "error" ? t("error") : t("done")}</summary>
 				<code>{call.skill!.path}</code><pre>{call.argumentsText}</pre>{call.error && <p>{call.error}</p>}
 			</details>)}
 			{zoomed && (

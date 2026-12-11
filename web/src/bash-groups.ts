@@ -1,10 +1,17 @@
 import type { UiContentBlock, UiMessage } from "../../server/protocol.js";
 
+import { cardStage } from "./trace-groups.js";
+
 export const KNOWLEDGE_TOOLS = new Set(["knowledge_sources", "source_list", "source_search", "source_read", "knowledge_investigate", "knowledge_write", "source_report"]);
 
 function groupKind(block: UiContentBlock): string | undefined {
 	if (block.type === "toolCall" && typeof block.name === "string" && KNOWLEDGE_TOOLS.has(block.name)) return "knowledge";
-	return isProcessBlock(block) ? "process" : undefined;
+	if (block.type === "toolCall" && block.name === "grep") return cardStage("grep");
+	if (isProcessBlock(block)) return "process";
+	if (block.type !== "toolCall" || typeof block.name !== "string") return undefined;
+	if (block.name === "read" && !block.skill) return "read";
+	if (block.name === "edit" || block.name === "write") return "edit";
+	return cardStage(block.name, block.skill);
 }
 
 /** Tools rendered as rows of the shared process list (3a): commands and searches.

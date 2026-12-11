@@ -63,7 +63,7 @@ try {
 	await page.locator('.toolcall-read').waitFor();
 	assert.equal(await page.locator('.toolcall-read').evaluate(el => el.closest('.tool-timeline') === null), true, 'read rows have no timeline line or completion dot');
 	assert.equal(await page.locator('.process-group').count(), 0, 'a lone read renders outside any command group');
-	assert.equal(await page.locator('.read-group-head,.read-file-head').count(), 0, 'single read has no redundant nested rows');
+	assert.equal(await page.locator('.read-group > .tool-card-head > .change-card-toggle,.read-file-head').count(), 0, 'single read has no redundant nested rows');
 	assert.equal(await page.locator('.toolcall-read .read-download,.toolcall-read .toolcall-output').count(), 0, 'image read hides full output download and redundant notice');
 	assert.equal(await page.locator('.toolcall-read .tool-image-actions a').count(), 1);
 	assert.equal(await page.locator('.toolcall-read-title code').textContent(), 'scratch/preview.png');

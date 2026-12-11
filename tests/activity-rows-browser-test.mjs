@@ -51,7 +51,7 @@ try {
 		assert.equal(await command.getAttribute('aria-expanded'), 'false');
 		for (const width of [1280, 375, 320]) for (const theme of ['light', 'dark']) {
 			await page.setViewportSize({ width, height: 900 });
-			await page.evaluate(theme => document.documentElement.setAttribute('data-appearance', theme), theme);
+			await page.evaluate(theme => { document.documentElement.dataset.appearance = theme; document.documentElement.dataset.theme = theme === 'dark' ? 'graphite' : 'warm'; }, theme);
 			const heads = [
 				page.locator('.process-group:has([data-tool-call-id="spacing-0"]) > button'),
 				page.locator('.toolcall-read-head:has(code[title="/repo/test_photos.py"])'),
@@ -65,7 +65,7 @@ try {
 			const gaps = centers.slice(1).map((y, i) => y - centers[i]);
 			const titles = await Promise.all(heads.map(head => head.locator('.process-group-summary, .toolcall-read-title, .todo-action-label').boundingBox()));
 			assert(titles.every(title => Math.abs(title.x - titles[0].x) < 1), `mixed activity titles: ${titles.map(title => title.x)}`);
-			assert(gaps.every(gap => Math.abs(gap - 32) < 1), `mixed activity spacing: ${gaps}`);
+			assert(gaps.every(gap => Math.abs(gap - 40) < 1), `mixed activity spacing: ${gaps}`);
 			const nextSkill = page.locator('.toolcall-skill > button').nth(1);
 			const commandBox = await command.boundingBox(), skillBox = await nextSkill.boundingBox();
 			assert(Math.abs(skillBox.y - commandBox.y - commandBox.height - 4) < 1, 'skill follows command without extra margin');
@@ -80,7 +80,7 @@ try {
 			assert((await skill.boundingBox()).height >= 28);
 			assert((await command.boundingBox()).height >= 28);
 			const head = await command.boundingBox(), arrow = await command.locator('.process-group-chevron').boundingBox();
-			assert(head.x + head.width - arrow.x - arrow.width <= 9, 'chevron is right-aligned');
+			assert(head.x + head.width - arrow.x - arrow.width <= 13, 'chevron is right-aligned');
 			assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 			for (const metric of await contrastRatios(page, '.process-group-summary')) assert(metric.ratio >= 4.5, JSON.stringify(metric));
 			for (const metric of await contrastRatios(page, '.process-group-chevron')) assert(metric.ratio >= 3, JSON.stringify(metric));

@@ -4,7 +4,7 @@ import type { BackgroundCommand, UiMessage } from "../../server/protocol.js";
 interface ToolEvidence {
 	background?: BackgroundCommand;
 	result?: UiMessage;
-	status?: { running?: boolean; isError: boolean };
+	status?: { running?: boolean; isError: boolean; toolName?: string; exitCode?: number };
 	streaming: boolean;
 	abandoned?: boolean;
 	liveOutput?: string;
@@ -22,9 +22,12 @@ export function chatToolState(view: ToolEvidence) {
 		case "timed_out":
 		case "failed": return "failed";
 	}
-	if (view.result) return view.result.isError ? "failed" : "success";
+	if (view.result) {
+		const exitCode = (view.result.details as { exitCode?: number } | undefined)?.exitCode ?? view.status?.exitCode;
+		return view.result.isError || view.result.toolName === "bash" && typeof exitCode === "number" && exitCode !== 0 ? "failed" : "success";
+	}
 	if (view.status?.running) return "running";
-	if (view.status) return view.status.isError ? "failed" : "finished";
+	if (view.status) return view.status.isError || view.status.toolName === "bash" && !!view.status.exitCode ? "failed" : "finished";
 	if (view.abandoned) return view.liveOutput ? "interrupted" : "skipped";
 	if (view.streaming && view.liveOutput) return "running";
 	return view.streaming ? "queued" : "unknown";

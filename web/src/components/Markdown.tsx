@@ -1,5 +1,6 @@
 import { useChangeLinks } from "../changes-context";
 import { remarkChangeLinks } from "../remark-change-links";
+import { remarkReportContext } from "../remark-report-context";
 import { remarkTextHighlight } from "../remark-text-highlight";
 import { createContext, useContext, useState, memo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
@@ -86,6 +87,7 @@ function withHeadingNote(children: ReactNode): ReactNode {
 
 const headingNotes: Components = Object.fromEntries((["h1", "h2", "h3", "h4"] as const).map(Tag => [Tag, ({ node: _node, children, ...props }: JSX.IntrinsicElements["h2"] & { node?: unknown }) => <Tag {...props}>{withHeadingNote(children)}</Tag>]));
 
+export const ReportConclusion = createContext(false);
 export const ReplyDocument = createContext(false);
 
 const replyComponents: Components = {
@@ -101,10 +103,11 @@ const replyComponents: Components = {
 
 export function MarkdownBody({ text, imageSrc, sourceLines, fileLinks }: MarkdownProps) {
 	const reply = useContext(ReplyDocument);
+	const report = useContext(ReportConclusion);
 	const changes = useChangeLinks();
 	const links = changes && !sourceLines ? [...remarkPlugins, remarkChangeLinks(changes.files.map(file => file.path))] : remarkPlugins;
 	return (
-		<ReactMarkdown remarkPlugins={links} rehypePlugins={rehypePlugins} components={{ ...(reply ? replyComponents : {}), pre: ({ children, ...props }) => <PreWithCopy {...props} fileLinks={fileLinks}>{children}</PreWithCopy>, li: RouteListItem, a: ({ node: _node, href, children, ...props }) => {
+		<ReactMarkdown remarkPlugins={report && reply && !sourceLines ? [...links, remarkReportContext] : links} rehypePlugins={rehypePlugins} components={{ ...(reply ? replyComponents : {}), pre: ({ children, ...props }) => <PreWithCopy {...props} fileLinks={fileLinks}>{children}</PreWithCopy>, li: RouteListItem, a: ({ node: _node, href, children, ...props }) => {
 			const pr = /^https?:\/\/github\.com\/[^/]+\/[^/]+\/pull\/(\d+)(?:[?#].*)?$/.exec(href ?? "");
 			return <a {...props} href={href} className={pr ? "pr-reference" : undefined} onClick={event => {
 				if (href?.startsWith("#pi-evidence=")) {

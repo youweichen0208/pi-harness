@@ -1,3 +1,5 @@
+import { TraceMeta } from "./TraceMeta";
+import type { summarizeTrace } from "../trace-groups";
 import { autoOpenTool, FullChatTools, groupToolState, toolStateLabel } from "../chat-tool-state";
 import { useContext, useEffect, useState, type ReactNode } from "react";
 import { FiChevronRight } from "react-icons/fi";
@@ -8,7 +10,7 @@ export { emptyProcessStats, type ProcessStats } from "../process-stats";
 
 /** One collapsible list per stretch of thinking/commands/reads between paragraphs.
  * Open while its turn is still on it or after a failure; rows stay mounted so jumps and search can reveal them. */
-export function ProcessGroup({ stats, currentCommandId, connected = true, children }: { connected?: boolean; stats: ProcessStats; currentCommandId?: string; children: ReactNode }) {
+export function ProcessGroup({ stats, trace, currentCommandId, connected = true, children }: { trace: ReturnType<typeof summarizeTrace>; connected?: boolean; stats: ProcessStats; currentCommandId?: string; children: ReactNode }) {
 	const t = useChatT();
 	const [manual, setManual] = useState<boolean | null>(null);
 	const single = stats.commands === 1 && !stats.searches && !stats.failed && !stats.skipped;
@@ -19,7 +21,7 @@ export function ProcessGroup({ stats, currentCommandId, connected = true, childr
 	const allFailed = failures > 0 && failures === stats.toolStates.length;
 	const partialFailure = failures > 0 && !allFailed;
 	const state = running ? "running" : background ? "background" : groupToolState(stats.toolStates);
-	const open = manual ?? (full || autoOpenTool(state) || failures > 0 || state === "cancelled");
+	const open = manual ?? (full || trace.empty > 0 || autoOpenTool(state) || failures > 0 || state === "cancelled");
 	// 收起的组只有一行摘要，行里那句「已有 30s 未收到新输出」就看不见了。命令行把自己的
 	// 实时反馈挂在 data-bash-live 上（见 BashGroup），这里用 MutationObserver 把它镜像到
 	// 组头：静默提示是计时器推出来的、不伴随用户操作，靠事件监听会漏掉。
@@ -58,7 +60,7 @@ export function ProcessGroup({ stats, currentCommandId, connected = true, childr
 	const commandLabel = stats.commands > 0;
 	const commandFlow = commandLabel && connected && (running > 0 || background > 0 || state === "queued");
 	if (!connected && (running || background)) summary = t("bashConnectionLost");
-	const activeTitle = stats.running || (legacyState === "ok" && currentCommandId !== undefined && stats.toolIds.includes(currentCommandId));
+	const activeTitle = stats.running || (legacyState === "ok" && !stats.continued && stats.live && currentCommandId !== undefined && stats.toolIds.includes(currentCommandId));
 	const [lastActiveId, setLastActiveId] = useState<string>();
 	const activeId = currentCommandId && stats.toolIds.includes(currentCommandId) ? currentCommandId : undefined;
 	useEffect(() => {
@@ -69,7 +71,9 @@ export function ProcessGroup({ stats, currentCommandId, connected = true, childr
 		<button type="button" className={`process-group-head${single ? " single-head" : ""}`} aria-expanded={open} onClick={() => setManual(!open)}>
 			<span className="process-group-icon" aria-hidden="true"><LuSquareTerminal /></span>
 			<span className={`process-group-summary${activeTitle ? " streaming-color" : ""}`}><span key={completedId} className={commandLabel ? `command-activity-label${completedId ? " command-completed-label" : ""}` : undefined}>{commandFlow ? <span className="tool-live-flow">{summary}</span> : summary}</span></span>
-			{partialFailure && <span className="process-count failed">{t("bashGroupFailed", { n: failures })}</span>}
+			{!commandLabel && <small className="trace-meta">{t("traceSearchStage")}</small>}
+			{!commandLabel && (running > 0 || background > 0 || allFailed || trace.count === 1) && <small className="trace-meta">{t("traceCalls", { n: trace.count })}</small>}
+			<TraceMeta showDuration={!commandLabel} online={connected} summary={trace} />
 			{!open && connected && rowFeedback && <span className={`process-group-live${commandLabel ? " command-activity-label" : ""}`}>{rowFeedback}</span>}
 			<FiChevronRight className="process-group-chevron" aria-hidden="true" />
 		</button>

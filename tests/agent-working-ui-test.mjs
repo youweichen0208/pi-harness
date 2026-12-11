@@ -167,10 +167,10 @@ const reads={id:'reads',role:'assistant',model:'glm-5.3',content:[
 ]};
 const skillOutput='---\nname: grilling\ndescription: Ask hard questions\n---\n# Usage\n'+Array.from({length:14},(_,i)=>`Line ${i+1}`).join('\n');
 emit({messages:[messages[4],reads,{id:'read-result-one',role:'toolResult',toolCallId:'read-one',content:[{type:'text',text:skillOutput}]},{id:'read-result-two',role:'toolResult',toolCallId:'read-two',content:[{type:'text',text:'# Note'}]}],isStreaming:false,streamingMessage:null});
-await page.locator('.read-group-head',{hasText:'读取 2 个文件'}).waitFor();
+await page.locator('.read-group > .tool-card-head > .change-card-toggle',{hasText:'读取 2 个文件'}).waitFor();
 assert.equal(await page.locator('.read-group .toolcall:visible').count(),0);
 await page.mouse.move(0,0);
-await page.locator('.read-group-head').click();
+await page.locator('.read-group > .tool-card-head > .change-card-toggle').click();
 assert.equal(await page.locator('.read-file-row:visible').count(),0);
 assert.equal(await page.locator('.read-group .toolcall:visible').count(),2);
 assert.equal(await page.locator('.toolcall-args pre',{hasText:'{"path"'}).count(),0,'read arguments do not expose JSON');

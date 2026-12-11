@@ -16,8 +16,14 @@ export function displayReadPath(path: string): string {
 }
 
 /** Keep short paths recognizable while fitting long paths into a tool row. */
-export function toolPathLabel(path: string): string {
-	return path.length > 32 ? path.split(/[\\/]/).filter(Boolean).at(-1) ?? path : path;
+export function toolPathLabel(path: string, cwd = ""): string {
+	if (path.length <= 32) return path;
+	const normalized = path.replaceAll("\\", "/");
+	const root = cwd.replaceAll("\\", "/").replace(/\/$/, "");
+	const parts = normalized.split("/").filter(Boolean);
+	if (parts.length <= 2) return path;
+	const prefix = root && normalized.startsWith(root + "/") ? root.split("/").at(-1) : undefined;
+	return [prefix, "…", ...parts.slice(-2)].filter(Boolean).join("/");
 }
 
 /** Read results end with a bracketed hint from the tool ("[Showing lines 12-40

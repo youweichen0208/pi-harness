@@ -90,7 +90,7 @@ try {
 	// A background command can outlive both its tool result and its assistant turn.
 	const bg = bash('background-id', 'echo background');
 	const task = { id: bg.id, command: 'echo background', startedAt: time, output: 'existing output', cwd };
-	for (const [state, visual, label] of [['background', 'background', '执行命令'], ['interrupted', 'interrupted', '执行中断'], ['stopped', 'cancelled', '已取消']]) {
+	for (const [state, visual, label] of [['background', 'background', '执行命令'], ['interrupted', 'interrupted', 'Interrupted'], ['stopped', 'cancelled', 'Cancelled']]) {
 		await send([user('bg-user', '后台任务'), assistant('bg-assistant', bg), result(bg)], { backgroundCommands: [{ ...task, state }] });
 		const header = page.locator(`.process-group[data-tool-state="${visual}"] > button`);
 		await header.waitFor();
@@ -99,11 +99,19 @@ try {
 	}
 	// The outer Read group exposes a failure even if another file succeeded.
 	const reads = ['one', 'two', 'three'].map(id => ({ id, type: 'toolCall', name: 'read', argumentsText: JSON.stringify({ path: `/workspace/${id}.ts` }) }));
-	const readTranscript = [user('read-user', '读取三个文件'), assistant('read-assistant', ...reads), ...reads.map(call => ({ ...result(call), toolName: 'read' }))];
+	const readTranscript = [user('read-user', '读取三个文件'), assistant('read-assistant', ...reads), ...reads.map(call => ({ ...result(call), toolName: 'read', durationMs: 49 }))];
 	await send(readTranscript);
-	const readGroup = page.locator('.read-group-head');
+	const readGroup = page.locator('.read-group > .tool-card-head > .change-card-toggle');
 	await readGroup.waitFor();
-	assert.match(await readGroup.innerText(), /3/);
+	assert.equal((await readGroup.innerText()).trim(), '读取 3 个文件');
+	await readGroup.press('Enter');
+	assert.equal(await page.locator('.read-group-items .toolcall-read').count(), 3);
+	await readGroup.press('Space');
+	// Start a fresh group so the failure exercises its default disclosure.
+	await send([user('reset-read', '读取')]);
+	await readGroup.waitFor({ state: 'detached' });
+	await send(readTranscript);
+	await readGroup.waitFor();
 	assert.equal(await readGroup.getAttribute('aria-expanded'), 'false');
 	readTranscript.at(-1).isError = true;
 	await send(readTranscript);
@@ -119,6 +127,8 @@ try {
 	await describedHead.press('Enter');
 	assert.deepEqual(await page.locator('.bash-row-subtitle').allTextContents(), described.map((_, i) => '验证步骤 ' + i));
 	await page.locator('.bash-row-head').first().press('Space');
+	assert.equal(await page.locator('.bash-request-code').count(), 0);
+	await page.getByText('原始命令', { exact: true }).first().press('Enter');
 	assert.equal(await page.locator('.bash-request-code').first().innerText(), 'echo 0');
 	await context.grantPermissions(['clipboard-read', 'clipboard-write']);
 	await page.locator('.bash-shell-copy').first().click();
@@ -181,13 +191,13 @@ try {
 	assert.equal(await page.locator('.bash-row.ok .bash-row-icon').count(), 0, 'rows do not repeat the parent terminal icon');
 	assert.equal(await page.locator('.bash-row.ok .command-status-dot.success').count(), 4, 'every successful command owns a neutral status light');
 	const successDot = page.locator('.bash-row.ok .command-status-dot.success').first();
-	assert.deepEqual(await commandDotStyle(successDot), { color: 'rgb(22, 163, 74)', width: '6px', height: '6px', animation: 'none', transition: '0.15s, 0.15s', opacity: '1', label: '完成' });
+	assert.deepEqual(await commandDotStyle(successDot), { color: 'rgb(22, 163, 74)', width: '14px', height: '14px', animation: 'none', transition: '0.15s, 0.15s', opacity: '1', label: 'Done' });
 	const dotBox = await successDot.boundingBox();
 	const trackBox = await page.locator('.process-group.open .process-group-rows').first().boundingBox();
 	const labelBox = await page.locator('.bash-row-subtitle').first().boundingBox();
 	assert(Math.abs(dotBox.x + dotBox.width / 2 - trackBox.x - 0.5) <= 1);
-	assert.equal(labelBox.x - dotBox.x - dotBox.width, 12);
-	assert.equal(await successDot.getAttribute('title'), '完成');
+	assert.equal(labelBox.x - dotBox.x - dotBox.width, 8);
+	assert.equal(await successDot.getAttribute('title'), 'Done');
 	assert.equal(await page.locator('.bash-row.ok :is(.bash-row-title, .bash-row-sep, .bash-row-stats, .bash-extra-lines)').count(), 0, 'successful rows contain only the command');
 	// GPT-style rows: the chevron slot exists but stays invisible until hover/focus/expand.
 	const rowArrow = page.locator('.bash-row.ok .bash-row-content > svg').first();
@@ -195,7 +205,7 @@ try {
 	await page.mouse.move(1000, 900);
 	assert.equal(await rowArrow.evaluate(el => getComputedStyle(el).opacity), '1', 'the chevron follows the title');
 	const trackStyle = await page.locator('.process-group.open .process-group-rows').first().evaluate(el => { const style = getComputedStyle(el); return { width: style.borderLeftWidth, color: style.borderLeftColor, transition: style.transitionDuration }; });
-	assert.deepEqual(trackStyle, { width: '1px', color: 'rgb(229, 231, 235)', transition: '0.15s' }, 'command track uses the specified color and transition');
+	assert.deepEqual(trackStyle, { width: '1px', color: await page.locator('.process-group-rows').first().evaluate(el => {const probe=document.createElement('i'); probe.style.color='var(--trace-rail)'; el.append(probe); const color=getComputedStyle(probe).color; probe.remove(); return color;}), transition: '0.15s' }, 'command track uses the specified color and transition');
 	// 行列表贴着引导线：线到命令文字只留 14px（曾为 32px，用户反馈太宽）。
 	const indent = await page.evaluate(() => {
 		const rows = document.querySelector('.process-group.open .process-group-rows').getBoundingClientRect();
@@ -204,7 +214,7 @@ try {
 	});
 	assert(Math.abs(indent - 15) <= 1, `guide line to command text matches the reference spacing (got ${indent}px)`);
 	const cmd = page.locator('[data-tool-call-id="p2"] .bash-row-subtitle');
-	assert.equal(await cmd.textContent(), 'rg -n todo src');
+	assert.equal(await cmd.textContent(), 'rg');
 	assert.equal(await cmd.evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
 	assert.equal(await cmd.evaluate(el => getComputedStyle(el).textOverflow), 'ellipsis');
 	assert.match(await cmd.evaluate(el => getComputedStyle(el).fontFamily), /JetBrains Mono/);
@@ -232,17 +242,14 @@ try {
 	assert.notEqual(await page.locator('[data-tool-call-id="p2"] .bash-row-content').evaluate(el => getComputedStyle(el).backgroundColor), restBackground, 'hover reveals the neutral row background');
 	await page.waitForTimeout(200);
 	assert.equal(await page.locator('[data-tool-call-id="p2"] .bash-row-content > svg').evaluate(el => getComputedStyle(el).opacity), '1', 'hover reveals the trailing chevron');
-	// Long commands end-truncate: the text keeps the whole first line and CSS clips it,
-	// instead of the old «first 28 chars … last 48 chars» middle ellipsis.
 	const longRow = page.locator('[data-tool-call-id="p3"] .bash-row-subtitle');
-	assert.equal(await longRow.textContent(), 'cat server/security-headers.ts; echo "=== token-auth ===" && cat server/token-auth.ts && cat tests/unit/token-auth.test.ts && rg -n "token-auth" server web tests docs && git log -3 --oneline -- server/token-auth.ts');
-	assert.doesNotMatch(await longRow.textContent(), /…/, 'row text is not truncated in the middle');
-	assert(await longRow.locator(':scope > span').evaluate(el => el.scrollWidth > el.clientWidth), 'clipping happens inside the command chip');
+	assert.equal(await longRow.textContent(), 'cat → echo → cat → cat +2');
 	await page.locator('.process-group').first().screenshot({ path: '/tmp/pi-codex-bash-reference-hover.png' });
 	await page.mouse.move(1000, 500);
 
 	// C) Row click opens the detail card; header click collapses.
 	await page.locator('[data-tool-call-id="p2"] .bash-row-head').click();
+	await page.locator('[data-tool-call-id="p2"] .trace-command-source summary').click();
 	await page.locator('[data-tool-call-id="p2"] .bash-request-code').waitFor();
 	assert.match(await page.locator('[data-tool-call-id="p2"] .bash-request-code').textContent(), /rg -n todo src/);
 	assert.match(await page.locator('[data-tool-call-id="p2"] .bash-shell-card .bash-detail-heading').innerText(), /Shell/);
@@ -321,12 +328,12 @@ try {
 	assert.equal(blockStyle.radius, '6px', 'command block uses the diff-card radius');
 	assert.equal(blockStyle.paddingLeft, '0px', 'command text starts at the shared row padding');
 	assert.equal(blockStyle.paddingTop, '2px', 'single and multi-command chips share vertical padding');
-	assert.equal(blockStyle.dotWidth, '6px', 'single and multi-command rows share the same status light');
+	assert.equal(blockStyle.dotWidth, '14px', 'single and multi-command rows share the same status light');
 	assert.deepEqual(await commandGeometry(page), referenceGeometry, 'single and multi-command groups share the same geometry');
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
 	await page.waitForTimeout(200);
 	assert.equal((await commandDotStyle(page.locator('.single-command .command-status-dot.success'))).color, 'rgb(74, 222, 128)', 'success light uses its dark-theme token');
-	assert(await page.locator('.single-command > .process-group-rows').evaluate(el => { const probe = document.createElement('span'); probe.style.color = 'var(--command-track)'; el.append(probe); const matches = getComputedStyle(el).borderLeftColor === getComputedStyle(probe).color; probe.remove(); return matches; }), 'track follows the selected theme token');
+	assert(await page.locator('.single-command > .process-group-rows').evaluate(el => { const probe = document.createElement('span'); probe.style.color = 'var(--trace-rail)'; el.append(probe); const matches = getComputedStyle(el).borderLeftColor === getComputedStyle(probe).color; probe.remove(); return matches; }), 'track follows the selected theme token');
 	await page.locator('.process-group.single-command').screenshot({ path: '/tmp/pi-command-status-dark.png' });
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
 	await page.waitForTimeout(200);
@@ -381,9 +388,11 @@ try {
 	// A failure after a long success sequence stays visible, with its output.
 	const many = Array.from({ length: 35 }, (_, i) => bash(`many-${i}`, `echo ${i}`));
 	const failure = bash('visible-failure', 'false');
-	await send([user('many', '检查项目'), ...many.flatMap(c => [assistant(`a-${c.id}`, c), result(c)]), assistant('a-failure', failure), { ...result(failure), isError: true }]);
+	await send([user('many', '检查项目'), ...many.flatMap(c => [assistant(`a-${c.id}`, c), result(c)]), assistant('a-failure', failure), { ...result(failure, 'fixture error'), details: {exitCode: 2} }]);
 	await group.locator('.bash-row[data-tool-state="failed"] .bash-row-body').waitFor();
 	assert.match(await group.locator('.process-count.failed').innerText(), /1 项失败/);
+	await group.getByRole('button', {name:'复制报错'}).click();
+	assert.match(await page.evaluate(() => navigator.clipboard.readText()), /Failed.*2\nfixture error/);
 	const frames = await staticFrames(group.locator('.process-group-summary'));
 	assert(frames.first.equals(frames.second));
 
@@ -406,7 +415,7 @@ try {
 	await page.locator('.bash-row.run').first().waitFor();
 	const liveDot = page.locator('[data-tool-call-id="live"] .command-status-dot');
 	await liveDot.waitFor();
-	assert.deepEqual(await commandDotStyle(liveDot), { color: 'rgb(119, 119, 128)', width: '6px', height: '6px', animation: 'none', transition: '0.15s, 0.15s', opacity: '1', label: '等待运行' }, 'a tool call waits in gray until execution actually starts');
+	assert.deepEqual(await commandDotStyle(liveDot), { color: 'rgb(119, 119, 128)', width: '14px', height: '14px', animation: 'none', transition: '0.15s, 0.15s', opacity: '1', label: 'Queued' }, 'a tool call waits in gray until execution actually starts');
 	const [pendingContrast] = await contrastRatios(page, '[data-tool-call-id="live"] .command-status-dot.pending', null, 'backgroundColor');
 	assert(pendingContrast.ratio >= 3, `pending light has non-text contrast against its command chip: ${JSON.stringify(pendingContrast)}`);
 	const pendingStats = page.locator('[data-tool-call-id="live"] .bash-row-stats');
@@ -419,9 +428,9 @@ try {
 	const runningStyle = await commandDotStyle(runningDot);
 	assert.notEqual(runningStyle.color, await runHead.locator('.process-group-icon').evaluate(el => getComputedStyle(el).color));
 	assert.equal(runningStyle.animation, 'none');
-	assert.equal(runningStyle.label, '正在运行');
+	assert.equal(runningStyle.label, 'Running');
 	assert.match(await runHead.innerText(), /执行命令/);
-	assert.equal(await runningDot.evaluate(el => getComputedStyle(el).width), '6px');
+	assert.equal(await runningDot.evaluate(el => getComputedStyle(el).width), '14px');
 	// 单条已完成命令与正在跑的命令各成一组（分组按运行批次拆开），所以先展开 r0 的组头再量对齐。
 	await page.locator('.process-group', { has: page.locator('[data-tool-call-id="r0"]') }).last().locator('.process-group-head').click();
 	await page.locator('[data-tool-call-id="r0"] .bash-row-subtitle').waitFor();
@@ -508,7 +517,7 @@ try {
 	const audit = bash('audit-label', 'cd /repo && echo "=== smoke runner: which tests are aggregated ===" && ls tests');
 	await en.send([user('audit-user', 'Review'), assistant('audit-message', audit), result(audit)]);
 	await enPage.locator('.process-group-head').click();
-	assert.equal(await enPage.locator('.bash-row-subtitle').innerText(), JSON.parse(audit.argumentsText).command);
+	assert.equal(await enPage.locator('.bash-row-subtitle').innerText(), 'cd → echo → ls');
 	await en.send([user('u-en-thinking', 'Thinking')], { isStreaming: true, streamingMessage: assistant('a-en-thinking', { type: 'thinking', thinking: 'Internal text', displaySummary: 'Check the current state.' }) });
 	await enPage.locator('.thinking.live').waitFor();
 	assert.equal(await enPage.locator('.thinking.live .thinking-preview').innerText(), 'Check the current state.');

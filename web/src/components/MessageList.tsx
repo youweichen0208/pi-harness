@@ -158,10 +158,8 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 	const scrollRef = useRef<HTMLDivElement>(null);
 	/** 底部 1px 哨兵：内容高度变化的唯一探测点（见下方 IntersectionObserver）。 */
 	const endRef = useRef<HTMLDivElement>(null);
-	const [stickBottom, setStickBottom] = useState(true);
+
 	const [farFromBottom, setFarFromBottom] = useState(false);
-	/** 4a: back-to-bottom appears only while the reader is moving up. */
-	const [scrollingUp, setScrollingUp] = useState(false);
 	const stickRef = useRef(true);
 	/** 上一帧 scrollTop —— 判定滚动方向（向上 = 用户要离开底部）。 */
 	const prevStRef = useRef(0);
@@ -176,8 +174,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 	const escapeBottom = useCallback(() => {
 		escapedRef.current = true;
 		stickRef.current = false;
-		setStickBottom(false);
-		setScrollingUp(true);
+
 	}, []);
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
@@ -185,7 +182,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 		if (el && saved) {
 			stickRef.current = saved.bottom;
 			escapedRef.current = !saved.bottom;
-			setStickBottom(saved.bottom);
+
 			el.scrollTop = saved.bottom ? el.scrollHeight : saved.top;
 			prevStRef.current = el.scrollTop;
 		}
@@ -214,7 +211,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 		if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLOP) {
 			escapedRef.current = false;
 			stickRef.current = true;
-			setStickBottom(true);
+
 		}
 	}, [searchOpen, escapeBottom]);
 	/** Persisted messages + the live in-progress assistant message (if any). */
@@ -636,7 +633,6 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 		if (!el) return;
 		const dSt = el.scrollTop - prevStRef.current;
 		prevStRef.current = el.scrollTop;
-		if (dSt < 0) setScrollingUp(true); else if (dSt > 0) setScrollingUp(false);
 		const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
 		setFarFromBottom(distance > el.clientHeight);
 		if (pointerHoldRef.current && dSt < -4 && distance > FOLLOW_SLOP) {
@@ -647,7 +643,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 			// 滚回了底部：重新贴底跟随（不等哨兵，手感更直接）。
 			escapedRef.current = false;
 			stickRef.current = true;
-			setStickBottom(true);
+
 		}
 		updateActiveFromScroll();
 		updateMarkerPositions();
@@ -661,7 +657,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 			if (!stickRef.current && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLOP) {
 				escapedRef.current = false;
 				stickRef.current = true;
-				setStickBottom(true);
+
 			}
 			return;
 		}
@@ -700,7 +696,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 				if (el && !escapedRef.current) {
 					el.scrollTop = el.scrollHeight;
 					stickRef.current = true;
-					setStickBottom(true);
+
 				}
 			};
 			requestAnimationFrame(() => requestAnimationFrame(snap));
@@ -731,15 +727,28 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 		const io = new IntersectionObserver(([entry]) => {
 			if (!entry) return;
 			if (entry.isIntersecting) {
+				setFarFromBottom(false);
 				escapedRef.current = false;
-				if (!stickRef.current) { stickRef.current = true; setStickBottom(true); }
+				stickRef.current = true;
 				return;
 			}
 			if (stickRef.current) root.scrollTop = root.scrollHeight;
 		}, { root });
 		io.observe(end);
-		return () => io.disconnect();
-	}, [state.conversationId]);
+		// A disclosure or a pane resize can move the end without any scroll event.
+		let range: IntersectionObserver | undefined;
+		const measure = () => {
+			range?.disconnect();
+			const update = () => setFarFromBottom(root.clientHeight > 0 && root.scrollHeight - root.scrollTop - root.clientHeight > root.clientHeight);
+			update();
+			range = new IntersectionObserver(update, { root, rootMargin: `0px 0px ${root.clientHeight}px 0px` });
+			range.observe(end);
+		};
+		const resize = new ResizeObserver(measure);
+		resize.observe(root);
+		measure();
+		return () => { io.disconnect(); resize.disconnect(); range?.disconnect(); };
+	}, [state.conversationId, state.sessionId]);
 
 	/**
 	 * 流式期间逐帧贴底：异步渲染（markdown、高亮、图片解码、工具栏）可能在 React
@@ -764,7 +773,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 		if (el) el.scrollTop = el.scrollHeight;
 		stickRef.current = true;
 		escapedRef.current = false;
-		setStickBottom(true);
+
 	}, []);
 
 	// The rail is a pointer-event target so it can expand on hover; forward
@@ -968,9 +977,9 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 				<div className="messages-end" ref={endRef} aria-hidden="true" />
 
 			</div>
-			{!stickBottom && farFromBottom && scrollingUp && (() => {
+			{farFromBottom && (() => {
 				const button = <button type="button" className="scroll-bottom" title={t("backToBottom")} aria-label={t("backToBottom")} onClick={scrollToBottom}><FiArrowDown aria-hidden="true" /></button>;
-				const composer = document.querySelector<HTMLElement>(".design-workspace .view-pane:not(.hidden) .main > .inputbar");
+				const composer = scrollRef.current?.closest(".main")?.querySelector<HTMLElement>(":scope > .inputbar");
 				return composer ? createPortal(button, composer) : button;
 			})()}
 			<SearchBar

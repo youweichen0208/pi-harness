@@ -73,7 +73,8 @@ try {
 	await commandToggle.press('Enter');
 	const card = page.locator('.bash-row-body');
 	await card.waitFor();
-	assert(await card.locator('.bash-syntax [class^=hljs]').count() > 0);
+	await card.locator(".trace-command-source summary").press("Enter");
+	await card.locator('.bash-syntax [class^=hljs]').first().waitFor();
 	assert.equal(await card.locator('.bash-numbered-line').first().locator('code').textContent(), ' web/src/styles.css | 208 +++++---');
 	assert.equal(await card.locator('.bash-color-add,.bash-color-delete').count(), 0, 'raw output does not add syntax coloring');
 	assert.equal(await card.locator('.bash-output-count,.bash-numbered-line > span,.bash-color-path').count(), 0);
@@ -101,7 +102,7 @@ try {
 	assert.equal(await card.locator('.bash-numbered-line').count(), 20);
 	for (const theme of ['light', 'dark']) for (const width of [1440, 375]) {
 		await page.setViewportSize({width, height:1000});
-		await page.evaluate(value => document.documentElement.dataset.appearance = value, theme);
+		await page.evaluate(value => { document.documentElement.dataset.appearance = value; document.documentElement.dataset.theme = value === 'dark' ? 'graphite' : 'warm'; }, theme);
 		assert(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 		assert.deepEqual(await card.evaluate(el => { const s = getComputedStyle(el); return [s.borderLeftWidth, s.borderTopWidth, s.boxShadow]; }), ['0px', '0px', 'none']);
 		assert(await card.locator('.bash-request-code').evaluate(el => [...el.querySelectorAll('[class^=hljs]')].some(token => getComputedStyle(token).color !== getComputedStyle(el).color)));
@@ -182,11 +183,12 @@ try {
 	assert.equal(await page.locator('.bash-row:visible').count(), 0);
 	for (const theme of ['light','dark']) for (const width of [1440,375]) {
 		await page.setViewportSize({width,height:1000});
-		await page.evaluate(value => document.documentElement.dataset.appearance = value, theme);
+		await page.evaluate(value => { document.documentElement.dataset.appearance = value; document.documentElement.dataset.theme = value === 'dark' ? 'graphite' : 'warm'; }, theme);
 		assert((await summary.boundingBox()).height < 48, 'completed activity occupies a compact summary');
 		await page.locator('.process-group').screenshot({path:`/tmp/pi-issue167-${theme}-${width}.png`});
 	}
 	await summary.focus(); await page.keyboard.press('Enter');
+	await page.locator('.bash-range-toggle').click();
 	assert.equal(await page.locator('.bash-row:visible').count(), 26);
 	const repeated = page.locator('[data-tool-call-id="cycle-0-1"]');
 	await repeated.locator('.bash-row-head').click();
@@ -211,11 +213,12 @@ try {
 	await page.locator('.process-group-head').waitFor();
 	await page.evaluate(id => window.dispatchEvent(new CustomEvent('pi:reveal-tool', {detail:{toolCallId:id}})), failureId);
 	const failedCard = page.locator('[data-tool-call-id="failed-review"] .bash-shell-card');
-	await failedCard.locator('.bash-shell-heading .bash-shell-status.failed').waitFor();
-	assert.match(await failedCard.locator('.bash-shell-status').innerText(), /退出码 1/);
+	await failedCard.getByRole('button', {name:'复制报错'}).waitFor();
+	assert.match(await page.locator('[data-tool-call-id="failed-review"] .bash-failure-icon').innerText(), /Failed.*退出码 1/);
+	await failedCard.locator('.trace-command-source summary').click();
 	for (const [width,theme] of [[375,'dark'],[1440,'light']]) {
 		await page.setViewportSize({width,height:900});
-		await page.evaluate(value => document.documentElement.dataset.appearance = value, theme);
+		await page.evaluate(value => { document.documentElement.dataset.appearance = value; document.documentElement.dataset.theme = value === 'dark' ? 'graphite' : 'warm'; }, theme);
 		assert(await failedCard.locator('.bash-request-code').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 		await failedCard.screenshot({path:`/tmp/pi-shell-failure-${theme}.png`});
 	}

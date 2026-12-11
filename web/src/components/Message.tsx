@@ -1,3 +1,5 @@
+import { TraceCardGroup } from "./TraceCardGroup";
+import { cardStage, summarizeTrace } from "../trace-groups";
 import { chatToolState } from "../chat-tool-state";
 import { KNOWLEDGE_TOOLS } from "../bash-groups";
 import { KnowledgeGroup } from "./KnowledgeGroup";
@@ -37,7 +39,7 @@ import type {
 
 import type { LiveToolOutput } from "../live-tool-output";
 import { LeakedThinkingBlock } from "./LeakedThinkingBlock";
-import { Markdown, ReplyDocument } from "./Markdown";
+import { Markdown, ReplyDocument, ReportConclusion } from "./Markdown";
 import { StreamMarkdown } from "./StreamMarkdown";
 import { SummaryFilesCard } from "./SummaryFilesCard";
 import { ThinkingBlock } from "./ThinkingBlock";
@@ -410,8 +412,8 @@ export const Message = memo(function Message({
 	const renderContentBlocks = (skipText: boolean): ReactNode[] => {
 
 		// 3a: consecutive thinking/command/search rows share one list.
-		const elements: { node: ReactNode; process: boolean; tally?: (stats: ProcessStats) => void }[] = [];
-		const push = (node: ReactNode, process = false, tally?: (stats: ProcessStats) => void) => elements.push({ node, process, tally });
+		const elements: { node: ReactNode; stage?: "command" | "search"; tally?: (stats: ProcessStats) => void }[] = [];
+		const push = (node: ReactNode, stage?: "command" | "search", tally?: (stats: ProcessStats) => void) => elements.push({ node, stage, tally });
 		const tallyTool = (stats: ProcessStats, view: ToolView, id: string) => {
 			stats.toolIds.push(id);
 			const state = chatToolState(view);
@@ -427,14 +429,18 @@ export const Message = memo(function Message({
 		// result were never executed (issue #66) — mark them for the cards.
 		const abandoned = message.role === "assistant" && (message.stopReason === "aborted" || message.stopReason === "error");
 		const viewFor = (item: UiToolCallBlock): ToolView => ({ background: background.tasks?.find(task => task.id === item.id), result: toolResults.get(item.id), nestedCalls: liveNestedCalls(item.id, toolStatuses), liveOutput: liveOutputs.get(item.id)?.text, lastOutputAt: liveOutputs.get(item.id)?.lastOutputAt, connected, codemode: liveOutputs.get(item.id)?.codemode, status: toolStatuses.get(item.id), streaming, ...(abandoned ? { abandoned: true } : {}) });
-		for (let i = 0; i < message.content.length; i++) {
-			const block = message.content[i];
+		const blocks = message.content.filter((block, index) => {
+			const thought = asThinking(block);
+			return !thought || thought.displaySummary || index === message.content.length - 1;
+		});
+		for (let i = 0; i < blocks.length; i++) {
+			const block = blocks[i];
 			if (skipText && block.type === "text") continue;
 			const first = asToolCall(block);
 			if (first && KNOWLEDGE_TOOLS.has(first.name)) {
 				const calls = [first];
-				while (i + 1 < message.content.length) {
-					const next = asToolCall(message.content[i + 1]);
+				while (i + 1 < blocks.length) {
+					const next = asToolCall(blocks[i + 1]);
 					if (!next || !KNOWLEDGE_TOOLS.has(next.name)) break;
 					calls.push(next); i++;
 				}
@@ -443,8 +449,8 @@ export const Message = memo(function Message({
 			}
 			if (first?.name === "write" || first?.name === "edit") {
 				const changes: UiToolCallBlock[] = [first];
-				while (i + 1 < message.content.length) {
-					const next = asToolCall(message.content[i + 1]);
+				while (i + 1 < blocks.length) {
+					const next = asToolCall(blocks[i + 1]);
 					if (next?.name !== "write" && next?.name !== "edit") break;
 					changes.push(next);
 					i++;
@@ -465,13 +471,13 @@ export const Message = memo(function Message({
 			// 与 bash 同组渲染成命令行（`bash_task list`），不再落回通用工具卡片。
 			if (first?.name === "bash" || first?.name === "bash_task") {
 				const calls = [first];
-				while (i + 1 < message.content.length) {
-					const next = asToolCall(message.content[i + 1]);
+				while (i + 1 < blocks.length) {
+					const next = asToolCall(blocks[i + 1]);
 					if (next?.name !== "bash" && next?.name !== "bash_task") break;
 					calls.push(next); i++;
 				}
 				const items = calls.map((item) => ({ block: item, currentStep: item.id === currentCommandId, view: { ...viewFor(item), streaming: toolsRunning ?? streaming }, messageId: toolMessageIds?.get(item.id) ?? message.id, ...(item.name === "bash_task" ? { command: bashTaskCommand(item.argumentsText) } : {}) }));
-				push(<BashGroup flat active={bashActive ?? toolsRunning ?? streaming} key={first.id} items={items} onKill={onKillBash} />, true, stats => {
+				push(<BashGroup flat active={bashActive ?? toolsRunning ?? streaming} key={first.id} items={items} onKill={onKillBash} />, "command", stats => {
 					const attempts = latestAttemptStates(items, cwd);
 					stats.commands += attempts.length;
 					if (bashActive ?? toolsRunning ?? streaming) stats.live = true;
@@ -488,14 +494,31 @@ export const Message = memo(function Message({
 				});
 				continue;
 			}
+			const stage = first && cardStage(first.name, first.skill);
+			if (stage && first) {
+				const calls = [first];
+				while (i + 1 < blocks.length) {
+					const next = asToolCall(blocks[i + 1]);
+					if (!next || KNOWLEDGE_TOOLS.has(next.name) || cardStage(next.name, next.skill) !== stage) break;
+					calls.push(next);
+					i++;
+				}
+				if (calls.length > 1) {
+					const items = calls.map(block => ({ id: block.id, block, view: viewFor(block) }));
+					push(<TraceCardGroup key={first.id} stage={stage} items={items}>{items.map(({ block, view }) => block.name === "grep"
+						? <GrepSummary key={block.id} block={block} view={view} wrap={toolsWrap} />
+						: <ToolCallBlock key={block.id} block={block} view={view} conversationId={conversationId} wrap={toolsWrap} />)}</TraceCardGroup>);
+					continue;
+				}
+			}
 			if (first?.skill) {
 				push(<ToolCallBlock key={first.id} block={first} view={viewFor(first)} wrap={toolsWrap} />);
 				continue;
 			}
 			if (first?.name === "read") {
 				const reads: UiToolCallBlock[] = [first];
-				while (i + 1 < message.content.length) {
-					const next = asToolCall(message.content[i + 1]);
+				while (i + 1 < blocks.length) {
+					const next = asToolCall(blocks[i + 1]);
 					if (next?.name !== "read" || next.skill) break;
 					reads.push(next);
 					i++;
@@ -507,14 +530,14 @@ export const Message = memo(function Message({
 			}
 
 			if (first?.name === "grep") {
-				push(<GrepSummary key={`${message.id}-${first.id}`} block={first} view={viewFor(first)} wrap={toolsWrap} />, true, stats => {
+				push(<GrepSummary key={`${message.id}-${first.id}`} block={first} view={viewFor(first)} wrap={toolsWrap} />, "search", stats => {
 					stats.searches++;
 					tallyTool(stats, viewFor(first), first.id);
 				});
 				continue;
 			}
 			const thinking = message.role === "assistant" ? asThinking(block) : null;
-			const lastBlock = i === message.content.length - 1;
+			const lastBlock = i === blocks.length - 1;
 			if (thinking) {
 				if (!thinking.thinking.trim() && !thinking.displaySummary) continue;
 				const segmentId = thinking.segmentId ?? `${message.id}:${i}`;
@@ -526,18 +549,21 @@ export const Message = memo(function Message({
 				}
 				continue;
 			}
-			push(<Block key={`${message.id}-${i}`} suppressLeak={!!incident} block={block} user={message.role === "user"}
+			const contentNode = <Block key={`${message.id}-${i}`} suppressLeak={!!incident} block={block} user={message.role === "user"}
 				toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming}
 				runActive={toolsRunning ?? streaming} abandoned={abandoned} isLast={isLast && lastBlock} onKillBash={onKillBash}
-				toolsWrap={toolsWrap} answerKey={answerKey} conversationId={conversationId} />);
+				toolsWrap={toolsWrap} answerKey={answerKey} conversationId={conversationId} />;
+			const conclusion = message.role === "assistant" && lastBlock && block.type === "text" && asText(block)?.text.trim()
+				&& !turnContinues && !toolsRunning && !streaming && !abandoned && message.stopReason !== "length" && !incident;
+			push(conclusion ? <section key={i} className="trace-conclusion"><small>{t("traceConclusion")}</small><ReportConclusion.Provider value>{contentNode}</ReportConclusion.Provider></section> : contentNode);
 		}
 		const grouped: { node: ReactNode; timeline: boolean }[] = [];
 		for (let i = 0; i < elements.length; i++) {
-			if (!elements[i].process) { grouped.push({ node: elements[i].node, timeline: false }); continue; }
+			if (!elements[i].stage) { grouped.push({ node: elements[i].node, timeline: false }); continue; }
 			const run: ReactNode[] = [];
 			const start = i;
 			const stats = emptyProcessStats();
-			while (i < elements.length && elements[i].process) { elements[i].tally?.(stats); run.push(elements[i++].node); }
+			while (i < elements.length && elements[i].stage === elements[start].stage) { elements[i].tally?.(stats); run.push(elements[i++].node); }
 			// Prose after the list, or later messages in the turn, mean the agent moved on.
 			stats.continued = i < elements.length || !!turnContinues;
 			i--;
@@ -545,7 +571,11 @@ export const Message = memo(function Message({
 			const key = `process-${isValidElement(run[0]) ? run[0].key : start}`;
 			// Thinking alone needs no summary header; any tool turns the run into a collapsible group.
 			const grouped1 = stats.commands + stats.searches > 0;
-			grouped.push({ node: grouped1 ? <ProcessGroup connected={connected} key={key} stats={stats} currentCommandId={currentCommandId}>{run}</ProcessGroup> : <div className="process-list" key={key}>{run}</div>, timeline: grouped1 });
+			const trace = summarizeTrace(stats.toolIds.map(id => ({
+				background: background.tasks?.find(task => task.id === id),
+				result: toolResults.get(id), status: toolStatuses.get(id), streaming,
+			})));
+			grouped.push({ node: grouped1 ? <ProcessGroup trace={trace} connected={connected} key={key} stats={stats} currentCommandId={currentCommandId}>{run}</ProcessGroup> : <div className="process-list" key={key}>{run}</div>, timeline: grouped1 });
 		}
 		// 只有命令组进入时间线容器；读取等普通行直接落在正文流中。
 		const out: ReactNode[] = [];

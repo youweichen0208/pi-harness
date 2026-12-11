@@ -2007,6 +2007,12 @@ export class ClientSession {
 		if (!result || result.role !== "toolResult") throw Object.assign(new Error("Output access denied"), { code: "EACCES" });
 		return { conv, result };
 	}
+	searchToolSchema(conversationId: string, toolCallId: string, name: string) {
+		const { conv, result } = this.toolResultForDownload(conversationId, toolCallId);
+		const loaded = (result.details as { loaded?: unknown } | undefined)?.loaded;
+		if (result.toolName !== "tool_search" || result.isError || !Array.isArray(loaded) || !loaded.includes(name)) return undefined;
+		return conv.session.getAllTools().find(tool => tool.name === name)?.parameters;
+	}
 	async listToolOutputs(conversationId: string, toolCallId: string) {
 		const { conv, result } = this.toolResultForDownload(conversationId, toolCallId);
 		const task = commandViews(conv.session.sessionManager).find(task => task.id === toolCallId);
