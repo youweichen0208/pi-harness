@@ -20,8 +20,8 @@ User=YOUR_USER
 # The workspace the agent operates in (read/edit/bash/write)
 WorkingDirectory=/home/YOUR_USER
 Environment=PORT=8787
-# Point at your pi config dir if it's not the default ~/.pi/agent
-#Environment=PI_CODING_AGENT_DIR=/home/YOUR_USER/.pi/agent
+# Home directory containing the OMP .omp/agent profile
+#Environment=PI_WEB_OMP_HOME=/home/YOUR_USER
 ExecStart=/usr/bin/pi-harness
 Restart=on-failure
 RestartSec=5

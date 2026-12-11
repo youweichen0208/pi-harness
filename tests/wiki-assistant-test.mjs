@@ -100,7 +100,7 @@ try{
  await stop();await start();await page.reload();await page.locator('.wiki-prose .fp-rich-document').waitFor();await input.waitFor();
  assert.equal((await api('chat-context')).body.sessionId,original);assert.equal(await input.inputValue(),'Saved draft');
  assert.equal(await page.locator('.wiki-reference-chips').count(),0);
- await page.getByRole('button',{name:'问 pi 历史',exact:true}).click();const sheet=page.locator('.wiki-assistant-sheet');
+ await page.getByRole('button',{name:'问 OMP 历史',exact:true}).click();const sheet=page.locator('.wiki-assistant-sheet');
  await sheet.locator('.wiki-history-row').waitFor();assert.equal(await sheet.locator('.wiki-history-row').count(),1);
  await page.keyboard.press('Escape');
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(250);

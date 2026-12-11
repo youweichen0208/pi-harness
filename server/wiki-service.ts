@@ -297,7 +297,7 @@ export class WikiService {
 		await walk("", 0);
 		return { files, skipped, limited };
 	}
-	private record(cwd: string, before: Snapshot, after: Snapshot, author: "pi" | "user", title: string, attribution: RevisionAttribution = {}) {
+	private record(cwd: string, before: Snapshot, after: Snapshot, author: WikiRevision["author"], title: string, attribution: RevisionAttribution = {}) {
 		const blobs: StoredRevision["blobs"] = {}, changes: WikiChange[] = [], skipped = [...new Set([...before.skipped, ...after.skipped])];
 		const put = (data: Buffer | undefined) => { if (!data) return null; const id = hash(data); writeFileSync(join(this.folder(cwd), "blobs", id), data, { mode: 0o600 }); return id; };
 		for (const path of new Set([...before.files.keys(), ...after.files.keys()])) {
@@ -368,15 +368,22 @@ export class WikiService {
 		this.invalidate(cwd);
 		return { path: target.path };
 	}
-	write(cwd: string, path: string, text: string, version: string) {
+	write(cwd: string, path: string, text: string, version: string, agent?: RevisionAttribution) {
 		if (isKnowledgeEvidence(cwd, path)) throw new Error("Knowledge evidence snapshots are read-only; edit the source and ingest a new version");
 		if (this.busy(cwd)) throw new Error("Wait for the current Wiki request to finish");
 		const abs = wikiPath(cwd, path), data = readFileSync(abs), next = Buffer.from(text);
 		if (data.length > fileLimit(path) || next.length > fileLimit(path) || !looksLikeText(data) || !Buffer.from(decodeText(data)).equals(data)) throw new Error("File is read-only");
 		if (hash(data) !== version) throw new WikiConflictError("File changed on disk; reload before saving");
 		if (notebookPath(path)) readNotebook(text);
-		writeFileSync(abs, next);
-		this.record(cwd, { files: new Map([[path, data]]), skipped: [] }, { files: new Map([[path, next]]), skipped: [] }, "user", path);
+		const mode = statSync(abs).mode;
+		const replace = (value: Buffer) => {
+			const temporary = join(dirname(abs), ".omp-wiki-" + randomUUID());
+			try { writeFileSync(temporary, value, { flag: "wx", mode }); renameSync(temporary, abs); }
+			finally { rmSync(temporary, { force: true }); }
+		};
+		replace(next);
+		try { this.record(cwd, { files: new Map([[path, data]]), skipped: [] }, { files: new Map([[path, next]]), skipped: [] }, agent ? "omp" : "user", path, agent); }
+		catch (error) { if (readFileSync(abs).equals(next)) replace(data); this.invalidate(cwd); throw error; }
 	}
 	/** Inspect the same portable Markdown target both before approval and at commit. */
 	knowledgeDocument(cwd: string, path: string, skillFiles: readonly string[] = []) {

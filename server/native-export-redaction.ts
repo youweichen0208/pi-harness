@@ -1,6 +1,6 @@
 import { redactExport } from "./export-redaction.js";
 
-/** SDK 1.7 export contract: one base64 JSON payload, including pre-rendered tools. */
+/** OMP HTML exports embed a single base64 JSON tree, including sub-sessions and trace. */
 export function redactNativeHtml(html: string) {
 	const pattern = /(<script id="session-data" type="application\/json">)([A-Za-z0-9+/=\s]+)(<\/script>)/g;
 	const matches = [...html.matchAll(pattern)];

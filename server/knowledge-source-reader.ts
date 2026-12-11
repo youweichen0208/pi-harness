@@ -3,8 +3,12 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, realpath, stat } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve, sep, win32 } from "node:path";
-import { Type } from "typebox";
-import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { Type, type Static, type TSchema } from "typebox";
+import { Check } from "typebox/value";
+interface SourceTool<S extends TSchema> {
+	name: string; label: string; description: string; parameters: S;
+	execute(id: string, args: Static<S>, signal?: AbortSignal): Promise<{ content: { type: "text"; text: string }[]; details: Record<string, unknown> }>;
+}
 import { parseRipgrepLine, ripgrepBinary } from "./code-search.js";
 import { decodeText, looksLikeText } from "./text-sniff.js";
 
@@ -20,8 +24,8 @@ export const KNOWLEDGE_READ_LIMITS = {
 	queryChars: 256,
 } as const;
 
-const excluded = new Set([".git", ".ssh", ".aws", ".gnupg", "node_modules", "dist", "build", "coverage", ".next", ".cache", "target", ".venv", "__pycache__"]);
-const secretFile = /^(?:\.env.*|auth\.json|models\.json|mcp\.json|id_rsa.*|id_dsa.*|id_ecdsa.*|id_ed25519.*|.*credentials.*|.*secrets?.*|.*\.(?:key|pem|p12|pfx|jks|keystore))$/i;
+const excluded = new Set([".git", ".ssh", ".aws", ".gnupg", ".omp", ".pi", ".claude", ".codex", "node_modules", "dist", "build", "coverage", ".next", ".cache", "target", ".venv", "__pycache__"]);
+const secretFile = /^(?:\.env.*|auth\.json|models\.(?:json|yaml|yml)|mcp\.json|id_rsa.*|id_dsa.*|id_ecdsa.*|id_ed25519.*|.*credentials.*|.*secrets?.*|.*\.(?:key|pem|p12|pfx|jks|keystore))$/i;
 const pathSchema = Type.String({ minLength: 1, maxLength: KNOWLEDGE_READ_LIMITS.pathChars, description: "Source-relative path; no absolute paths, traversal, symbolic links or credential files." });
 
 export interface KnowledgeEvidenceInput {
@@ -143,7 +147,7 @@ export async function createKnowledgeSourceReader(root: string, hooks: Knowledge
 	};
 
 	const listParams = Type.Object({ path: Type.Optional(pathSchema), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: KNOWLEDGE_READ_LIMITS.listEntries })) });
-	const list: ToolDefinition<typeof listParams> = {
+	const list: SourceTool<typeof listParams> = {
 		name: "source_list", label: "List source", description: "List immediate files/directories in one authorized source (default '.', at most 200 entries). No credentials, symbolic links, dependencies or generated directories.", parameters: listParams,
 		execute: async (_id, params, signal) => {
 			const limit = integer(params.limit, 100, KNOWLEDGE_READ_LIMITS.listEntries, "limit");
@@ -163,7 +167,7 @@ export async function createKnowledgeSourceReader(root: string, hooks: Knowledge
 		},
 	};
 	const readParams = Type.Object({ path: pathSchema, startLine: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000000 })), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: KNOWLEDGE_READ_LIMITS.readLines })) });
-	const read: ToolDefinition<typeof readParams> = {
+	const read: SourceTool<typeof readParams> = {
 		name: "source_read", label: "Read source", description: "Read a text/code/Markdown file in one authorized source, up to 1 MiB. Returns a server evidenceId, source-relative path, original line numbers and SHA-256. Default 150 lines; at most 300 lines and 24 KiB.", parameters: readParams,
 		execute: async (_id, params, signal) => {
 			const start = integer(params.startLine, 1, 1000000, "startLine");
@@ -187,7 +191,7 @@ export async function createKnowledgeSourceReader(root: string, hooks: Knowledge
 		},
 	};
 	const searchParams = Type.Object({ query: Type.String({ minLength: 1, maxLength: KNOWLEDGE_READ_LIMITS.queryChars }), path: Type.Optional(pathSchema), caseSensitive: Type.Optional(Type.Boolean()), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: KNOWLEDGE_READ_LIMITS.searchMatches })) });
-	const search: ToolDefinition<typeof searchParams> = {
+	const search: SourceTool<typeof searchParams> = {
 		name: "source_search", label: "Search source", description: "Search a literal, single-line substring in one authorized source. Defaults to case-sensitive, path '.', 50 matches. Maximum 100 matches, 24 KiB and 5 seconds. Hits are reread through the source boundary and include evidence IDs only for complete observed lines.", parameters: searchParams,
 		execute: async (_id, params, signal) => {
 			if (typeof params.query !== "string" || !params.query || params.query.length > KNOWLEDGE_READ_LIMITS.queryChars || /[\x00\r\n]/.test(params.query)) throw new Error("query must be a nonempty single-line literal of at most 256 characters.");
@@ -228,7 +232,16 @@ export async function createKnowledgeSourceReader(root: string, hooks: Knowledge
 			} finally { clearTimeout(timer); }
 		},
 	};
-	return { tools: [list, search, read], readText };
+	async function invoke<S extends TSchema>(tool: SourceTool<S>, id: string, args: unknown, signal: AbortSignal) {
+		if (!Check(tool.parameters, args)) throw Error("Invalid source tool arguments");
+		return tool.execute(id, args as Static<S>, signal);
+	}
+	return { tools: [list, search, read], readText, call(name: string, id: string, args: unknown, signal: AbortSignal) {
+		if (name === list.name) return invoke(list, id, args, signal);
+		if (name === read.name) return invoke(read, id, args, signal);
+		if (name === search.name) return invoke(search, id, args, signal);
+		throw Error("Unknown source tool");
+	} };
 }
 
 function searchCandidates(cwd: string, args: string[], limit: number, signal: AbortSignal): Promise<{ matches: Map<string, number[]>; truncated: boolean }> {

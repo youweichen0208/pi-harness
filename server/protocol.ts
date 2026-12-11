@@ -61,16 +61,6 @@ export type UiContentBlock =
 	| UiBashBlock
 	| { type: string; [k: string]: unknown };
 
-export interface OpenAIProxyConfig { enabled: boolean; url: string }
-export interface OpenAIProxyState extends OpenAIProxyConfig { version: string; restartRequired: boolean }
-
-
-export interface UiCodemodeDetails {
-	calls: { id: string; name: string; args: string; status: "running" | "ok" | "error" | "cancelled"; durationMs?: number; error?: string; cost?: number }[];
-	totalCalls: number;
-	fullOutputPath?: string;
-}
-
 export interface UiNestedToolCall {
 	skill?: { name: string; path: string };
 	id: string;
@@ -120,7 +110,7 @@ export interface UiTreeState {
 }
 export type TreeRequest =
 	| { type: "tree_get"; conversationId: string; reqId: string; filter?: TreeFilterMode; query?: string }
-	| { type: "tree_content"; conversationId: string; reqId: string; entryId: string; codemodeToolCallId?: string }
+	| { type: "tree_content"; conversationId: string; reqId: string; entryId: string }
 	| { type: "tree_preview"; conversationId: string; reqId: string; targetId: string }
 	| { type: "tree_navigate"; conversationId: string; reqId: string; targetId: string; summary: "none" | "default" | "custom"; customInstructions?: string; replaceInstructions?: boolean; label?: string; abortRunning?: boolean }
 	| { type: "tree_label"; conversationId: string; reqId: string; entryId: string; label: string | null }
@@ -131,7 +121,7 @@ export type TreeResponse =
 	| { type: "tree"; conversationId: string; reqId: string; revision: string; leafId: string | null; nodes: UiTreeNode[]; truncated: boolean }
 	| { type: "tree_changed"; conversationId: string; revision: string; branchPoints: number }
 	| { type: "tree_open"; conversationId: string; mode: "tree" | "fork" }
-	| { type: "tree_content_result"; conversationId: string; reqId: string; entryId: string; content: string; toolCallId?: string; codemode?: { block: UiToolCallBlock; result?: UiMessage } }
+	| { type: "tree_content_result"; conversationId: string; reqId: string; entryId: string; content: string; toolCallId?: string }
 	| { type: "tree_preview_result"; conversationId: string; reqId: string; entryCount?: number; commonAncestorId?: string | null }
 	| { type: "tree_navigate_result"; conversationId: string; reqId: string; status: "ok" | "cancelled" | "aborted" | "busy" | "error"; editorText?: string; restoredQueue?: { steering: string[]; followUp: string[]; images?: { data: string; mimeType: string }[] }; error?: string };
 
@@ -190,7 +180,7 @@ export interface UiMessage {
 	/** Legacy plan tool results may still carry this; ignored by the UI. */
 	planSnapshot?: unknown;
 	nestedCalls?: { calls: UiNestedToolCall[]; complete: boolean };
-	codemode?: UiCodemodeDetails;
+
 	/** Extension-injected custom messages. */
 	customType?: string;
 	/** Extension-provided metadata (e.g. attachment file name/path). */
@@ -249,14 +239,6 @@ export interface UiModelInfo {
 	vision: boolean;
 }
 
-/** remainingMs is sampled by the server; deadline is filled locally by the browser only. */
-export interface UiRecovery {
-	branch?: { id: string };
-	compaction?: { id: string; reason: "manual" | "threshold" | "overflow"; tokensBefore?: number };
-	lastCompaction?: { id: string; reason: "manual" | "threshold" | "overflow"; status: "completed" | "aborted" | "error"; tokensBefore?: number; tokensAfter?: number; error?: string };
-	retry?: { id: string; phase: "waiting" | "running"; attempt: number; maxAttempts: number; remainingMs?: number; deadline?: number; error: string };
-	summary?: { id: string; source: "compaction" | "branchSummary"; phase: "waiting" | "running"; attempt?: number; maxAttempts?: number; remainingMs?: number; deadline?: number; error?: string };
-}
 
 export type CacheWarmingMode = "off" | "streaming" | "idle";
 export interface UiCacheWarming {
@@ -268,137 +250,9 @@ export interface UiCacheWarming {
 	cost: number;
 }
 
-export interface UiRunRecovery {
-	reason: "repetition" | "no-text" | "length" | "tool-text";
-	phase: "stopping" | "recovering" | "stopped";
-	attempt: number;
-	limit: number;
-	messageId?: string;
-	detail?: "exhausted" | "unsafe" | "empty" | "thinking-only" | "cancelled" | "failed";
-}
 
-export interface UiTraceMetric {
-	value: number | null;
-	status: "measured" | "unmeasured" | "ambiguous" | "not_triggered" | "failed" | "disabled";
-	reason?: string;
-}
-export interface UiTraceRequest {
-	purpose?: "compaction" | "thinking-classification" | "handoff";
-	classificationReason?: string;
-	thinkingLevel?: string;
-	observationSource?: "summary_stream" | "classification";
-	usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; cost?: number; source: "native_message" | "native_summary" | "native_classification" };
-	contextTokens?: number;
-	contextTokenSource?: "sdk_estimate";
-	requestId: string;
-	turnIndex?: number;
-	status: string;
-	provider?: string;
-	api?: string;
-	model?: string;
-	hookStartMs?: number;
-	firstHeadersMs?: number;
-	firstProviderEventMs?: number;
-	firstVisibleDeltaMs?: number;
-	firstOutputKind?: string;
-	messageEndMs?: number;
-	toolToProviderGapMs?: number;
-	metrics: Record<string, UiTraceMetric>;
-}
-export interface UiTraceTool {
-	failureCategory?: "exact_match" | "overlap" | "other";
-	turnIndex?: number;
-	toolCallId: string;
-	parentToolCallId?: string;
-	toolName: string;
-	startMs: number;
-	endMs?: number;
-	durationMs?: number;
-	assistantToToolGapMs?: number;
-	isError?: boolean;
-	status: string;
-}
-export interface BackgroundSpan { observedMs?: number; id: string; startMs: number; endMs?: number; state: BackgroundCommand["state"] }
-export interface UiTraceCompaction {
-	id: string;
-	kind: "prompt_compaction";
-	reason: "manual" | "threshold" | "overflow";
-	startMs: number;
-	endMs?: number;
-	aborted?: boolean;
-	config?: { enabled: boolean; reserveTokens: number; keepRecentTokens: number };
-	tokensBefore?: number;
-	estimatedTokensAfter?: number;
-	nextRequestId?: string;
-	nextContextTokens?: number;
-	nextContextTokenSource?: "sdk_estimate";
-	nextNativeInput?: number;
-}
-export interface UiTraceRun {
-	purpose?: "compaction" | "handoff";
-	compactions?: UiTraceCompaction[];
-	backgroundSpans?: BackgroundSpan[];
-	runId: string;
-	sessionId: string;
-	conversationId?: string;
-	startedAt?: string;
-	agentStartMs: number;
-	agentSettledMs?: number;
-	status: string;
-	aborted?: boolean;
-	interrupted?: boolean;
-	requests: UiTraceRequest[];
-	tools: UiTraceTool[];
-	hostSpans: { kind: string; startMs: number; endMs: number }[];
-	hostStats?: {
-		unionMs: number | null;
-		status: "measured" | "unmeasured";
-		observedMs: number;
-		quantileMethod: string;
-		overlapComplete: boolean;
-		insideModelMs: number;
-		insideToolMs: number;
-		outsideModelToolMs: number;
-		combinedMs: number;
-		byKind: Record<string, { count: number; totalMs: number; maxMs: number; p50Ms: number | null; p95Ms: number | null; p99Ms: number | null; slowest: { kind: string; startMs: number; endMs: number }[] }>;
-	};
-	hostSpanOverflow?: { count: number; totalMs: number; maxMs: number };
-	requestsTruncated?: boolean;
-	toolsTruncated?: boolean;
-	aggregates: Record<string, UiTraceMetric>;
-}
-export interface UiTraceSnapshot {
-	processObservation?: { scope: "process"; processId: number; startedAt?: string; resolutionMs: number; samples: number; p99Ms: number | null; maxMs: number | null; meanMs: number | null };
-	schemaVersion: number;
-	sessionId: string;
-	runs: UiTraceRun[];
-	hostRequests: {
-		hostRequestId: string;
-		conversationId: string;
-		runId?: string;
-		acceptedMs?: number;
-		consumedMs?: number;
-		settledMs?: number;
-		disposition?: "started" | "queued" | "handled";
-		terminal?: "completed" | "aborted" | "cancelled" | "handled" | "unknown";
-		mappingStatus: string;
-		reason?: string;
-		candidates?: { hostRequestId: string; acceptedMs?: number; terminal: string; runId?: string }[];
-		metrics: Record<string, UiTraceMetric>;
-	}[];
-	coverage: { provider_requests_total: number; provider_requests_matched: number; trace_coverage: number | null; scope: string };
-	persistence: { state: "ready" | "degraded"; error?: string; appendAttempts?: number; appendedRecords?: number; compactions?: number; prunedFiles?: number };
-	privacy: { containsMessageContent: false; anonymous: false; notice: string };
-}
-export type TraceResult = { type: "trace_result"; reqId: string; conversationId: string; open?: boolean; export?: "html" | "json"; activeSessionId?: string; archiveIds?: string[]; archiveMessages?: UiMessage[]; trace?: UiTraceSnapshot; error?: string };
 export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" | "conversation" | "trace-chain" | "trace-chain-html" };
 
-export type EngineeringTodoStatus = "pending" | "in_progress" | "completed" | "cancelled";
-export interface EngineeringTodo {
-	taskId: string;
-	revision: number;
-	items: { id: string; title: string; status: EngineeringTodoStatus; evidence?: string }[];
-}
 export interface BackgroundCommand {
 	description?: string;
 	command?: string;
@@ -433,15 +287,20 @@ export interface RemoteNodeState {
 	nodes: { id: string; name: string; host: string; defaultDir?: string }[];
 	nodeId?: string;
 }
+export interface OmpActivity {
+	events: { name: string; at: number }[];
+	todos: { phase: string; text: string; status: string }[];
+	agents: { id: string; name: string; status: string; task: string }[];
+	questions: { id: string; question: string; answer: string; status: string }[];
+	pending: boolean;
+	compacting: boolean;
+	retrying: boolean;
+}
 export interface UiState {
-	handoffHistory?: { conversationKey: string; version: number; loaded: number; uncertain: number; uncertainRequestId?: string; pending: boolean };
+	omp?: { needsModel?: boolean; startupMs?: number; activity?: OmpActivity; desktopAudio?: boolean; version: string; profile: string; executable?: string; permissions?: { browserGlobal: boolean; desktop: boolean; version: string }; ready: boolean; tui?: "opening" | "active" };
 	backgroundCommands?: BackgroundCommand[];
-	engineeringTodo: EngineeringTodo | null;
-	engineeringRequestId?: string | null;
 	tree?: UiTreeState;
-	recovery?: UiRecovery;
-	runRecovery?: UiRunRecovery | null;
-	runSettings?: { handoff?: { enabled: boolean; thresholdPercent: number }; autoCompaction: boolean; autoRetry: boolean; repetitionProtection: boolean; cacheWarming?: CacheWarmingMode };
+	runSettings?: { autoCompaction: boolean; autoRetry?: boolean; cacheWarming?: CacheWarmingMode };
 	clientId: string;
 	cwd: string;
 	/** Canonical workspace key backing the terminal panel (realpath of cwd).
@@ -467,7 +326,7 @@ export interface UiState {
 	/** Server-derived current task; null before the first user prompt. */
 	taskProgress?: TaskProgress | null;
 	/** Current request from the persistent branch, independent of compaction. No output bodies. */
-	codemode?: { history: UiMessage[]; live: { toolCallId: string; details: UiCodemodeDetails }[] };
+
 	isStreaming: boolean;
 	/** Initial detached Wiki session; never restores ordinary conversation history. */
 	wiki?: boolean;
@@ -490,18 +349,6 @@ export interface UiState {
 	tools: string[];
 	/** Monotonic snapshot sequence — clients can use it to drop stale snapshots. */
 	version: number;
-	/**
-	 * Whether the pi agent config looks ready (agentDir + auth.json with at
-	 * least one provider credential). False → the client should offer the
-	 * one-time setup flow.
-	 */
-	piConfigured: boolean;
-	/**
-	 * Whether the pi CLI binary is installed and runnable (`pi --version`
-	 * probe). True → the setup modal skips the install step and offers the
-	 * API key form directly; false → offer auto-install first.
-	 */
-	piAgentInstalled: boolean;
 	/** Live session stats for the footer status bar. */
 	stats: {
 		cacheWarming?: UiCacheWarming;
@@ -608,29 +455,60 @@ export interface PromptAttachment {
 	size?: number;
 }
 
-export type McpExposure = "codemode" | "deferred" | "direct" | "hidden";
-export interface NativeMcpServerStatus { name: string; state: string; toolCount: number; detail: string; }
-export interface NativeMcpTool { name: string; exposure: string; description: string; readOnly?: boolean; destructive?: boolean; }
-export interface NativeCodemodeSettings { version: string; path: string; mode: "on" | "only"; inlineBudget: number; effectiveMode: "on" | "only"; effectiveInlineBudget: number; }
-export interface NativeMcpConfigState { path: string; paths?: { global: string; project: string }; scope: "global" | "project"; version: string; document: Record<string, unknown>; trusted: boolean; inheritedAutoEnableCodemode?: boolean; }
-
 export type PromptResult = { type: "prompt_result"; requestId: string; ok: boolean; conversationId?: string; sessionId?: string; commandExecuted?: boolean; attachmentsConsumed?: boolean; receipt?: "processing" | "accepted" | "rejected" | "unknown" | "missing" | "expired" | "conflict" };
+
+export interface UiAskQuestion {
+	id: string;
+	question: string;
+	header?: string;
+	options: { label: string; description?: string; preview?: string }[];
+	multi?: boolean;
+	recommended?: number;
+}
+export interface UiAskAnswer {
+	id: string;
+	selectedOptions: string[];
+	customInput?: string;
+}
+
+export interface OmpFormField {
+	name: string;
+	label: string;
+	kind: "text" | "number" | "textarea" | "password" | "email" | "url" | "choice" | "hidden";
+	value?: string;
+	required?: boolean;
+	min?: number;
+	max?: number;
+	maxLength?: number;
+	minLength?: number;
+	pattern?: string;
+	multiple?: boolean;
+	other?: boolean;
+	options?: { value: string; label: string; selected: boolean; disabled: boolean }[];
+}
+export interface OmpForm { context: string[]; fields: OmpFormField[] }
+export type OmpFormData = Record<string, string | number | string[]>;
 
 export type ClientMessage =
 	| PlaygroundChatRequest
-	| { type: "trace_chain_export"; format?: "html" | "json"; conversationId: string; sessionId: string }
-	| { type: "trace_get"; reqId: string; conversationId: string; archiveId?: string; open?: boolean; export?: "html" | "json" }
 	| { type: "recall_queue"; conversationId: string; requestId: string }
 	| { type: "queue_recall_ack"; conversationId: string; requestId: string }
 	| TreeRequest
-	| { type: "native_mcp_request"; requestId: string; cwd: string; scope: "global" | "project"; action: "get" | "save" | "trust" | "command" | "radius" | "codemode" | "log"; codemode?: { mode: "on" | "only"; inlineBudget: number }; version?: string; document?: Record<string, unknown>; command?: "status" | "login" | "logout" | "reconnect"; name?: string }
 	| { type: "node_request"; requestId: string; action: string; nodeId?: string; terminalId?: string; conversationId?: string; payload?: Record<string, unknown> }
-	| { type: "hello"; clientId: string; protocolVersion?: number; wikiCwd?: string }
+	| { type: "hello"; clientId: string; protocolVersion?: number; wikiWindow?: true; wikiCwd?: string }
 	/** Re-request the slash-command catalog (also pushed on attach / cwd change). */
 	| { type: "get_commands" }
+	| { type: "omp_recheck" }
+	| { type: "omp_activity"; conversationId: string; action: "refresh" | "steer" | "cancel" | "transcript" | "btw" | "btw_cancel" | "compact"; id?: string; text?: string }
+	| { type: "omp_prediction"; conversationId: string; requestId: string; text: string; cursor: number; feedback?: { accepted: boolean; suggestion: string } }
+	| { type: "omp_audio"; conversationId: string; action: "dictation_start" | "dictation_stop" | "live_start" | "live_stop"; captureId: string }
+	| { type: "omp_permission"; conversationId: string; key: "browserGlobal" | "desktop"; enabled: boolean; version: string }
+	| { type: "omp_configure_model"; profile?: "chat" | "wiki" | "ssh" | "playground"; conversationId: string; provider: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; modelId: string; baseUrl: string; apiKey: string }
+	| { type: "omp_tui"; conversationId: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
 	| { type: "query_prompt_receipt"; requestId: string }
 	| {
 			type: "prompt";
+			wikiProject?: { workspaceId: string; path: string };
 			target?: { cwd: string; conversationId: string; sessionId: string };
 			requestId?: string;
 			text: string;
@@ -676,15 +554,10 @@ export type ClientMessage =
 			rows: number;
 			workspaceId?: string;
 	  }
-	// Re-discover extensions/skills/prompt templates from disk after an
-	// external change (e.g. `pi remove npm:<pkg>` finished in the terminal).
-	// Streaming-safe: deferred to agent_end while a run is in flight.
-	| { type: "extensions_reload" }
 	// -- command list (.pi/commands.json) ------------------------------------
 	| { type: "list_commands" }
 	| { type: "save_commands"; commands: CommandDef[] }
 	| { type: "abort" }
-	| { type: "retry_silent_prompt"; conversationId: string; text: string }
 	/** Global-search recursive filename match across the active workspace.
 	 *  Server-side bounded walk; reqId echoes back in search_files_result. */
 	| { type: "search_files"; reqId: number; query: string }
@@ -725,7 +598,6 @@ export type ClientMessage =
 	  }
 	| { type: "cycle_model" }
 	| { type: "cycle_thinking" }
-	| { type: "background_command"; conversationId: string; sessionId: string; id: string; action: "detach" | "stop" }
 	| { type: "get_state" }
 	| { type: "list_sessions" }
 	| { type: "switch_session"; path: string }
@@ -741,70 +613,19 @@ export type ClientMessage =
 	/** Save text edited in the file preview panel. */
 	| { type: "write_file"; path: string; text: string; requestId?: string; cwd?: string; expectedVersion?: string; force?: boolean }
 	| { type: "list_models" }
-	| { type: "get_image_models"; reqId: string; conversationId: string }
+
 	| { type: "set_model"; modelId: string }
-	| { type: "set_thinking_mode"; mode: ThinkingSetting }
 	| { type: "set_thinking"; level: string }
 	| { type: "set_cwd"; path: string; requestId?: string; source?: "ui" }
 	| { type: "complete_path"; path: string }
-	| { type: "cancel_recovery"; conversationId: string; operationId: string }
-	| { type: "set_run_settings"; conversationId: string; autoCompaction?: boolean; autoRetry?: boolean; repetitionProtection?: boolean }
-	| { type: "recover_handoff_input"; conversationId: string; sessionId: string; requestId: string; action: "withdraw" | "retry" }
-	| { type: "load_handoff_history"; conversationId: string; sessionId: string; loaded: number }
-	| { type: "set_handoff"; enabled: boolean; thresholdPercent: number }
+	| { type: "set_run_settings"; conversationId: string; autoCompaction?: boolean; autoRetry?: boolean }
 	| { type: "set_cache_warming"; mode: CacheWarmingMode }
 	| { type: "get_cache_warming"; conversationId: string }
-	| { type: "dialog_response"; conversationId: string; id: string; value: string | boolean | null }
+	| { type: "dialog_response"; conversationId: string; id: string; value: string | boolean | UiAskAnswer[] | OmpFormData | null }
 	// -- self-update ----------------------------------------------------------
 	/** Check the npm registry for a newer pi-harness version. */
 	| { type: "check_update" }
-	| { type: "check_component_updates"; requestId: string }
-	| { type: "update_component"; requestId: string; id: string }
-	// -- pi agent setup ------------------------------------------------------
-	/** Auto-install the pi agent (mkdir config dir + npm i -g the CLI). */
-	| { type: "install_pi_agent" }
-	/** Persist an api-key credential for a provider (auth.json) and apply it now. */
-	| { type: "logout_provider"; provider: string }
 	| { type: "login_provider"; provider: string; confirmReplaceKey?: boolean }
-	| { type: "cancel_provider_login"; requestId: string }
-	| { type: "provider_auth_response"; requestId: string; promptId: string; value: string }
-	| { type: "set_provider_api_key"; provider: string; apiKey: string }
-	/** Clear a built-in provider's stored key (auth.json entry + runtime
-	 *  override) so it returns to the unconfigured state. Only meaningful for
-	 *  keys whose auth status reports source "stored". */
-	| { type: "clear_provider_api_key"; provider: string }
-	// -- custom model config (agentDir/models.json) ---------------------------
-	| { type: "list_models_config" }
-	| { type: "sync_model_sources"; source?: ModelSourceId; enabled?: boolean; restore?: boolean }
-	/** Upsert one provider (api/baseUrl/apiKey + its models) into models.json. */
-	| { type: "save_model_config"; providerId: string; config: UiProviderConfig }
-	/** Remove a provider from models.json. */
-	| { type: "delete_model_config"; providerId: string }
-	/** List pi's built-in providers with their auth status (key-only config). */
-	| { type: "list_providers" }
-	/** Probe a custom provider's OpenAI-compatible /models endpoint and return
-	 *  the advertised model ids. Runs SERVER-side (the baseUrl is often a
-	 *  LAN/loopback host the browser can't reach cross-origin). reqId is echoed
-	 *  back in fetch_models_result so the UI can match concurrent requests. */
-	| {
-			type: "fetch_models";
-			reqId: number;
-			baseUrl: string;
-			apiKey?: string;
-			authHeader?: boolean;
-			/** api type: openai-completions / openai-responses / anthropic-messages / google-generative-ai. */
-			api?: string;
-	  }
-	/** Re-probe a SAVED provider's /models endpoint and merge the result into
-	 *  its models.json entry. Credentials stay server-side (the browser never
-	 *  sees apiKey/headers); reqId is echoed in refresh_provider_result. */
-	| { type: "refresh_provider_models"; providerId: string; reqId: number }
-	/** Copy a BUILT-IN provider (baseUrl + current model catalog) into an
-	 *  editable custom-provider draft — the point is running a second API key
-	 *  alongside the built-in one without overwriting it. Nothing is saved
-	 *  until save_model_config; the draft comes back in clone_provider_result
-	 *  with a fresh provider id and an EMPTY apiKey for the user to fill. */
-	| { type: "clone_provider"; provider: string; reqId: number }
 	// -- display preferences and native resource views ------------
 	/** Request the current settings state (also pushed automatically on attach). */
 	| { type: "get_settings" }
@@ -1205,50 +1026,6 @@ export interface ScmWorktree {
 export interface ScmOperationRequest { clientId: string; cwd: string; conversationId: string; action: "switch" | "push" | "pull"; branch?: string; }
 export interface ScmOperationResult { cwd: string; conversationId: string; text?: string; error?: string; }
 
-export interface NativeSkillsState {
-	version: string;
-	paths: string[];
-	skills: (UiSkillInfo & { id: string; path: string; source: "user" | "project" | "temporary" | "package"; scope: "user" | "project" | "temporary"; canToggle: boolean; promptVisible: boolean })[];
-}
-
-export interface UiSkillInfo {
-	name: string;
-	description: string;
-	enabled: boolean;
-}
-
-/** One loaded extension, with whether it is currently enabled. Disabled
- *  extensions are unloaded from the runtime (tools/commands disappear). */
-export interface ComponentUpdate {
-	id: string;
-	name: string;
-	current: string | null;
-	latest: string | null;
-	kind: "bundled" | "npm" | "git" | "local";
-	scope?: "user" | "project";
-	status: "available" | "current" | "pinned" | "manual" | "unknown" | "error";
-	canUpdate: boolean;
-	error?: string;
-}
-
-export interface UiExtensionInfo {
-	/** Stable identity for the toggle: the npm spec for packages, the resolved
-	 *  entry path otherwise. */
-	id: string;
-	/** Human-readable package, directory or standalone extension name. */
-	name: string;
-	/** Bundled functionality, labeled by the browser in the active language. */
-
-	/** Resolved entry path. */
-	path: string;
-	enabled: boolean;
-}
-
-/** A named combination of prompt mode/text + disabled skills/extensions that
- *  the user can re-apply in one click. Persisted per client. */
-
-/** One vision-capable model the vision bridge can use (picker option). */
-
 /** Full settings state pushed to the browser (settings_state). */
 export interface UiSettingsState {
 	thinkingMode?: ThinkingSetting;
@@ -1257,20 +1034,19 @@ export interface UiSettingsState {
 	toolsWrap: boolean;
 	disabledPlugins: string[];
 	effectiveSystemPrompt: string;
-	skills: UiSkillInfo[];
-	extensions: UiExtensionInfo[];
 }
-export interface ImageModelInfo { provider: string; id: string; name: string }
-export type ImageModelsResult = { type: "image_models"; reqId: string; conversationId: string; codemode: boolean; models: ImageModelInfo[]; error?: string };
 
 export type ServerMessage =
-	| ImageModelsResult
+	| { type: "omp_activity_open"; conversationId: string }
+	| { type: "omp_subagent_transcript"; conversationId: string; subagentId: string; messages: UiMessage[] }
+	| { type: "omp_prediction_result"; conversationId: string; requestId: string; suffix: string }
+	| { type: "omp_audio_event"; conversationId: string; captureId: string; event: string; text: string; phase?: string; error?: string }
+	| { type: "omp_tui_output"; conversationId: string; data: string; reset?: boolean }
+
 	| PlaygroundChatEvent
-	| TraceResult
 	| SessionExportResult
 	| { type: "queue_recalled"; conversationId: string; requestId: string; text: string; images: { data: string; mimeType: string }[]; attachments?: PromptAttachment[] }
 	| TreeResponse
-	| { type: "native_mcp_result"; requestId: string; cwd: string; state?: NativeMcpConfigState; error?: string; pending?: boolean; tools?: string[]; toolInfo?: NativeMcpTool[]; servers?: NativeMcpServerStatus[]; statusText?: string; codemode?: NativeCodemodeSettings; log?: string }
 	| { type: "node_event"; requestId?: string; event: string; nodeId?: string; terminalId?: string; conversationId?: string; data?: Record<string, unknown>; error?: string }
 	| {
 			type: "ready";
@@ -1283,7 +1059,6 @@ export type ServerMessage =
 			protocolVersion?: number;
 	  }
 	| { type: "snapshot"; state: UiState }
-	| { type: "agent_silence"; conversationId: string; phase: "silent" | "active"; since: number; activity: "model" | "tool" }
 	| {
 			/** Incremental snapshot: everything EXCEPT `messages` travels in
 			 *  `state`, and only messages appended since baseRev ride in
@@ -1300,7 +1075,7 @@ export type ServerMessage =
 			rev: number;
 			baseRev: number;
 			appended: UiMessage[];
-			state: Omit<UiState, "messages" | "engineeringTodo"> & { engineeringTodo?: EngineeringTodo | null };
+			state: Omit<UiState, "messages">;
 	  }
 	| {
 			// Per-project running-conversation list (see ConversationSummary):
@@ -1312,7 +1087,7 @@ export type ServerMessage =
 	  }
 	| {
 			type: "tool_delta";
-			codemode?: UiCodemodeDetails;
+
 			parentToolCallId?: string;
 			conversationId: string;
 			/** Per-conversation monotonic sequence, shared with message_delta —
@@ -1448,42 +1223,6 @@ export type ServerMessage =
 			size: number;
 	  }
 	| { type: "models"; models: ModelInfo[]; accounts?: ModelAccount[] }
-	| { type: "models_config"; providers: UiProviderConfig[]; sources?: ModelSourceStatus[] }
-	| { type: "provider_auth"; state: ProviderAuthState }
-	| { type: "providers_status"; providers: ProviderStatus[] }
-	/** Result of a fetch_models probe: ok + the advertised models (id plus
-	 *  whatever metadata the endpoint provided — contextWindow / vision input /
-	 *  reasoning / name / maxTokens — same shape as models.json rows), or an
-	 *  error string. */
-	| {
-			type: "fetch_models_result";
-			reqId: number;
-			ok: boolean;
-			models?: UiModelConfigEntry[];
-			error?: string;
-	  }
-	/** Result of refresh_provider_models: merged into the saved entry; added =
-	 *  newly-discovered model ids, total = models now in the saved config. */
-	| {
-			type: "refresh_provider_result";
-			reqId: number;
-			ok: boolean;
-			added?: number;
-			total?: number;
-			error?: string;
-	  }
-	/** Result of clone_provider: a ready-to-edit custom-provider draft
-	 *  (baseUrl + model catalog copied from the built-in provider; apiKey
-	 *  intentionally empty). Not persisted until save_model_config. */
-	| {
-			type: "clone_provider_result";
-			reqId: number;
-			ok: boolean;
-			config?: UiProviderConfig;
-			error?: string;
-	  }
-	/** Result of an install_pi_agent run (npm i -g finished or failed). */
-	| { type: "install_result"; ok: boolean; detail: string }
 	// -- source-control panel results (see scm_status / scm_filediff / scm_commit) --
 	| {
 			type: "scm_data";
@@ -1533,7 +1272,16 @@ export type ServerMessage =
 			conversationId: string;
 			source: string;
 			id: string;
-			kind: "select" | "confirm" | "input" | "editor";
+			kind: "select" | "confirm" | "input" | "editor" | "ask" | "form";
+			form?: OmpForm;
+			questions?: UiAskQuestion[];
+			timeoutMs?: number;
+			optionDetails?: { description?: string }[];
+			initialIndex?: number;
+			selectionMarker?: "radio" | "checkbox";
+			checkedIndices?: number[];
+			markableCount?: number;
+			secret?: boolean;
 			title: string;
 			args: unknown[];
 	  }
@@ -1565,7 +1313,6 @@ export type ServerMessage =
 	 *  extensions, saved presets). Pushed on attach and after every settings
 	 *  change. */
 	| { type: "settings_state"; settings: UiSettingsState }
-	| { type: "component_updates"; requestId: string; cwd: string; phase: "checking" | "ready" | "updating" | "updated" | "error"; items: ComponentUpdate[]; restartRequired?: boolean; error?: string }
 	// -- plugins (<dataDir>/plugins) -----------------------------------------
 	/** Installed-plugin catalog. Pushed on attach (the dir is re-scanned each
 	 *  time so freshly dropped plugins appear without a server restart) and
@@ -1659,7 +1406,7 @@ export interface WikiRevision {
 	assistantTimestamp?: number;
 	id: string;
 	at: number;
-	author: "pi" | "user";
+	author: "pi" | "omp" | "user";
 	title: string;
 	changes: WikiChange[];
 	skipped: string[];
@@ -1692,71 +1439,6 @@ export interface WikiDirectory {
 	nextOffset?: number;
 }
 
-// Extensions HTTP API: native Pi package management, separate from agent messages.
-export interface CliToolStatus { status: "available" | "missing" | "unusable"; version?: string; reason?: string; }
-export interface PiCliStatus { pi: CliToolStatus; node: CliToolStatus; npm: CliToolStatus; canInstall: boolean; }
-export type ExtensionScope = "user" | "project";
-export interface ExtensionPackage {
-	id: string; source: string; name: string; scope: ExtensionScope; kind: "npm" | "git" | "local" | "file";
-	path?: string; version?: string; description?: string; enabled: boolean; pinned: boolean; trusted: boolean;
-	resources: Record<"extensions" | "skills" | "prompts" | "themes", string[]>;
-	latest?: string; update?: boolean; checkError?: string; protected?: boolean;
-}
-export interface ExtensionsState { packages: ExtensionPackage[]; version: string; trusted: boolean; checkedAt?: number; autoCheck?: boolean; updateResults?: ExtensionUpdateResult[]; }
-
-export type BuiltinExtensionId = "background-bash" | "desktop-control" | "embedded-browser" | "codemode" | "tool-search" | "mcp";
-export interface BuiltinExtensionState {
-	id: BuiltinExtensionId;
-	settingsVersion?: string;
-	status: "loaded" | "disabled" | "pending" | "unavailable" | "error";
-	enabled?: boolean;
-	reason?: "missing" | "conflict" | "filtered";
-	error?: string;
-	tools: string[];
-	commands: string[];
-	/** desktop-control only: service-wide default-on switch saved in document settings. */
-	desktopDefault?: boolean;
-	/** desktop-control only: the local helper virtualenv exists, so default-on can actually run. */
-	helperInstalled?: boolean;
-}
-export interface BuiltinExtensionsState {
-	backgroundMaxSeconds?: number;
-	conversationId: string;
-	items: BuiltinExtensionState[];
-	documentVersion?: string;
-	canReload: boolean;
-}
-export type BuiltinExtensionsRequest =
-	| { action: "builtin-list"; conversationId: string }
-	| { action: "builtin-task-limit"; conversationId: string; seconds: number; version: string }
-	| { action: "builtin-toggle"; conversationId: string; id: "background-bash" | "desktop-control" | "embedded-browser"; enabled: boolean; version: string };
-export interface ExtensionCatalogItem { name: string; description: string; descriptionZh?: string; version?: string; author?: string; downloads?: number; date?: number; types: string[]; image?: string; url: string; repository?: string; }
-export interface ExtensionCatalog { items: ExtensionCatalogItem[]; page: number; pages: number; total?: number; }
-export interface ExtensionPackageDetails { source: string; name: string; version?: string; description?: string; author?: string; repository?: string; license?: string; resources: Record<string, string[]>; canPin: boolean; }
-export interface ExtensionPreview extends ExtensionPackageDetails { ticket: string; }
-export interface ExtensionOperation { action: "install" | "remove" | "toggle" | "update" | "update-all" | "unpin" | "move"; id?: string; scope?: ExtensionScope; enabled?: boolean; ticket?: string; pin?: boolean; }
-export interface ExtensionUpdateResult {
-	id: string; name: string; scope: ExtensionScope;
-	status: "updated" | "unchanged" | "skipped" | "warning" | "error";
-	from?: string; to?: string; message?: string;
-	reason?: "offline" | "pinned" | "protected" | "untrusted" | "local" | "unverified";
-}
-export interface ExtensionJob { id: string; phase: "running" | "done" | "partial" | "error"; log: string; error?: string; results?: ExtensionUpdateResult[]; }
-
-// Native system prompt inspection/file editing HTTP API.
-export interface PromptSectionView { name: string; text: string; }
-export interface PromptRuleView { text: string; kind: "builtin" | "tool" | "extension" | "unknown"; name?: string; path?: string; }
-export interface PromptFileView {
-	id: string; path: string; kind: "system" | "append" | "context"; scope: "user" | "project" | "context";
-	content: string; version: string; exists: boolean; active: boolean; editable: boolean; tokens: number; changedOnDisk?: boolean; error?: string;
-}
-export interface SystemPromptState {
-	raw: string; tokens: number; defaultPreamble: string; sections: PromptSectionView[]; rules: PromptRuleView[];
-	tools: {name:string;custom:boolean;path?:string}[]; files: PromptFileView[]; opaque: boolean; forced: boolean;
-	custom: boolean; trusted: boolean; pending: boolean; reloadError?: string; busy: boolean;
-}
-
-/** One local native Pi session with SSH-only tools, isolated from the main chat. */
 export interface NodeAgentState {
 	thinkingStatus?: ThinkingStatus | null;
 	stats?: UiState["stats"];

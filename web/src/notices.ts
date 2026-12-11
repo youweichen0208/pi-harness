@@ -16,9 +16,6 @@ export function appendNotice(notices: Notice[], incoming: Notice): Notice[] {
 }
 
 /** Only the adapter migration notice: native MCP still owns mcp.json. */
-export function isLegacyMcpNotice(text: string): boolean {
-	return /^pi-mcp-adapter no longer reads [^\r\n]+[\\/]mcp\.json\. (?:Move it with:|Merge )/.test(text);
-}
 
 /** Legacy server notice envelope: only missing-directory stat failures. */
 export function isMissingWorkingDirectoryNotice(text: string): boolean {

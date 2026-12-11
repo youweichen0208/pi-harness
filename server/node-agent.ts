@@ -1,17 +1,15 @@
-import { attachIsolatedThinking, thinkingStatus } from "./automatic-thinking.js";
-import { withOutputTokenFloor } from "./model-output-floor.js";
-import { bindCacheWarming, cacheWarmingSettings, cacheWarmingView } from "./cache-warming.js";
-import { modelConfigurationChanged, modelSourcesFor, type ModelSourceSync } from "./model-source-sync.js";
-import { isSelectableProvider } from "./provider-catalog.js";
-/** Local native Pi session whose only tools operate on one captured SSH connection. */
-import { nodeDiagnosisGuard, nodeDiagnosisInstructions } from "./node-diagnosis.js";
+import { NodeDiagnosis, checkpoint, nodeDiagnosisInstructions } from "./node-diagnosis.js";
 import { NodeCommandApprovals } from "./node-command-policy.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Type } from "typebox";
-import { createAgentSession, ModelRuntime, DefaultResourceLoader, getAgentDir, SettingsManager, SessionManager, type AgentSession, type AgentSessionEvent, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { serializeMessage } from "./serialize.js";
+import { writeFileAtomic } from "./private-file.js";
+import { openManagedSession } from "./omp/managed-session.js";
+import { listOmpModels, readOmpHistory } from "./omp/history.js";
+import { isRecord } from "./omp/framing.js";
+import { projectMessage, projectModel } from "./omp/presentation.js";
+import { OmpModelRequiredError, type OmpFrame } from "./omp/transport.js";
+import type { SessionBinding } from "./omp/session.js";
 import type { NodeAgentState, UiMessage } from "./protocol.js";
 
 export interface NodeAgentOperations {
@@ -20,27 +18,45 @@ export interface NodeAgentOperations {
 	write(path: string, text: string, signal?: AbortSignal): Promise<void>;
 }
 
+const string = { type: "string" };
+const specifications = [
+	{ name: "remote_command", label: "SSH command", description: "Execute a command on the connected SSH node. Each command starts in the supplied remote working directory. Timeout is in seconds.", properties: { command: { ...string, minLength: 1, maxLength: 100000 }, timeout: { type: "integer", minimum: 1, maximum: 600 } }, required: ["command"] },
+	{ name: "remote_read", label: "SSH read", description: "Read a UTF-8 file by absolute path on the connected node.", properties: { path: string }, required: ["path"] },
+	{ name: "remote_write", label: "SSH write", description: "Replace a UTF-8 file on the connected node after user confirmation.", properties: { path: string, text: string }, required: ["path", "text"] },
+];
+const tools: SessionBinding["tools"] = specifications.map(({ name, label, description, properties, required }) => ({
+	name, label, description, loadMode: "essential", parameters: { type: "object", properties: { ...properties, diagnosticGoal: { ...string, maxLength: 200 } }, required, additionalProperties: false },
+}));
+
 export class NodeAgent {
 	readonly id = randomUUID();
 	private state: NodeAgentState;
 	private readonly approvals = new NodeCommandApprovals(pending => this.set({ dialogs: pending.map(item => ({ id: item.id, method: "confirm", title: "请求执行 · 写入或未识别的操作", message: item.command })) }, true));
-	private session?: AgentSession;
+	private session?: Awaited<ReturnType<typeof openManagedSession>>;
 	private creating?: Promise<void>;
 	private closing?: Promise<void>;
-	private readonly modelRuntimes = new Set<ModelRuntime>();
-	private sources?: ModelSourceSync;
-	private sourceUnbind?: () => void;
-	private unsubscribe?: () => void;
 	private timer?: ReturnType<typeof setTimeout>;
-	private generation = 0;
 	private changing = false;
-	private promptCancellation?: AbortController;
+	private diagnosis = new NodeDiagnosis();
+	private readonly calls = new Map<string, AbortController>();
+	private serial = Promise.resolve();
 	private readonly lifetime = new AbortController();
 	constructor(private readonly sessionDir: string, cwd: string, private readonly operations: NodeAgentOperations, private readonly changed: (state: NodeAgentState) => void, private readonly dataDir?: string) {
 		this.state = { id: this.id, cwd, phase: "starting", running: false, messages: [], tools: [], models: [], dialogs: [] };
 	}
 	get busy(): boolean { return this.state.phase !== "closed" && (this.state.phase === "starting" || this.state.running || this.changing); }
 	snapshot(): NodeAgentState { return this.state; }
+	async refresh() {
+		const session = this.session;
+		if (!session || this.state.phase !== "ready") { this.changed(this.state); return; }
+		const { data } = await session.transport.request("get_session_stats");
+		if (!isRecord(data) || !isRecord(data.tokens) || session !== this.session) return;
+		const { input, output, cacheRead, cacheWrite, total } = data.tokens;
+		if (typeof input !== "number" || typeof output !== "number" || typeof cacheRead !== "number" || typeof cacheWrite !== "number" || typeof total !== "number" || typeof data.totalMessages !== "number" || typeof data.cost !== "number") return;
+		const usage = isRecord(data.contextUsage) ? data.contextUsage : {};
+		this.set({ stats: { totalMessages: data.totalMessages, cost: data.cost, tokens: { input, output, cacheRead, cacheWrite, total },
+			contextUsage: { tokens: typeof usage.tokens === "number" ? usage.tokens : null, contextWindow: typeof usage.contextWindow === "number" ? usage.contextWindow : 0, percent: typeof usage.percent === "number" ? usage.percent : null } } }, true);
+	}
 	terminalCommand(command: NonNullable<NodeAgentState["terminalCommands"]>[number]) {
 		this.set({ terminalCommands: [...(this.state.terminalCommands ?? []).filter(item => item.commandId !== command.commandId), command].slice(-200) }, true);
 	}
@@ -49,113 +65,6 @@ export class NodeAgent {
 		if (this.timer) { if (!immediate) return; clearTimeout(this.timer); this.timer = undefined; }
 		if (immediate) this.changed(this.state);
 		else this.timer = setTimeout(() => { this.timer = undefined; this.changed(this.state); }, 60);
-	}
-	private tools(): ToolDefinition[] {
-		const signalFor = (signal?: AbortSignal) => signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal;
-		const diagnosticGoal = Type.Optional(Type.String({ minLength: 1, maxLength: 200, description: "During diagnosis, the stable hypothesis being tested." }));
-		const commandParams = Type.Object({ diagnosticGoal, command: Type.String({ minLength: 1, maxLength: 100000 }), timeout: Type.Optional(Type.Number({ minimum: 1, maximum: 600, description: "Timeout in seconds (default 120)" })) });
-		const readParams = Type.Object({ diagnosticGoal, path: Type.String() });
-		const writeParams = Type.Object({ diagnosticGoal, path: Type.String(), text: Type.String() });
-		const command: ToolDefinition<typeof commandParams> = {
-			name: "remote_command", label: "SSH command",
-			description: `Execute a shell command on this SSH node. Each command starts in ${JSON.stringify(this.state.cwd)}; use cd explicitly within a command to change directories. Commands run visibly in the shared interactive terminal; manual input is locked until completion. Read-only Linux queries run without confirmation. Deletions, writes, state changes and unclassified commands require confirmation for each operation. Output is limited to 64 KiB.`,
-			parameters: commandParams, executionMode: "sequential",
-			execute: async (_id, p, signal) => {
-				const cancel = signalFor(signal);
-				await this.approvals.request(p.command, cancel);
-				const result = await this.operations.command(p.command, p.timeout ?? 120, cancel, _id);
-				return { content: [{ type: "text", text: result.output }], details: { terminalId: result.terminalId, commandId: result.commandId, lines: result.lines, durationMs: result.durationMs } };
-			},
-		};
-		const read: ToolDefinition<typeof readParams> = {
-			name: "remote_read", label: "SSH read", description: "Read a UTF-8 file on this SSH node via SFTP (up to 512 KiB). Path must be absolute.", parameters: readParams, executionMode: "sequential",
-			execute: async (_id, p, signal) => ({ content: [{ type: "text", text: await this.operations.read(p.path, signalFor(signal)) }], details: undefined }),
-		};
-		const write: ToolDefinition<typeof writeParams> = {
-			name: "remote_write", label: "SSH write", description: "Write a UTF-8 file on this SSH node via SFTP (up to 512 KiB). Path must be absolute. Existing content is replaced.", parameters: writeParams, executionMode: "sequential",
-			execute: async (_id, p, signal) => { await this.approvals.request(`Write ${p.path}\n${p.text}`, signalFor(signal), true); await this.operations.write(p.path, p.text, signalFor(signal)); return { content: [{ type: "text", text: "文件已写入节点" }], details: undefined }; },
-		};
-		return [command, read, write];
-	}
-	/** `fresh` starts a new conversation; a string reopens a pending new conversation's file. */
-	private create(fresh: boolean | string): Promise<void> {
-		const creating = this.createSession(fresh);
-		this.creating = creating;
-		void creating.finally(() => { if (this.creating === creating) this.creating = undefined; }).catch(() => {});
-		return creating;
-	}
-	private async disposeSession(session: AgentSession): Promise<void> {
-		try { await session.abort(); }
-		finally { session.dispose(); await session.modelRuntime.settleCredentialWrites(); }
-	}
-	private async createSession(fresh: boolean | string) {
-		const generation = ++this.generation;
-		mkdirSync(this.sessionDir, { recursive: true, mode: 0o700 });
-		const agentDir = process.env.PI_CODING_AGENT_DIR ?? getAgentDir();
-		const settings = cacheWarmingSettings(SettingsManager.create(this.sessionDir, agentDir));
-		const loader = new DefaultResourceLoader({ cwd: this.sessionDir, agentDir, settingsManager: settings, noExtensions: true, noSkills: true, noPromptTemplates: true, noContextFiles: true,
-			extensionFactories: [{ name: "ssh-diagnosis", factory: nodeDiagnosisGuard }],
-			systemPrompt: `You are the assistant for one connected SSH node. All provided tools operate only on that node. Remote working directory: ${JSON.stringify(this.state.cwd)}. Use remote_command, remote_read and remote_write for node tasks. Commands run with the SSH user's permissions. You have no local filesystem or local shell tools. Run read-only Linux queries directly using the provided tools. Every deletion, write or state-changing operation requires the tool approval dialog; never treat a previous approval as authorization for another operation. Prefer simple read-only commands over shell scripts for diagnostics. Never assume a previous command's cd persists.\n\n${nodeDiagnosisInstructions}`, appendSystemPrompt: [] });
-		await loader.reload();
-		const modelRuntime = this.session?.modelRuntime ?? withOutputTokenFloor(await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json") }));
-		this.modelRuntimes.add(modelRuntime);
-		if (this.lifetime.signal.aborted || generation !== this.generation) throw new Error("节点 Agent 已关闭");
-		if (this.dataDir && !this.sources) {
-			this.sources = modelSourcesFor(this.dataDir, agentDir);
-			this.sourceUnbind = await this.sources.bind(modelRuntime, () => this.state.running, () => { if (this.session) this.refresh(); });
-		}
-		if (this.lifetime.signal.aborted || generation !== this.generation) { this.sourceUnbind?.(); throw new Error("节点 Agent 已关闭"); }
-		const { session } = await createAgentSession({ cwd: this.sessionDir, agentDir, modelRuntime, resourceLoader: loader, settingsManager: settings,
-			sessionManager: typeof fresh === "string" ? SessionManager.open(fresh, this.sessionDir, this.sessionDir) : fresh ? SessionManager.create(this.sessionDir, this.sessionDir) : SessionManager.continueRecent(this.sessionDir, this.sessionDir),
-			model: this.session?.model, noTools: "all", tools: ["remote_command", "remote_read", "remote_write"], excludeTools: ["mcp__*"], customTools: this.tools() });
-		if (this.lifetime.signal.aborted || generation !== this.generation) { await this.disposeSession(session); throw new Error("节点 Agent 已关闭"); }
-		try {
-			await bindCacheWarming(session, agentDir, () => this.refresh());
-			this.unsubscribe?.();
-			if (this.session) await this.disposeSession(this.session);
-		} catch (error) { await this.disposeSession(session); throw error; }
-		if (this.lifetime.signal.aborted || generation !== this.generation) { await this.disposeSession(session); throw new Error("节点 Agent 已关闭"); }
-		this.session = session;
-		attachIsolatedThinking(session, { dataDir: this.dataDir, sources: this.sources, changed: () => this.refresh() }, this.id);
-		// The SDK writes a new session file only after the first reply, so remember
-		// an explicit "new conversation" until then; otherwise a reconnect would
-		// continueRecent() straight back into the previous history.
-		const file = session.sessionManager.getSessionFile();
-		if (fresh && file) writeFileSync(this.freshMarker, JSON.stringify({ file }), { mode: 0o600 });
-		else rmSync(this.freshMarker, { force: true });
-		this.unsubscribe = session.subscribe(event => { if (this.session === session && this.state.phase !== "closed") this.event(event); });
-		this.refresh();
-		this.set({ phase: "ready", running: false, error: undefined, tools: [], streamingMessage: undefined }, true);
-	}
-	private get freshMarker() { return join(this.sessionDir, "fresh-session.json"); }
-	/** The last explicit new conversation's file while it has not been written yet. */
-	private pendingFresh(): string | false {
-		try {
-			const { file } = JSON.parse(readFileSync(this.freshMarker, "utf8")) as { file?: unknown };
-			return typeof file === "string" && file.startsWith(this.sessionDir) && !existsSync(file) ? file : false;
-		} catch { return false; }
-	}
-	async start() {
-		try { await this.create(this.pendingFresh()); }
-		catch (error) { if (this.state.phase !== "closed") { this.set({ error: (error as Error).message }); await this.close(); } throw error; }
-	}
-	close(): Promise<void> {
-		if (this.closing) return this.closing;
-		this.sourceUnbind?.();
-		this.generation++; this.lifetime.abort(); this.approvals.reset();
-		this.unsubscribe?.(); this.unsubscribe = undefined;
-		const session = this.session; this.session = undefined;
-		this.set({ phase: "closed", running: false, streamingMessage: undefined, dialogs: [], tools: this.state.tools.map(tool => ({ ...tool, running: false })) }, true);
-		this.closing = (async () => {
-			await Promise.allSettled([this.creating, session ? this.disposeSession(session) : undefined]);
-			this.sourceUnbind?.();
-			await Promise.all([...this.modelRuntimes].map(runtime => runtime.settleCredentialWrites()));
-		})();
-		return this.closing;
-	}
-	private ready(): AgentSession {
-		if (this.state.phase !== "ready" || !this.session || this.changing) throw new Error("节点 Agent 尚未就绪");
-		return this.session;
 	}
 	private retain(messages: UiMessage[]): UiMessage[] {
 		let bytes = 0, start = messages.length;
@@ -166,83 +75,174 @@ export class NodeAgent {
 		}
 		return messages.slice(start);
 	}
-	refresh() {
-		const session = this.session;
-		if (!session) return;
-		const stats = session.getSessionStats();
-		this.set({ thinkingStatus: thinkingStatus(session), stats: { totalMessages: stats.totalMessages, tokens: stats.tokens, cost: stats.cost, contextUsage: stats.contextUsage ?? { tokens: null, contextWindow: 0, percent: null }, cacheWarming: cacheWarmingView(session) },
-			messages: this.retain(session.messages.slice(-200).map((message, index) => serializeMessage(message, Math.max(0, session.messages.length - 200) + index)).filter((message): message is UiMessage => !!message)),
-			model: session.model ? { id: session.model.id, provider: session.model.provider, name: session.model.name } : undefined,
-			models: session.modelRuntime.getAvailableSnapshot().filter(model => this.sources?.visible(model.provider) ?? isSelectableProvider(model.provider)).map(model => ({ id: model.id, provider: model.provider, name: model.name })) });
+	private async execute(frame: OmpFrame, signal: AbortSignal) {
+		signal.throwIfAborted();
+		const args = frame.arguments, spec = specifications.find(t => t.name === frame.toolName);
+		if (!spec || !isRecord(args) || typeof frame.toolCallId !== "string" ||
+			Object.keys(args).some(k => k !== "diagnosticGoal" && !Object.hasOwn(spec.properties, k)) ||
+			(args.diagnosticGoal !== undefined && (typeof args.diagnosticGoal !== "string" || args.diagnosticGoal.length > 200)))
+			throw Error("Invalid SSH tool request");
+		if (this.diagnosis.suspended) throw Error(checkpoint);
+		if (spec.name === "remote_command") {
+			const timeout = args.timeout ?? 120;
+			if (typeof args.command !== "string" || !args.command.trim() || args.command.length > 100000 || typeof timeout !== "number" || !Number.isInteger(timeout) || timeout < 1 || timeout > 600) throw Error("Invalid SSH command");
+			await this.approvals.request(args.command, signal);
+			signal.throwIfAborted();
+			const { output, ...details } = await this.operations.command(args.command, timeout, signal, frame.toolCallId);
+			return { output, details };
+		}
+		if (typeof args.path !== "string" || !args.path.startsWith("/") || args.path.includes("\0")) throw Error("Invalid remote path");
+		if (spec.name === "remote_read") return { output: await this.operations.read(args.path, signal) };
+		if (typeof args.text !== "string" || Buffer.byteLength(args.text) > 524288) throw Error("Invalid remote file content");
+		await this.approvals.request(`Write ${args.path}\n${args.text}`, signal, true);
+		signal.throwIfAborted();
+		await this.operations.write(args.path, args.text, signal);
+		return { output: "文件已写入节点" };
+	}
+	private event(frame: OmpFrame, reply: (frame: OmpFrame) => void) {
+		if (this.lifetime.signal.aborted) return;
+		if (frame.type === "extension_ui_request") {
+			reply({ type: "extension_ui_response", id: frame.id, cancelled: true }); return;
+		}
+		if (frame.type === "host_tool_cancel") { this.calls.get(String(frame.targetId))?.abort(); return; }
+		if (frame.type === "host_tool_call" && typeof frame.id === "string") {
+			const id = frame.id;
+			if (this.calls.has(id)) return;
+			const cancel = new AbortController();
+			this.calls.set(id, cancel);
+			const signal = AbortSignal.any([cancel.signal, this.lifetime.signal]);
+			this.serial = this.serial.then(async () => {
+				let output = "", details: unknown, isError = false;
+				try { ({ output, details } = await this.execute(frame, signal)); }
+				catch (error) { output = (error as Error).message; isError = true; }
+				if (signal.aborted) return;
+				if (isRecord(frame.arguments) && this.diagnosis.record(String(frame.toolName), frame.arguments, output, isError)) {
+					output += "\n" + checkpoint;
+					await this.session?.transport.request("set_host_tools", { tools: [] });
+				}
+				reply({ type: "host_tool_result", id, isError, result: { content: [{ type: "text", text: output }], details } });
+			}).catch(error => { if (!signal.aborted) this.set({ error: String(error) }); }).finally(() => { this.calls.delete(id); });
+			return;
+		}
+		if (frame.type === "agent_start") this.set({ running: true });
+		if (frame.type === "message_start" || frame.type === "message_update") {
+			const message = projectMessage(frame.message, this.state.messages.length);
+			if (message?.role === "assistant") this.set({ streamingMessage: message });
+		}
+		if (frame.type === "message_end") {
+			const message = projectMessage(frame.message, this.state.messages.length);
+			if (message) this.set({ messages: this.retain([...this.state.messages, message]), streamingMessage: undefined, ...(message.stopReason === "error" ? { error: message.errorMessage } : {}) });
+		}
+		if (frame.type === "tool_execution_start" || frame.type === "tool_execution_end") {
+			const id = String(frame.toolCallId);
+			this.set({ tools: [...this.state.tools.filter(t => t.id !== id), { id, name: String(frame.toolName), running: frame.type === "tool_execution_start", isError: frame.isError === true }].slice(-256) });
+		}
+		if (frame.type === "session_settled") {
+			this.set({ running: false, streamingMessage: undefined }, true);
+			void this.refresh().catch(() => {});
+		}
+	}
+	private identityFile() { return join(this.sessionDir, "omp-conversation.json"); }
+	private async create(fresh: boolean) {
+		mkdirSync(this.sessionDir, { recursive: true, mode: 0o700 });
+		const saved = !fresh && existsSync(this.identityFile()) ? JSON.parse(readFileSync(this.identityFile(), "utf8")) : undefined;
+		const id = saved?.id ?? randomUUID();
+		const sessionDir = join(this.sessionDir, id);
+		const selection = this.state.model ?? saved?.model;
+		const opened = await openManagedSession({
+			entry: "ssh", owner: this.sessionDir, dataDir: this.dataDir ?? this.sessionDir, id, cwd: join(this.sessionDir, "workspace"), sessionDir,
+			resume: !!(saved?.file && existsSync(saved.file)), tools, schemes: [],
+			systemPrompt: `Assist the user on the one authorized SSH node. Remote working directory: ${JSON.stringify(this.state.cwd)}. Only use the supplied remote tools. Each command starts in that directory. Wait for per-operation confirmation for writes and state changes.\n${nodeDiagnosisInstructions}`,
+			onEvent: (event, reply) => this.event(event.frame, reply),
+			onExit: error => { if (!this.closing) { this.set({ error: error.message }, true); if (this.session) void this.close(); } },
+		});
+		this.session = opened;
+		try {
+			this.lifetime.signal.throwIfAborted();
+			const models = (await listOmpModels(opened.transport)).map(({ id, provider, name }) => ({ id, provider, name }));
+
+			if (selection && models.some(m => m.provider === selection.provider && m.id === selection.id)) {
+				await opened.transport.request("set_model", { provider: selection.provider, modelId: selection.id });
+			}
+			const state = (await opened.transport.request("get_state")).data;
+			const messages = this.retain(await readOmpHistory(opened.transport));
+			this.lifetime.signal.throwIfAborted();
+			if (!isRecord(state)) throw Error("Invalid OMP state");
+			const sessionFile = typeof state.sessionFile === "string" ? state.sessionFile : undefined;
+			const model = projectModel(state.model);
+			const selected = models.find(m => m.provider === model?.provider && m.id === model?.id);
+			writeFileAtomic(this.identityFile(), JSON.stringify({ id, file: sessionFile, model: selected }));
+			this.diagnosis = new NodeDiagnosis();
+			this.set({ models, model: selected, phase: "ready", sessionId: id, sessionFile, messages, thinkingLevel: String(state.thinkingLevel ?? "off"), running: false, error: undefined, tools: [], streamingMessage: undefined }, true);
+		} catch (error) { await opened.close(); throw error; }
+	}
+	async start() {
+		this.creating = this.create(false);
+		try { await this.creating; }
+		catch (error) {
+			if (error instanceof OmpModelRequiredError && !this.lifetime.signal.aborted) { this.set({ phase: "ready", error: "请先配置 SSH 助手的 OMP 模型" }, true); return; }
+			if (!this.lifetime.signal.aborted) this.set({ phase: "closed", error: String(error) }, true);
+			throw error;
+		} finally { this.creating = undefined; }
+	}
+	close(): Promise<void> {
+		if (this.closing) return this.closing;
+		this.lifetime.abort(); this.approvals.reset();
+		this.set({ phase: "closed", running: false, dialogs: [], streamingMessage: undefined }, true);
+		this.closing = (async () => {
+			await this.creating?.catch(() => {});
+			try { await this.session?.transport.request("abort"); } catch { /* worker already exited */ }
+			try { await this.session?.close(); } finally { this.session = undefined; clearTimeout(this.timer); }
+		})();
+		return this.closing;
+	}
+	private ready() {
+		if (this.state.phase !== "ready" || this.changing || !this.session) throw Error("节点 OMP 会话尚未就绪");
+		return this.session.transport;
 	}
 	async prompt(text: string, queue?: "steer" | "followUp") {
-		const session = this.ready();
-		const release = await this.sources?.acquire(session.modelRuntime);
+		const transport = this.ready();
+		if (typeof text !== "string" || !text.trim() || text.length > 200000) throw Error("消息无效");
+		if (!this.state.model) throw Error("请先配置 SSH 助手的 OMP 模型");
+		if (this.state.running && !queue) throw Error("节点 Agent 正在处理请求");
+		if (!this.state.running && this.diagnosis.suspended) {
+			await transport.request("set_host_tools", { tools }); this.diagnosis = new NodeDiagnosis();
+		}
+		this.set({ running: true, error: undefined }, true);
 		try {
-			if (session.model && this.sources && !this.sources.accepts(session.modelRuntime, session.model.provider, session.model.id)) throw new Error("当前模型来源不可用，请选择其他模型");
-			if (!session.isStreaming && session.model) { const updated = session.modelRuntime.getModel(session.model.provider, session.model.id); if (!updated && this.sources?.owns(session.model.provider)) throw new Error("当前模型已移除"); if (updated && modelConfigurationChanged(updated, session.model)) await session.setModel(updated); }
-			if (!text.trim() || text.length > 200000) throw new Error("消息无效");
-			if (!session.model) throw new Error("请先在本机设置中配置模型，再重新打开节点 Agent");
-			if (this.state.running) {
-				if (!queue || !session.isStreaming) throw new Error("节点 Agent 正在处理请求，请稍后或排队发送");
-				await session.prompt(text, { streamingBehavior: queue, expandPromptTemplates: false }); return;
-			}
-			this.set({ running: true, error: undefined, tools: [] }, true);
-			const cancellation = new AbortController();
-			this.promptCancellation = cancellation;
-			const signal = AbortSignal.any([cancellation.signal, this.lifetime.signal]);
-			await new Promise<void>((resolve, reject) => {
-				void session.prompt(text, { expandPromptTemplates: false, preflightResult: disposition => {
-					// Abort during asynchronous auth/compaction must prevent a later model call.
-					// SDK 1.2 marks the run active before "started" and does not guard this
-					// callback, so throwing here would strand the session busy. Abort the
-					// starting run instead: the SDK stops it at agent_start, before any request.
-					if (signal.aborted) {
-						const stopped = () => reject(new Error("已停止"));
-						// Report the stop only once the aborted run has settled, so the next prompt is accepted.
-						if (disposition === "started") void session.abort().catch(() => {}).finally(stopped);
-						else { if (!session.isStreaming) this.set({ running: false }); stopped(); }
-						return;
-					}
-					if (disposition !== "started" && !session.isStreaming) this.set({ running: false });
-					resolve();
-				} }).catch(error => {
-					reject(error);
-					if (this.session === session && this.state.phase !== "closed" && this.promptCancellation === cancellation) {
-						this.refresh(); this.set({ running: false, error: signal.aborted ? undefined : (error as Error).message }, true);
-					}
-				});
-			});
-		} finally { release?.(); }
+			// Keep SSH input on the model path; native slash/bang commands belong to the unrestricted client.
+			const message = /^[!/]/.test(text.trimStart()) ? `User message:\n${text}` : text;
+			await transport.request("prompt", { message, streamingBehavior: queue });
+		} catch (error) {
+			const state = (await transport.request("get_state")).data;
+			if (isRecord(state)) this.set({ running: !state.isSettled }, true);
+			throw error;
+		}
 	}
-	async abort() {
-		const session = this.ready();
-		this.promptCancellation?.abort();
-		await session.abort();
-		if (this.session === session && this.state.phase === "ready") this.set({ running: false }, true);
-	}
+	async abort() { this.approvals.reset(); await this.ready().request("abort"); }
 	async newSession() {
-		this.ready(); if (this.busy) throw new Error("请先停止当前任务");
+		this.ready(); if (this.busy) throw Error("请先停止当前任务");
 		this.changing = true;
-		try { this.approvals.reset(); this.set({ terminalCommands: [] }); await this.create(true); } finally { this.changing = false; }
+		try {
+			this.approvals.reset();
+			await this.session!.close(); this.session = undefined;
+			this.set({ terminalCommands: [] });
+			this.creating = this.create(true); await this.creating;
+		} finally { this.changing = false; this.creating = undefined; }
 	}
 	async model(provider: string, modelId: string) {
-		const session = this.ready(); if (this.busy) throw new Error("请先停止当前任务");
-		await this.sources?.ready(session.modelRuntime);
-		if (this.sources && !this.sources.accepts(session.modelRuntime, provider, modelId)) throw new Error("模型来源不可用");
-		const model = session.modelRuntime.getAvailableSnapshot().find(model => model.provider === provider && model.id === modelId);
-		if (!model) throw new Error("本机模型不可用");
+		const transport = this.ready();
+		if (this.busy) throw Error("请先停止当前任务");
+		const model = this.state.models.find(m => m.id === modelId && m.provider === provider);
+		if (!model) throw Error("节点模型不可用");
 		this.changing = true;
-		try { await session.setModel(model, { persist: false }); if (this.session === session) this.refresh(); } finally { this.changing = false; }
+		try {
+			await transport.request("set_model", { provider, modelId });
+			writeFileAtomic(this.identityFile(), JSON.stringify({ id: this.state.sessionId, file: this.state.sessionFile, model }));
+			this.set({ model }, true);
+		} finally { this.changing = false; }
 	}
-	dialog(id: string, response: { cancelled?: boolean; value?: string; confirmed?: boolean; remember?: boolean }) { this.approvals.respond(id, response.confirmed === true && !response.cancelled, response.remember); }
-	private event(event: AgentSessionEvent) {
-		if (event.type === "entry_appended" && event.entry.type === "usage") this.refresh();
-		if (["agent_start", "compaction_start", "auto_retry_start"].includes(event.type)) this.set({ running: true });
-		if (event.type === "message_start" && event.message.role === "assistant") this.set({ streamingMessage: serializeMessage(event.message, this.session!.messages.length) ?? undefined });
-		if (event.type === "message_update") this.set({ streamingMessage: serializeMessage(event.message, this.session!.messages.length) ?? undefined });
-		if (event.type === "message_end") { this.refresh(); if (event.message.role === "assistant") this.set({ streamingMessage: undefined }); }
-		if (event.type === "tool_execution_start" || event.type === "tool_execution_end") this.set({ tools: [...this.state.tools.filter(tool => tool.id !== event.toolCallId), { id: event.toolCallId, name: event.toolName, running: event.type === "tool_execution_start", isError: event.type === "tool_execution_end" && event.isError }].slice(-256) });
-		if (event.type === "agent_settled") { this.refresh(); this.set({ running: false, streamingMessage: undefined }, true); void this.sources?.ready(this.session!.modelRuntime).then(() => this.refresh()).catch(() => {}); }
+	dialog(id: string, response: { cancelled?: boolean; value?: string; confirmed?: boolean; remember?: boolean }) {
+		this.approvals.respond(id, response.confirmed === true && !response.cancelled, response.remember);
 	}
 }

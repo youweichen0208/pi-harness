@@ -68,7 +68,7 @@ try {
 	const editable = () => editor.evaluate(node => node.getAttribute('contenteditable'));
 	assert.equal(await editable(), 'true', 'the idle document is editable');
 
-	// Send a prompt through 问 pi; the conversation then streams for ~8s and the
+	// Send a prompt through 问 OMP; the conversation then streams for ~8s and the
 	// workbench locks the document (WikiWorkbench: writingBlocked → readOnly).
 	await wiki.locator('.wiki-ask-toggle').click();
 	const input = wiki.locator('.wiki-agent-chat textarea, .wiki-agent-chat [contenteditable="true"]').first();

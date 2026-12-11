@@ -8,18 +8,13 @@
  *
  * 运行：先 npm run build:server，再 node tests/plugin-cwd-test.mjs
  */
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import WebSocket from "ws";
-import { testEnv } from "./lib/test-env.mjs";
 
-const PORT = 8989;
-const BASE = `http://127.0.0.1:${PORT}`;
-
-const serverPath = realpathSync(process.execPath);
-let proc = null;
+let harness;
 const dataDir = mkdtempSync(join(tmpdir(), "pi-web-cwd-plugin-"));
 // 两个真实存在的项目目录：启动工作区 + 切换目标
 const dirA = mkdtempSync(join(tmpdir(), "cwd-proj-a-"));
@@ -70,7 +65,7 @@ function handleMessage(raw) {
 
 function connect(clientId) {
 	return new Promise((resolve2, reject) => {
-		const sock = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+		const sock = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
 		const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
 		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", clientId })));
 		sock.on("message", (raw) => {
@@ -101,29 +96,7 @@ function nextWorkspace(i, label, timeoutMs = 10_000) {
 }
 
 try {
-	proc = spawn(serverPath, [join(import.meta.dirname, "..", "dist", "server", "index.js")], {
-		env: {
-			...testEnv(),
-			PORT: String(PORT),
-			PI_WEB_DATA_DIR: dataDir,
-			PI_WEB_CWD: dirA,
-		},
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	proc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
-
-	await new Promise((resolve2, reject) => {
-		const t0 = Date.now();
-		const ping = async () => {
-			try {
-				const r = await fetch(`${BASE}/api/health`);
-				if (r.ok) return resolve2();
-			} catch {}
-			if (Date.now() - t0 > 20_000) return reject(new Error("server not ready"));
-			setTimeout(ping, 300);
-		};
-		void ping();
-	});
+	harness = await startIsolatedHarness({ env: { PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: dirA } });
 
 	// -- attach：插件激活时广播服务端启动目录 ----------------------------------
 	const sock = await connect("cwd-test");
@@ -158,13 +131,7 @@ try {
 } catch (err) {
 	fail(err?.stack ?? String(err));
 } finally {
-	if (proc?.pid) {
-		try {
-			process.kill(proc.pid, "SIGTERM");
-		} catch {}
-	}
-	// 等端口释放再删临时目录（win 文件句柄释放稍慢）
-	await new Promise((r) => setTimeout(r, 600));
+	await harness?.stop();
 	for (const d of [dataDir, dirA, dirB]) rmSync(d, { recursive: true, force: true });
 }
 if (!process.exitCode) console.log("\nall ok");

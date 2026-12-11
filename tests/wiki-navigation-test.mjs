@@ -72,12 +72,12 @@ try {
 	assert(performance.now() - start < 1000, 'body is editable during 5-second index/session delay');
 	const editor = page.locator('.wiki-prose [contenteditable=true]');
 	await editor.click(); await page.keyboard.press('End'); await page.keyboard.type(' kept draft');
-	await page.getByRole('textbox', { name: '问 pi', exact: true }).fill('question draft');
+	await page.getByRole('textbox', { name: '问 OMP', exact: true }).fill('question draft');
 	assert(await page.getByRole('button', { name: '会话准备中', exact: true }).isDisabled());
 	assert((await page.locator('.wiki-document-meta').innerText()).includes('引用加载中'));
 	await sessionReady();
 	assert((await editor.innerText()).includes('kept draft'), 'session snapshot preserves editor draft');
-	assert.equal(await page.getByRole('textbox', { name: '问 pi', exact: true }).inputValue(), 'question draft');
+	assert.equal(await page.getByRole('textbox', { name: '问 OMP', exact: true }).inputValue(), 'question draft');
 	delay = false;
 	await page.locator('.wiki-tree-row[title="doc-001.md"]').click();
 	await editable(1); await sessionReady();
@@ -98,10 +98,10 @@ try {
 	fail = true;
 	await select(3); await editable(3);
 	await page.getByText('Simulated initialization failure', { exact: true }).waitFor();
-	await page.getByRole('textbox', { name: '问 pi', exact: true }).fill('retry keeps this');
+	await page.getByRole('textbox', { name: '问 OMP', exact: true }).fill('retry keeps this');
 	await page.getByRole('button', { name: '重试创建会话', exact: true }).click();
 	await sessionReady();
-	assert.equal(await page.getByRole('textbox', { name: '问 pi', exact: true }).inputValue(), 'retry keeps this');
+	assert.equal(await page.getByRole('textbox', { name: '问 OMP', exact: true }).inputValue(), 'retry keeps this');
 
 	// Measure click -> actual editable article; placeholders never qualify.
 	const samples = { first: [], switch: [], return: [] };

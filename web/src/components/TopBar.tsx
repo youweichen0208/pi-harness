@@ -1,6 +1,6 @@
 import { BrandWordmark } from "./BrandWordmark";
 import { openSessionTree } from "../tree-events";
-import { openTrace } from "../trace-events";
+
 import { createPortal } from "react-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -128,7 +128,7 @@ export function TopBar({
 		{ id: "notes", label: t("notesTitle"), icon: <FiFeather />, active: contentMode === "notes", action: () => onNavigate("notes") },
 		{ id: "terminal", label: t("terminal"), icon: <FiTerminal />, active: contentMode === "workspace" && view === "terminal", action: () => onViewChange("terminal") },
 		{ id: "git", label: t("scmTab"), icon: <FiGitBranch />, active: contentMode === "workspace" && view === "git", action: () => { if (!notGitRepo) onViewChange("git"); } },
-		{ id: "trace", label: "Trace", icon: <FiActivity />, active: false, action: openTrace },
+		{ id: "trace", label: t("ompActivity"), icon: <FiActivity />, active: false, action: () => window.dispatchEvent(new Event("omp_activity_open")) },
 		{ id: "nodes", label: t("nodes"), icon: <FiShare2 />, active: contentMode === "workspace" && view === "nodes", action: () => onViewChange("nodes") },
 		...(onBrowser ? [{ id: "browser", label: t("embeddedBrowser"), icon: <FiGlobe />, active: browserOpen, action: onBrowser }] : []),
 		...plugins.map(p => ({ id: `plugin:${p.id}`, label: p.name, icon: <span>{p.icon}</span>, active: contentMode === "workspace" && view === `plugin:${p.id}`, action: () => onViewChange(`plugin:${p.id}`) })),
@@ -159,6 +159,7 @@ export function TopBar({
 		measure();
 		return () => observer.disconnect();
 	}, [locale, view, contentMode, gitChangeCount, plugins, onBrowser]);
+	const openOmpTui = () => { if (chat.state) send({ type: "omp_tui", conversationId: chat.state.conversationId, action: "open" }); };
 	const settingsMenu = (
 				<div className="topbar-more">
 					<Dropdown
@@ -181,6 +182,7 @@ export function TopBar({
 							<FiSettings aria-hidden="true" /><span className="workspace-menu-label">{t("allSettings")}</span>
 						</DropdownItem>
 						<div className="dd-header workspace-menu-section">{t("quickActions")}</div>
+						{chat.state?.omp?.ready && !chat.state.wiki && <DropdownItem onClick={() => { setMoreOpen(false); openOmpTui(); }}><FiTerminal aria-hidden="true" /><span className="workspace-menu-label">OMP TUI</span></DropdownItem>}
 						<DropdownItem onClick={() => { setMoreOpen(false); onOpenPanel("right"); }}><FiSidebar aria-hidden="true" /><span className="workspace-menu-label">{t("openFiles")}</span></DropdownItem>
 						<DropdownItem onClick={() => { setMoreOpen(false); openSessionTree(); }}><FiGitBranch aria-hidden="true" /><span className="workspace-menu-label">{t("treeTitle")}</span></DropdownItem>
 						<DropdownItem
@@ -245,6 +247,7 @@ export function TopBar({
 				    GitHub link live only inside the "⋯" panel now, on both
 				    desktop and mobile — no separate top-level chips for them. */}
 				<div className="topbar-desktop">
+					{chat.state?.omp?.ready && !chat.state.wiki && <button type="button" className="chip" onClick={openOmpTui} title="OMP TUI"><FiTerminal /><span>OMP TUI</span></button>}
 					<ModelPicker
 						state={chat.state ? { conversationId: chat.state.conversationId, runSettings: chat.state.runSettings, thinkingStatus: chat.state.thinkingStatus, model: chat.state.model, routedModel: chat.state.routedModel } : null}
 						models={chat.models}

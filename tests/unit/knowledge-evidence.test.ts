@@ -1,4 +1,3 @@
-import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -32,24 +31,6 @@ function fixture() {
 	return { cwd, root, text, evidence, messages, service, request, revokeDuringRead: () => { revokeOnLookup = lookups + 2; } };
 }
 
-it("locates only branch-owned citations after the native session is reopened", () => {
-	const { cwd, evidence } = fixture();
-	const manager = SessionManager.create(cwd, cwd);
-	const initial = manager.appendMessage({ role: "user", content: "/ask", timestamp: Date.now() });
-	manager.appendCustomEntry(KNOWLEDGE_EVIDENCE_ENTRY, { sessionId: manager.getSessionId(), evidence });
-	for (let i = 0; i < 257; i++) {
-		manager.appendCustomEntry(KNOWLEDGE_EVIDENCE_ENTRY, { sessionId: manager.getSessionId(), evidence: { ...evidence, id: "ev_" + i.toString(16).padStart(32, "0") } });
-	}
-	const reopened = SessionManager.open(manager.getSessionFile()!, cwd);
-	const parents = vi.spyOn(reopened, "getEntry");
-	expect(branchEvidence(reopened, "restored", evidence.id)).toEqual({ ...evidence, conversationId: "restored" });
-	expect(parents.mock.calls.length).toBeGreaterThan(256);
-	parents.mockClear();
-	expect(branchEvidence(reopened, "restored", evidence.id)?.id).toBe(evidence.id);
-	expect(parents).not.toHaveBeenCalled();
-	reopened.branch(initial);
-	expect(branchEvidence(reopened, "restored", evidence.id)).toBeUndefined();
-});
 
 it("serves a bounded window around the verified range using the original byte size and lines", async () => {
 	const f = fixture();

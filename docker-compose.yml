@@ -19,7 +19,7 @@ services:
       PI_WEB_ALLOW_HOSTS: "localhost,127.0.0.1"
       # PI_WEB_TOKEN: "change-me"
     volumes:
-      # pi config, auth.json, models and chat sessions (/data/pi-agent) plus
+      # OMP model profiles (/data/omp-home) and native session files in
       # pi-harness state, uploads and Wiki history (/data/pi-harness).
       - pi-harness-data:/data
       # The project the agent works in (PI_WEB_CWD=/workspace):

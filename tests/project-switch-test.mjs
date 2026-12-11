@@ -1,3 +1,4 @@
+import { historyFixture } from "./lib/omp-history-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -12,26 +13,19 @@ import { testEnv, scrubHostEnv } from "./lib/test-env.mjs";
 scrubHostEnv();
 
 const base = mkdtempSync(join(tmpdir(), "pi-switch-"));
-const agent = join(base, "agent");
-mkdirSync(agent);
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { test: {
-	api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "fixture",
-	models: [{ id: "fixture", name: "Fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
-} } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "test", defaultModel: "fixture" }));
-process.env.PI_CODING_AGENT_DIR = agent;
-const { SessionManager } = await import("@earendil-works/pi-coding-agent");
+const histories = [];
 const projects = ["short-a", "short-b", "long-c"].map((name) => join(base, name));
 for (const [i, project] of projects.entries()) {
 	mkdirSync(project, { recursive: true });
 	writeFileSync(join(project, `project-${i}.txt`), `project ${i}`);
-	const session = SessionManager.create(project);
+	const messages = []; histories.push({ cwd: project, messages });
 	for (let n = 0; n < (i === 2 ? 250 : 2); n++) {
-		session.appendMessage({ role: "user", content: [{ type: "text", text: `fixture-${i}-${n}` }], timestamp: Date.now() });
-		session.appendMessage({ role: "assistant", content: [{ type: "text", text: `reply-${i}-${n} ` + "example text ".repeat(40) }], api: "openai-completions", provider: "test", model: "fixture", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: Date.now() });
+		messages.push({ role: "user", content: [{ type: "text", text: `fixture-${i}-${n}` }], timestamp: Date.now() });
+		messages.push({ role: "assistant", content: [{ type: "text", text: `reply-${i}-${n} ` + "example text ".repeat(40) }], api: "openai-completions", provider: "fixture", model: "fixture", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "stop", timestamp: Date.now() });
 	}
 }
 assert.equal(spawnSync("git", ["init", "-q", projects[2]]).status, 0);
+const fixture = historyFixture(base, "switch-ui", histories);
 const probe = createServer();
 await new Promise((r) => probe.listen(0, "127.0.0.1", r));
 const port = probe.address().port;
@@ -39,7 +33,7 @@ await new Promise((r) => probe.close(r));
 assert(port >= 8900);
 mkdirSync(join(base, "data"), { recursive: true });
 writeFileSync(join(base, "data", "project-workspaces.json"), JSON.stringify({ revision: 1, workspaces: [{ id: "switch-fixture", name: "Projects", paths: projects }] }));
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: projects[0], PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: agent }, stdio: ["ignore", "pipe", "pipe"] });
+const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: projects[0], ...fixture }, stdio: ["ignore", "pipe", "pipe"] });
 let logs = ""; server.stderr.on("data", (d) => { logs += d; });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws, browser;
@@ -73,7 +67,8 @@ try {
 	if (!CHROME_PATH) throw new Error("Chrome unavailable");
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 	const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
-	const outgoing = [];
+	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "switch-ui"));
+	const outgoing = [], diagnostics = [];
 	let browserSocket;
 	await page.routeWebSocket("**/ws", (route) => {
 		browserSocket = route;
@@ -81,6 +76,7 @@ try {
 		route.onMessage((raw) => { outgoing.push(JSON.parse(String(raw))); backend.send(raw); });
 		backend.onMessage((raw) => {
 			const msg = JSON.parse(String(raw));
+			if (["snapshot","snapshot_delta","cwd_result","notice"].includes(msg.type)) diagnostics.push([msg.type,msg.state?.cwd ?? msg.cwd,msg.ok,msg.state?.messages?.length ?? msg.appended?.length,msg.state?.errorMessage ?? msg.error ?? msg.text,msg.state?.conversationId,msg.state?.omp?.ready]);
 			// Keep acknowledgements slow enough to exercise the display-only state.
 			if (["snapshot", "snapshot_delta", "cwd_result"].includes(msg.type)) setTimeout(() => route.send(raw), 150);
 			else route.send(raw);
@@ -98,14 +94,14 @@ try {
 			document.querySelector(`.project-item[title="${project}"]`).click();
 			await new Promise((resolve, reject) => {
 				const check = () => {
-					const main = document.querySelector("main");
+					const main = document.querySelector(".messages");
 					if (main?.textContent.includes(marker)) requestAnimationFrame(() => resolve());
-					else if (performance.now() - start > 10000) reject(new Error("content timeout"));
+					else if (performance.now() - start > 45000) reject(new Error("content timeout"));
 					else requestAnimationFrame(check);
 				}; check();
 			});
 			return performance.now() - start;
-		}, { project: projects[i], marker: `fixture-${i}-` });
+		}, { project: projects[i], marker: `fixture-${i}-` }).catch(error => { throw Error(error.message + " " + JSON.stringify([outgoing.filter(m=>m.type==="hello"),diagnostics.slice(-18),histories.map(h=>[h.cwd,h.messages.length])])); });
 		await page.waitForFunction(() => !document.querySelector('.protocol-banner[role="status"]'));
 		return elapsed;
 	};

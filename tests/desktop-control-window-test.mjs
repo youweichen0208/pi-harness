@@ -6,8 +6,7 @@ import { desktopControl, desktopGrant, toggleDesktop } from "../dist/server/desk
 
 const title = `pi-window-${randomUUID()}`;
 const owner = { getSessionId: () => title };
-let tool;
-desktopControl(owner)({ registerTool: definition => { tool = definition; } });
+const tool = desktopControl(owner);
 const call = args => tool.execute("window-test", args);
 await assert.rejects(call({action: "list"}), /Enable desktop control/);
 toggleDesktop(owner, true, desktopGrant(owner).version);

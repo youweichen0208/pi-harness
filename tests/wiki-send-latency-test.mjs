@@ -51,7 +51,7 @@ try {
 			await body.locator('p').last().click();
 			await page.keyboard.type(' Edited before hello');
 		}
-		await page.getByRole('textbox', { name: '问 pi', exact: true }).fill('hello');
+		await page.getByRole('textbox', { name: '问 OMP', exact: true }).fill('hello');
 		await send.waitFor();
 		const start = Date.now();
 		const accepted = page.waitForResponse(r => r.url().endsWith('/api/wiki') && r.request().postDataJSON()?.action === 'prompt');

@@ -1,4 +1,3 @@
-import { groupTodoTranscript, projectLiveTodo } from "../todo-transcript";
 import { ThinkingExpansion } from "./ThinkingBlock";
 import { BrandWordmark } from "./BrandWordmark";
 import { WelcomeMotto } from "./WelcomeMotto";
@@ -33,7 +32,6 @@ import { repeatedUserMessages } from "../user-message-presentation";
 import { repeatedAssistantErrors } from "../assistant-error-presentation";
 import { retriedEditIds as findRetriedEditIds } from "../edit-write-presentation";
 
-import { parseSkillBlock } from "../skill-block";
 import { isEmptyReply } from "../collapsed-groups";
 
 /** Activity rows are thinking blocks and tool calls; prose, edits and errors keep the 10px rhythm. */
@@ -55,7 +53,7 @@ import { useT } from "../i18n";
 
 /** Stable shared empty map — passing this (instead of a fresh Map) lets
  *  React.memo skip messages that have no live tool output to show. */
-const EMPTY_LIVE = new Map<string, { toolName: string; text: string; codemode?: UiMessage["codemode"] }>();
+const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
 
 /**
  * Messages used to collapse to cheap summary rows beyond the most recent
@@ -78,8 +76,6 @@ function hasToolCall(m: UiMessage): boolean {
 }
 
 interface MessageListProps {
-	onRecoverHandoff?: (action: "withdraw" | "retry", requestId: string) => void;
-	onLoadArchive?: (conversationId: string, sessionId: string, loaded: number) => void;
 	recovery?: ToolRecoveryActions;
 	active?: boolean;
 	connected?: boolean;
@@ -133,12 +129,11 @@ function ReloadEvent({ event }: { event: ReloadStatus }) {
 	</div>;
 }
 
-export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadArchive, recovery, state, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = [] }: MessageListProps) {
+export const MessageList = memo(function MessageList({ recovery, state, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = [] }: MessageListProps) {
 	const thinkingChoices = useMemo(() => new Map<string, boolean>(), [state.conversationId, state.sessionId]);
 	const t = useT();
 	const projectedMessages = useMemo(() => projectToolTextMessages(withoutRetiredPlans(state.messages)), [state.messages]);
-	const todos = useMemo(() => groupTodoTranscript(projectedMessages, state.isStreaming), [projectedMessages, state.isStreaming]);
-	state = { ...state, messages: todos.messages, streamingMessage: projectLiveTodo(state.streamingMessage, todos.tailTaskId) };
+	state = { ...state, messages: projectedMessages };
 	const incidentState = useMemo(() => toolTextIncidents(state.streamingMessage ? [...state.messages, state.streamingMessage] : state.messages, state.isStreaming), [state.messages, state.streamingMessage, state.isStreaming]);
 	const incidentFor = new Map(incidentState.incidents.flatMap(incident => [...incident.leaks, incident.last].map(message => [message.id, incident] as const)));
 	const timeline = useMemo(() => {
@@ -200,10 +195,6 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 	expandedRef.current = expanded;
 	/** 会话内搜索栏（Ctrl+F / Cmd+F）。 */
 	const [searchOpen, setSearchOpen] = useState(false);
-	const { loaded = 0, version = 0 } = state.handoffHistory ?? {};
-	useEffect(() => {
-		if (searchOpen && loaded < version) onLoadArchive?.(state.conversationId, state.sessionId, loaded);
-	}, [searchOpen, loaded, version, state.conversationId, state.sessionId, onLoadArchive]);
 	useEffect(() => {
 		if (searchOpen) { escapeBottom(); return; }
 		// 关搜索时如果视口就在底部，重新开启贴底跟随。
@@ -437,10 +428,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 				.map((b) => asText(b)?.text ?? "")
 				.filter(Boolean)
 				.join(" ");
-			// Skill invocations show the user's own args (or the skill name),
-			// never the expanded SKILL.md dump.
-			const sb = parseSkillBlock(joined);
-			const text = questionPreviewText(sb ? (sb.userMessage ?? `skill:${sb.name}`) : joined);
+			const text = questionPreviewText(m.questionText ?? joined);
 			if (!text) continue;
 			qs.push({ id: m.id, text });
 		}
@@ -829,13 +817,6 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 		<ThinkingExpansion.Provider value={thinkingChoices}>
 		<div key={`${state.conversationId}:${state.sessionId}`} className="messages-wrap">
 			<div className="messages normal-chat-tools" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
-				{state.handoffHistory?.uncertainRequestId && <div>
-					<p>{t("handoffUncertain")}</p>
-					<button type="button" onClick={() => onRecoverHandoff?.("retry", state.handoffHistory!.uncertainRequestId!)}>{t("handoffRetry")}</button>
-					<button type="button" onClick={() => onRecoverHandoff?.("withdraw", state.handoffHistory!.uncertainRequestId!)}>{t("handoffRestore")}</button>
-				</div>}
-				{loaded < version && <button type="button" onClick={() => onLoadArchive?.(state.conversationId, state.sessionId, loaded)}>{t("handoffOlder")}</button>}
-				{state.handoffHistory?.pending && <p role="status">{t("handoffPending")}</p>}
 				{timeline.length === 0 && !state.streamingMessage && (
 					<div className="empty-state">
 						<div className="empty-logo-wrap"><BrandWordmark /></div>
@@ -927,8 +908,7 @@ export const MessageList = memo(function MessageList({ onRecoverHandoff, onLoadA
 							const user = state.messages.slice(0, i).findLast(message => message.role === "user" && message.origin !== "auto-reminder" && message.origin !== "auto-recovery");
 							if (!user) return;
 							const text = user.questionText ?? user.content.map(block => block.type === "text" ? block.text : "").join("\n");
-							const skill = parseSkillBlock(text);
-							onEdit(user.id, skill ? `/skill:${skill.name}${skill.userMessage ? ` ${skill.userMessage}` : ""}` : text, questionAttachments.get(user.id), { entryId: user.entryId });
+							onEdit(user.id, text, questionAttachments.get(user.id), { entryId: user.entryId });
 						} : undefined} />}
 						</LazyMount>
 					);

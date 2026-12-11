@@ -1,33 +1,15 @@
-import { FiClipboard } from "react-icons/fi";
-import { BackgroundList, TodoList } from "./TaskLists";
-import type { BackgroundCommand, EngineeringTodo, UiMessage } from "../types";
+import type { OmpActivity } from "../types";
 import { useT } from "../i18n";
 
-interface Props {
-	engineeringTodo?: EngineeringTodo | null;
-	engineeringRequestId?: string | null;
-	backgroundCommands?: BackgroundCommand[];
-	messages: UiMessage[];
-}
-
-export function TaskProgressPanel({ engineeringTodo, engineeringRequestId, backgroundCommands, messages }: Props) {
+export function TaskProgressPanel({ activity, conversationId }: { activity?: OmpActivity; conversationId: string }) {
 	const t = useT();
-	const commands = backgroundCommands?.filter(command => {
-		if (command.state === "background") return true;
-		if (command.detachedAt === undefined || command.state === "foreground") return false;
-		return command.engineeringTaskId ? command.engineeringTaskId === engineeringTodo?.taskId
-			: !engineeringTodo && !!engineeringRequestId && command.originatingUserEntryId === engineeringRequestId;
-	});
-	const todo = engineeringTodo?.items.length ? engineeringTodo : null;
-	return <div className="task-progress task-sections" tabIndex={-1} aria-label={t("taskProgress")}>
+	return <section className="task-progress task-sections" tabIndex={-1} aria-label={t("taskProgress")}>
 		<div className="task-sections-scroll">
-			{!todo && !commands?.length && <div className="task-panel-empty">
-				<FiClipboard aria-hidden="true" />
-				<strong>{t("taskPanelEmpty")}</strong>
-				<p>{t("taskPanelEmptyHint")}</p>
-			</div>}
-			{todo && <TodoList key={todo.taskId} list={todo} />}
-			{!!commands?.length && <BackgroundList commands={commands} messages={messages} />}
+			{activity?.pending && <p role="status">{t("ompPending")}</p>}
+			{!activity?.todos.length && !activity?.agents.length && <p>{t("taskPanelEmpty")}</p>}
+			{Boolean(activity?.todos.length) && <ul>{activity!.todos.map((task, i) => <li key={i}>{task.phase} · {task.text} ({task.status})</li>)}</ul>}
+			{Boolean(activity?.agents.length) && <ul>{activity!.agents.map(agent => <li key={agent.id}>{agent.name} · {agent.task} ({agent.status})</li>)}</ul>}
+			{activity && <button className="btn" onClick={() => window.dispatchEvent(new CustomEvent("omp_activity_open", { detail: { conversationId } }))}>{t("ompActivity")}</button>}
 		</div>
-	</div>;
+	</section>;
 }

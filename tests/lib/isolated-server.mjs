@@ -46,7 +46,7 @@ export async function startIsolatedHarness({ env = {}, nextPort = nextTestPort, 
 		const stop = async () => {
 			if (closed) return;
 			if (child.pid && child.exitCode === null && child.signalCode === null) child.kill();
-			const force = setTimeout(() => { if (!closed && child.pid) child.kill("SIGKILL"); }, 2000);
+			const force = setTimeout(() => { if (!closed && child.pid) child.kill("SIGKILL"); }, 10000);
 			try { await completion; } finally { clearTimeout(force); }
 		};
 		try {

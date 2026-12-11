@@ -19,49 +19,14 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
-function verifyPackagedResources(packagedRoot, projectDir) {
-	const sdkRoot = path.join(packagedRoot, "node_modules/@earendil-works/pi-coding-agent");
-	const manifest = JSON.parse(fs.readFileSync(path.join(packagedRoot, "package.json"), "utf8"));
-	if (fs.existsSync(path.join(packagedRoot, "extensions")) || manifest.pi?.extensions?.length) {
-		throw new Error("Desktop must not bundle application extensions; load user Pi extensions instead");
-	}
-	const expectedSdk = manifest.dependencies?.["@earendil-works/pi-coding-agent"];
-	const skillRoot = path.join(packagedRoot, "assets/skills");
-	const sourceSkillRoot = path.join(projectDir, "assets/skills");
-	const resourceFiles = root => !fs.existsSync(root) ? [] : fs.readdirSync(root, { recursive: true })
-		.map(String).filter(reference => fs.statSync(path.join(root, reference)).isFile())
-		.map(reference => reference.split(path.sep).join("/")).sort();
-	const expectedResources = resourceFiles(sourceSkillRoot);
-	if (!expectedResources.length) throw new Error("Source Engineering Skills resources are missing");
-	const packagedResources = resourceFiles(skillRoot), expected = new Set(expectedResources), packaged = new Set(packagedResources);
-	for (const reference of expectedResources) {
-		if (!packaged.has(reference)) throw new Error(`Packaged Engineering Skills resource is missing: ${reference}`);
-		if (!fs.statSync(path.join(skillRoot, reference)).size) throw new Error(`Packaged Engineering Skills resource is empty: ${reference}`);
-	}
-	for (const reference of packagedResources) {
-		if (!expected.has(reference)) throw new Error(`Packaged Engineering Skills resource is unexpected: ${reference}`);
-	}
-	const actualSdk = JSON.parse(fs.readFileSync(path.join(sdkRoot, "package.json"), "utf8")).version;
-	if (!/^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(expectedSdk ?? "") || actualSdk !== expectedSdk) {
-		throw new Error(`Unexpected packaged Pi SDK version: expected ${expectedSdk}, got ${actualSdk}`);
-	}
-	if (!fs.readFileSync(path.join(sdkRoot, "docs/codemode.md"), "utf8").includes("generateImages")) throw new Error("Packaged codemode reference is missing");
-	for (const reference of [
-		"README.md", "docs/extensions.md", "examples/extensions/README.md", "examples/extensions/hello.ts",
-		"dist/core/export-html/template.html", "dist/core/export-html/template.css", "dist/core/export-html/template.js",
-		"dist/core/export-html/vendor/marked.min.js", "dist/core/export-html/vendor/marked-cjk-friendly.min.js", "dist/core/export-html/vendor/highlight.min.js",
-	]) {
-		const file = path.join(sdkRoot, reference);
-		if (!fs.existsSync(file) || !fs.statSync(file).isFile() || !fs.statSync(file).size) throw new Error(`Packaged Pi reference is missing: ${reference}`);
-	}
-}
-
 module.exports = async function afterPack(context) {
 	const product = context.packager.appInfo.productFilename;
 	const packagedRoot = context.electronPlatformName === "darwin"
 		? path.join(context.appOutDir, `${product}.app`, "Contents/Resources/app")
 		: path.join(context.appOutDir, "resources/app");
-	verifyPackagedResources(packagedRoot, context.packager.projectDir);
+	const { bundleOmp } = await import("./bundle-omp.mjs");
+	const arch = require("builder-util").Arch[context.arch];
+	await bundleOmp(packagedRoot, context.electronPlatformName, arch);
 	require("./bundle-python.cjs")(path.dirname(packagedRoot), context.electronPlatformName, context.arch);
 	if (context.electronPlatformName !== "darwin") return;
 
@@ -80,5 +45,3 @@ module.exports = async function afterPack(context) {
 	});
 	console.log("[afterPack] ad-hoc 签名完成");
 };
-
-module.exports.verifyPackagedResources = verifyPackagedResources;

@@ -63,4 +63,5 @@ export function installKnowledgeLibraryRoutes(app: Express, dataDir: string, all
 			else res.status(400).json({ error: "Invalid action" });
 		} catch (error) { res.status(400).json({ error: (error as Error).message }); }
 	});
+	return library;
 }

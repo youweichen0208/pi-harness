@@ -19,7 +19,7 @@
 import { createServer, type Server, type Socket } from "node:net";
 import { chmodSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentService } from "./agent-service.js";
+
 
 /** How long a control connection may sit idle before the server closes it. */
 const CONTROL_IDLE_TIMEOUT_MS = 5_000;
@@ -53,7 +53,7 @@ export interface ControlStatus {
 
 /** Start the control socket; returns a stop function. */
 export function startControlServer(opts: {
-	service: AgentService;
+	service: { serviceStatus(): Omit<ControlStatus, "ok">; quiesce(): void; unquiesce(): void };
 	additionalActiveConversations?: () => number;
 	dataDir: string;
 	port: number;

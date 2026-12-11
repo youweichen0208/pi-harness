@@ -6,7 +6,12 @@ import { frozenAttachmentText } from "./user-attachments.js";
  *
  * 从 agent-service.ts 抽出，行为保持不变；上下文经 AttachmentContext 注入。
  */
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+export interface AttachmentMessage {
+	customType: string;
+	display: boolean;
+	content: string | ({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[];
+	details?: Record<string, unknown>;
+}
 import { validateEditorSnapshots } from "./editor-snapshot.js";
 import type { PromptAttachment, ServerMessage } from "./protocol.js";
 import {
@@ -33,13 +38,13 @@ export interface AttachmentContext {
 	clientId: string;
 	emit: (msg: ServerMessage) => void;
 
-	session: AgentSession;
+
 }
 
 export async function buildAttachmentMessages(
 	ctx: AttachmentContext,
 	attachments: PromptAttachment[] | undefined,
-): Promise<{ message: Parameters<AgentSession["sendCustomMessage"]>[0] }[]> {
+): Promise<{ message: AttachmentMessage }[]> {
 	if (!attachments || attachments.length === 0) return [];
 	validateEditorSnapshots(ctx.cwd, attachments);
 	const fs = await import("node:fs/promises");
@@ -72,7 +77,7 @@ export async function buildAttachmentMessages(
 		".svg": "image/svg+xml",
 	};
 
-	const out: { message: Parameters<AgentSession["sendCustomMessage"]>[0] }[] =
+	const out: { message: AttachmentMessage }[] =
 		[];
 
 	/** Push the aside for a raw uploaded file (fresh fileData or a restored
@@ -414,7 +419,7 @@ export async function buildAttachmentMessages(
 		}
 
 		const makeReference = (): {
-			message: Parameters<AgentSession["sendCustomMessage"]>[0];
+			message: AttachmentMessage;
 		} => ({
 			message: {
 				customType: "file",
@@ -431,7 +436,7 @@ export async function buildAttachmentMessages(
 		const makeInline = (
 			buf: Buffer,
 		): {
-			message: Parameters<AgentSession["sendCustomMessage"]>[0];
+			message: AttachmentMessage;
 		} => {
 			const lines = countLines(buf);
 			return {

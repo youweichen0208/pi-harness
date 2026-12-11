@@ -256,14 +256,9 @@ try {
 	process.exitCode = 1;
 } finally {
 	ws?.close();
-	proc?.kill("SIGTERM");
-	if (process.exitCode) {
-		// 给非零退出前留出清理时间，但不要悬挂
-		setTimeout(() => {
-			rmSync(dataDir, { recursive: true, force: true });
-			process.exit(process.exitCode);
-		}, 500);
-	} else {
-		rmSync(dataDir, { recursive: true, force: true });
+	if (proc && proc.exitCode === null && proc.signalCode === null) {
+		const stopped = new Promise(resolve => proc.once("exit", resolve));
+		proc.kill("SIGTERM"); await stopped;
 	}
+	rmSync(dataDir, { recursive: true, force: true });
 }

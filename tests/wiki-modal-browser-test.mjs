@@ -123,7 +123,7 @@ try {
 	const append = async text => { await wiki.editor.locator("p").first().evaluate(el => { el.closest("[contenteditable]").focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }); await wiki.page.keyboard.type(text); };
 	const saved = () => wiki.page.locator(".wiki-save-status.saved").waitFor();
 	const showChat = async () => {
-		if (!await wiki.page.locator(".wiki-agent-host").isVisible()) await wiki.page.getByRole("button", {name: "问 pi", exact: true}).click();
+		if (!await wiki.page.locator(".wiki-agent-host").isVisible()) await wiki.page.getByRole("button", {name: "问 OMP", exact: true}).click();
 		await wiki.page.locator(".wiki-agent-host").waitFor();
 	};
 
@@ -441,7 +441,7 @@ try {
 	await wiki.page.setViewportSize({width: 390, height: 844});
 	assert(await wiki.page.locator(".wiki-window-header").evaluate(el => el.scrollWidth <= el.clientWidth), "390px titlebar stays inside the window");
 	await wiki.page.screenshot({path: "tests/scratch/wiki-window-390.png"});
-	await wiki.page.getByRole("button", {name: "问 pi", exact: true}).click();
+	await wiki.page.getByRole("button", {name: "问 OMP", exact: true}).click();
 	assert(await wiki.page.locator(".wiki-assistant").isVisible());
 	await wiki.page.getByRole("button", {name: "收起对话面板", exact: true}).click();
 	assert.equal(await wiki.page.locator(".wiki-assistant").isVisible(), false);

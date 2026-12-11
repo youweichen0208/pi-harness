@@ -1,10 +1,14 @@
-import type { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { FileEvidenceView } from "./protocol.js";
 import type { KnowledgeEvidence } from "./knowledge-requests.js";
 
 export const KNOWLEDGE_EVIDENCE_ENTRY = "pi-harness:knowledge-evidence";
 export const MAX_KNOWLEDGE_EVIDENCE = 256;
-type EvidenceSession = Pick<SessionManager, "getLeafEntry" | "getEntry" | "getSessionId">;
+type EvidenceEntry = { type: string; parentId?: string | null; customType?: string; data?: unknown };
+interface EvidenceSession {
+	getLeafEntry(): EvidenceEntry | null | undefined;
+	getEntry(id: string): EvidenceEntry | undefined;
+	getSessionId(): string;
+}
 const branchLookups = new WeakMap<EvidenceSession, {
 	leaf: ReturnType<EvidenceSession["getLeafEntry"]>;
 	found: Map<string, KnowledgeEvidence>;

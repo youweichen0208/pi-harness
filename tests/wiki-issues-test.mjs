@@ -60,14 +60,14 @@ try {
 	assert(readFileSync(join(base, 'note.md'), 'utf8').includes('## Shortcut heading'));
 	// Tabs preserve the existing composer, update from unsaved DOM and never write a TOC into Markdown.
 	const input = page.locator('.wiki-agent-host .inputbar textarea');
-	await page.locator('.wiki-window-header').getByRole('button', { name: '问 pi', exact: true }).click();
+	await page.locator('.wiki-window-header').getByRole('button', { name: '问 OMP', exact: true }).click();
 	await page.getByRole('button', { name: '固定到右侧', exact: true }).click();
 	await input.fill('Retained draft');
 	const panelWidth = (await chat.boundingBox()).width;
 	await page.getByRole('button', { name: '收起对话面板', exact: true }).click();
-	assert(await page.locator('#wiki-panel-outline').isVisible(), 'closing Ask pi restores outline');
+	assert(await page.locator('#wiki-panel-outline').isVisible(), 'closing Ask OMP restores outline');
 	assert.equal((await page.locator('.wiki-outline-aside').boundingBox()).width, panelWidth);
-	await page.locator('.wiki-window-header').getByRole('button', { name: '问 pi', exact: true }).click();
+	await page.locator('.wiki-window-header').getByRole('button', { name: '问 OMP', exact: true }).click();
 	assert.equal(await input.inputValue(), 'Retained draft');
 	await page.getByRole('button', { name: '收起对话面板', exact: true }).click();
 	assert.deepEqual((await page.locator('.wiki-outline-link').allTextContents()).slice(1), await editor.locator('h2').allTextContents());

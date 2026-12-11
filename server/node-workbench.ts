@@ -95,9 +95,6 @@ export class NodeWorkbench {
 		const msg: ServerMessage = { type: "node_event", event, data, nodeId: ids.nodeId, terminalId: ids.terminalId, conversationId: ids.conversationId, requestId: ids.requestId };
 		for (const sink of this.sinks.get(clientId) ?? []) sink(msg);
 	}
-	refreshThinkingSettings() {
-		for (const connection of this.connections.values()) connection.agent?.refresh();
-	}
 	activeAgents(): number { return [...this.connections.values()].filter(connection => connection.agentStarting || connection.agent?.busy).length; }
 	private authStatus(clientId: string, node: Node): Node["authStatus"] {
 		if (unsupportedOptions(node).some(reason => !["key", "authentication", "authentication-profile"].includes(reason))) return "unsupported";
@@ -145,7 +142,7 @@ export class NodeWorkbench {
 		try {
 			await connection.agent?.close();
 			this.ensureCurrent(connection);
-			const sessionDir = join(this.dataDir, "node-sessions", createHash("sha256").update(clientId).digest("hex"), connection.nodeId);
+			const sessionDir = join(this.dataDir, "omp", "node-sessions", createHash("sha256").update(clientId).digest("hex"), connection.nodeId);
 			const check = (signal?: AbortSignal) => { signal?.throwIfAborted(); this.ensureCurrent(connection); };
 			const agent = new NodeAgent(sessionDir, cwd, {
 				command: async (command, timeout, signal, toolCallId) => {
@@ -329,7 +326,7 @@ export class NodeWorkbench {
 				}
 				case "disconnect": this.pendingConnections.delete(identity(clientId, req.nodeId ?? "")); await this.disconnect(clientId, req.nodeId); break;
 				case "agent_start": result = { agent: await this.startAgent(clientId, req) }; break;
-				case "agent_status": this.agent(clientId, req).refresh(); break;
+				case "agent_status": await this.agent(clientId, req).refresh(); break;
 				case "agent_prompt": await this.agent(clientId, req).prompt(field(p.text, "消息", 200000), p.queue === "steer" || p.queue === "followUp" ? p.queue : undefined); break;
 				case "agent_abort": await this.agent(clientId, req).abort(); break;
 				case "agent_new": await this.agent(clientId, req).newSession(); break;

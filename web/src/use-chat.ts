@@ -1,8 +1,6 @@
 import { playgroundChatEvent, playgroundChatConnection } from "./playground-chat-store";
 import { useT } from "./i18n";
-import { localRecoveryClock } from "./recovery-clock";
 import { emitTreeResponse, queueTreeDraft } from "./tree-events";
-import { emitTraceResponse } from "./trace-events";
 import { discardExtensionEditor, queueExtensionEditor } from "./extension-editor";
 import type { UiMessage } from "./types";
 import { observeToolOutput, forgetOutputTimes, type LiveToolOutput } from "./live-tool-output";
@@ -23,16 +21,12 @@ import type {
 	DirBrowse,
 	ProjectSummary,
 	ProjectWorkspaceCatalog,
-	ProviderStatus,
 	ServerMessage,
 	SessionSummary,
 	SlashCommandInfo,
 	ToolStatus,
 	TerminalInfo,
-	UiModelConfigEntry,
-	ModelSourceStatus,
 	UiPluginInfo,
-	UiProviderConfig,
 	UiSettingsState,
 	UiState,
 } from "./types";
@@ -86,8 +80,6 @@ export interface ChatState {
 	 */
 	toolStatuses: Map<string, ToolStatus>;
 	notices: Notice[];
-	agentSilence: Extract<ServerMessage, { type: "agent_silence" }> | null;
-	agentSilenceByConversation: Record<string, Extract<ServerMessage, { type: "agent_silence" }>>;
 	serverVersion?: string;
 	/** Persisted session list for the left panel. */
 	sessions: SessionSummary[];
@@ -116,17 +108,8 @@ export interface ChatState {
 	accounts?: import("./types").ModelAccount[]; models: ModelInfo[];
 	/** True while a model list request is in flight. */
 	modelsLoading: boolean;
-	/** Custom providers from agentDir/models.json (model config panel). */
-	modelsConfig: UiProviderConfig[];
-	modelSources: ModelSourceStatus[];
-	/** Built-in providers with auth status (key-only config). */
-	providers: ProviderStatus[];
-	/** Result of the last install_pi_agent run (null while not started/running). */
-	installResult: { ok: boolean; detail: string } | null;
 	/** Path completions for the cwd input. */
 	pathCompletions: { name: string; path: string; type: "dir" | "file" }[];
-	providerAuth: Extract<ServerMessage, { type: "provider_auth" }>["state"] | null;
-	componentUpdates: Extract<ServerMessage, { type: "component_updates" }> | null;
 	/** Self-update status (result of check_update). */
 	update: {
 		current: string;
@@ -156,30 +139,6 @@ export interface ChatState {
 
 	/** Settings-panel state (system prompt, skill/extension toggles, presets). */
 	settings: UiSettingsState | null;
-	/** Last fetch_models probe result (custom-provider model list), matched by
-	 *  reqId in the model config modal. */
-	fetchModelsResult: {
-		reqId: number;
-		ok: boolean;
-		models?: UiModelConfigEntry[];
-		error?: string;
-	} | null;
-	/** Last refresh_provider_models result (saved-provider list refresh). */
-	refreshProviderResult: {
-		reqId: number;
-		ok: boolean;
-		added?: number;
-		total?: number;
-		error?: string;
-	} | null;
-	/** Last clone_provider result (built-in → custom draft for the model
-	 *  config modal to open pre-filled). */
-	cloneProviderResult: {
-		reqId: number;
-		ok: boolean;
-		config?: UiProviderConfig;
-		error?: string;
-	} | null;
 	/** Last source-control query result (scm_status / scm_filediff /
 	 *  scm_commit), matched by reqId in the SCM panel. */
 	scmData: ServerMessage | null;
@@ -226,16 +185,15 @@ export interface PendingEcho {
 }
 
 type Action =
-	| { type: "provider_auth"; state: Extract<ServerMessage, { type: "provider_auth" }>["state"] | null }
+
 	| { type: "status"; status: ConnStatus }
 	| { type: "snapshot"; state: UiState }
 	| { type: "snapshot_delta"; msg: Extract<ServerMessage, { type: "snapshot_delta" }> }
 	| { type: "protocol_mismatch" }
-	| { type: "tool_delta"; receivedAt?: number; conversationId?: string; toolCallId: string; toolName: string; delta: string; replace?: boolean; codemode?: UiMessage["codemode"] }
+	| { type: "tool_delta"; receivedAt?: number; conversationId?: string; toolCallId: string; toolName: string; delta: string; replace?: boolean }
 	| { type: "message_delta"; msg: MessageDeltaMsg }
 	| { type: "tool_status"; status: ToolStatus }
 	| { type: "notice"; notice: Notice }
-	| { type: "agent_silence"; event: Extract<ServerMessage, { type: "agent_silence" }> }
 	| { type: "reload_status"; event: ReloadStatus }
 	| { type: "dismiss_notice"; id: number }
 	| { type: "ready"; serverVersion: string; protocolVersion?: number }
@@ -257,11 +215,6 @@ type Action =
 	| { type: "prompt_result"; result: Extract<ServerMessage, { type: "prompt_result" }> }
 	| { type: "file_result"; result: Extract<ServerMessage, { type: "file_result" }> }
 	| { type: "models"; accounts?: import("./types").ModelAccount[]; models: ModelInfo[]; loading: boolean }
-	| { type: "models_config"; providers: UiProviderConfig[]; sources?: ModelSourceStatus[] }
-	| { type: "providers_status"; providers: ProviderStatus[] }
-	| { type: "fetch_models_result"; result: { reqId: number; ok: boolean; models?: UiModelConfigEntry[]; error?: string } }
-	| { type: "refresh_provider_result"; result: { reqId: number; ok: boolean; added?: number; total?: number; error?: string } }
-	| { type: "clone_provider_result"; result: { reqId: number; ok: boolean; config?: UiProviderConfig; error?: string } }
 	| { type: "scm_data"; data: ServerMessage }
 	| {
 			type: "file_search_result";
@@ -273,7 +226,6 @@ type Action =
 			};
 	  }
 	| { type: "scm_changed" }
-	| { type: "install_result"; result: { ok: boolean; detail: string } }
 	| {
 			type: "path_completions";
 			completions: { name: string; path: string; type: "dir" | "file" }[];
@@ -288,8 +240,6 @@ type Action =
 				error?: string;
 			};
 	  }
-	| { type: "component_updates"; result: Extract<ServerMessage, { type: "component_updates" }> }
-	| { type: "component_updates_start"; requestId: string; cwd: string; updating: boolean }
 	| { type: "extension_ui"; message: Extract<ServerMessage, { type: "widgets" | "statuses" | "dialog" | "dialog_closed" | "extension_title" }> }
 
 	| { type: "commands"; commands: CommandDef[]; path: string }
@@ -402,17 +352,6 @@ function pruneLiveOutputs(
 			changed = true;
 		}
 	}
-	// A resync carries the latest native Codemode details, including updates missed offline.
-	for (const message of state.codemode?.history ?? []) {
-		if (message.role === "toolResult" && message.toolCallId && live.delete(message.toolCallId)) changed = true;
-	}
-	for (const item of state.codemode?.live ?? []) {
-		const previous = live.get(item.toolCallId);
-		if (previous?.codemode !== item.details) {
-			live.set(item.toolCallId, { ...previous, toolName: "codemode", text: previous?.text ?? "", codemode: item.details });
-			changed = true;
-		}
-	}
 	return changed ? live : original;
 }
 
@@ -451,8 +390,6 @@ function reducer(state: ChatState, action: Action): ChatState {
 				extensionUi: action.status === "closed" ? {} : state.extensionUi,
 				// A new socket is not ready until its hello/ready round-trip completes.
 				ready: action.status === "open" ? state.ready : false,
-				agentSilence: action.status === "closed" ? null : state.agentSilence,
-				agentSilenceByConversation: action.status === "closed" ? {} : state.agentSilenceByConversation,
 				// PTYs are workspace-owned and survive socket reconnects. Clear only
 				// the browser views so xterm writers remount when the server replays them.
 				terminals: action.status === "closed" ? [] : state.terminals,
@@ -479,7 +416,6 @@ function reducer(state: ChatState, action: Action): ChatState {
 				...(state.state?.workspaceId !== action.state.workspaceId ? { terminals: [] } : {}),
 				...(state.state?.cwd !== action.state.cwd ? { sessions: [], files: null, conversationFilesChecked: null, fileContent: null, scmData: null, scmPanelResults: {}, scmDiffData: null } : {}),
 				activeConversationId: action.state.conversationId,
-				agentSilence: action.state.isStreaming ? state.agentSilenceByConversation[action.state.conversationId] ?? null : null,
 				liveOutputs: pruneLiveOutputs(state.state?.conversationId === action.state.conversationId ? state.liveOutputs : forgetOutputTimes(state.liveOutputs), action.state),
 				toolStatuses: pruneToolStatuses(state.toolStatuses, action.state),
 				// A full resync always reflects reality as of now — whatever we
@@ -508,7 +444,6 @@ function reducer(state: ChatState, action: Action): ChatState {
 				...state,
 				ready: true,
 				state: merged,
-				agentSilence: merged.isStreaming ? state.agentSilenceByConversation[merged.conversationId] ?? null : null,
 				activeConversationId: merged.conversationId,
 				liveOutputs: pruneLiveOutputs(state.state?.conversationId === merged.conversationId ? state.liveOutputs : forgetOutputTimes(state.liveOutputs), merged),
 				toolStatuses: pruneToolStatuses(state.toolStatuses, merged),
@@ -545,13 +480,6 @@ function reducer(state: ChatState, action: Action): ChatState {
 			};
 		case "notice":
 			return { ...state, notices: appendNotice(state.notices, action.notice) };
-		case "agent_silence": {
-			if (action.event.phase === "silent" && action.event.activity === "tool") return state;
-			const byConversation = { ...state.agentSilenceByConversation };
-			if (action.event.phase === "active") delete byConversation[action.event.conversationId];
-			else byConversation[action.event.conversationId] = action.event;
-			return { ...state, agentSilenceByConversation: byConversation, agentSilence: byConversation[state.activeConversationId] ?? null };
-		}
 		case "reload_status": {
 			const existing = state.reloadEvents.findIndex((event) => event.requestId === action.event.requestId && event.conversationId === action.event.conversationId);
 			const reloadEvents = existing < 0
@@ -598,20 +526,6 @@ function reducer(state: ChatState, action: Action): ChatState {
 			return { ...state, fileContent: action.content };
 		case "models":
 			return { ...state, accounts: action.accounts, models: action.models, modelsLoading: action.loading };
-		case "models_config":
-			return { ...state, modelsConfig: action.providers, modelSources: action.sources ?? [] };
-		case "provider_auth":
-			return { ...state, providerAuth: action.state };
-		case "providers_status":
-			return { ...state, providers: action.providers };
-		case "fetch_models_result":
-			return { ...state, fetchModelsResult: action.result };
-		case "refresh_provider_result":
-			return { ...state, refreshProviderResult: action.result };
-		case "clone_provider_result":
-			return { ...state, cloneProviderResult: action.result };
-		case "install_result":
-			return { ...state, installResult: action.result };
 		case "scm_data":
 			return { ...state, scmData: action.data, ...(action.data.type === "scm_data" && action.data.reqId > 0 ? { scmPanelResults: { ...state.scmPanelResults, [action.data.kind]: action.data } } : {}), ...(action.data.type === "scm_data" && action.data.kind === "diff" ? { scmDiffData: action.data } : {}) };
 		case "file_search_result":
@@ -620,11 +534,6 @@ function reducer(state: ChatState, action: Action): ChatState {
 			return { ...state, scmDirty: state.scmDirty + 1 };
 		case "path_completions":
 			return { ...state, pathCompletions: action.completions };
-		case "component_updates_start":
-			return { ...state, componentUpdates: { type: "component_updates", requestId: action.requestId, cwd: action.cwd, phase: action.updating ? "updating" : "checking", items: action.updating && state.componentUpdates?.cwd === action.cwd ? state.componentUpdates.items : [] } };
-		case "component_updates":
-			if (state.componentUpdates?.requestId !== action.result.requestId) return state;
-			return { ...state, componentUpdates: { ...action.result, items: action.result.items.length ? action.result.items : state.componentUpdates.items } };
 		case "update_status":
 			return { ...state, update: action.status };
 		case "extension_ui": {
@@ -742,8 +651,6 @@ export function useChat() {
 		liveOutputs: new Map(),
 		toolStatuses: new Map(),
 		notices: [],
-		agentSilence: null,
-		agentSilenceByConversation: {},
 		sessions: [],
 		conversations: [],
 		activeConversationId: "",
@@ -761,14 +668,8 @@ export function useChat() {
 		fileResult: null,
 		models: [],
 		modelsLoading: false,
-		modelsConfig: [],
-		modelSources: [],
-		providers: [],
-		installResult: null,
 		pathCompletions: [],
 		update: null,
-		componentUpdates: null,
-		providerAuth: null,
 		extensionUi: {},
 		pendingDialogs: [],
 		widgets: [],
@@ -780,9 +681,6 @@ export function useChat() {
 		terminals: [],
 
 		settings: null,
-		fetchModelsResult: null,
-		refreshProviderResult: null,
-		cloneProviderResult: null,
 		scmData: null,
 		scmPanelResults: {},
 		scmDiffData: null,
@@ -888,7 +786,6 @@ export function useChat() {
 		}
 		if (ws && ws.readyState === WebSocket.OPEN) {
 			if (!snapshotReady.current && msg.type !== "get_state") return false;
-			if (msg.type === "check_component_updates" || msg.type === "update_component") dispatch({ type: "component_updates_start", requestId: msg.requestId, cwd: authoritative.current.state?.cwd ?? "", updating: msg.type === "update_component" });
 			if (msg.type === "set_cwd") {
 				const current = authoritative.current;
 				const display = cache.current.get(msg.path);
@@ -944,7 +841,7 @@ export function useChat() {
 				JSON.stringify({
 					type: "hello",
 					clientId: getClientId(),
-					...(isWikiWindow && wikiWindowParams().cwd ? { wikiCwd: wikiWindowParams().cwd! } : {}),
+					...(isWikiWindow ? { wikiWindow: true, wikiCwd: wikiWindowParams().cwd || undefined } : {}),
 				} satisfies ClientMessage),
 			);
 		};
@@ -961,6 +858,9 @@ export function useChat() {
 			switch (msg.type) {
 				case "playground_chat_state": case "playground_chat_result": case "playground_chat_error":
 					playgroundChatEvent(msg); break;
+				case "omp_activity_open": case "omp_subagent_transcript": case "omp_prediction_result": case "omp_audio_event":
+					window.dispatchEvent(new CustomEvent(msg.type, { detail: msg })); break;
+				case "omp_tui_output": window.dispatchEvent(new CustomEvent("omp-tui-output", { detail: msg })); break;
 				case "node_event":
 					window.dispatchEvent(new CustomEvent("pi-node-event", { detail: msg }));
 					break;
@@ -1016,7 +916,7 @@ export function useChat() {
 					}
 					// Snapshot is authoritative — delta sequence tracking restarts.
 					lastDeltaSeqRef.current = new Map();
-					dispatch({ type: "snapshot", state: { ...msg.state, recovery: localRecoveryClock(msg.state.recovery) } });
+					dispatch({ type: "snapshot", state: msg.state });
 					if (pendingAbortRef.current) {
 						const shouldAbort = pendingAbortRef.current === msg.state.conversationId && msg.state.isStreaming;
 						pendingAbortRef.current = null;
@@ -1034,7 +934,7 @@ export function useChat() {
 						cur.rev !== msg.baseRev
 					)
 						scheduleResync();
-					dispatch({ type: "snapshot_delta", msg: { ...msg, state: { ...msg.state, recovery: localRecoveryClock(msg.state.recovery) } } });
+					dispatch({ type: "snapshot_delta", msg });
 					break;
 				}
 				case "tool_delta":
@@ -1047,7 +947,6 @@ export function useChat() {
 						toolName: msg.toolName,
 						delta: msg.delta,
 						replace: msg.replace,
-						codemode: msg.codemode,
 					});
 					break;
 				case "tool_status":
@@ -1072,9 +971,6 @@ export function useChat() {
 					});
 					break;
 				}
-				case "agent_silence":
-					dispatch({ type: "agent_silence", event: msg });
-					break;
 				case "reload_status":
 					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					dispatch({ type: "reload_status", event: msg });
@@ -1136,62 +1032,9 @@ export function useChat() {
 					if (msg.evidence && msg.conversationId !== authoritative.current.activeConversationId) break;
 					dispatch({ type: "file_content", content: msg });
 					break;
-				case "image_models":
-					window.dispatchEvent(new CustomEvent("pi-image-models", { detail: msg }));
-					break;
 				case "models":
 					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					dispatch({ type: "models", models: msg.models, accounts: msg.accounts, loading: false });
-					break;
-				case "models_config":
-					window.dispatchEvent(new Event("pi-image-catalog-changed"));
-					dispatch({ type: "models_config", providers: msg.providers, sources: msg.sources });
-					break;
-				case "native_mcp_result":
-					window.dispatchEvent(new Event("pi-image-catalog-changed"));
-					window.dispatchEvent(new CustomEvent("pi-native-mcp-event", { detail: msg }));
-					break;
-				case "provider_auth":
-					window.dispatchEvent(new Event("pi-image-catalog-changed"));
-					if (msg.state.phase === "success") { const channel = new BroadcastChannel("pi-account-updates"); channel.postMessage("changed"); channel.close(); }
-					dispatch({ type: "provider_auth", state: msg.state });
-					break;
-				case "providers_status":
-					dispatch({ type: "providers_status", providers: msg.providers });
-					break;
-				case "fetch_models_result":
-					dispatch({
-						type: "fetch_models_result",
-						result: {
-							reqId: msg.reqId,
-							ok: msg.ok,
-							models: msg.models,
-							error: msg.error,
-						},
-					});
-					break;
-				case "refresh_provider_result":
-					dispatch({
-						type: "refresh_provider_result",
-						result: {
-							reqId: msg.reqId,
-							ok: msg.ok,
-							added: msg.added,
-							total: msg.total,
-							error: msg.error,
-						},
-					});
-					break;
-				case "clone_provider_result":
-					dispatch({
-						type: "clone_provider_result",
-						result: {
-							reqId: msg.reqId,
-							ok: msg.ok,
-							config: msg.config,
-							error: msg.error,
-						},
-					});
 					break;
 				case "scm_data":
 					if (msg.cwd !== confirmedCwd.current || switchRef.current) break;
@@ -1217,14 +1060,8 @@ export function useChat() {
 				case "scm_changed":
 					dispatch({ type: "scm_changed" });
 					break;
-				case "install_result":
-					dispatch({ type: "install_result", result: msg });
-					break;
 				case "path_completions":
 					dispatch({ type: "path_completions", completions: msg.completions });
-					break;
-				case "component_updates":
-					dispatch({ type: "component_updates", result: msg });
 					break;
 				case "update_status":
 					dispatch({ type: "update_status", status: msg });
@@ -1238,9 +1075,6 @@ export function useChat() {
 					break;
 				case "extension_ui_reset":
 					discardExtensionEditor(msg.conversationId);
-					break;
-				case "trace_result":
-					emitTraceResponse(msg);
 					break;
 				case "tree": case "tree_changed": case "tree_open": case "tree_content_result": case "tree_preview_result": case "tree_navigate_result":
 					if (msg.type === "tree_navigate_result") {

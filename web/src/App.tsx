@@ -2,22 +2,19 @@ import { FullChatTools } from "./chat-tool-state";
 import { LoadingIndicator } from "./components/LoadingIndicator";
 import { CodeWorkspace } from "./components/CodeWorkspace";
 import { langFromPath } from "./hljs-lite";
-import { PI_CLI_INSTALL_COMMAND } from "./pi-cli-install";
 import { useWikiCoordinator } from "./use-wiki-coordinator";
 import { WikiCoordinationError, type WikiOperation } from "./wiki-coordinator";
 import type { WikiProjectReference } from "./types";
 import { FluidDrawer } from "./components/FluidDrawer";
 import { UiIcon } from "./components/UiIcon";
-import { isLegacyMcpNotice, isMissingWorkingDirectoryNotice } from "./notices";
+import { isMissingWorkingDirectoryNotice } from "./notices";
 import { ChangesProvider } from "./changes-context";
 import { taskChanges } from "./changes";
 import { ChangesPanel } from "./components/ChangesPanel";
-import { useToolRecovery } from "./use-tool-recovery";
 import { randomUuid } from "./uuid";
 import { PROJECT_WORKSPACE_SELECTION_EVENT } from "./project-workspaces";
 import { SessionTreeWorkbench } from "./components/SessionTreeWorkbench";
-import { TraceWorkbench } from "./components/TraceWorkbench";
-import { RecoveryStatus } from "./components/RecoveryStatus";
+import { OmpActivity } from "./components/OmpActivity";
 import { LinkedText } from "./components/LinkedText";
 import { WikiWorkbench } from "./components/WikiWorkbench";
 import { useWikiWindowSession } from "./use-wiki-window-session";
@@ -31,8 +28,7 @@ import { isWikiDocumentPath } from "./wiki-document";
 import { isKnowledgeLibraryWindow, openKnowledgeLibrary, isWikiWindow, PREFERRED_CHAT_MODEL_KEY, wikiWindowClient, wikiWindowParams } from "./wiki-window";
 import type { ChatReferenceRequest } from "./chat-reference";
 
-import { ProviderAuthModal } from "./components/ProviderAuthModal";
-import { BackgroundContext, ChatTransportContext, WorkspacePathContext } from "./workspace-context";
+import { ChatTransportContext, WorkspacePathContext } from "./workspace-context";
 import {
 	lazy,
 	Suspense,
@@ -60,7 +56,6 @@ import { LeftPanel } from "./components/LeftPanel";
 import { RightPanel } from "./components/RightPanel";
 import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
-import { AgentSilenceStatus } from "./components/AgentSilenceStatus";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "./current-file";
 
 import { FooterBar } from "./components/FooterBar";
@@ -78,8 +73,8 @@ import {
 	subscribeLoadedPluginViews,
 	type LoadedPluginView,
 } from "./plugin-loader";
-import { PiSetupModal } from "./components/PiSetupModal";
-import { ModelConfigModal } from "./components/ModelConfigModal";
+import { OmpTui } from "./components/OmpTui";
+import { OmpSetupModal } from "./components/OmpSetupModal";
 
 import { SettingsModal } from "./components/SettingsModal";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
@@ -153,12 +148,10 @@ function AppBanner({ children, warning = false }: { children: React.ReactNode; w
 function NoticeToast({
 	notice,
 	onDismiss,
-	onOpenExtensions,
 	onSelectDirectory,
 }: {
 	notice: Notice;
 	onDismiss: (id: number) => void;
-	onOpenExtensions: () => void;
 	onSelectDirectory: () => void;
 }) {
 	const t = useT();
@@ -190,11 +183,7 @@ function NoticeToast({
 				<div className="notice-directory-copy"><strong>{t("cwdMissingTitle")}</strong><p>{t("cwdMissingHint")}</p></div>
 				<details className="notice-technical"><summary>{t("noticeTechnicalDetails")}</summary><pre>{notice.text}</pre></details>
 				<button type="button" className="notice-directory-action" onClick={onSelectDirectory}>{t("cwdSelectAgain")}</button>
-			</div> : isLegacyMcpNotice(notice.text) ? <>
-				<strong>{t("mcpAdapterNoticeTitle")}</strong><p>{t("mcpAdapterNoticeNative")}</p><p>{t("mcpAdapterNoticeSeparate")}</p>
-				<button onClick={onOpenExtensions}>{t("settingsExtensions")}</button>
-				<details><summary>{t("mcpAdapterNoticeOriginal")}</summary><LinkedText text={notice.text} /></details>
-			</> : <LinkedText text={notice.text} />}</div>
+			</div> : <LinkedText text={notice.text} />}</div>
 			{(notice.count ?? 1) > 1 && <span className="notice-count">×{notice.count}</span>}
 			<button
 				type="button"
@@ -411,15 +400,6 @@ export function App() {
 		}
 		return rawSend(message);
 	}, [rawSend]);
-	const commandConversation = conversationState?.conversationId;
-	const commandSession = conversationState?.sessionId;
-	const commandTasks = conversationState?.backgroundCommands?.length ? conversationState.backgroundCommands : undefined;
-	const backgroundContext = useMemo(() => ({
-		tasks: commandTasks,
-		control(id: string, action: "detach" | "stop") {
-			if (commandConversation && commandSession) send({ type: "background_command", conversationId: commandConversation, sessionId: commandSession, id, action });
-		},
-	}), [commandTasks, commandConversation, commandSession, send]);
 	/** Full-window file drag in progress (issue #19) — shows the app-wide
 	 *  drop overlay; drop anywhere attaches, the input bar keeps priority via
 	 *  its own stopPropagation handlers. */
@@ -439,11 +419,6 @@ export function App() {
 			window.removeEventListener("keydown", onKey, true);
 		};
 	}, []);
-	useEffect(() => {
-		const configure = () => { if (chat.state?.cwd) send({ type: "native_mcp_request", action: "radius", scope: "global", cwd: chat.state.cwd, requestId: randomUuid() }); };
-		window.addEventListener("pi-configure-radius", configure);
-		return () => window.removeEventListener("pi-configure-radius", configure);
-	}, [chat.state?.cwd, send]);
 	const [contentMode, setContentMode] = useState<"workspace" | "notes" | "playground">("workspace");
 	const notesOpen = contentMode === "notes";
 	const scratchOpen = contentMode === "playground";
@@ -980,8 +955,7 @@ export function App() {
 	const [manageModelsOpen, setManageModelsOpen] = useState(false);
 	// Settings panel (system prompt / skills / extensions / presets).
 	const [settingsOpen, setSettingsOpen] = useState(false);
-	const [settingsInitialTab, setSettingsInitialTab] = useState<"prompt" | "extensions" | "native-mcp">("prompt");
-	const openExtensionSettings = () => { setSettingsInitialTab("extensions"); setSettingsOpen(true); };
+	const [settingsInitialTab, setSettingsInitialTab] = useState<"prompt" | "runtime" | "appearance">("runtime");
 	// Background-task panel (AI-started servers — stop individually or all).
 	// Global search panel (sessions / projects / workspace files).
 	const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
@@ -989,22 +963,6 @@ export function App() {
 	const openFileSearch = useCallback(() => { setGlobalSearchFilesOnly(true); setGlobalSearchOpen(true); }, []);
 
 	const [terminalFocus, setTerminalFocus] = useState<{ id: string }>();
-	const installPiCli = () => {
-		const workspaceId = chat.state?.workspaceId;
-		if (!chat.ready || switching || !workspaceId || !chat.state?.cwd) return;
-		const existing = chat.terminals.find(item => item.workspaceId === workspaceId && item.command?.command === PI_CLI_INSTALL_COMMAND);
-		const id = existing?.id ?? randomUuid();
-		const command: CommandDef = { name: "Install Pi CLI", command: PI_CLI_INSTALL_COMMAND, cwd: "${pwd}" };
-		if (!existing) terminal.create({ id, workspaceId, title: command.name, cwd: chat.state.cwd, cols: 80, rows: 24, running: true, exitCode: null, command });
-		else if (!existing.running) {
-			terminal.restart(id);
-			send({ type: "run_command", terminalId: id, workspaceId, command, cols: 80, rows: 24 });
-		}
-		setTerminalFocus({ id });
-		setSettingsOpen(false);
-		setView("terminal");
-	};
-
 	// 插件视图桥：插件无 chat 上下文，通过窗口事件请求在可见终端执行命令
 	// （与 SCM 面板同款：已有同名 tab 原地重跑，否则新建并自动切到终端视图）。
 	useEffect(() => {
@@ -1071,9 +1029,6 @@ export function App() {
 		saveSoundSettings(sound);
 	}, [sound]);
 
-	// Maintenance watcher: when a `pi remove …` / `pi-harness install|uninstall …`
-	// command tab transitions running → exited, re-discover extensions/skills
-	// (extensions_reload) or re-scan the UI-plugin dir (plugins_reload).
 	useEffect(() => {
 		const prev = prevTerminalsRef.current;
 		prevTerminalsRef.current = chat.terminals;
@@ -1081,9 +1036,7 @@ export function App() {
 			const cmd = tm.command?.command ?? "";
 			const before = prev.find((p) => p.id === tm.id);
 			if (!before?.running || tm.running) continue;
-			if (cmd.startsWith("pi remove ")) {
-				send({ type: "extensions_reload" });
-			} else if (
+			if (
 				cmd.startsWith("pi-harness install ") ||
 				cmd.startsWith("pi-harness uninstall ")
 			) {
@@ -1293,7 +1246,6 @@ export function App() {
 	// the edited text there (stable callback — Message is memoized). Attachments
 	// carry the question's original images (branching drops their aside cards) plus
 	// any newly pasted/dropped ones — same pipeline as a normal prompt.
-	const toolRecovery = useToolRecovery(chat, send, () => pushNotice("error", t("toolRecoveryFailed")));
 	const onEditMessage = useCallback(
 		(messageId: string, text: string, attachments?: PromptAttachment[], options?: { entryId?: string; newSession?: boolean }) => {
 			send({ type: "edit_message", conversationId: chat.activeConversationId, messageId, text, attachments, ...options });
@@ -1316,16 +1268,6 @@ export function App() {
 	const removeAttachmentCb = useCallback(removeAttachment, []);
 	const addImageFilesCb = useCallback(addImageFiles, [addImageFiles]);
 	const addLocalFilesCb = useCallback(addLocalFiles, [addLocalFiles]);
-	useEffect(() => {
-		const attach = (event: Event) => {
-			const { cwd, file, complete } = (event as CustomEvent<{ cwd: string; file: File; complete: (ok: boolean) => void }>).detail;
-			if (cwd !== chat.state?.cwd || !(file instanceof File)) { complete(false); return; }
-			const owner = chat.activeConversationId;
-			void fileToProcessedImage(file).then(image => { if (image) attachImage(image, owner); complete(!!image); }).catch(() => complete(false));
-		};
-		window.addEventListener("pi-codemode-attach", attach);
-		return () => window.removeEventListener("pi-codemode-attach", attach);
-	}, [chat.state?.cwd, chat.activeConversationId, addImageFilesCb]);
 
 
 	// Narrow snapshot of the model fields for the memoized ChatInput →
@@ -1344,7 +1286,7 @@ export function App() {
 				: null,
 		// Deps are the STABLE inner refs (server reuses them across snapshots),
 		// so the object identity survives token deltas and ChatInput's memo holds.
-		[model, conversationState?.thinkingStatus?.mode, conversationState?.thinkingStatus?.level, conversationState?.routedModel, conversationState?.conversationId, conversationState?.runSettings?.autoCompaction, conversationState?.runSettings?.autoRetry, conversationState?.runSettings?.repetitionProtection, conversationState?.runSettings?.cacheWarming],
+		[model, conversationState?.thinkingStatus?.mode, conversationState?.thinkingStatus?.level, conversationState?.routedModel, conversationState?.conversationId, conversationState?.runSettings?.autoCompaction, conversationState?.runSettings?.autoRetry, conversationState?.runSettings?.cacheWarming],
 	);
 	useEffect(() => {
 		if (isWikiWindow || !model || chat.modelsLoading || !chat.models.some(item => item.id === `${model.provider}/${model.id}`)) return;
@@ -1564,7 +1506,6 @@ export function App() {
 					onSoundChange={setSound}
 					onSoundPreview={(kind: SoundKind) => playSound(kind, sound)}
 				/>}
-				<RecoveryStatus state={conversationState} send={send} connected={chat.ready} />
 				<div className="app-banners">
 				{chat.pendingDialogs.filter(d => d.conversationId !== chat.activeConversationId).map(d => <AppBanner key={d.id}><button className="background-request-banner" title={`${t("pluginRequest")} · ${d.source} · ${d.title}`} onClick={() => {
 					const navigate = () => { if (rawSend({ type: "switch_conversation", id: d.conversationId })) setView("chat"); };
@@ -1577,7 +1518,7 @@ export function App() {
 				{chat.protocolMismatch && <AppBanner warning>{t("protocolMismatch")}</AppBanner>}
 				</div>
 				{view !== "chat" && view !== "wiki" && chat.notices.length > 0 && <div className="notices notices-overlay">
-					{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onOpenExtensions={openExtensionSettings} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
+					{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
 				</div>}
 				{notesOpen && drawer && isNarrow && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />}
 				{scratchOpen && drawer && isNarrow && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />}
@@ -1593,10 +1534,9 @@ export function App() {
 					<div className={`view-pane ${inlinePreview ? "preview-open" : ""} ${view === "chat" ? "" : "hidden"}`}>
 						<ChatDock target={wikiFileRequest || documentPreview ? wikiChatHost : null}>
 							{conversationState ? (
-								<WorkspacePathContext.Provider value={conversationState.cwd}><ChatTransportContext.Provider value={send}><BackgroundContext.Provider value={backgroundContext}><FullChatTools.Provider value={chat.settings?.toolsWrap ?? false}><MessageList onRecoverHandoff={(action, requestId) => send({ type: "recover_handoff_input", action, requestId, conversationId: conversationState.conversationId, sessionId: conversationState.sessionId })} onLoadArchive={(conversationId, sessionId, loaded) => send({ type: "load_handoff_history", conversationId, sessionId, loaded })} recovery={{ ...toolRecovery, models: chat.models, onLoadModels: () => { if (!chat.models.length && !chat.modelsLoading) send({ type: "list_models" }); } }}
+								<WorkspacePathContext.Provider value={conversationState.cwd}><ChatTransportContext.Provider value={send}><FullChatTools.Provider value={chat.settings?.toolsWrap ?? false}><MessageList
 									active={!notesOpen && !scratchOpen && (view === "chat" || view === "wiki")}
 									connected={chat.ready}
-									silenceNotified={chat.agentSilence?.conversationId === conversationState.conversationId && chat.agentSilence.phase === "silent"}
 									key={conversationState.conversationId}
 									state={conversationState}
 									liveOutputs={chat.liveOutputs}
@@ -1607,20 +1547,20 @@ export function App() {
 								toolsWrap={chat.settings?.toolsWrap ?? false}
 								pendingEcho={chat.pendingEcho}
 								reloadEvents={chat.reloadEvents}
-								/></FullChatTools.Provider></BackgroundContext.Provider></ChatTransportContext.Provider></WorkspacePathContext.Provider>
+								/></FullChatTools.Provider></ChatTransportContext.Provider></WorkspacePathContext.Provider>
 							) : (
 								<div className="boot-wait">
 									<LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} />
 								</div>
 							)}
 
-							<AgentSilenceStatus chat={chat} send={send} />
 							{/* 扩展问卷：非模态内联面板，插在输入框上方，对话内容保持可见 */}
 							{chat.dialog && <Dialog dialog={chat.dialog} send={send} />}
 							{view !== "wiki" && chat.notices.length > 0 && <div className="notices">
-								{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onOpenExtensions={openExtensionSettings} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
+								{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
 							</div>}
 							<ChatInput
+								desktopAudio={conversationState?.omp?.desktopAudio}
 								remoteNode={view === "chat" && !wikiFileRequest && chat.state?.sessionId && chat.activeConversationId ? { revision: chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp, onOpenWorkbench: () => setView("nodes") } : undefined}
 								key={wikiFileRequest ? chat.state?.sessionId : "main"}
 								wikiReferences={wikiFileRequest ? [] : undefined}
@@ -1645,8 +1585,7 @@ export function App() {
 								pendingCount={(conversationState?.queue.steering.length ?? 0) + (conversationState?.queue.followUp.length ?? 0)}
 								send={send}
 								ready={chat.ready && !!conversationState && (!wikiFileRequest?.path || wikiMediaPreview || (wikiCurrentFile?.id === wikiFileRequest.token && wikiContextSession === chat.state?.sessionId))}
-								streaming={!!conversationState && (conversationState.isStreaming || !!conversationState.runRecovery && conversationState.runRecovery.phase !== "stopped")}
-								silentActivity={chat.agentSilence?.conversationId === chat.activeConversationId && chat.agentSilence.activity === "model" ? chat.agentSilence.activity : null}
+								streaming={!!conversationState?.isStreaming}
 										messages={conversationState?.messages ?? EMPTY_MESSAGES}
 								slashCommands={chat.slashCommands}
 								modelState={modelState}
@@ -1661,7 +1600,7 @@ export function App() {
 								onAddPastedFile={addPastedFile}
 								onNotice={pushNotice}
 								onManageModels={openManageModels}
-								onImageSettings={() => { setSettingsInitialTab("native-mcp"); setSettingsOpen(true); }}
+								onImageSettings={() => { setSettingsInitialTab("runtime"); setSettingsOpen(true); }}
 								onSent={clearAttachments}
 								onRestoreAttachments={restoreAttachments}
 							/>
@@ -1682,7 +1621,7 @@ export function App() {
 							onReferences={updateWikiReferences}
 							onChatAction={wikiChatAction}
 							empty={!conversationState?.messages.some(message => message.role === "user") && !conversationState?.isStreaming}
-							notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onOpenExtensions={openExtensionSettings} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>}
+							notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>}
 							chatOpen={wikiChatOpen}
 							chatWidth={wikiChatWidth}
 							onChatOpen={setWikiChatOpen}
@@ -1691,7 +1630,7 @@ export function App() {
 							chatHost={setWikiChatHost}
 						>
 							{wikiFileRequest.cwd === chat.state?.cwd && wikiFileRequest.conversationId === chat.activeConversationId ? <WikiWorkbench coordinator={wikiCoordinator} key={wikiFileRequest.cwd} cwd={wikiFileRequest.cwd} conversationId={wikiFileRequest.conversationId} fileRequest={wikiFileRequest} streaming={!!conversationState?.isStreaming} active={view === "wiki"} ready={chat.ready && !switching} writingBlocked={!!switching || !!conversationState?.isStreaming} openDocument={openWikiDocument} onOpenFolder={() => { setWikiFolderError(undefined); setWikiFolderPicker(true); }} folderBusy={!chat.ready || !!switching || !!wikiFolderPending || wikiBusy} connected={chat.ready} guard={wikiGuard} saveBeforePrompt={wikiSave} contextReader={wikiContextReader} contextSaver={wikiContextSaver} onContextChange={setWikiCurrentFile} onReference={receiveWikiReference} /> : <div className="boot-wait"><LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} /></div>}
-						</WikiWindowShell> : <WikiWindowShell notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onOpenExtensions={openExtensionSettings} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>} documentPath={wikiWindowParams().doc ?? ""} loading chatOpen={false} chatWidth={wikiChatWidth} onChatOpen={setWikiChatOpen} onChatResize={resizeWikiChat} onClose={exitWiki} chatHost={setWikiChatHost}><div className="boot-wait"><LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} /></div></WikiWindowShell>)}
+						</WikiWindowShell> : <WikiWindowShell notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>} documentPath={wikiWindowParams().doc ?? ""} loading chatOpen={false} chatWidth={wikiChatWidth} onChatOpen={setWikiChatOpen} onChatResize={resizeWikiChat} onClose={exitWiki} chatHost={setWikiChatHost}><div className="boot-wait"><LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} /></div></WikiWindowShell>)}
 					</div>
 					<div className={`view-pane ${view === "terminal" ? "" : "hidden"}`}>
 						<TerminalViewBoundary onBack={() => setView("chat")}>
@@ -1743,10 +1682,7 @@ export function App() {
 									widgets={chat.widgets}
 									messages={conversationState?.messages ?? []}
 									streamingMessage={conversationState?.streamingMessage ?? null}
-									engineeringTodo={conversationState?.engineeringTodo}
-									engineeringRequestId={conversationState?.engineeringRequestId}
-									backgroundCommands={conversationState?.backgroundCommands}
-									taskProgress={conversationState?.taskProgress}
+									activity={conversationState?.omp?.activity}
 									isStreaming={conversationState?.isStreaming}
 									conversationId={chat.activeConversationId}
 									cwd={chat.state?.cwd ?? ""}
@@ -1788,41 +1724,15 @@ export function App() {
 				<div><button onClick={() => { wikiInterrupt.operation.release(); setWikiInterrupt(null); }}>{t("cancel")}</button><button onClick={() => void confirmWikiInterrupt()}>{t("wikiInterruptConfirm")}</button></div>
 			</section></div>}
 
-			{chat.ready &&
-				chat.state &&
-				chat.state.piConfigured === false &&
-				!setupDismissed &&
-				!manageModelsOpen && (
-					<PiSetupModal
-						sources={chat.modelSources}
-						onManage={() => setManageModelsOpen(true)}
-						send={send}
-						piConfigured={chat.state.piConfigured}
-						piAgentInstalled={chat.state.piAgentInstalled}
-						providers={chat.providers}
-						installResult={chat.installResult}
-						onClose={() => setSetupDismissed(true)}
-					/>
-				)}
-			<ProviderAuthModal state={chat.providerAuth} send={send} />
-			{manageModelsOpen && (
-				<ModelConfigModal
-					sources={chat.modelSources}
-					send={send}
-					providers={chat.modelsConfig}
-					providerStatus={chat.providers}
-					fetchModelsResult={chat.fetchModelsResult}
-					refreshProviderResult={chat.refreshProviderResult}
-					cloneProviderResult={chat.cloneProviderResult}
-					onClose={() => setManageModelsOpen(false)}
-				/>
-			)}
+			{chat.state?.omp?.tui === "active" && <OmpTui id={chat.state.conversationId} send={send} />}
+			{chat.ready && chat.state?.omp && (manageModelsOpen || chat.state.omp.needsModel && !setupDismissed) &&
+				<OmpSetupModal state={chat.state} send={send} close={() => { setSetupDismissed(true); setManageModelsOpen(false); }} />}
 			<SessionTreeWorkbench state={conversationState} connected={chat.ready} send={send} />
-			<TraceWorkbench state={conversationState} connected={chat.ready} send={send} />
+			<OmpActivity state={conversationState} connected={chat.ready} send={send} />
 			{settingsOpen && (
 				<SettingsModal
 					initialTab={settingsInitialTab}
-					onInstallPiCli={installPiCli}
+					onModels={() => { setSettingsOpen(false); setManageModelsOpen(true); }}
 					chat={chat}
 					send={send}
 					onClose={() => setSettingsOpen(false)}

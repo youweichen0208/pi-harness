@@ -1,5 +1,5 @@
 import { goalEventText, goalCompletedText } from "./goal-events.js";
-import { parseSkillBlock, skillAwarePreview } from "./skill-block.js";
+import { leadingSkill, skillAwarePreview } from "./skill-block.js";
 import { splitLeakedThinking } from "./leaked-thinking.js";
 
 /** Lightweight plain-text summary; full Markdown is rendered only on expansion. */
@@ -24,8 +24,8 @@ export function userPreviewParts(message: UiMessage): { skill?: string; text: st
 		if (!files.includes(name)) files.push(name);
 	}
 	const stripped = raw.replace(FILE_BLOCK, " ");
-	const skill = parseSkillBlock(stripped);
-	const text = collapsedPreview(skill ? skill.userMessage?.replace(FILE_BLOCK, " ") ?? "" : stripped, false);
+	const skill = leadingSkill(stripped);
+	const text = collapsedPreview(skill ? skill.args : stripped, false);
 	return { ...(skill ? { skill: skill.name } : {}), text, files };
 }
 

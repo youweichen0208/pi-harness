@@ -4,8 +4,14 @@ dist/
 web/dist/
 release/
 .git/
+.claude/
+.scratch/
+.playwright-mcp/
+.context-eval/
 .pi/
 .pi-web/
+.omp/
+.omp-harness/
 # Legacy private state remains excluded after extension removal.
 .pi-subagents/
 Claude outputs/

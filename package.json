@@ -1,7 +1,7 @@
 {
   "name": "@youweichen/pi-harness",
   "version": "2.13.2",
-  "description": "Web chat interface for the pi coding agent, powered by the pi SDK (@earendil-works/pi-coding-agent) — one-command run, Docker/systemd/launchd deployable",
+  "description": "Web and desktop workbench for Oh My Pi with isolated agent sessions, terminals, SSH and Wiki",
   "license": "MIT",
   "author": {
     "name": "youweichen",
@@ -12,14 +12,16 @@
     "pi-harness": "bin/pi-harness.mjs"
   },
   "main": "electron/main.mjs",
+  "imports": {
+    "#omp-runtime": "./runtime/ensure-omp.mjs"
+  },
   "files": [
     "bin/",
+    "runtime/",
     "dist/",
     "web/dist/",
     "web/public/",
     "deploy/",
-    "extensions/",
-    "assets/skills/",
     "assets/notebook/",
     "assets/desktop-control/",
     "README.md",
@@ -27,7 +29,7 @@
   ],
   "keywords": [
     "pi",
-    "pi-package",
+    "oh-my-pi",
     "coding-agent",
     "ai",
     "chat",
@@ -39,11 +41,6 @@
     "type": "git",
     "url": "git+https://github.com/youweichen0208/pi-harness.git"
   },
-  "pi": {
-    "extensions": [
-      "./extensions"
-    ]
-  },
   "engines": {
     "node": ">=22.19.0"
   },
@@ -54,12 +51,14 @@
     "dev:web": "vite --config web/vite.config.ts",
     "build": "npm run build:web && npm run build:server",
     "build:web": "vite build --config web/vite.config.ts",
-    "build:server": "node scripts/clean-retired-plan.mjs && tsc -p tsconfig.server.json",
+    "build:server": "node scripts/clean-server.mjs && tsc -p tsconfig.server.json",
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "node --test tests/check-design-tokens-test.mjs && npm run check:design && vitest run",
     "test:unit": "vitest run",
-    "test:context-eval": "node --test tests/context-corpus-test.mjs tests/context-eval-test.mjs tests/context-session-test.mjs tests/context-pi-model-test.mjs",
+    "test:context-eval": "npm run build:server && node --test tests/context-corpus-test.mjs tests/context-eval-test.mjs tests/context-session-test.mjs tests/context-omp-model-test.mjs",
     "test:smoke": "node tests/run-smoke.mjs",
+    "test:omp-binary": "node --import tsx tests/omp-binary-test.mjs",
+    "test:omp-npm": "node tests/omp-npm-test.mjs",
     "check:lockfile": "node scripts/check-lockfile.mjs",
     "check:protocol": "node scripts/check-protocol-sync.mjs",
     "check:testenv": "node scripts/check-test-env.mjs",
@@ -72,7 +71,8 @@
     "build:electron:win": "electron-builder build --win",
     "build:electron:linux": "electron-builder build --linux",
     "publish:electron": "electron-builder build --publish always",
-    "check:design": "node scripts/check-design-tokens.mjs"
+    "check:design": "node scripts/check-design-tokens.mjs",
+    "test:omp-workbench": "node tests/omp-workbench-test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -83,8 +83,6 @@
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
-    "@earendil-works/pi-ai": "1.7.0",
-    "@earendil-works/pi-coding-agent": "1.7.0",
     "@lezer/highlight": "^1.2.5",
     "@lezer/python": "1.1.19",
     "@vscode/ripgrep": "1.18.0",
@@ -97,6 +95,7 @@
     "jsonc-parser": "^3.3.1",
     "katex": "0.19.1",
     "node-pty": "^1.1.0",
+    "parse5": "7.3.0",
     "pdfjs-dist": "6.4.299",
     "proper-lockfile": "4.1.2",
     "remark-math": "6.0.0",
@@ -105,9 +104,9 @@
     "ssh2": "^1.17.0",
     "typebox": "^1.3.14",
     "typescript": "5.9.3",
-    "undici": "8.12.4",
     "unified": "^11.0.5",
-    "ws": "^8.18.0"
+    "ws": "^8.18.0",
+    "yaml": "2.9.0"
   },
   "devDependencies": {
     "@types/compression": "^1.8.1",

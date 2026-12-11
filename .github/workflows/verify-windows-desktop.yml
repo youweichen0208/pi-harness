@@ -28,6 +28,10 @@ jobs:
       - name: Setup Python (setuptools for node-gyp)
         run: python3 -m pip install --upgrade setuptools
 
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.11.16"
+
       - name: Check lockfile registry
         run: npm run check:lockfile
 
@@ -36,6 +40,12 @@ jobs:
 
       - name: Build web + server
         run: npm run build
+
+      - name: Validate native OMP RPC and TUI
+        run: npm run test:omp-binary
+
+      - name: Validate workbench worker recovery
+        run: npm run test:omp-workbench
 
       # 先在普通 Node 下跑一遍终端冒烟测试：确认 node-pty 自带的
       # prebuilds/win32-x64/pty.node 在真机 Windows 上能正常 spawn/收发数据。

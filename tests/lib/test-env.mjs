@@ -27,6 +27,8 @@ import { tmpdir } from "node:os";
 let scrubbed = false;
 // Automatic model discovery must never read the developer's other agents.
 function isolateModelSources(env) {
+	env.PI_WEB_OMP_CACHE_DIR ??= process.env.HARNESS_TEST_OMP_CACHE || join(tmpdir(), "pi-harness-test-omp");
+	env.PI_WEB_OMP_HOME ??= join(tmpdir(), `pi-test-no-external-omp-${process.pid}`);
 	const root = join(tmpdir(), `pi-test-no-external-sources-${process.pid}`);
 	for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) env[key] = join(root, key);
 }
@@ -53,8 +55,11 @@ export function scrubHostEnv() {
 /** env 快照：未 scrub 时先剥宿主 PI_*；PKG_ROOT 钉到仓库根；overrides 最后套。 */
 export function testEnv(overrides = {}) {
 	const env = { ...process.env };
-	if (!scrubbed) { isolateModelSources(env); isolateModelCredentials(env); }
-	if (!scrubbed) for (const key of Object.keys(env)) if (key.startsWith("PI_")) delete env[key];
+	if (!scrubbed) {
+		for (const key of Object.keys(env)) if (key.startsWith("PI_")) delete env[key];
+		isolateModelSources(env);
+		isolateModelCredentials(env);
+	}
 	env.PI_WEB_PKG_ROOT = process.cwd();
 	return { ...env, ...overrides };
 }

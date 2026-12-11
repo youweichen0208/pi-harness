@@ -62,7 +62,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
 	const assertComposerStates = async () => {
-		const input = page.getByRole('textbox', { name: '问 pi', exact: true });
+		const input = page.getByRole('textbox', { name: '问 OMP', exact: true });
 		for (const text of ['', '   ', 'draft']) {
 			await input.fill(text);
 			for (const focused of [true, false]) {
@@ -163,14 +163,14 @@ try {
 	assert.equal(await page.locator('.wiki-composer-pill').evaluate(el => getComputedStyle(el).borderRadius), '8px');
 	assert.equal(await page.locator('.wiki-pill-send').evaluate(el => getComputedStyle(el).borderRadius), '6px');
 	assert.equal(await page.locator('.wiki-pill-send').isDisabled(), true);
-	assert(!(await page.getByRole('textbox', { name: '问 pi', exact: true }).isVisible()));
+	assert(!(await page.getByRole('textbox', { name: '问 OMP', exact: true }).isVisible()));
 	await page.getByRole('button', { name: '展开提问框', exact: true }).click();
 	await assertComposerStates();
-	await page.getByRole('textbox', { name: '问 pi', exact: true }).fill('retain this draft');
+	await page.getByRole('textbox', { name: '问 OMP', exact: true }).fill('retain this draft');
 	await page.keyboard.press('Escape');
 	await page.getByRole('button', { name: '展开提问框', exact: true }).click();
-	assert.equal(await page.getByRole('textbox', { name: '问 pi', exact: true }).inputValue(), 'retain this draft');
-	await page.getByRole('textbox', { name: '问 pi', exact: true }).fill('');
+	assert.equal(await page.getByRole('textbox', { name: '问 OMP', exact: true }).inputValue(), 'retain this draft');
+	await page.getByRole('textbox', { name: '问 OMP', exact: true }).fill('');
 	await page.keyboard.press('Escape');
 	assert.equal(await page.locator('.wiki-toc').count(), 0);
 	assert((await page.locator('.wiki-document-meta').innerText()).includes('分钟读完'));
@@ -276,9 +276,9 @@ try {
 	// Selection toolbar routes quoted content into the visible request.
 	await page.locator('.wiki-prose p').first().evaluate(el => { const s = window.getSelection(), r = document.createRange(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); });
 	await page.locator('.wiki-format-popover').waitFor();
-	await page.getByRole('button', { name: '问 pi', exact: true }).click();
+	await page.getByRole('button', { name: '问 OMP', exact: true }).click();
 	assert((await page.locator('.wiki-context-chips').innerText()).includes('选中内容'));
-	await page.getByRole('textbox', { name: '问 pi', exact: true }).fill('请补充隔夜持仓规则并更新参数配置文档。');
+	await page.getByRole('textbox', { name: '问 OMP', exact: true }).fill('请补充隔夜持仓规则并更新参数配置文档。');
 	await page.getByRole('button', { name: '范围', exact: true }).click();
 	await page.getByRole('button', { name: '范围 · 整个工作区', exact: true }).click();
 	await page.getByRole('button', { name: '范围', exact: true }).click();
@@ -324,7 +324,7 @@ try {
 	const newDocument = page.waitForResponse(response => response.url().endsWith('/api/wiki') && response.request().postDataJSON()?.action === 'new-conversation');
 	await page.locator('.wiki-tree-row[title="交易系统/参数配置.md"]').click();
 	assert.equal((await newDocument).status(), 200);
-	await page.getByRole('textbox', { name: '问 pi', exact: true }).fill('must not send into the old conversation');
+	await page.getByRole('textbox', { name: '问 OMP', exact: true }).fill('must not send into the old conversation');
 	assert(await page.getByRole('button', { name: '会话准备中', exact: true }).isDisabled(), 'wait for the new conversation snapshot before sending');
 	releaseSnapshots();
 	await page.locator('.wiki-document-heading h1', { hasText: '参数配置' }).waitFor();
@@ -335,7 +335,7 @@ try {
 	assert(!(await page.locator('.wiki-chat-messages').innerText()).includes('已更新两个文档'), 'document switches start a fresh conversation');
 	assert.equal(await page.locator('.wiki-context-chips').count(), 0, 'current document is not duplicated as a chip');
 	assert.equal(await page.locator('.wiki-reply-change').count(), 0, 'old changes do not belong to a new conversation');
-	await page.getByRole('textbox', { name: '问 pi', exact: true }).fill('仅确认当前文档');
+	await page.getByRole('textbox', { name: '问 OMP', exact: true }).fill('仅确认当前文档');
 	await page.getByRole('button', { name: '发送', exact: true }).click();
 	await page.locator('.wiki-chat-answer', { hasText: '当前文档已确认' }).waitFor();
 	assert.equal(await page.locator('.wiki-reply-change').count(), 0, 'pure confirmation has no change row');
@@ -368,8 +368,8 @@ try {
 	await page.locator('.wiki-chat-toggle').click();
 	await page.getByRole('dialog', { name: 'Wiki 对话面板', exact: true }).waitFor();
 	assert.equal((await page.locator('.wiki-main').boundingBox()).width, closedWidth, 'mobile chat overlays instead of squeezing article');
-	assert(await page.getByRole('textbox', { name: '问 pi', exact: true }).isVisible());
-	assert.equal(await page.getByRole('textbox', { name: '问 pi', exact: true }).evaluate(el => getComputedStyle(el).resize), 'none');
+	assert(await page.getByRole('textbox', { name: '问 OMP', exact: true }).isVisible());
+	assert.equal(await page.getByRole('textbox', { name: '问 OMP', exact: true }).evaluate(el => getComputedStyle(el).resize), 'none');
 	await page.screenshot({ path: '/tmp/pi-wiki-chat-mobile.png' });
 	await page.locator('.wiki-chat-panel').getByRole('button', { name: '收起对话面板', exact: true }).click();
 	await page.locator('.wiki-scroll').evaluate(el => el.scrollTop = el.scrollHeight);

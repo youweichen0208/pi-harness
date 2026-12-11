@@ -220,7 +220,7 @@ async function main() {
 
 	// -- persisted sessions: shared pi session files appear in the list --------
 	// The CLI stores sessions in <agentDir>/sessions/--<cwd-sanitized>--; fabricate
-	// one there and check list_sessions discovers the same persisted file.
+	// one there and verify OMP does not import it.
 	{
 		const { writeFileSync, mkdirSync } = await import("node:fs");
 		const safePath = `--${workdir.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
@@ -265,10 +265,10 @@ async function main() {
 		send({ type: "list_sessions" });
 		await sleep(1000);
 		check(
-			"persisted session appears in the conversation list",
-			sessionsReply?.some(
+			"old Pi history is isolated from OMP conversations",
+			Array.isArray(sessionsReply) && !sessionsReply.some(
 				(s) => s.path === tuiFile && s.firstMessage === "TUI 会话标题",
-			) ?? false,
+			),
 		);
 	}
 

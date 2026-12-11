@@ -1,4 +1,4 @@
-// Local native Pi + real SSH transport; the SSH fixture has no Pi or model credentials.
+// Pinned local OMP + real SSH transport; the SSH fixture has no Pi or model credentials.
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
@@ -12,7 +12,11 @@ import { CHROME_PATH } from "./lib/chrome.mjs";
 import { portUp } from "./lib/port-utils.mjs";
 import { testEnv, scrubHostEnv } from "./lib/test-env.mjs";
 
+const cache = process.env.PI_WEB_OMP_CACHE_DIR ?? join(tmpdir(), "pi-harness-test-omp");
 scrubHostEnv();
+process.env.PI_WEB_OMP_CACHE_DIR = cache;
+const { ensureOmp } = await import("#omp-runtime");
+await ensureOmp(cache);
 const port = 9232, modelPort = 9233;
 for (const portNumber of [port, modelPort]) assert.equal(await portUp(portNumber), false);
 const root = mkdtempSync(join(tmpdir(), "pi-node-agent-")), agentDir = join(root, "local-agent"), remoteDir = join(root, "ssh-node");
@@ -22,6 +26,9 @@ const { NodeWorkbench } = await import("../dist/server/node-workbench.js");
 const { nodeCommand, runNodeCommand } = await import("../dist/server/node-command.js");
 const { NodeAgent } = await import("../dist/server/node-agent.js");
 writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: { api: "openai-completions", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "local-only-secret", models: [{ id: "test", name: "Local fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }, { id: "other", name: "Other fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } }));
+const profile = join(root, "data", "omp", "profiles", "ssh", ".omp", "agent");
+mkdirSync(profile, { recursive: true });
+writeFileSync(join(profile, "models.yml"), readFileSync(join(agentDir, "models.json")));
 writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "local", defaultModel: "test", defaultTools: ["bash", "read", "codemode", "tool_search"], retry: { enabled: true, baseDelayMs: 10, maxAgentDelayMs: 20, provider: { maxRetries: 0 } } }));
 mkdirSync(join(agentDir, "extensions"));
 writeFileSync(join(agentDir, "extensions", "must-not-load.ts"), 'throw new Error("local extensions must not load in node sessions");');
@@ -29,15 +36,21 @@ writeFileSync(join(agentDir, "AGENTS.md"), "LOCAL_CONTEXT_MUST_NOT_LEAK");
 writeFileSync(join(agentDir, "APPEND_SYSTEM.md"), "LOCAL_APPEND_MUST_NOT_LEAK");
 let requests = 0, blockedStat = false, retryFailures = 1;
 const model = createServer(async (req, res) => {
+	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ data: ["test", "other"].map(id => ({ id, object: "model" })) })); return; }
 	let body = ""; for await (const chunk of req) body += chunk;
-	const payload = JSON.parse(body); requests++;
+	const payload = JSON.parse(body);
+	if (payload.messages.some(m => JSON.stringify(m.content).includes("What is 17 times 23?"))) {
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.end('data: {"id":"probe","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"391"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'); return;
+	}
+	requests++;
 	assert.equal(req.headers.authorization, "Bearer local-only-secret");
 	const latestUser = payload.messages.findLastIndex(message => message.role === "user");
 	const scenario = JSON.stringify(payload.messages[latestUser]?.content).match(/checkpoint (errors|steps|misses|retry)/)?.[1];
 	const completed = payload.messages.slice(latestUser + 1).filter(message => message.role === "tool").length;
 	const threshold = scenario === "steps" ? 4 : scenario === "misses" ? 3 : 2;
 	const reached = !!scenario && completed >= threshold;
-	assert.deepEqual((payload.tools ?? []).map(tool => tool.function.name).sort(), reached ? [] : ["remote_command", "remote_read", "remote_write"], JSON.stringify({ request: requests, scenario, completed, roles: payload.messages.map(message => message.role) }));
+	assert.deepEqual((payload.tools ?? []).map(tool => tool.function.name.replace(/^_/, "")).sort(), reached ? [] : ["remote_command", "remote_read", "remote_write"], JSON.stringify({ request: requests, scenario, completed, roles: payload.messages.map(message => message.role) }));
 	if (reached) assert.match(JSON.stringify(payload.messages.at(-1).content), /SSH diagnosis checkpoint/);
 	assert(!JSON.stringify(payload.messages).includes("LOCAL_CONTEXT_MUST_NOT_LEAK"));
 	assert(!JSON.stringify(payload.messages).includes("LOCAL_APPEND_MUST_NOT_LEAK"));
@@ -63,7 +76,7 @@ const model = createServer(async (req, res) => {
 			: { name: "remote_command", arguments: { diagnosticGoal, command: scenario === "steps" || completed === 1 ? "pwd" : `grep no-match /log${completed}` } };
 	}
 	if (tool) {
-		send({ tool_calls: [{ index: 0, id: `ssh-tool-${requests}`, type: "function", function: { name: tool.name, arguments: JSON.stringify(tool.arguments) } }] });
+		send({ tool_calls: [{ index: 0, id: `ssh-tool-${requests}`, type: "function", function: { name: payload.tools.find(t => t.function.name.replace(/^_/, "") === tool.name).function.name, arguments: JSON.stringify(tool.arguments) } }] });
 		send({}, "tool_calls"); res.end("data: [DONE]\n\n"); return;
 	}
 	send({ content: "节点 " });
@@ -152,20 +165,9 @@ try {
 	assert.equal(agent?.snapshot().phase, "ready", "SSH connection must make local Agent Chat ready without agent_start or remote Pi");
 	assert.equal(agent.snapshot().model.provider, "local");
 	assert.equal(requests, 0); assert.equal(commands.length, 0);
-	// Native prompt preflight must reject without clearing a draft, and stopping
-	// while auth is pending must not start a model request later.
-	const runtime = agent.session.modelRuntime;
-	const hasAuth = runtime.hasConfiguredAuth.bind(runtime), checkAuth = runtime.checkAuth.bind(runtime);
-	runtime.hasConfiguredAuth = () => false;
-	runtime.checkAuth = async () => undefined;
-	assert.equal((await call("agent_prompt", nodeId, { text: "no credentials" }, agent.id)).event, "failure");
-	let releaseAuth, authStarted = false;
-	runtime.checkAuth = () => { authStarted = true; return new Promise(resolve => { releaseAuth = resolve; }); };
-	const pendingAuth = call("agent_prompt", nodeId, { text: "cancel before model" }, agent.id);
-	await waitFor(() => authStarted);
-	assert.equal((await call("agent_abort", nodeId, {}, agent.id)).event, "result");
-	releaseAuth({}); assert.equal((await pendingAuth).event, "failure"); assert.equal(requests, 0);
-	runtime.hasConfiguredAuth = hasAuth; runtime.checkAuth = checkAuth;
+	const native = (await agent.session.transport.request("get_state")).data;
+	assert.deepEqual(native.dumpTools.map(t => t.name).sort(), ["remote_command", "remote_read", "remote_write"]);
+	assert.equal(native.sessionId, agent.snapshot().sessionId);
 	const agentId = agent.id;
 	assert.equal((await call("agent_prompt", nodeId, { text: "wrong instance" }, "stale")).event, "failure");
 	service.attach("b", message => wire.push(message));
@@ -228,13 +230,13 @@ try {
 	assert.equal((await call("agent_new", nodeId, {}, agentId)).event, "result");
 	assert.equal(agent.snapshot().messages.length, 0);
 	// #74: a reopened agent must stay in the new conversation until its first reply is written.
-	const reopened = new NodeAgent(agent.sessionDir, "/srv/ops", { command: async () => { throw new Error("unused"); }, read: async () => "", write: async () => {} }, () => {});
-	await reopened.start();
+	const reopened = new NodeAgent(agent.sessionDir, "/srv/ops", { command: async () => { throw new Error("unused"); }, read: async () => "", write: async () => {} }, () => {}, join(root, "data"));
+	await assert.rejects(reopened.start(), /exclusive OMP session ownership/);
 	assert.equal(reopened.snapshot().messages.length, 0);
 	await reopened.close();
 	assert.equal(agent.snapshot().model.id, "other");
 	assert.equal((await call("agent_prompt", nodeId, { text: "slow request" }, agentId)).event, "result");
-	await waitFor(() => agent.session.isStreaming);
+	await waitFor(() => agent.snapshot().running);
 	assert.equal(service.activeAgents(), 1);
 	assert.equal((await call("agent_prompt", nodeId, { text: "queued request", queue: "followUp" }, agentId)).event, "result");
 	await waitFor(() => !agent.snapshot().running);
@@ -269,7 +271,7 @@ try {
 	console.log("PASS local node agent: automatic readiness, model/tool isolation, SSH commands/SFTP, streaming, queue, abort, timeout, reconnect/history");
 	if (process.argv.includes("--browser")) {
 		assert.equal(await portUp(9234), false);
-		web = spawn(process.execPath, [resolve("dist/server/index.js")], { env: { ...testEnv(), PORT: "9234", PI_WEB_TOKEN: "", PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data") }, stdio: "ignore" });
+		web = spawn(process.execPath, [resolve("dist/server/index.js")], { env: { ...testEnv(), PI_WEB_OMP_CACHE_DIR: cache, PORT: "9234", PI_WEB_TOKEN: "", PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data") }, stdio: "ignore" });
 		for (let i = 0; i < 100 && !await portUp(9234); i++) await new Promise(resolve => setTimeout(resolve, 100));
 		browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
 		const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
@@ -277,7 +279,7 @@ try {
 		await page.goto("http://127.0.0.1:9234");
 		const closeSetup = page.locator(".setup-modal .modal-close");
 		await page.addLocatorHandler(closeSetup, () => closeSetup.click());
-		await page.getByRole("tab", { name: "节点", exact: true }).click();
+		await page.locator('[data-nav-id="nodes"]').click();
 		await page.locator(".node-item", { hasText: "Remote" }).locator("button").first().click();
 		const before = requests;
 		await page.getByRole("button", { name: "打开工作台", exact: true }).click();

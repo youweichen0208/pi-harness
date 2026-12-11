@@ -1,5 +1,5 @@
 import { RemoteNodePicker } from "./RemoteNodePicker";
-import { ImageRequestPopover } from "./ImageRequestPopover";
+import { OmpComposerTools } from "./OmpComposerTools";
 import { copyText } from "../clipboard";
 import { getClientId } from "../use-chat";
 import type { WikiCoordinator } from "../wiki-coordinator";
@@ -29,6 +29,7 @@ import { composeAnswers, isAnswered } from "../question-cards";
  *  by the server when the persisted set is unchanged), so the shallow-compared
  *  memo() below skips this input bar on every text delta. */
 interface ChatInputProps {
+	desktopAudio?: boolean;
 	remoteNode?: { revision?: number; onOpenWorkbench: () => void };
 	coordinator?: WikiCoordinator;
 	sessionId?: string;
@@ -115,7 +116,7 @@ interface ChatInputProps {
 }
 
 export const ChatInput = memo(function ChatInput({
-	remoteNode, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
+	remoteNode, desktopAudio, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
 	stats,
 	ready, promptResult, verifying, pendingCount = 0, queue, workingStatus,
@@ -536,7 +537,7 @@ export const ChatInput = memo(function ChatInput({
 			if (!/^[\/!]/.test(trimmed)) {
 				if (selectedProject) promptText += "\n\n" + t("wikiProjectPrompt", { workspace: selectedProject.workspaceName, path: JSON.stringify(selectedProject.path) });
 			}
-			if (send({ type: "prompt", target: sessionId ? { cwd, conversationId: activeConversationId, sessionId } : undefined, text: promptText, queue, requestId, attachments: outgoing })) {
+			if (send({ type: "prompt", wikiProject: selectedProject ? { workspaceId: selectedProject.workspaceId, path: selectedProject.path } : undefined, target: sessionId ? { cwd, conversationId: activeConversationId, sessionId } : undefined, text: promptText, queue, requestId, attachments: outgoing })) {
 				pendingSubmit.current = { id: requestId, sessionId, conversation: activeConversationId, text, queued: streaming, newSessionCommand: /^\/new(?:\s|$)/.test(trimmed), attachments };
 				try { sessionStorage.setItem(pendingKey, JSON.stringify({ id: requestId, sessionId, conversation: activeConversationId, text, queued: streaming })); } catch { /* Live connection still tracks the receipt. */ }
 				setSubmissionEpoch(value => value + 1);
@@ -867,11 +868,14 @@ export const ChatInput = memo(function ChatInput({
 				{modelUnavailable && <p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("modelUnavailableSelectAnother")}</p>}
 				<div className="input-tools">
 					<div className="input-tools-left">
+						{active && wikiReferences === undefined && <OmpComposerTools key={activeConversationId} conversationId={activeConversationId} audio={desktopAudio} ready={connected} text={text} cursor={() => taRef.current?.selectionEnd ?? text.length} send={send} insert={value => {
+							const start = taRef.current?.selectionStart ?? text.length, end = taRef.current?.selectionEnd ?? start;
+							setText(s => s.slice(0, start) + value + s.slice(end));
+							requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(start + value.length, start + value.length); });
+						}} />}
 						{remoteNode && sessionId ? <RemoteNodePicker key={`${activeConversationId}:${sessionId}`} cwd={cwd} conversationId={activeConversationId} sessionId={sessionId} ready={connected} revision={remoteNode.revision} onOpenWorkbench={remoteNode.onOpenWorkbench} onUpload={() => fileInputRef.current?.click()}>
-							{active && <ImageRequestPopover conversationId={activeConversationId} sessionId={sessionId} ready={connected} send={send} onSettings={onManageModels} onCodemodeSettings={onImageSettings ?? onManageModels} onApply={value => { setText(current => current.trim() ? `${current}\n\n${value}` : value); requestAnimationFrame(() => taRef.current?.focus()); }} />}
 						</RemoteNodePicker> : <>
 						<button type="button" className="btn composer-attach" title={t("uploadFile")} disabled={!connected} onClick={() => fileInputRef.current?.click()}><FiPlus /></button>
-						{active && wikiReferences === undefined && <ImageRequestPopover conversationId={activeConversationId} sessionId={sessionId} ready={connected} send={send} onSettings={onManageModels} onCodemodeSettings={onImageSettings ?? onManageModels} onApply={value => { setText(current => current.trim() ? `${current}\n\n${value}` : value); requestAnimationFrame(() => taRef.current?.focus()); }} />}
 						</>}
 						<ModelPicker
 							state={modelState}

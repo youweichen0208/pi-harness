@@ -9,10 +9,7 @@ interface BrowserTool {
 }
 
 function tool(): BrowserTool {
-	let registered: BrowserTool | undefined;
-	embeddedBrowser("client", () => "owner")({ registerTool: (definition: BrowserTool) => { registered = definition; } } as never);
-	if (!registered) throw new Error("embedded_browser was not registered");
-	return registered;
+	return embeddedBrowser("client", () => "owner") as BrowserTool;
 }
 
 const ctx = { model: { input: ["text", "image"] } };
