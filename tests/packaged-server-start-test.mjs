@@ -1,5 +1,6 @@
 // Exercise the shipped server with the shipped Electron runtime, without using
 // the checkout's node_modules. No model calls or user configuration are needed.
+import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
 import { fork, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, realpathSync } from "node:fs";
@@ -138,6 +139,7 @@ const child = fork(join(appRoot, "dist/server/index.js"), [], {
 		PI_WEB_CWD: workspace,
 		PI_WEB_DATA_DIR: join(temp, "data"),
 		PI_WEB_OMP_HOME: join(temp, "home"),
+		PI_WEB_OMP_CACHE_DIR: join(temp, "data", "omp", "runtime"),
 		PI_WEB_PKG_ROOT: appRoot,
 		PI_WEB_NO_BROWSER: "1",
 		// An explicitly configured unavailable interpreter still reports an error.
@@ -195,7 +197,7 @@ try {
 		child.kill();
 		await exited;
 	}
-	rmSync(temp, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+	await removeOmpFixture(temp, [join(temp, "home")], cachedOmp(join(temp, "data", "omp", "runtime")));
 }
 
 // Run the ordinary and restricted Wiki handshakes with the bundled OMP executable.

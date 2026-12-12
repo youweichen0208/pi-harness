@@ -39,6 +39,8 @@
 
 Windows ConPTY 关闭终端时还有一个 node-pty 1.1.0 竞态：console-list helper 可能在伪终端销毁后才调用 `AttachConsole`，抛出未捕获异常并让父进程等待五秒超时。补丁让 helper 在这个特定错误下立即回传空列表；其他错误仍抛出。`tests/terminal-smoke-test.mjs` 在真机 Windows runner 上以终端输出/退出事件为准等待，失败会阻断桌面版发布，不能再用 `continue-on-error` 掩盖读写问题。
 
+Windows 自带的 ConPTY 自然退出时，node-pty 1.1.0 读取最后一批输出后还会留下输入句柄和监听命名管道的 worker。服务在这个排空回调结束时释放两者。补丁作用于内存中的类，桌面程序安装到只读目录时同样生效。
+
 ## SCM 源代码管理
 
 `SCMPanel`（视图 `git`）的只读 git 查询走服务端 `server/scm.ts`，用 `spawn("git", …)` 直跑（不经过 shell——无提示符/回显/ANSI/zsh 差异），解析成结构化 JSON。

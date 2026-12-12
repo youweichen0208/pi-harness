@@ -1,8 +1,9 @@
 // Ordinary WebSocket entry, with the pinned runtime and a disposable OMP profile.
+import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, readFile, realpath, writeFile, copyFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, writeFile, copyFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -240,5 +241,9 @@ try {
 	console.log("PASS OMP WebSocket streaming, native " + backgroundTool + " background wake and settle, isolation, receipts, worker crash recovery without replay, native exports, TUI, tree/fork, Wiki and first-launch model setup");
 } finally {
 	releaseJob();
-	for (const ws of clients) ws.terminate(); await harness?.stop(); model.closeAllConnections(); await new Promise(r => model.close(r)); await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+	for (const ws of clients) ws.terminate();
+	await harness?.stop();
+	model.closeAllConnections();
+	await new Promise(r => model.close(r));
+	await removeOmpFixture(root, [home, join(data, "omp", "profiles", "wiki"), join(root, "first-launch")], cachedOmp(cache));
 }

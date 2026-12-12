@@ -1,7 +1,8 @@
 // Exercise the runtime shipped in an unpacked Electron application without a network install.
+import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, rm, writeFile, copyFile, readdir } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, copyFile, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
@@ -42,4 +43,8 @@ try {
 		else assert(state.tools.includes("read"));
 	}
 	console.log("PASS packaged Electron server and offline OMP", lock.version, process.platform, process.arch);
-} finally { for (const ws of sockets) ws.terminate(); await harness?.stop(); await rm(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 }); }
+} finally {
+	for (const ws of sockets) ws.terminate();
+	await harness?.stop();
+	await removeOmpFixture(dir, [join(dir, "home"), join(dir, "data", "omp", "profiles", "wiki")], cachedOmp(join(dir, "cold-cache")));
+}

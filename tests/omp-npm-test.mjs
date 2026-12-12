@@ -1,7 +1,8 @@
 // Exercise a consumer installation from the actual npm tarball in an empty prefix.
+import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import WebSocket from "ws";
@@ -47,5 +48,5 @@ try {
 } finally {
 	ws?.terminate();
 	await harness?.stop();
-	await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+	await removeOmpFixture(root, [home], cachedOmp(cache));
 }

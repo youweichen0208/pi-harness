@@ -1,10 +1,11 @@
 // node --import tsx tests/omp-binary-test.mjs /absolute/path/to/omp [--claude-settings]
 // Reads real credentials only when explicitly requested. Test workspaces contain synthetic data.
+import { removeOmpFixture } from "./lib/remove-omp-fixture.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
@@ -183,6 +184,5 @@ try {
 	await transport?.close();
 	ownership.release();
 	if (provider.listening) await new Promise(resolve => provider.close(resolve));
-	// OMP's per-home daemon exits after a three-second idle grace period.
-	await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
+	await removeOmpFixture(root, [root], executable);
 }
