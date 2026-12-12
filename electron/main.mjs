@@ -22,8 +22,7 @@ import { createAppUpdater } from "./app-updater.mjs";
  *     打包后指向 process.resourcesPath（electron-builder extraResources）。
  *   - PI_WEB_DATA_DIR：桌面版单独用 <home>/.pi-web-desktop，与命令行版
  *     的 <home>/.pi-web 分开，避免两边同时跑互相抢 client-state.json /
- *     terminals 等运行时状态（数据都在 SDK 的 ~/.pi/agent 里，两边共享，
- *     不受影响）。
+ *     terminals 等运行时状态。OMP 会话和索引保存在各自数据目录中。
  */
 
 import { installEmbeddedBrowser } from "./embedded-browser.mjs";
@@ -350,7 +349,7 @@ function wireAppWindow(win, { hideOnClose }) {
 				width: 375, height: 820, minWidth: 360, minHeight: 420,
 				// Do not inherit the Wiki opener's fullscreen Space on macOS.
 				fullscreen: false, fullscreenable: false,
-				frame: false, title: "问 pi", autoHideMenuBar: true,
+				frame: false, title: "OMP", autoHideMenuBar: true,
 				webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false },
 			} };
 		}

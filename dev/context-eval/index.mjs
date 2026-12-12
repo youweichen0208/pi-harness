@@ -14,7 +14,7 @@ node dev/context-eval/index.mjs run --config <json> --out <new-directory> [--arm
 
 snapshot: copy only declared files and record original hashes/version metadata.
 doctor: check explicit endpoints/configuration; no corpus is sent.
-run: isolated Pi sessions with local endpoint or model.fromPi=true; saves local evidence.
+run: isolated OMP sessions with local endpoint or model.fromOmp=true; saves local evidence.
 
 Reports contain source quotations. Use .context-eval/ or another private ignored directory.
 Endpoint validation does not prove OpenViking/model subprocesses have no outbound network.
@@ -37,7 +37,7 @@ async function jsonRequest(url, headers = {}) {
 
 export async function doctor(config) {
 	const checks = [];
-	if (config.model.fromPi) {
+	if (config.model.fromOmp) {
 		checks.push({ name: "model", ok: true, provider: config.model.provider, model: config.model.id, endpoint: config.model.baseUrl, validation: "native_configuration_and_credentials_only", requestNotSent: true });
 	} else try {
 		const models = await jsonRequest(`${config.model.baseUrl}/models`);
@@ -54,7 +54,7 @@ export async function doctor(config) {
 			checks.push({ name: "openviking", ok: true, versionCheck: health.version ? "matched" : "not_reported_by_server" });
 		} catch (error) { checks.push({ name: "openviking", ok: false, error: error.message }); }
 	}
-	return { ok: checks.every((check) => check.ok), checks, modelTransport: config.model.fromPi ? "explicit_pi_provider" : "loopback", backendEgress: "not_verified", indexFreshness: "not_verified" };
+	return { ok: checks.every((check) => check.ok), checks, modelTransport: config.model.fromOmp ? "explicit_omp_provider" : "loopback", backendEgress: "not_verified", indexFreshness: "not_verified" };
 }
 
 async function exportSnapshot(config, corpus, output) {

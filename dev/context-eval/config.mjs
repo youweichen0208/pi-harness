@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { resolvePiModel } from "./pi-model.mjs";
+import { resolveOmpModel } from "./omp-model.mjs";
 
 export function loopbackUrl(value, label) {
 	let url;
@@ -22,7 +22,7 @@ export async function loadConfig(path, env = process.env) {
 	const configPath = resolve(path);
 	const data = JSON.parse(await readFile(configPath, "utf8"));
 	if (data.version !== 1) throw new Error("Unsupported evaluation config version (expected 1)");
-	if (!data.model || (data.model.fromPi !== true && (typeof data.model.id !== "string" || !data.model.id.trim()))) throw new Error("model.id is required unless model.fromPi=true");
+	if (!data.model || (data.model.fromOmp !== true && (typeof data.model.id !== "string" || !data.model.id.trim()))) throw new Error("model.id is required unless model.fromOmp=true");
 	if (!Array.isArray(data.sources) || !data.sources.length) throw new Error("sources must be a nonempty explicit file allowlist");
 	if (!Array.isArray(data.questions) || !data.questions.length) throw new Error("questions must not be empty");
 	const sourceIds = new Set(data.sources.map((source) => source.id));
@@ -40,8 +40,8 @@ export async function loadConfig(path, env = process.env) {
 			if (!source?.files?.includes(expected.path)) throw new Error(`${question.id}: expected evidence is not in source allowlist`);
 		}
 	}
-	if (data.model.fromPi !== true && data.model.reasoning !== undefined && typeof data.model.reasoning !== "boolean") throw new Error("model.reasoning must be boolean");
-	const model = data.model.fromPi === true ? await resolvePiModel(data.model, dirname(configPath)) : {
+	if (data.model.fromOmp !== true && data.model.reasoning !== undefined && typeof data.model.reasoning !== "boolean") throw new Error("model.reasoning must be boolean");
+	const model = data.model.fromOmp === true ? await resolveOmpModel(data.model, dirname(configPath)) : {
 		baseUrl: loopbackUrl(data.model.baseUrl, "model.baseUrl"),
 		id: data.model.id, reasoning: data.model.reasoning,
 		contextWindow: positiveInteger(data.model.contextWindow, 32768, "model.contextWindow", 1048576),
@@ -69,7 +69,7 @@ export async function loadConfig(path, env = process.env) {
 export function reportConfig(config) {
 	return {
 		version: config.version, model: {
-			fromPi: config.model.fromPi === true, provider: config.model.provider,
+			fromOmp: config.model.fromOmp === true, provider: config.model.provider,
 			id: config.model.id, api: config.model.api ?? "openai-completions", baseUrl: config.model.baseUrl,
 			contextWindow: config.model.contextWindow, maxTokens: config.model.maxTokens,
 		}, timeoutMs: config.timeoutMs,

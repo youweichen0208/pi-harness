@@ -1,5 +1,5 @@
 import type { Express, Request } from "express";
-import type { AgentService } from "./agent-service.js";
+import type { OmpWorkbench } from "./omp/workbench.js";
 import type { NotebookRunEvent, NotebookRunResult, ProjectWorkspaceCatalog } from "./protocol.js";
 import { WikiService, WikiConflictError, wikiPath } from "./wiki-service.js";
 import { notebookKernels } from "./notebook-kernel.js";
@@ -8,7 +8,7 @@ import { statSync } from "node:fs";
 import { extname, basename } from "node:path";
 
 /** Wiki uses the same authenticated client and original SDK session as chat. */
-export function installWikiRoutes(app: Express, service: () => AgentService, dataDir: string, originAllowed: (req: Request) => boolean, projects: () => ProjectWorkspaceCatalog, sharedWiki?: WikiService) {
+export function installWikiRoutes(app: Express, service: () => { get(id: string): OmpWorkbench | undefined; quiesceInfo(): { quiesced: boolean } }, dataDir: string, originAllowed: (req: Request) => boolean, projects: () => ProjectWorkspaceCatalog, sharedWiki?: WikiService) {
 	const seen = new Set<string>();
 	const notebooks = notebookKernels(dirname(dataDir));
 	const wiki = sharedWiki ?? new WikiService(dataDir);
@@ -19,8 +19,8 @@ export function installWikiRoutes(app: Express, service: () => AgentService, dat
 		if (![clientId, cwd, action].every(v => typeof v === "string")) { res.status(400).json({ error: "Invalid request" }); return; }
 		const cs = service().get(clientId);
 		if (!cs || cs.switchingWorkspace || cs.cwd !== cwd) { res.status(409).json({ error: "Workspace unavailable" }); return; }
-		const session = cs.session;
-		const valid = () => !cs.switchingWorkspace && cs.cwd === cwd && cs.session === session;
+		const source = cs.conversationId;
+		const valid = () => !cs.switchingWorkspace && cs.cwd === cwd && cs.conversationId === source;
 		try {
 			let result: unknown;
 			if (action.startsWith("chat-") || action === "new-conversation") {
@@ -31,7 +31,7 @@ export function installWikiRoutes(app: Express, service: () => AgentService, dat
 					if (!group || typeof path !== "string" || !group.paths.includes(path) || !statSync(path).isDirectory()) throw new Error("Project unavailable");
 					res.json({ workspaceId: group.id, workspaceName: group.name, path, name: basename(path) }); return;
 				}
-				res.json(await service().wikiConversations.execute(clientId, cwd, req.body)); return;
+				res.json(await cs.wikiRequest(req.body)); return;
 			}
 			if (action.startsWith("notebook-")) {
 				if (typeof path !== "string" || !/\.(?:ipynb|md|markdown)$/i.test(path)) throw new Error("Invalid notebook");
@@ -40,7 +40,7 @@ export function installWikiRoutes(app: Express, service: () => AgentService, dat
 				if (typeof req.body.kernelId !== "string" || req.body.kernelId.length > 128) throw new Error("Invalid kernel identifier");
 				const key = JSON.stringify([clientId, conversationId, file, req.body.kernelId]);
 				if (action === "notebook-run") {
-					if (cs.wikiChats.settings(cwd, session.sessionManager.getSessionId()).documentPath !== path) throw new Error("Active notebook changed");
+					if (cs.activeDocument !== path) throw new Error("Active notebook changed");
 					if (typeof requestId !== "string" || requestId.length > 128 || seen.has(requestId)) throw new Error("Invalid or repeated execution");
 					seen.add(requestId);
 					if (seen.size > 4096) seen.delete(seen.values().next().value!);
@@ -63,37 +63,30 @@ export function installWikiRoutes(app: Express, service: () => AgentService, dat
 				case "search": if (typeof query !== "string") throw new Error("Invalid query"); result = await wiki.search(cwd, query); break;
 				case "refresh": wiki.invalidate(cwd); result = await wiki.state(cwd, true); break;
 				case "write":
-					if (service().quiesceInfo().quiesced || session.isStreaming) throw new Error("Wait for the current request to finish");
+					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (![path, text, version].every(v => typeof v === "string")) throw new Error("Invalid save request");
 					wiki.write(cwd, path, text, version); result = await wiki.documentContent(cwd, path); break;
 				case "create-file":
-					if (service().quiesceInfo().quiesced || session.isStreaming) throw new Error("Wait for the current request to finish");
+					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof path !== "string" || conversationId !== cs.conversationId) throw new Error("Invalid create request");
 					result = wiki.createFile(cwd, path); break;
 				case "create-directory":
-					if (service().quiesceInfo().quiesced || session.isStreaming) throw new Error("Wait for the current request to finish");
+					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof path !== "string" || conversationId !== cs.conversationId) throw new Error("Invalid create request");
 					result = wiki.createDirectory(cwd, path); break;
 				case "delete-entry":
-					if (service().quiesceInfo().quiesced || session.isStreaming) throw new Error("Wait for the current request to finish");
+					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof path !== "string" || !["file", "directory"].includes(kind) || conversationId !== cs.conversationId) throw new Error("Invalid delete request");
 					result = wiki.deleteEntry(cwd, path, kind); break;
 				case "restore":
-					if (service().quiesceInfo().quiesced || session.isStreaming) throw new Error("Wait for the current request to finish");
+					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof id !== "string" || typeof undo !== "boolean" || (path !== undefined && typeof path !== "string")) throw new Error("Invalid undo request");
 					wiki.restore(cwd, id, undo, path); result = await wiki.state(cwd); break;
 				case "prompt": {
-					if (service().quiesceInfo().quiesced || session.isStreaming) throw new Error("Wait for the current request to finish");
+					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof text !== "string" || !text.trim() || text.length > 100000 || typeof requestId !== "string" || conversationId !== cs.conversationId) throw new Error("Invalid Wiki request");
-					const before = await wiki.begin(cwd);
-					if (!valid() || session.isStreaming) { wiki.cancel(cwd); throw new Error("Conversation changed"); }
-					const messageCount = session.messages.length;
-					let settled = false;
-					const finish = () => { if (settled) return; settled = true; off(); void wiki.finish(cwd, before, text, { conversationId, sessionId: session.sessionManager.getSessionId(), requestId, assistantTimestamp: session.messages.slice(messageCount).findLast(message => message.role === "assistant")?.timestamp }).catch(e => console.error(`Wiki history failed: ${e.message}`)); };
-					const off = session.subscribe(event => { if (event.type === "agent_settled") finish(); });
-					await new Promise<void>((resolve, reject) => {
-						void cs.prompt(text, undefined, false, requestId, ok => ok ? resolve() : reject(new Error("Pi rejected the request; check model configuration"))).finally(() => { finish(); resolve(); });
-					});
+					const ok = await cs.prompt({ type: "prompt", text, requestId, target: { cwd, conversationId, sessionId: conversationId } });
+					if (!ok) throw Error("OMP rejected the request");
 					result = { accepted: true }; break;
 				}
 				default: throw new Error("Unknown Wiki action");

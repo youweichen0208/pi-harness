@@ -1,0 +1,74 @@
+{
+	"version": "19.5.1",
+	"tag": "v19.5.1",
+	"commit": "1260b67459232c47a4bfacc979d95c929f6e3525",
+	"releaseUrl": "https://github.com/can1357/oh-my-pi/releases/tag/v19.5.1",
+	"releasePublishedAt": "2026-12-11T18:01:07Z",
+	"isPrerelease": false,
+	"protocolVersion": 2,
+	"wireSchemaPath": "packages/coding-agent/src/modes/rpc/wire/rpc-wire.schema.json",
+	"wireSchemaSha256": "718dd7b5974a5ffe734ed84a08e23cb3fa572172f86834200e3993ccad1bc97a",
+	"sha256SumsUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/SHA256SUMS.txt",
+	"signatureUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/SHA256SUMS.txt.p7s",
+	"signatureVerificationResult": "verified",
+	"publisherFingerprintSha256": "5E:1D:D8:0C:FE:02:F0:2E:35:E0:C0:27:0B:A4:0C:8C:8B:CC:4E:51:E9:A9:66:D0:FB:3D:10:9F:E1:C3:1A:6E",
+	"verifiedAt": "2026-12-11T19:36:15.253Z",
+	"platforms": {
+		"darwin-arm64": {
+			"assetName": "omp-darwin-arm64",
+			"size": 301108528,
+			"downloadUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/omp-darwin-arm64",
+			"assetApiUrl": "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/866560304",
+			"sha256": "1aed978fbff8fe8e735f0be59574be14ed9731037dfce09c16c9470ca974401f"
+		},
+		"darwin-x64": {
+			"assetName": "omp-darwin-x64",
+			"size": 314556064,
+			"downloadUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/omp-darwin-x64",
+			"assetApiUrl": "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/866560300",
+			"sha256": "8e1867dadaf86c2249ef1cf42455726f505d9208ca051396da17418013ac4298"
+		},
+		"windows-x64": {
+			"assetName": "omp-windows-x64.exe",
+			"size": 329868032,
+			"downloadUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/omp-windows-x64.exe",
+			"assetApiUrl": "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/866560303",
+			"sha256": "7e95de8455a0b620ec7e4d4ca8eb5328b6c160cdbe00c1d72417788d8bcb9761"
+		},
+		"windows-arm64": {
+			"assetName": "omp-windows-arm64.exe",
+			"size": 312079104,
+			"downloadUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/omp-windows-arm64.exe",
+			"assetApiUrl": "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/866560302",
+			"sha256": "71dd51e45f275c7031cb21129cc4a8ca8b3fd633b6ffc9f12685daa539ec820a"
+		},
+		"linux-x64": {
+			"assetName": "omp-linux-x64",
+			"size": 324982960,
+			"downloadUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/omp-linux-x64",
+			"assetApiUrl": "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/866560289",
+			"sha256": "c87d455208e2bb0787f5ede29384272aff0b1be833fe303cc53c0d494a893148"
+		},
+		"linux-arm64": {
+			"assetName": "omp-linux-arm64",
+			"size": 322030584,
+			"downloadUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/omp-linux-arm64",
+			"assetApiUrl": "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/866560306",
+			"sha256": "0ef2dd64f3e450be8bd8afaec574779296d7c38abff2cb43c393d434d6332dda"
+		},
+		"linux-musl-x64": {
+			"assetName": "omp-linux-musl-x64",
+			"size": 318576152,
+			"downloadUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/omp-linux-musl-x64",
+			"assetApiUrl": "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/866560291",
+			"sha256": "eedf4e827fe7baaecb1e7f06445b6ed2a02f0269fdbbd04d721542dd528443e1"
+		},
+		"linux-musl-arm64": {
+			"assetName": "omp-linux-musl-arm64",
+			"size": 314383576,
+			"downloadUrl": "https://github.com/can1357/oh-my-pi/releases/download/v19.5.1/omp-linux-musl-arm64",
+			"assetApiUrl": "https://api.github.com/repos/can1357/oh-my-pi/releases/assets/866560296",
+			"sha256": "43e52750f87a877a10b1de1a61e0c4ac4654caa643bd23be5d30e717b764bfca"
+		}
+	}
+}

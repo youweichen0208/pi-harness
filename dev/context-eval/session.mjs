@@ -3,18 +3,15 @@ import { request as httpsRequest } from "node:https";
 import { mkdtemp, mkdir, writeFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { spawnSync } from "node:child_process";
-import {
-	createAgentSessionServices, createAgentSessionFromServices, createMcpExtension,
-	ModelRuntime, SessionManager, SettingsManager,
-} from "@earendil-works/pi-coding-agent";
+import { randomUUID } from "node:crypto";
+import { ensureOmp } from "#omp-runtime";
+import { openOmpSession } from "../../dist/server/omp/session.js";
+import { createKnowledgeSourceReader } from "../../dist/server/knowledge-source-reader.js";
 import { readEvidence, readSnapshotBytes } from "./corpus.mjs";
 
-const LOCAL_TOOLS = ["read", "grep", "find", "ls"];
 const MCP_TOOLS = ["find", "read", "list", "grep", "glob"];
 const PDF_DIRECTORY = "__pdf_text";
 const byteSize = value => Buffer.byteLength(JSON.stringify(value) ?? "");
-const inside = (root, path) => path === root || path.startsWith(`${root}${sep}`);
 
 function localUrl(value, label) {
 	if (typeof value !== "string" || !/^http:\/\/(127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/.test(value)) {
@@ -29,10 +26,10 @@ function localUrl(value, label) {
 }
 
 function selectedModelUrl(model) {
-	if (model.fromPi !== true) return localUrl(model.baseUrl, "Model URL");
+	if (model.fromOmp !== true) return localUrl(model.baseUrl, "Model URL");
 	const url = new URL(model.baseUrl);
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash || url.search) {
-		throw new Error("The selected Pi model URL must use HTTP(S) without embedded credentials, query, or fragment");
+		throw new Error("The selected OMP model URL must use HTTP(S) without embedded credentials, query, or fragment");
 	}
 	return url;
 }
@@ -75,8 +72,9 @@ async function materialize(corpus, cwd) {
 }
 
 /** Exact-destination relay: native HTTP(S) requests never follow redirects or discover OAuth endpoints. */
-async function createRelay(modelUrl, selectedModel, protocol, mcpUrl, apiKey, signal) {
+async function createRelay(modelUrl, selectedModel, protocol, mcpUrl, apiKey, signal, question) {
 	const pending = new Set();
+	let refusedRedirect = false;
 	const modelTarget = new URL(modelUrl);
 	modelTarget.pathname = `${modelTarget.pathname.replace(/\/$/, "")}${protocol.path}`;
 	const configuredHeaders = Object.fromEntries(Object.entries(selectedModel.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value]));
@@ -89,10 +87,27 @@ async function createRelay(modelUrl, selectedModel, protocol, mcpUrl, apiKey, si
 		if (protocol.api === "anthropic-messages" && !selectedModel.apiKey.includes("sk-ant-oat") && selectedModel.provider !== "github-copilot") configuredHeaders["x-api-key"] = selectedModel.apiKey;
 		else configuredHeaders.authorization = `Bearer ${selectedModel.apiKey}`;
 	}
-	const server = createServer((incoming, outgoing) => {
+	const server = createServer(async (incoming, outgoing) => {
 		const isModel = (incoming.url === `/model${protocol.path}` || (protocol.query && incoming.url === `/model${protocol.path}${protocol.query}`)) && incoming.method === "POST";
 		const isMcp = incoming.url === "/mcp" && mcpUrl && ["GET", "POST", "DELETE"].includes(incoming.method);
 		if (!isModel && !isMcp) { outgoing.writeHead(403).end("Evaluation relay destination denied"); return; }
+		let modelBody;
+		if (isModel) {
+			const chunks = []; let size = 0;
+			try {
+				for await (const chunk of incoming) {
+					size += chunk.length;
+					if (size > 16 * 1024 * 1024) { outgoing.writeHead(413).end(); return; }
+					chunks.push(chunk);
+				}
+			} catch { outgoing.destroy(); return; }
+			modelBody = Buffer.concat(chunks);
+			// OMP probes custom providers during discovery. Only the measured question
+			// and its tool follow-ups are permitted to reach the selected endpoint.
+			const marker = JSON.stringify("Question: " + question.prompt).slice(1, -1);
+			if (!modelBody.includes(marker)) { outgoing.writeHead(400).end("Outside evaluation question"); return; }
+		}
+		if (isModel && refusedRedirect) { outgoing.writeHead(400).end("Selected model redirect refused"); return; }
 		const headers = {};
 		for (const name of ["accept", "content-type", "mcp-session-id", "mcp-protocol-version", "last-event-id", "anthropic-version", "anthropic-beta", "anthropic-dangerous-direct-browser-access"]) {
 			if (incoming.headers[name]) headers[name] = incoming.headers[name];
@@ -104,8 +119,9 @@ async function createRelay(modelUrl, selectedModel, protocol, mcpUrl, apiKey, si
 		const request = target.protocol === "https:" ? httpsRequest : httpRequest;
 		const upstream = request(target, { method: incoming.method, headers, signal }, response => {
 			if (response.statusCode >= 300 && response.statusCode < 400) {
+				if (isModel) refusedRedirect = true;
 				response.resume();
-				outgoing.writeHead(502).end("Evaluation relay refused redirect");
+				outgoing.writeHead(400).end("Evaluation relay refused redirect");
 				return;
 			}
 			// Do not expose redirects, cookies, or external OAuth discovery URLs to the SDK.
@@ -123,7 +139,7 @@ async function createRelay(modelUrl, selectedModel, protocol, mcpUrl, apiKey, si
 			outgoing.end("Evaluation upstream request failed");
 		});
 		outgoing.once("close", () => upstream.destroy());
-		incoming.pipe(upstream);
+		if (modelBody) upstream.end(modelBody); else incoming.pipe(upstream);
 	});
 	await new Promise((resolveListen, reject) => {
 		server.once("error", reject);
@@ -159,43 +175,37 @@ function validateMcpScope(toolName, input, roots) {
 	})) throw new Error("MCP calls require an explicit URI within a registered corpus source");
 }
 
-function hasBinary(names) {
-	return names.some(name => !spawnSync(name, ["--version"], { stdio: "ignore", timeout: 2000 }).error);
-}
-
-function guardExtension(cwd, roots, toolCalls) {
-	return pi => {
-		pi.on("tool_call", async event => {
-			let item = toolCalls.find(call => call.id === event.toolCallId);
-			if (!item) {
-				item = { id: event.toolCallId, name: event.toolName, argsBytes: byteSize(event.input), resultBytes: 0, isError: false };
-				toolCalls.push(item);
-			}
-			try {
-				if (LOCAL_TOOLS.includes(event.toolName)) {
-					const path = await realpath(resolve(cwd, event.input.path || "."));
-					if (!inside(cwd, path)) throw new Error("Local tool path is outside the materialized corpus");
-					// Canonicalize before native path expansion to prevent alternate path interpretations.
-					event.input.path = path;
-					if (event.toolName === "find" && (isAbsolute(event.input.pattern) || /(^|[\\/])\.\.([\\/]|$)/.test(event.input.pattern))) {
-						throw new Error("Find pattern must remain within its search directory");
-					}
-					if (event.toolName === "find" && !hasBinary(["fd", "fdfind"])) throw new Error("Install fd before evaluation; automatic downloads are disabled");
-					if (event.toolName === "grep" && !hasBinary(["rg"])) throw new Error("Install ripgrep before evaluation; automatic downloads are disabled");
-				} else if (MCP_TOOLS.some(name => event.toolName === `mcp__openviking__${name}`)) {
-					validateMcpScope(event.toolName, event.input, roots);
-				} else throw new Error("Tool is not part of the read-only evaluation allowlist");
-			} catch (error) {
-				item.isError = true;
-				item.blocked = true;
-				return { block: true, reason: error.message };
-			}
-		});
-		pi.on("tool_result", event => {
-			const item = toolCalls.find(call => call.id === event.toolCallId);
-			if (item) { item.resultBytes = byteSize(event.content); item.isError ||= event.isError; }
-		});
-	};
+async function discoverMcp(url, roots, signal) {
+	let next = 0, session;
+	async function rpc(method, params, notification = false) {
+		const id = notification ? undefined : ++next;
+		const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-03-26" };
+		if (session) headers["mcp-session-id"] = session;
+		const response = await fetch(url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), redirect: "error", signal });
+		if (!response.ok) throw Error("MCP connection failed");
+		session = response.headers.get("mcp-session-id") ?? session;
+		if (notification) { await response.body?.cancel(); return; }
+		const chunks = []; let size = 0;
+		for await (const chunk of response.body) {
+			size += chunk.length; if (size > 1024 * 1024) throw Error("MCP response exceeds 1 MiB");
+			chunks.push(chunk);
+		}
+		const text = Buffer.concat(chunks).toString("utf8");
+		const messages = response.headers.get("content-type")?.startsWith("text/event-stream") ? text.split(/\r?\n\r?\n/).flatMap(e => {
+			const data = e.split(/\r?\n/).filter(l => l.startsWith("data:")).map(l => l.slice(5).trimStart()).join("\n");
+			return data ? [JSON.parse(data)] : [];
+		}) : [JSON.parse(text)];
+		const reply = messages.find(m => m.id === id);
+		if (!reply?.result || reply.error) throw Error("MCP connection failed");
+		return reply.result;
+	}
+	const info = await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "pi-harness-eval", version: "1" } });
+	if (!info.capabilities?.tools) throw Error("MCP connection failed");
+	await rpc("notifications/initialized", {}, true);
+	const { tools } = await rpc("tools/list", {});
+	if (!Array.isArray(tools) || !["read","find"].every(name => tools.some(t => t.name === name))) throw Error("MCP connection failed: missing tools");
+	return tools.filter(t => MCP_TOOLS.includes(t.name)).map(t => ({ name: "mcp__openviking__" + t.name, label: t.name, description: t.description || t.name, parameters: t.inputSchema,
+		async call(input) { validateMcpScope("mcp__openviking__" + t.name, input, roots); return rpc("tools/call", { name: t.name, arguments: input }); } }));
 }
 
 function questionPrompt(question, corpus, pdfMappings) {
@@ -214,7 +224,7 @@ function questionPrompt(question, corpus, pdfMappings) {
 	].filter(Boolean).join("\n\n");
 }
 
-/** Isolated, read-only native Pi run. Memory is sampled runner RSS, never the model/context service RSS. */
+/** Isolated, read-only OMP run. Memory is sampled runner RSS, never the model/context service RSS. */
 export async function runQuestion(config, { arm, question, corpus, signal }) {
 	if (!["baseline", "openviking"].includes(arm)) throw new Error("Unknown evaluation arm");
 	const modelUrl = selectedModelUrl(config.model), protocol = modelProtocol(config.model.api);
@@ -235,13 +245,14 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 	let directory;
 	let relay;
 	let session;
-	const toolCalls = [];
+	const toolCalls = [], messages = [];
+	let availableTools = [];
 	const resultSnapshot = () => {
-		const messages = session?.state.messages.filter(message => message.role === "assistant") ?? [];
+
 		const answer = messages.at(-1)?.content.filter(part => part.type === "text").map(part => part.text).join("").trim() ?? "";
 		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 };
 		for (const message of messages) for (const field of Object.keys(usage)) usage[field] += message.usage?.[field] ?? 0;
-		return { answer, thinkingLevel: session?.thinkingLevel, durationMs: Math.round(performance.now() - started), usage, availableTools: session?.getActiveToolNames() ?? [], toolCalls, runnerPeakRssBytes: Math.max(peakRss, process.memoryUsage().rss) };
+		return { answer, thinkingLevel: config.model.thinkingLevel, durationMs: Math.round(performance.now() - started), usage, availableTools, toolCalls, runnerPeakRssBytes: Math.max(peakRss, process.memoryUsage().rss) };
 	};
 	try {
 		controller.signal.throwIfAborted();
@@ -263,55 +274,55 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 				}
 			}
 		}
-		relay = await createRelay(modelUrl, config.model, protocol, mcpUrl, config.openviking?.apiKey, controller.signal);
+		relay = await createRelay(modelUrl, config.model, protocol, mcpUrl, config.openviking?.apiKey, controller.signal, question);
 		const modelConfig = { providers: { context_eval: { api: protocol.api, baseUrl: `${relay.baseUrl}/model`, apiKey: "local-evaluation", models: [{ id: config.model.id, name: config.model.id, input: ["text"], reasoning: config.model.reasoning, contextWindow: config.model.contextWindow ?? 32768, maxTokens: config.model.maxTokens ?? 4096, ...(config.model.compat ? { compat: config.model.compat } : {}) }] } } };
-		await writeFile(join(agentDir, "models.json"), JSON.stringify(modelConfig), { mode: 0o600 });
-		const modelRuntime = await ModelRuntime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), modelsStorePath: join(agentDir, "model-store.json"), allowModelNetwork: false, refreshOnCreate: false, signal: controller.signal });
-		const model = modelRuntime.getModel("context_eval", config.model.id);
-		if (!model) throw new Error("Configured evaluation model was not loaded");
-		const factories = [{ name: "context-eval-guard", factory: guardExtension(cwd, roots, toolCalls) }];
-		if (arm === "openviking") factories.push({ name: "context-eval-mcp", factory: createMcpExtension({
-			loadConfig: () => ({ errors: [], autoEnableCodemode: false, servers: [{ name: "openviking", source: "context-eval", scope: "extension", config: { url: `${relay.baseUrl}/mcp`, headers: { Authorization: "Bearer evaluation-relay" }, exposure: "hidden", toolExposure: Object.fromEntries(MCP_TOOLS.map(name => [name, "direct"])) } }] }),
-			credentials: { tokens: () => undefined, remove: () => false, forServer: () => { throw new Error("OAuth is disabled in evaluation"); } },
-			logPath: join(agentDir, "mcp.log"),
-			openUrl: () => { throw new Error("OAuth is disabled in evaluation"); },
-			startupWaitMs: Math.min(config.timeoutMs ?? 120000, 30000),
-		}) });
-		const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
-			settingsManager: SettingsManager.inMemory({ defaultTools: LOCAL_TOOLS, compaction: { enabled: false }, retry: { enabled: false, provider: { maxRetries: 0 } }, cacheWarming: "off" }),
-			resourceLoaderOptions: { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true, systemPrompt: "You are a read-only engineering evidence evaluation assistant.", appendSystemPrompt: [], extensionFactories: factories },
-		});
-		const errors = [...services.diagnostics.filter(entry => entry.type === "error"), ...services.resourceLoader.getExtensions().errors];
-		if (errors.length) throw new Error("Evaluation SDK initialization failed");
-		({ session } = await createAgentSessionFromServices({ services, sessionManager: SessionManager.inMemory(cwd), model, thinkingLevel: config.model.thinkingLevel, tools: [...LOCAL_TOOLS, ...(arm === "openviking" ? MCP_TOOLS.map(name => `mcp__openviking__${name}`) : [])] }));
-		await session.bindExtensions({ mode: "rpc" });
-		controller.signal.throwIfAborted();
-		if (arm === "openviking") {
-			const runner = session.extensionRunner, command = runner.getCommand("mcp"), context = runner.createCommandContext();
-			if (!command) throw new Error("Native MCP command was not loaded");
-			// The native status command awaits initial connections, without making model calls.
-			await command.handler("", { ...context, mode: "rpc", ui: { ...context.ui, notify: () => {} } });
-			controller.signal.throwIfAborted();
-			const names = session.getAllTools().map(tool => tool.name);
-			if (!["find", "read"].every(name => names.includes(`mcp__openviking__${name}`))) throw new Error("OpenViking MCP connection failed or required find/read tools are missing");
+		await writeFile(join(agentDir, "models.yml"), JSON.stringify(modelConfig));
+		await writeFile(join(agentDir, "config.yml"), "retry:\n  enabled: false\n");
+		const reader = await createKnowledgeSourceReader(cwd);
+		const registered = reader.tools.map(t => ({ ...t, call: (args, id) => reader.call(t.name, id, args, controller.signal) }));
+		if (mcpUrl) {
+			try { registered.push(...await discoverMcp(relay.baseUrl + "/mcp", roots, controller.signal)); }
+			catch { throw Error("MCP connection failed"); }
 		}
-		let settled;
-		const done = new Promise(resolveDone => { settled = resolveDone; });
-		session.subscribe(event => {
-			if (event.type === "agent_settled") settled();
-			if (event.type === "tool_execution_start" && !toolCalls.some(call => call.id === event.toolCallId)) {
-				toolCalls.push({ id: event.toolCallId, name: event.toolName, argsBytes: byteSize(event.args), resultBytes: 0, isError: false });
+		availableTools = registered.map(t => t.name);
+		const sessionId = randomUUID(), sessionDir = join(directory, "sessions");
+		await mkdir(sessionDir);
+		const executable = await ensureOmp(process.env.HARNESS_TEST_OMP_CACHE || process.env.PI_WEB_OMP_CACHE_DIR || join(tmpdir(), "pi-harness-test-omp"));
+		let finish, fail, sent = false;
+		const done = new Promise((ok, reject) => { finish = ok; fail = reject; });
+		done.catch(() => {});
+		controller.signal.addEventListener("abort", () => fail(controller.signal.reason), { once: true });
+		session = await openOmpSession({ conversationId: sessionId, executable, cwd,
+			args: ["--mode","rpc-ui","--model","context_eval/" + config.model.id,"--session-dir",sessionDir,"--no-title","--no-tools","--no-extensions","--no-skills","--no-rules","--no-context-files","--system-prompt","Answer read-only evidence questions."],
+			env: { HOME: directory, USERPROFILE: directory, PI_CODING_AGENT_DIR: agentDir, PATH: process.env.PATH, ...(process.env.SystemRoot ? {SystemRoot:process.env.SystemRoot} : {}) },
+			onExit: fail, onEvent({ frame }, reply) {
+				if (frame.type === "message_end" && frame.message?.role === "assistant") messages.push(frame.message);
+				if (frame.type === "session_settled" && sent) finish();
+				if (frame.type !== "host_tool_call") return;
+				const item = { id: frame.toolCallId, name: frame.toolName, argsBytes: byteSize(frame.arguments), resultBytes: 0, isError: false };
+				toolCalls.push(item);
+				void (async () => {
+					try {
+						const t = registered.find(t => t.name === frame.toolName);
+						if (!t) throw Error("Tool outside evaluation scope");
+						const result = await t.call(frame.arguments, frame.toolCallId);
+						item.resultBytes = byteSize(result.content); item.isError = !!result.isError; if (item.isError) item.blocked = true;
+						if (!controller.signal.aborted) reply({ type: "host_tool_result", id: frame.id, result });
+					} catch {
+						item.isError = item.blocked = true;
+						if (!controller.signal.aborted) reply({ type: "host_tool_result", id: frame.id, isError: true, result: { content: [{ type: "text", text: "Evaluation tool rejected the request" }] } });
+					}
+				})().catch(fail);
 			}
-			if (event.type === "tool_execution_end") {
-				const item = toolCalls.find(call => call.id === event.toolCallId);
-				if (item) { item.resultBytes = byteSize(event.result?.content ?? event.result); item.isError ||= event.isError; }
-			}
-		});
-		const aborted = new Promise((_, reject) => controller.signal.addEventListener("abort", () => { void session.abort(); reject(controller.signal.reason); }, { once: true }));
-		await Promise.race([Promise.all([session.prompt(questionPrompt(question, corpus, pdfMappings)), done]), aborted]);
-		const messages = session.state.messages.filter(message => message.role === "assistant");
+		}, { sessionDir, resume: false, schemes: [], tools: registered.map(({name, label, description, parameters}) => ({name,label,description,parameters,loadMode:"essential"})) });
+		controller.signal.throwIfAborted();
+		if (config.model.thinkingLevel) await session.transport.request("set_thinking_level", {level: config.model.thinkingLevel});
+		await session.transport.request("set_auto_retry", {enabled:false});
+		sent = true;
+		await session.transport.request("prompt", { message: questionPrompt(question, corpus, pdfMappings) });
+		await done;
 		const last = messages.at(-1);
-		if (!last || last.stopReason === "error" || last.stopReason === "aborted") throw new Error(`Selected model failed: ${last?.stopReason ?? "no answer"}`);
+		if (!last || ["error","aborted"].includes(last.stopReason)) throw Error("Selected model failed");
 		const result = resultSnapshot(), answer = result.answer;
 		let parsed;
 		try { parsed = JSON.parse(answer); } catch { throw new Error("Model answer is not valid JSON"); }
@@ -324,11 +335,7 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 	} finally {
 		clearTimeout(timeout); clearInterval(memoryTimer); signal?.removeEventListener("abort", abort);
 		controller.abort();
-		if (session) {
-			await session.abort().catch(() => {});
-			await session.extensionRunner?.emit({ type: "session_shutdown", reason: "exit" }).catch(() => {});
-			session.dispose();
-		}
+		await session?.transport.close();
 		await relay?.close();
 		if (directory) await rm(directory, { recursive: true, force: true });
 	}

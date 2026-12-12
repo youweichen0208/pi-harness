@@ -1,18 +1,14 @@
-import { setThinkingMode } from "./thinking-settings.js";
+import { ompVersion } from "#omp-runtime";
+import { OmpWorkbench } from "./omp/workbench.js";
+import { ClientStateStore } from "./client-state.js";
 import { configureRemoteConnections } from "./remote-context.js";
 import { installRemoteRoutes } from "./remote-routes.js";
-import { controlCommand } from "./background-bash.js";
 import { scmOperation } from "./scm-operation.js";
 import { installNoteAssets } from "./note-assets.js";
 import { installLinkPreview } from "./link-preview.js";
-import { installSystemPromptRoutes } from "./system-prompt-routes.js";
-import { installExtensionsRoutes } from "./extensions-routes.js";
-import { installCodemodeImageRoutes } from "./codemode-image-routes.js";
-import { KnowledgeLibrary, installKnowledgeLibraryRoutes } from "./knowledge-library.js";
+import { installKnowledgeLibraryRoutes } from "./knowledge-library.js";
 import { installWikiRoutes } from "./wiki-routes.js";
 import { WikiService } from "./wiki-service.js";
-import { OpenAIProxySettings } from "./openai-proxy.js";
-import { installOpenAIProxyRoutes } from "./openai-proxy-routes.js";
 
 /**
  * pi-harness server entry.
@@ -25,14 +21,10 @@ import { installOpenAIProxyRoutes } from "./openai-proxy-routes.js";
  * Env:
  *   PORT            HTTP port (default 8787)
  *   PI_WEB_CWD      workspace the agent operates in (default: process.cwd())
- *   PI_WEB_DATA_DIR where per-client UI state is stored (client-state.json,
- *   default: <home>/.pi-web). Chat sessions are NOT stored here — they live
- *   in the pi agent's global TUI session dir (~/.pi/agent/sessions/--<cwd>--/)
- *   via the SDK default, so this web UI, the dev instance, and the pi CLI/TUI
- *   all share one conversation list per project.
- *   PI_CODING_AGENT_DIR  pi config dir (auth/models/skills) — passed to the SDK
+ *   PI_WEB_DATA_DIR   workbench state and OMP conversation directories
+ *   PI_WEB_OMP_HOME   ordinary OMP profile home (defaults to the user's home)
  */
-import { createReadStream, existsSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import { createConnection } from "node:net";
@@ -44,15 +36,9 @@ import { randomUUID } from "node:crypto";
 import express from "express";
 import compression from "compression";
 import { WebSocket, WebSocketServer } from "ws";
-import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { PROTOCOL_VERSION } from "./protocol-version.js";
 import { appVersion } from "./app-version.js";
-import {
-	AgentService,
-	workspacePath,
-	QuiesceRejectedError,
-} from "./agent-service.js";
-import { isRealPathInWorkspace } from "./files-service.js";
+import { workspacePath, isRealPathInWorkspace } from "./files-service.js";
 import { previewKind } from "./text-sniff.js";
 import { startControlServer } from "./control-socket.js";
 import { readSqlitePreview } from "./sqlite-preview.js";
@@ -75,8 +61,6 @@ import type { ClientMessage, ServerMessage } from "./protocol.js";
 const PORT = Number(process.env.PORT ?? 8787);
 const CWD = resolve(process.env.PI_WEB_CWD ?? process.cwd());
 const DATA_DIR = resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
-const openAIProxy = new OpenAIProxySettings(DATA_DIR);
-openAIProxy.install();
 const sharedWiki = new WikiService(join(DATA_DIR, "wiki"));
 
 /** Bind address. Default is loopback ONLY — the service is a local personal
@@ -104,11 +88,6 @@ const AUTH_TOKEN = process.env.PI_WEB_TOKEN?.trim() ?? "";
 // worker processes inherit process.env, so leaving it there would hand the secret to
 // anything the agent runs (and into model context via `env`). Nothing re-reads it.
 delete process.env.PI_WEB_TOKEN;
-// Root of the SDK default per-project session dirs — chat transcripts live in
-// <SESSION_DIR_ROOT>/--<cwd>--/, shared with the pi CLI/TUI (getAgentDir
-// honors PI_CODING_AGENT_DIR).
-const SESSION_DIR_ROOT = join(getAgentDir(), "sessions");
-
 // Windows 轻量 bash 兜底：把 <home>/.pi-web/bin 前置到 PATH（SDK 的 bash 工具经
 // findBashOnPath 会找到其中的 bash.exe），并在无 Git Bash 时后台下载 busybox-w32。
 // 终端面板的 shell 探测链也已包含该目录（见 terminals.ts resolveShell）。
@@ -179,15 +158,11 @@ installNotesRoutes(app, join(DATA_DIR, "notes"), originAllowed);
 // Before the compression middleware below: gzip would buffer the event stream.
 const playgroundChat = new PlaygroundChat(DATA_DIR);
 const stopPlayground = installPlaygroundRoutes(app, { dataDir: DATA_DIR, allowed: originAllowed });
-installCodemodeImageRoutes(app, () => service, originAllowed);
-installOpenAIProxyRoutes(app, openAIProxy, originAllowed);
-installExtensionsRoutes(app, () => service, originAllowed);
-installSystemPromptRoutes(app, () => service, originAllowed);
-installKnowledgeLibraryRoutes(app, DATA_DIR, originAllowed);
-const closeNotebooks = installWikiRoutes(app, () => service, join(DATA_DIR, "wiki"), originAllowed, () => projectWorkspaces.read(), sharedWiki);
+const knowledgeLibrary = installKnowledgeLibraryRoutes(app, DATA_DIR, originAllowed);
+const closeNotebooks = installWikiRoutes(app, () => ({ get: id => ompClients.get(id), quiesceInfo: () => service.quiesceInfo() }), join(DATA_DIR, "wiki"), originAllowed, () => projectWorkspaces.read(), sharedWiki);
 
 app.get("/api/health", (_req, res) => {
-	res.json({ ok: true, piVersion: VERSION, pid: process.pid });
+	res.json({ ok: true, ompVersion, pid: process.pid });
 });
 
 app.get("/api/sqlite", async (req, res) => {
@@ -197,7 +172,7 @@ app.get("/api/sqlite", async (req, res) => {
 	if (![clientId, cwd, path, requestId, offset].every((value) => typeof value === "string") || (table !== undefined && typeof table !== "string")) {
 		res.status(400).json({ error: "Invalid request" }); return;
 	}
-	const cs = service.get(clientId as string);
+	const cs = workspaceClient(clientId as string);
 	const identity = { requestId, cwd, path };
 	if (!cs || cs.switchingWorkspace || cs.cwd !== cwd) { res.status(409).json({ ...identity, error: "Workspace unavailable" }); return; }
 	const controller = new AbortController();
@@ -216,7 +191,7 @@ app.post("/api/scm-operation", async (req, res) => {
 	if (!originAllowed(req) || !req.is("application/json")) { res.status(403).json({ error: "Forbidden" }); return; }
 	const { clientId, cwd, conversationId, action, branch } = req.body ?? {};
 	if (![clientId, cwd, conversationId, action].every(value => typeof value === "string")) { res.status(400).json({ error: "Invalid request" }); return; }
-	const cs = service.get(clientId);
+	const cs = workspaceClient(clientId);
 	const admit = () => !!cs && !cs.switchingWorkspace && cs.cwd === cwd && cs.conversationId === conversationId && !service.quiesceInfo().quiesced;
 	if (!admit()) { res.status(409).json({ error: "Workspace unavailable" }); return; }
 	try { const text = await scmOperation(cwd, action, branch, admit); res.json({ cwd, conversationId, text }); }
@@ -227,7 +202,7 @@ app.post("/api/markdown-image", (req, res) => {
 	if (!originAllowed(req) || !req.is("application/json")) { res.status(403).json({ error: "Forbidden" }); return; }
 	const { clientId, cwd, path, data } = req.body ?? {};
 	if (![clientId, cwd, path, data].every((value) => typeof value === "string")) { res.status(400).json({ error: "Invalid request" }); return; }
-	const cs = service.get(clientId);
+	const cs = workspaceClient(clientId);
 	if (!cs || cs.switchingWorkspace || cs.cwd !== cwd || service.quiesceInfo().quiesced) { res.status(409).json({ error: "Workspace unavailable" }); return; }
 	try { res.json({ path: saveMarkdownImage(cwd, path, data) }); }
 	catch (error) { res.status(400).json({ error: (error as Error).message }); }
@@ -244,33 +219,20 @@ app.post("/api/markdown-image", (req, res) => {
  * Content-Disposition: attachment so the browser saves it instead of
  * rendering. Path is validated against the workspace root either way.
  */
-app.get(["/api/tool-output", "/api/tool-output-list", "/api/tool-search-schema"], async (req, res) => {
-	if (!originAllowed(req)) { res.status(403).end("Forbidden"); return; }
-	const { clientId, conversationId, toolCallId } = req.query;
-	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof toolCallId !== "string") { res.status(400).end("Invalid request"); return; }
+app.get(["/api/tool-output", "/api/tool-output-list"], async (req, res) => {
+	if (!originAllowed(req)) { res.sendStatus(403); return; }
+	const { clientId, conversationId, toolCallId, outputId } = req.query;
+	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof toolCallId !== "string") { res.sendStatus(400); return; }
+	const client = workspaceClient(clientId);
+	if (!client || client.conversationId !== conversationId) { res.sendStatus(403); return; }
 	try {
-		const cs = service.get(clientId);
-		if (!cs) { res.status(403).end("Output access denied"); return; }
-		if (req.path === "/api/tool-search-schema") {
-			const schema = typeof req.query.name === "string" && cs.searchToolSchema(conversationId, toolCallId, req.query.name);
-			if (!schema) { res.sendStatus(404); return; }
-			res.setHeader("Cache-Control", "no-store");
-			res.json(schema); return;
-		}
-		if (req.path === "/api/tool-output-list") {
-			res.json((await cs.listToolOutputs(conversationId, toolCallId)).map(({ id, name, default: isDefault }) => ({ id, name, default: isDefault }))); return;
-		}
-		const { handle, name } = await cs.downloadToolOutput(conversationId, toolCallId, typeof req.query.outputId === "string" ? req.query.outputId : undefined);
-		res.attachment(name);
-		res.setHeader("X-Content-Type-Options", "nosniff");
-		const stream = handle.createReadStream();
-		res.on("close", () => stream.destroy());
-		stream.on("error", () => res.destroy());
-		stream.pipe(res);
-	} catch (error) {
-		const code = (error as NodeJS.ErrnoException).code;
-		res.status(code === "ENOENT" ? 404 : code === "EACCES" || code === "EPERM" ? 403 : 500).end(code === "ENOENT" ? "Output file may have been cleaned up" : code === "EACCES" || code === "EPERM" ? "Output access denied" : "Output server error");
-	}
+		const output = await client.toolOutput(conversationId, toolCallId);
+		if (client.conversationId !== conversationId) { res.sendStatus(409); return; }
+		res.setHeader("Cache-Control", "no-store");
+		if (req.path.endsWith("-list")) res.json([{ id: "text", name: "tool-output.txt", default: true }]);
+		else if (outputId && outputId !== "text") res.sendStatus(404);
+		else res.attachment("tool-output.txt").type("text/plain").send(output);
+	} catch { res.sendStatus(404); }
 });
 
 app.get("/api/session-export", async (req, res) => {
@@ -278,13 +240,13 @@ app.get("/api/session-export", async (req, res) => {
 	const { clientId, conversationId, sessionId, token } = req.query;
 	if (![clientId, conversationId, sessionId, token].every(value => typeof value === "string")) { res.status(400).end("Invalid request"); return; }
 	const cs = service.get(clientId as string);
-	const download = cs?.consumeSessionExport(conversationId as string, sessionId as string, token as string);
-	if (!cs || !download) { res.status(404).end("Export download expired or unavailable"); return; }
+	const download = cs?.conversationId === conversationId ? cs?.downloads.consume(conversationId as string, sessionId as string, token as string) : undefined;
+	if (!cs || cs.conversationId !== conversationId || !download) { res.status(404).end("Export download expired or unavailable"); return; }
 	res.attachment(download.name);
 	res.setHeader("X-Content-Type-Options", "nosniff");
 	res.setHeader("Cache-Control", "no-store");
 	const stream = createReadStream(download.path);
-	const cleanup = () => { void cs.finishSessionExport(download.token); };
+	const cleanup = () => { void cs.downloads.finish(download.token); };
 	res.once("finish", cleanup);
 	res.once("close", cleanup);
 	stream.once("error", () => res.destroy());
@@ -302,7 +264,7 @@ app.get("/api/file", async (req, res) => {
 		// back to the server cwd for requests without a known client.
 		const cid =
 			typeof req.query.clientId === "string" ? req.query.clientId : "";
-		const cs = cid ? service.get(cid) : undefined;
+		const cs = cid ? workspaceClient(cid) : undefined;
 		// No anonymous fallback to the server cwd: a request must belong to a live client.
 		if (!cs) { res.status(403).end("unknown client"); return; }
 		if (req.query.cwd && (cs.switchingWorkspace || req.query.cwd !== cs.cwd)) { res.status(409).end("workspace changed"); return; }
@@ -512,12 +474,32 @@ const heartbeatTimer = setInterval(() => {
 	}
 }, 10_000);
 
-const service = new AgentService(
-	CWD,
-	// Per-client persisted UI state: last-used workspace + recent projects.
-	join(DATA_DIR, "client-state.json"),
-	sharedWiki,
-);
+class QuiesceRejectedError extends Error {}
+let quiescedSince: number | undefined;
+const service = {
+	get: (id: string) => ompClients.get(id),
+	quiesceInfo: () => ({ quiesced: quiescedSince !== undefined, quiescedSince }),
+	quiesce() { quiescedSince ??= Date.now(); },
+	unquiesce() { quiescedSince = undefined; },
+	serviceStatus() {
+		const clients = [...ompClients.values()];
+		return { pid: process.pid, version: APP_VERSION, cwd: CWD, ...this.quiesceInfo(), connectedClients: wss.clients.size, clientSessions: clients.length,
+			activeConversations: clients.reduce((n, c) => n + c.activeCount, 0) + nodeWorkbench.activeAgents() + Number(playgroundChat.busy),
+			pendingMessages: clients.reduce((n, c) => n + c.queuedCount, 0) };
+	},
+};
+
+const ompClients = new Map<string, OmpWorkbench>();
+const ompPreferences = new ClientStateStore(join(DATA_DIR, "client-state.json"));
+const ompReaper = setInterval(() => {
+	for (const client of ompClients.values()) void client.reapIdle().catch(() => {});
+	for (const [id, client] of ompClients) if (client.evictable) {
+		ompClients.delete(id);
+		void client.close().catch(error => console.error("OMP client shutdown failed:", error.message));
+	}
+}, 60_000);
+ompReaper.unref();
+const workspaceClient = (id: string) => ompClients.get(id);
 
 const nodeWorkbench = new NodeWorkbench(DATA_DIR);
 configureRemoteConnections(nodeWorkbench);
@@ -538,13 +520,6 @@ projectWorkspaces.watch((catalog) => {
 // Optional UI plugins (<dataDir>/plugins/<id>/): scanned on every client
 // attach so freshly dropped plugins appear without a server restart.
 const pluginMgr = new PluginManager(DATA_DIR, CWD);
-
-// 插件扩展点：SDK 工具执行事件（bash/读文件等 start+end）转发给已注册的插件。
-service.onToolEvent = (ev) => pluginMgr.emitToolEvent(ev);
-
-// 插件宿主工作区实时跟随当前项目：任意客户端 set_cwd 成功后同步给
-// PluginManager，编辑器等工作区跟随型插件随即切根（详见 plugins.ts notifyCwd）。
-service.onClientCwdChanged = (cwd) => pluginMgr.notifyCwd(cwd);
 
 // ---------------------------------------------------------------------------
 // Self-update
@@ -572,7 +547,7 @@ function scheduleQuit(): boolean {
 	}, 300);
 	return true;
 }
-service.onQuit = scheduleQuit;
+
 
 /** 背压相对倍数：socket 未发送积压超过「最近一份 snapshot 大小 × 此倍数」时丢弃
  *  （issue #11 及其评论区的自适应建议）。固定 1MB 阈值在长会话下单份 snapshot 可达
@@ -615,7 +590,7 @@ function reportBadMessage(type: unknown, err: unknown): void {
 wss.on("connection", (ws) => {
 	// Count attached sockets (the control socket reports REAL sockets, not
 	// cached client-session objects).
-	service.noteSocketOpen();
+
 	let clientId: string | null = null;
 	let closed = false;
 	let unsubscribePlayground: (() => void) | undefined;
@@ -663,7 +638,7 @@ wss.on("connection", (ws) => {
 			if (!snapshotRetryTimer) {
 				snapshotRetryTimer = setTimeout(() => {
 					snapshotRetryTimer = null;
-					service.get(clientId ?? "")?.flushSnapshot();
+					workspaceClient(clientId ?? "")?.flushSnapshot(true);
 				}, SNAPSHOT_RETRY_MS);
 			}
 			return;
@@ -672,7 +647,6 @@ wss.on("connection", (ws) => {
 		// another tab already did (multi-tab share). Byte scans are detail-only.
 		const attached = clientId ? service.get(clientId) : undefined;
 		const timings = attached?.timings;
-		const finishSerializeTrace = attached?.executionTraces.beginHost(attached.session.sessionId, "ws_serialize");
 		const sampled = timings?.enabled ? timings : undefined;
 		const detailed = timings?.detailed ? timings : undefined;
 		const bufferedBefore = sampled ? ws.bufferedAmount : 0;
@@ -685,7 +659,6 @@ wss.on("connection", (ws) => {
 			sampled.count("ws_buffered_amount_total", bufferedBefore);
 			sampled.count(`snapshot_kind:${msg.type}`);
 		}
-		finishSerializeTrace?.();
 		const tb = detailed ? performance.now() : 0;
 		const wireBytes = detailed ? Buffer.byteLength(wire, "utf8") : 0;
 		if (detailed && tb) {
@@ -697,9 +670,7 @@ wss.on("connection", (ws) => {
 		}
 		if (msg.type === "snapshot") lastSnapshotBytes = wire.length * 2;
 		const tsend = sampled ? performance.now() : 0;
-		const finishSendTrace = attached?.executionTraces.beginHost(attached.session.sessionId, "ws_send");
 		ws.send(wire);
-		finishSendTrace?.();
 		if (sampled && tsend) {
 			sampled.add("ws_send", performance.now() - tsend);
 			sampled.count(`snapshot_sent:${msg.type}`);
@@ -727,86 +698,23 @@ wss.on("connection", (ws) => {
 			pending.push(msg);
 			return;
 		}
-		const cs = service.get(clientId);
-		if (!cs) {
-			// Session not ready yet (hello processing) — hold the command.
-			pending.push(msg);
-			return;
-		}
-		if (cs.switchingWorkspace && msg.type !== "prompt" && msg.type !== "query_prompt_receipt" && msg.type !== "set_cwd" && msg.type !== "get_state" && msg.type !== "node_request" && msg.type !== "playground_chat" && msg.type !== "list_project_workspaces" && msg.type !== "project_workspace_action") {
-			if (msg.type === "read_file" || msg.type === "write_file") send({
-				type: "file_result", operation: msg.type === "read_file" ? "read" : "write",
-				requestId: msg.requestId, cwd: msg.cwd ?? cs.cwd, path: msg.path,
-				...(msg.type === "read_file" && msg.evidenceId !== undefined ? { evidenceId: msg.evidenceId, conversationId: msg.conversationId, errorCode: "evidence_unavailable" as const } : {}),
-				ok: false, error: "工作区切换中，请稍后重试",
-			});
-			return;
-		}
 		switch (msg.type) {
 			case "playground_chat":
-				if (service.quiesceInfo().quiesced && !["open", "receipt", "stop"].includes(msg.action)) { send({ type: "playground_chat_error", requestId: msg.requestId, error: "Service paused" }); break; }
+				if (service.quiesceInfo().quiesced && !["open", "receipt", "stop"].includes(msg.action)) { send({ type: "playground_chat_error", requestId: msg.requestId, error: "Service paused" }); return; }
 				unsubscribePlayground ??= playgroundChat.subscribe(send);
 				void playgroundChat.handle(clientId, msg, send);
-				break;
+				return;
 			case "node_request":
 				if (service.quiesceInfo().quiesced && ["connect", "trust", "credential_test", "xshell_unlock", "agent_start", "agent_prompt", "agent_new", "agent_model"].includes(msg.action)) {
 					send({ type: "node_event", event: "failure", requestId: msg.requestId, nodeId: msg.nodeId, conversationId: msg.conversationId, data: { action: msg.action, message: "服务暂停接收新操作。" } });
-					break;
+					return;
 				}
 				void nodeWorkbench.handle(clientId, msg);
-				break;
-			case "query_prompt_receipt":
-				send(cs.queryPromptReceipt(msg.requestId));
-				break;
-			case "prompt":
-				void cs.prompt(msg.text, msg.attachments, msg.queue, msg.requestId, undefined, msg.target);
-				break;
-			case "trace_chain_export":
-				void cs.exportTraceChain(msg);
-				break;
-			case "trace_get":
-				cs.traceRequest(msg);
-				break;
-			case "abort":
-				void cs.abort();
-				break;
-			case "retry_silent_prompt":
-				void cs.retrySilentPrompt(msg.conversationId, msg.text);
-				break;
-
-			case "new_chat":
-				void cs.newChat();
-				break;
-			case "tree_get": case "tree_content": case "tree_preview": case "tree_navigate": case "tree_label": case "session_clone": case "session_fork": case "session_reopen":
-				void cs.treeRequest(msg);
-				break;
-			case "edit_message":
-				void cs.editMessage(msg.messageId, msg.text, msg.attachments, msg);
-				break;
-			case "cycle_model":
-				void cs.cycleModel();
-				break;
-			case "cycle_thinking":
-				cs.cycleThinking();
-				break;
-			case "background_command":
-				if (cs.conversationId === msg.conversationId && cs.session.sessionId === msg.sessionId) controlCommand(cs.session.sessionManager, msg.id, msg.action);
-				break;
-			case "get_state":
-				// Always a FULL snapshot: the client is (re)connecting or detected
-				// a rev/seq gap — it needs an authoritative state to rebuild from.
-				cs.flushSnapshot(true);
-				break;
-			case "get_commands":
-				void cs.pushSlashCommands();
-				break;
-			case "list_sessions":
-				void cs.refreshSessions();
-				break;
+				return;
 			case "list_project_workspaces":
 				workspaceSubscribers.add(send);
 				send({ type: "project_workspaces", catalog: projectWorkspaces.read() });
-				break;
+				return;
 			case "project_workspace_action": {
 				if (typeof msg.requestId !== "string" || !msg.requestId || msg.requestId.length > 200) throw new Error("Invalid request ID");
 				try {
@@ -818,277 +726,28 @@ wss.on("connection", (ws) => {
 					try { send({ type: "project_workspaces", catalog: projectWorkspaces.read() }); } catch { /* preserve corrupt catalog for recovery */ }
 					send({ type: "project_workspace_result", requestId: msg.requestId, ok: false, error: error instanceof Error ? error.message : String(error) });
 				}
-				break;
+				return;
 			}
-			case "list_projects":
-				void cs.pushProjects();
-				break;
-			case "remove_project":
-				void cs.removeProject(msg.path);
-				break;
-			case "delete_session":
-				void cs.deleteSession(msg.path);
-				break;
-			case "rename_session":
-				void cs.renameSession(msg.path, msg.name);
-				break;
-			case "browse_dirs":
-				void cs.browseDirs(msg.path);
-				break;
-			case "switch_session":
-				void cs.switchSession(msg.path);
-				break;
-			case "switch_conversation":
-				void cs.switchConversation(msg.id);
-				break;
-			case "list_files":
-				void cs.listFiles(msg.path);
-				break;
-			case "check_conversation_files":
-				cs.checkConversationFiles(msg.cwd, msg.reqId, msg.paths);
-				break;
-			case "search_files":
-				void cs.searchFiles(msg.query, msg.reqId);
-				break;
-			case "search_content":
-				cs.searchContent(msg);
-				break;
-			case "get_git_branch":
-				void cs.gitBranch();
-				break;
-			case "scm_diff":
-				void cs.scmQuery("diff", msg.reqId, { scope: msg.scope, base: msg.base });
-				break;
-			case "scm_status":
-				void cs.scmQuery("status", msg.reqId);
-				break;
-			case "scm_history":
-				void cs.scmQuery("history", msg.reqId);
-				break;
-			case "scm_filediff":
-				void cs.scmQuery("filediff", msg.reqId, { path: msg.path });
-				break;
-			case "scm_commit":
-				void cs.scmQuery("commit", msg.reqId, { hash: msg.hash });
-				break;
-			case "read_file":
-				void cs.readFile(msg.path, msg);
-				break;
-			case "write_file":
-				void cs.writeFile(msg.path, msg.text, msg);
-				break;
-			case "get_image_models":
-				void cs.listImageModels(msg);
-				break;
-			case "list_models":
-				void cs.listModels();
-				break;
-			case "set_model":
-				void cs.setModel(msg.modelId);
-				break;
-			case "set_thinking":
-				cs.setThinking(msg.level);
-				break;
-			case "set_cwd":
-				void cs.setCwd(msg.path, msg.requestId, msg.source);
-				break;
-			case "complete_path":
-				void cs.completePath(msg.path);
-				break;
-			case "check_component_updates":
-				void cs.checkComponentUpdates(msg.requestId);
-				break;
-			case "update_component":
-				if (service.quiesceInfo().quiesced || service.activeConversations() || nodeWorkbench.activeAgents() || service.pendingMessages()) {
-					send({ type: "component_updates", requestId: msg.requestId, cwd: cs.cwd, phase: "error", items: [], error: "请等待所有任务结束后再更新扩展" });
-				} else {
-					service.quiesce();
-					void cs.updateComponent(msg.requestId, msg.id).finally(() => service.unquiesce());
-				}
-				break;
-			case "check_update":
-				void cs.checkUpdate();
-				break;
-			case "queue_recall_ack":
-				cs.acknowledgeQueueRecall(msg.conversationId, msg.requestId); break;
-			case "recall_queue":
-				cs.recallQueue(msg.conversationId, msg.requestId); break;
-			case "cancel_recovery":
-				cs.cancelRecovery(msg.conversationId, msg.operationId); break;
-			case "set_run_settings":
-				cs.setRunSettings(msg); break;
-			case "recover_handoff_input":
-				cs.recoverHandoffInput(msg); break;
-			case "load_handoff_history":
-				cs.loadHandoffHistory(msg); break;
-			case "set_handoff":
-				cs.configureHandoff(msg.enabled, msg.thresholdPercent); break;
-			case "set_cache_warming":
-				void cs.setCacheWarming(msg.mode); break;
-			case "get_cache_warming":
-				cs.refreshCacheWarming(msg.conversationId); break;
-			case "dialog_response":
-				cs.resolveDialog(msg.conversationId, msg.id, msg.value);
-				break;
-			case "install_pi_agent":
-				void cs.installPiAgent();
-				break;
-			case "logout_provider":
-				void cs.providerAuth.logout(msg.provider);
-				break;
-			case "native_mcp_request":
-				void cs.nativeMcpRequest(msg);
-				break;
-			case "login_provider":
-				void cs.providerAuth.login(msg.provider, msg.confirmReplaceKey);
-				break;
-			case "cancel_provider_login":
-				cs.providerAuth.cancel(msg.requestId);
-				break;
-			case "provider_auth_response":
-				cs.providerAuth.respond(msg.requestId, msg.promptId, msg.value);
-				break;
-			case "set_provider_api_key":
-				void cs.setProviderApiKey(msg.provider, msg.apiKey);
-				break;
-			case "clear_provider_api_key":
-				void cs.clearProviderApiKey(msg.provider);
-				break;
-			case "sync_model_sources":
-				void cs.syncModelSources(msg.source, msg.enabled, msg.restore);
-				break;
-			case "list_models_config":
-				void cs.listModelsConfig();
-				break;
-			case "save_model_config":
-				void cs.saveModelConfig(msg.providerId, msg.config);
-				break;
-			case "delete_model_config":
-				void cs.deleteModelConfig(msg.providerId);
-				break;
-			case "list_providers":
-				void cs.listProviders();
-				break;
-			case "fetch_models":
-				void cs.fetchModelsList(
-					msg.reqId,
-					msg.baseUrl,
-					msg.apiKey,
-					msg.authHeader,
-					msg.api,
-				);
-				break;
-			case "refresh_provider_models":
-				void cs.refreshProviderModels(msg.providerId, msg.reqId);
-				break;
-			case "clone_provider":
-				void cs.cloneProvider(msg.provider, msg.reqId);
-				break;
-			case "terminal_create": {
-				// Terminals belong to a workspace. The client's workspaceId is only a
-				// hint: an unknown/unresolvable workspace is refused rather than
-				// silently retargeted to the active project.
-				const key = cs.terminalWorkspace(msg.workspaceId);
-				if (!key) {
-					send({ type: "notice", level: "error", text: "终端工作区已失效，请重新打开该项目" });
-					break;
-				}
-				cs.terminalManagerFor(key, true)?.create(msg.terminalId, msg.cwd, msg.cols, msg.rows, key);
-				break;
-			}
-			case "terminal_input": {
-				const key = cs.terminalWorkspace(msg.workspaceId);
-				if (key) cs.terminalManagerFor(key)?.input(msg.terminalId, msg.data);
-				break;
-			}
-			case "terminal_replay": {
-				const key = cs.terminalWorkspace(msg.workspaceId);
-				const output = key && cs.terminalManagerFor(key)?.replay().find(item => item.terminalId === msg.terminalId);
-				if (output) send({ type: "terminal_output", workspaceId: key!, terminalId: msg.terminalId, data: output.data, reset: true });
-				break;
-			}
-			case "terminal_resize": {
-				const key = cs.terminalWorkspace(msg.workspaceId);
-				if (key) cs.terminalManagerFor(key)?.resize(msg.terminalId, msg.cols, msg.rows);
-				break;
-			}
-			case "terminal_kill": {
-				const key = cs.terminalWorkspace(msg.workspaceId);
-				if (key) cs.terminalManagerFor(key)?.kill(msg.terminalId);
-				// A closed tab may leave the workspace with zero live PTYs — drop such
-				// idle slots (least recently used first) instead of holding them forever.
-				cs.reapIdleTerminalWorkspaces();
-				break;
-			}
-			case "terminal_rename": {
-				const key = cs.terminalWorkspace(msg.workspaceId);
-				if (key) cs.terminalManagerFor(key)?.rename(msg.terminalId, msg.title);
-				break;
-			}
-			case "run_command": {
-				const key = cs.terminalWorkspace(msg.workspaceId);
-				if (!key) {
-					send({ type: "notice", level: "error", text: "终端工作区已失效，请重新打开该项目" });
-					break;
-				}
-				cs.terminalManagerFor(key, true)?.runCommand(
-					msg.terminalId,
-					msg.command,
-					msg.cols,
-					msg.rows,
-					key,
-				);
-				break;
-			}
-			case "list_commands":
-				void cs.listCommands();
-				break;
-			case "save_commands":
-				void cs.saveCommands(msg.commands);
-				break;
-
-			case "get_settings":
-				cs.pushSettings();
-				break;
-			case "set_thinking_mode":
-				setThinkingMode(DATA_DIR, msg.mode);
-				service.refreshThinkingSettings();
-				nodeWorkbench.refreshThinkingSettings();
-				playgroundChat.refreshThinkingSettings();
-				break;
-			case "set_settings":
-				void cs.setSettings({
-
-					editResendNewSession: msg.editResendNewSession,
-					disabledPlugins: msg.disabledPlugins,
-
-					thinkingWrap: msg.thinkingWrap,
-					toolsWrap: msg.toolsWrap,
-
-				});
-				break;
-			case "extensions_reload":
-				void cs.reloadExtensions();
-				break;
 			case "plugin_message":
 				pluginMgr.handleMessage(msg.pluginId, msg.payload, clientId ?? undefined);
-				break;
+				return;
 			case "plugin_settings": {
 				const r = pluginMgr.savePluginSettings(msg.pluginId, msg.values ?? {});
 				if (r.error) {
-					cs?.emitNotice("error", `插件设置保存失败：${r.error}`);
+					send({ type: "notice", level: "error", text: "插件设置保存失败：" + r.error });
 				} else {
-					cs?.emitNotice("info", "插件设置已保存");
+					send({ type: "notice", level: "info", text: "插件设置已保存" });
 				}
-				break;
+				return;
 			}
 			case "plugins_reload":
 				void pluginMgr.reload().then(() => pluginMgr.pushToAll());
-				break;
+				return;
 
-			default:
-				break;
-		}
+			}
+		const omp = ompClients.get(clientId);
+		if (omp) void omp.handle(msg);
+		else pending.push(msg);
 	};
 
 	ws.on("message", (data) => {
@@ -1100,15 +759,38 @@ wss.on("connection", (ws) => {
 		}
 
 		if (msg.type === "hello") {
+			if (msg.wikiWindow !== undefined && msg.wikiWindow !== true) { ws.close(4400, "invalid Wiki entry"); return; }
 			if (msg.wikiCwd !== undefined && (typeof msg.wikiCwd !== "string" || !msg.wikiCwd.trim())) { ws.close(4400, "invalid Wiki workspace"); return; }
+			const wikiWindow = msg.wikiWindow === true || msg.wikiCwd !== undefined;
 			if (msg.clientId !== undefined && msg.clientId !== "" && !isValidClientId(msg.clientId)) {
 				ws.close(4400, "invalid clientId");
 				return;
 			}
 			const cid = msg.clientId || randomUUID();
+			if (clientId && clientId !== cid) { ws.close(4400, "client identity changed"); return; }
 			clientId = cid;
-			service
-				.attach(cid, send, msg.wikiCwd)
+			const attach = async () => {
+				let client = ompClients.get(cid);
+				if (!client) {
+					if (service.quiesceInfo().quiesced) throw new QuiesceRejectedError("service paused");
+					let cwd = msg.wikiCwd ?? CWD;
+					if (wikiWindow && !msg.wikiCwd) {
+						const library = knowledgeLibrary.read();
+						if (library.available && library.cwd) cwd = library.cwd;
+						else {
+							cwd = join(DATA_DIR, "omp", "wiki-welcome");
+							mkdirSync(cwd, { recursive: true, mode: 0o700 });
+						}
+					}
+					client = new OmpWorkbench(cid, cwd, ompPreferences, () => service.quiesceInfo().quiesced, sharedWiki, wikiWindow, event => pluginMgr.emitToolEvent(event), cwd => pluginMgr.notifyCwd(cwd), (group, path) => projectWorkspaces.read().workspaces.some(w => w.id === group && w.paths.includes(path)), async sessionId => { for (const [otherId, other] of ompClients) if (otherId !== cid) await other.releaseDisconnectedChat(sessionId); }, async workspace => { for (const [otherId, other] of ompClients) if (otherId !== cid) await other.reclaimIdleWiki(workspace); });
+					ompClients.set(cid, client);
+				}
+				if (client.wikiWindow !== wikiWindow) throw Error("Client entry type mismatch");
+				client.attach(send);
+				void client.initialize().catch(error => send({ type: "notice", level: "error", text: (error as Error).message }));
+				return client;
+			};
+			void attach()
 				.then((cs) => {
 					if (closed) return;
 					detachNodes?.();
@@ -1167,7 +849,7 @@ wss.on("connection", (ws) => {
 
 	ws.on("close", () => {
 		unsubscribePlayground?.();
-		service.noteSocketClose();
+
 		closed = true;
 		pending = [];
 		removePluginSender();
@@ -1177,7 +859,7 @@ wss.on("connection", (ws) => {
 			clearTimeout(snapshotRetryTimer);
 			snapshotRetryTimer = null;
 		}
-		if (clientId) service.detach(clientId, send);
+		if (clientId) ompClients.get(clientId)?.detach(send);
 	});
 });
 
@@ -1207,11 +889,11 @@ if (process.env[RESTART_CHILD_ENV] === "1") {
 
 httpServer.listen(PORT, HOST, () => {
 	console.log("");
-	console.log("  ⚡ pi-harness — web chat for the pi coding agent");
+	console.log("  ⚡ pi-harness — Oh My Pi workbench");
 	console.log(`    http://localhost:${PORT}`);
 	console.log(`    workspace   : ${CWD}`);
-	console.log(`    session dir : ${SESSION_DIR_ROOT}`);
-	console.log(`    pi SDK      : v${VERSION}`);
+	console.log(`    session dir : ${join(DATA_DIR, "omp", "conversations")}`);
+	console.log(`    OMP runtime : v${ompVersion}`);
 	// 泄漏排查：被 PI_WEB_PKG_ROOT 重定向时，这里一眼就能看出伺服的是哪份前端。
 	console.log(`    web dist    : ${webDist}${existsSync(webDist) ? "" : " (missing)"}`);
 	console.log(`    bind        : ${HOST}:${PORT}`);
@@ -1223,7 +905,7 @@ scheduleUploadCleanup();
 
 // Local control socket (status / quiesce / unquiesce) — same data dir the
 // CLI uses, so `pi-harness server status|quiesce|unquiesce` just works.
-const stopControl = startControlServer({ service, dataDir: DATA_DIR, port: PORT, additionalActiveConversations: () => nodeWorkbench.activeAgents() });
+const stopControl = startControlServer({ service, dataDir: DATA_DIR, port: PORT });
 
 let shuttingDown = false;
 async function shutdown(): Promise<void> {
@@ -1244,22 +926,14 @@ async function shutdown(): Promise<void> {
 	const timingsOut = process.env.PI_SNAPSHOT_TIMINGS_OUT;
 	if (timingsOut) {
 		try {
-			writeFileSync(timingsOut, JSON.stringify(service.snapshotTimings()));
+			writeFileSync(timingsOut, JSON.stringify({ clients: Object.fromEntries([...ompClients].map(([id, client]) => [id, client.timings.report()])) }));
 		} catch (err) {
 			console.error("[server] failed to write snapshot timings:", err instanceof Error ? err.message : err);
 		}
 	}
 
-	const taskTimingsOut = process.env.PI_TASK_TIMINGS_OUT;
-	if (taskTimingsOut) {
-		try {
-			writeFileSync(taskTimingsOut, JSON.stringify(service.executionTraces()));
-		} catch (err) {
-			console.error("[server] failed to write execution traces:", err instanceof Error ? err.message : err);
-		}
-	}
-
-	await service.disposeAll();
+	clearInterval(ompReaper);
+	await Promise.allSettled([...ompClients.values()].map(client => client.close()));
 	wss.close();
 	httpServer.close();
 	process.exit(0);
