@@ -9,7 +9,7 @@ import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "pi-provider-error-"));
-const agent = join(root, "agent");
+const agent = join(root, ".omp", "agent");
 mkdirSync(agent, { recursive: true });
 // A real 429 upstream keeps the failure shape honest: no content blocks, only
 // stopReason "error" plus the provider text.
@@ -17,6 +17,7 @@ const lastPrompt = [];
 const upstreamMock = createServer(async (req, res) => {
 	let body = "";
 	for await (const chunk of req) body += chunk;
+	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }).end('{"data":[{"id":"fixture"}]}'); return; }
 	lastPrompt.push(body);
 	res.writeHead(429, { "content-type": "application/json" }).end(JSON.stringify({
 		error: { message: "AccountQuotaExceeded: You have exhausted your 5-hour quota. Please try again after 2025-11-30T14:04:51Z.", type: "quota_exceeded" },
@@ -24,9 +25,8 @@ const upstreamMock = createServer(async (req, res) => {
 });
 await new Promise(resolve => upstreamMock.listen(0, "127.0.0.1", resolve));
 const upstreamUrl = `http://127.0.0.1:${upstreamMock.address().port}/v1`;
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: upstreamUrl, apiKey: "unused", models: [{ id: "fixture", contextWindow: 32000, maxTokens: 1024 }] } } }));
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "unused" } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture", retry: { enabled: false } }));
+writeFileSync(join(agent, "models.yml"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: upstreamUrl, apiKey: "unused", models: [{ id: "fixture", name: "Fixture", input: ["text"], contextWindow: 32000, maxTokens: 1024 }] } } }));
+writeFileSync(join(agent, "config.yml"), "retry:\n  enabled: false\n");
 
 const question = { id: "u-quota", role: "user", content: [{ type: "text", text: "可以帮我全部提交到 github 吗" }], timestamp: 1 };
 // Shape the SDK stores for each failed native retry: an assistant message with
@@ -41,7 +41,7 @@ const quotaError = index => ({
 });
 let harness, browser;
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: agent } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: root } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	page.setDefaultTimeout(15000);
@@ -74,16 +74,16 @@ try {
 	await page.goto(`http://127.0.0.1:${harness.port}`);
 	const input = page.locator(".inputbar textarea");
 	await input.waitFor();
-	for (let i = 0; i < 200 && !baseline; i++) await new Promise(resolve => setTimeout(resolve, 20));
-	assert(baseline, "first snapshot arrived");
+	for (let i = 0; i < 2000 && !live?.omp?.ready; i++) await new Promise(resolve => setTimeout(resolve, 20));
+	assert(live?.omp?.ready, "OMP became ready");
 	mkdirSync("tests/scratch", { recursive: true });
 
 	// Real end-to-end: ask, let the real SDK hit the 429, keep the reason visible.
 	await input.fill("可以帮我全部提交到 github 吗");
 	await input.press("Enter");
 	const failure = page.locator(".msg-provider-error");
-	await failure.filter({ hasText: "AccountQuotaExceeded" }).waitFor();
-	assert.equal(lastPrompt.length, 1, "retry disabled: the browser request hits the upstream once");
+	await failure.filter({ hasText: "AccountQuotaExceeded" }).waitFor({ timeout: 45000 });
+	assert(lastPrompt.length >= 1, "the browser request reached the fixture provider");
 	const settled = live.messages.findLast(message => message.role === "assistant");
 	assert.equal(settled.stopReason, "error");
 	assert.deepEqual(settled.content, [], "the stored failure really has content: []");

@@ -122,9 +122,9 @@ try {
 	await wikiToolbar(page, '背景标记'); await page.getByRole('menuitem', { name: '清除背景标记', exact: true }).click();
 	await page.keyboard.press('Meta+s'); await saved(); assert(!disk().includes('<mark style="background-color: #fff3a3">'));
 	await selectFirst(); await page.screenshot({ path: '/tmp/pi-wiki-edit-selection.png' });
-	await page.getByRole('button', { name: '问 pi', exact: true }).click();
+	await page.getByRole('button', { name: '问 OMP', exact: true }).click();
 	assert((await page.locator('.wiki-context-chips').innerText()).includes('A paragraph'));
-	assert(await page.getByRole('textbox', { name: '问 pi', exact: true }).evaluate(el => document.activeElement === el));
+	assert(await page.getByRole('textbox', { name: '问 OMP', exact: true }).evaluate(el => document.activeElement === el));
 	// Link chooser uses selected range and persists native Wiki link syntax.
 	await selectFirst(); await page.getByRole('button', { name: '加双链', exact: true }).click();
 	await page.getByRole('textbox', { name: '输入链接，或 [[ 搜索文档', exact: true }).fill('[[other');

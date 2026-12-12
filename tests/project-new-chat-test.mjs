@@ -1,5 +1,5 @@
+import { historyFixture } from "./lib/omp-history-fixture.mjs";
 /** Switching projects must also change the owner of every new-chat entry point. */
-import { SessionManager } from "@earendil-works/pi-coding-agent";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -11,18 +11,15 @@ import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 const root = mkdtempSync(join(tmpdir(), "pi-project-new-chat-"));
 const projects = ["project-1", "project-2"].map(name => join(root, name));
-for (const p of projects) {
-	mkdirSync(p);
-	const sessionDir = join(root, "agent", "sessions", `--${p.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
-	if (p === projects[1]) SessionManager.create(p, sessionDir).appendMessage({ role: "user", content: "Existing conversation", timestamp: Date.now() });
-}
+for (const p of projects) mkdirSync(p);
+const fixture = historyFixture(root, "project-ui", projects.map((cwd, i) => ({ cwd, messages: i ? [{ role: "user", content: "Existing conversation", timestamp: Date.now() }] : [] })));
 let harness, socket, browser;
 async function wait(predicate, label) {
 	for (let i = 0; i < 400; i++) { if (predicate()) return; await delay(25); }
 	throw Error(`Timeout: ${label}`);
 }
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: projects[0], PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: join(root, "agent") } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: projects[0], ...fixture } });
 	socket = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
 	const messages = [];
 	socket.on("message", raw => messages.push(JSON.parse(raw)));
@@ -39,7 +36,8 @@ try {
 		assert(messages.find(m => m.requestId === `add-${index}`).ok);
 	}
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
-	const page = await browser.newPage();
+	const page = await browser.newPage({ locale: "zh-CN" });
+	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "project-ui"));
 	let state, snapshots = 0; const outgoing = [];
 	page.on("websocket", ws => {
 		ws.on("framesent", ({ payload }) => outgoing.push(JSON.parse(String(payload))));
@@ -50,7 +48,7 @@ try {
 		});
 	});
 	await page.goto(`http://127.0.0.1:${harness.port}`);
-	await page.locator(".setup-modal .modal-close").click();
+	await page.waitForFunction(() => !!document.querySelector("textarea"));
 	await page.locator(`.project-item.active[title=${JSON.stringify(projects[0])}]`).waitFor();
 	const projectOneConversation = state.conversationId;
 	await page.locator(`.project-item[title=${JSON.stringify(projects[1])}]`).click();
@@ -63,7 +61,7 @@ try {
 	await wait(() => state.conversationId !== oldConversation, "new conversation committed");
 	assert.deepEqual(outgoing.filter(m => m.type === "set_cwd").map(m => m.path), [projects[1]], "Browser must not navigate back to project-1");
 	assert.equal(state.cwd, projects[1], "New chat after selecting project-2 must belong to project-2, not project-1");
-	assert.equal(state.sessionFile?.includes("project-2"), true, `New session file must belong to project-2: ${state.sessionFile}`);
+	assert.equal(state.conversationId, state.sessionId);
 	const newConversation = state.conversationId;
 	const before = snapshots;
 	await page.locator(`.project-item[title=${JSON.stringify(projects[1])}]`).click({ button: "right" });

@@ -35,20 +35,20 @@ it.skipIf(!["darwin", "win32"].includes(process.platform))("pre-authorizes later
 	expect(initial.controller).toBeUndefined();
 	toggleDesktop(owner, true, initial.version);
 	// The factory runs after this grant was looked up: the service default must still apply.
-	desktopControl(owner, true)({ registerTool: () => {} } as never);
+	desktopControl(owner, true);
 	expect(desktopGrant(owner).controller).toBeDefined();
 	id = "second";
 	expect(desktopGrant(owner).controller).toBeDefined();
 	const other = { getSessionId: () => "plain" };
 	expect(desktopGrant(other).controller).toBeUndefined();
-	desktopControl(owner, false)({ registerTool: () => {} } as never);
+	desktopControl(owner, false);
 	id = "third";
 	expect(desktopGrant(owner).controller).toBeUndefined();
 });
 it.skipIf(!["darwin", "win32"].includes(process.platform))("keeps an explicit revocation from being undone by the service default", () => {
 	vi.stubEnv("PI_WEB_HOST", "127.0.0.1");
 	const owner = { getSessionId: () => "revoked" };
-	desktopControl(owner, true)({ registerTool: () => {} } as never);
+	desktopControl(owner, true);
 	expect(desktopGrant(owner).controller).toBeDefined();
 	toggleDesktop(owner, false, desktopGrant(owner).version);
 	expect(desktopGrant(owner).controller).toBeUndefined();
@@ -56,7 +56,7 @@ it.skipIf(!["darwin", "win32"].includes(process.platform))("keeps an explicit re
 it.skipIf(!["darwin", "win32"].includes(process.platform))("keeps the default unusable off loopback even when switched on", () => {
 	vi.stubEnv("PI_WEB_HOST", "0.0.0.0");
 	const owner = { getSessionId: () => "remote-on" };
-	desktopControl(owner, true)({ registerTool: () => {} } as never);
+	desktopControl(owner, true);
 	desktopGrant(owner);
 	expect(desktopGrant(owner).controller).toBeUndefined();
 });
@@ -67,7 +67,7 @@ it.skipIf(!["darwin", "win32"].includes(process.platform))("applies global defau
 	const provisional = { getSessionId: () => "provisional" };
 	const explicitOff = { getSessionId: () => "explicit-off" };
 	const explicitOn = { getSessionId: () => "explicit-on" };
-	for (const owner of [provisional, explicitOff, explicitOn]) desktopControl(owner, readDefault)({ registerTool: () => {} } as never);
+	for (const owner of [provisional, explicitOff, explicitOn]) desktopControl(owner, readDefault);
 	toggleDesktop(explicitOff, false, desktopGrant(explicitOff).version);
 	toggleDesktop(explicitOn, true, desktopGrant(explicitOn).version);
 	const running = desktopGrant(provisional).controller;
@@ -78,7 +78,7 @@ it.skipIf(!["darwin", "win32"].includes(process.platform))("applies global defau
 	expect(desktopGrant(provisional).controller).toBeUndefined();
 	expect(() => toggleDesktop(provisional, true, staleVersion)).toThrow(/settings changed/);
 	const late = { getSessionId: () => "created-while-off" };
-	desktopControl(late, readDefault)({ registerTool: () => {} } as never);
+	desktopControl(late, readDefault);
 	expect(desktopGrant(late).controller).toBeUndefined();
 	expect(desktopGrant(explicitOff).controller).toBeUndefined();
 	expect(desktopGrant(explicitOn).controller?.signal.aborted).toBe(false);

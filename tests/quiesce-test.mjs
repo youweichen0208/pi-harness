@@ -3,7 +3,7 @@
  *   1. loopback-only binding + Origin/Host admission (cross-origin WS rejected)
  *   2. quiesce admission gate (new work rejected, existing socket survives)
  *   3. control socket status / quiesce / unquiesce
- *   4. headers stripped from models_config
+ *   4. headers stripped from models
  *
  * Run: node quiesce-test.mjs  (after npm run build)
  */
@@ -201,8 +201,8 @@ async function main() {
 		const diffPort = await openWs(`http://${HOST}:${PORT + 1}`);
 		check("different-port origin rejected", !diffPort.opened, JSON.stringify(diffPort));
 
-		console.log("\n[4] headers stripped from models_config");
-		const cfg = await control("status"); // models_config is pushed on attach; check via a fresh ws
+		console.log("\n[4] headers stripped from models");
+		const cfg = await control("status"); // models is pushed on attach; check via a fresh ws
 		const ws2 = await new Promise((resolvePromise) => {
 			const w = new WebSocket(`ws://${HOST}:${PORT}/ws`, {
 				origin: `http://${HOST}:${PORT}`,
@@ -216,19 +216,19 @@ async function main() {
 				const m = JSON.parse(d.toString());
 				msgs.push(m);
 				if (m.type === "ready") {
-					w.send(JSON.stringify({ type: "list_models_config" }));
+					w.send(JSON.stringify({ type: "list_models" }));
 				}
-				if (m.type === "models_config") resolvePromise({ w, msgs });
+				if (m.type === "models") resolvePromise({ w, msgs });
 			});
 			w.on("close", () => resolvePromise({ w, msgs }));
 			setTimeout(() => resolvePromise({ w, msgs }), 4000);
 		});
-		const mc = ws2.msgs.find((m) => m.type === "models_config");
+		const mc = ws2.msgs.find((m) => m.type === "models");
 		if (mc) {
-			const leaked = (mc.providers ?? []).some((p) => "headers" in p);
-			check("models_config has no headers field", !leaked);
+			const leaked = mc.models.some(p => "headers" in p || "apiKey" in p || "baseUrl" in p);
+			check("models has no headers field", !leaked);
 		} else {
-			check("models_config received", false);
+			check("models received", false);
 		}
 		ws2.w?.terminate();
 

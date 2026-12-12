@@ -94,7 +94,7 @@ try {
 		assert.deepEqual(navigations, [], "file clicks never reload the document window");
 	};
 	const showChat = async () => {
-		if (!await wiki.locator(".wiki-assistant").isVisible()) await wiki.getByRole("button", { name: "问 pi", exact: true }).click();
+		if (!await wiki.locator(".wiki-assistant").isVisible()) await wiki.getByRole("button", { name: "问 OMP", exact: true }).click();
 		await wiki.locator(".wiki-assistant").waitFor();
 	};
 	const send = async () => {

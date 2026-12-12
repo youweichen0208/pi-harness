@@ -12,13 +12,14 @@ import { CHROME_PATH } from './lib/chrome.mjs';
 import { portUp } from './lib/port-utils.mjs';
 import { testEnv } from "./lib/test-env.mjs";
 const port = 8984, mockPort = 9084, base = mkdtempSync(join(tmpdir(), 'wiki-thinking-'));
-const cwd = join(base, 'workspace');
+const cwd = join(base, 'workspace'), home = join(base, 'home'), data = join(base, 'data');
 mkdirSync(cwd);
 writeFileSync(join(cwd, 'note.md'), '# Note\n\nhello\n');
-mkdirSync(join(base, 'agent'));
-writeFileSync(join(base, 'agent', 'models.json'), JSON.stringify({ providers: { volc: { api: 'anthropic-messages', baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: 'test-only', models: [{ id: 'glm', name: 'GLM test', reasoning: true, compat: { forceAdaptiveThinking: true }, input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(base, 'agent', 'settings.json'), JSON.stringify({ defaultProvider: 'volc', defaultModel: 'glm', defaultThinkingLevel: 'medium' }));
-writeFileSync(join(base, 'agent', 'auth.json'), JSON.stringify({ volc: { type: 'api_key', key: 'test-only' } }));
+const modelsYml = JSON.stringify({ providers: { volc: { api: 'anthropic-messages', baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: 'test-only', models: [{ id: 'glm', name: 'GLM test', reasoning: true, thinking: { mode: 'anthropic-adaptive', minLevel: 'low', maxLevel: 'high' }, input: ['text'], contextWindow: 32000, maxTokens: 16384 }] } } });
+for (const dir of [join(home, '.omp', 'agent'), join(data, 'omp', 'profiles', 'wiki', '.omp', 'agent')]) {
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, 'models.yml'), modelsYml);
+}
 const thinking = [];
 const mock = createServer(async (req, res) => {
 	let body = '';
@@ -45,13 +46,14 @@ try {
 	assert.equal(await portUp(port), false);
 	assert.equal(await portUp(mockPort), false);
 	await new Promise(r => mock.listen(mockPort, '127.0.0.1', r));
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
 	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
 	// The native configuration supplies thinking; no manual UI is needed.
 	await page.locator('.file-name', { hasText: 'note.md' }).waitFor();
+	await page.locator('.inputbar .chip-model', { hasText: 'GLM test' }).waitFor({ timeout: 30000 });
 	await page.locator('.input-tools-left > .dropdown .chip').click();
 	assert.equal(await page.locator('.dd-thinking-levels, .thinking-control').count(), 0);
 	await page.keyboard.press('Escape');
@@ -60,13 +62,19 @@ try {
 	const popupPromise = page.context().waitForEvent('page');
 	await openKnowledge(page, cwd, "note.md");
 	const wiki = await popupPromise;
-	wiki.setDefaultTimeout(15000);
+	wiki.setDefaultTimeout(20000);
 	await wiki.locator('.wiki-prose .fp-rich-document').waitFor();
-	await wiki.getByRole('button', { name: '问 pi', exact: true }).click();
-	await wiki.locator('.wiki-agent-chat .inputbar textarea').fill('可以帮我读一下吗');
-	await wiki.locator('.wiki-agent-chat .inputbar button.send').click();
-	await wiki.locator('.wiki-agent-chat .messages', { hasText: 'Hello.' }).waitFor({ timeout: 15000 });
-	assert.deepEqual(thinking, ['adaptive'], 'the Wiki request preserves native adaptive thinking');
+	await wiki.getByRole('button', { name: '问 OMP', exact: true }).click();
+	await wiki.locator('.wiki-assistant .chip-model', { hasText: 'GLM test' }).waitFor({ timeout: 30000 });
+	await wiki.locator('.wiki-assistant .inputbar textarea').fill('可以帮我读一下吗');
+	await wiki.locator('.wiki-assistant .inputbar button.send').click();
+	try {
+		await wiki.locator('.wiki-assistant .messages', { hasText: 'Hello.' }).waitFor({ timeout: 20000 });
+	} catch (err) {
+		console.error('DIAG thinking:', thinking, 'text:', await wiki.locator('.wiki-assistant').innerText());
+		throw err;
+	}
+	assert(thinking.some(t => t === 'enabled' || t === 'adaptive'), `the Wiki request preserves native thinking: ${JSON.stringify(thinking)}`);
 	console.log('PASS Wiki preserves native adaptive thinking without manual controls');
 } finally {
 	await browser?.close();

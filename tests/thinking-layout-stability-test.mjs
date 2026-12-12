@@ -10,13 +10,13 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
 	let base, socket, seq = 0;
 	const messages = [{ id: "user", role: "user", content: [{ type: "text", text: "Check the repository" }] }];
-	for (let i = 0; i < 2; i++) {
+	for (let i = 0; i < 10; i++) {
 		messages.push({ id: `body-${i}`, role: "assistant", content: [{ type: "text", text: "现状摸清了：Vault 就是 docs/，图片有目录约定，部署靠 push 触发。我再确认导航生成的实现细节。" }] });
-		messages.push({ id: `call-${i}`, role: "assistant", content: [{ type: "toolCall", id: `cm-${i}`, name: "codemode", argumentsText: '{}' }] });
-		messages.push({ id: `result-${i}`, role: "toolResult", toolCallId: `cm-${i}`, toolName: "codemode", content: [{ type: "text", text: "Done" }], durationMs: 100, codemode: { totalCalls: 5, calls: Array.from({ length: 5 }, (_, n) => ({ id: `read-${i}-${n}`, name: "read", args: '{"path":"docs/navigation.md"}', status: "ok", durationMs: 6 })) } });
+		messages.push({ id: `call-${i}`, role: "assistant", content: [{ type: "toolCall", id: `rd-${i}`, name: "read", argumentsText: JSON.stringify({ path: `docs/navigation-${i}.md` }) }] });
+		messages.push({ id: `result-${i}`, role: "toolResult", toolCallId: `rd-${i}`, toolName: "read", content: [{ type: "text", text: "Navigation rule line 1\nNavigation rule line 2" }], durationMs: 100 });
 	}
 	const live = { id: "live", role: "assistant", content: [{ type: "thinking", thinking: "Internal text", displaySummary: "Wait — should I also check the navigation rules?" }] };
-	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, piConfigured: true, isStreaming: true, messages, streamingMessage: live, taskProgress: null } }));
+	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, piConfigured: true, omp: base?.omp ? { ...base.omp, needsModel: false } : base?.omp, isStreaming: true, messages, streamingMessage: live, taskProgress: null } }));
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		socket = route;
 		const upstream = route.connectToServer();
@@ -31,11 +31,7 @@ try {
 	const thought = page.locator(".thinking.live");
 	await thought.waitFor();
 	if (await thought.locator("button").getAttribute("aria-expanded") === "true") await thought.locator("button").click();
-	for (const card of await page.locator(".codemode-card").all()) {
-		const header = card.locator(".codemode-head");
-		if (await header.count() && await header.getAttribute("aria-expanded") === "false") await header.click();
-	}
-	assert.equal(await page.locator('.codemode-call').count(), 10, "both completed cards stay expanded");
+	assert.equal(await page.locator(".toolcall-read-head").count(), 10, "all completed read cards stay visible");
 	for (const scenario of ["desktop", "mobile-dark", "parked", "expanded"]) {
 		await page.setViewportSize({ width: scenario === "mobile-dark" ? 390 : 1280, height: 800 });
 		await page.emulateMedia({ colorScheme: scenario === "mobile-dark" ? "dark" : "light", reducedMotion: scenario === "mobile-dark" ? "reduce" : "no-preference" });
@@ -53,11 +49,11 @@ try {
 			assert(await page.locator('.messages').evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight > 24), "reader has left bottom follow");
 		}
 		await page.evaluate(() => {
-			const node = document.querySelector('[data-msg-id="body-1"]');
+			const node = document.querySelector('[data-msg-id="body-9"]');
 			window.layoutProbe = { node, samples: [], stop: false, replacements: 0, bodyLost: 0, hadBody: !!document.querySelector('.thinking-body') };
 			const tick = () => {
 				const p = window.layoutProbe;
-				const current = document.querySelector('[data-msg-id="body-1"]');
+				const current = document.querySelector('[data-msg-id="body-9"]');
 				if (node !== current) p.replacements++;
 				if (p.hadBody && !document.querySelector('.thinking-body')) p.bodyLost++;
 				p.samples.push({ y: current.getBoundingClientRect().top, height: document.querySelector('.thinking.live').getBoundingClientRect().height });

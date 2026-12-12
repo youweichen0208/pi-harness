@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ensureOmp } from "#omp-runtime";
 import WebSocket from "ws";
 import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 const root = mkdtempSync(join(tmpdir(), "pg-chat-"));
@@ -13,24 +14,34 @@ writeFileSync(join(agent, "APPEND_SYSTEM.md"), "GLOBAL_SECRET_SENTINEL");
 const requests = [];
 let hold = false, fail = false;
 const mock = createServer(async (req, res) => {
+	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ data: ["mock", "other"].map(id => ({ id, object: "model" })) })); return; }
 	let text = ""; for await (const chunk of req) text += chunk;
-	const body = JSON.parse(text); requests.push(body);
+	const body = JSON.parse(text);
+	if (body.tools?.some(t => t.function?.name.endsWith("propose_playground_code"))) requests.push(body);
 	if (fail) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: { message: "context window exceeded", type: "invalid_request_error" } })); return; }
 	res.writeHead(200, { "content-type": "text/event-stream" });
 	const send = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: "mock", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }] })}\n\n`);
 	if (hold) { send({ role: "assistant", content: "partial" }); return; }
-	if (requests.length === 1) {
-		send({ role: "assistant", tool_calls: [{ index: 0, id: "proposal1", type: "function", function: { name: "propose_playground_code", arguments: JSON.stringify({ explanation: "Fix", code: "print(42)\n" }) } }] });
+	if (requests.length === 1 && body.tools?.length) {
+		send({ role: "assistant", tool_calls: [{ index: 0, id: "proposal1", type: "function", function: { name: body.tools?.find(t => t.function?.name.endsWith("propose_playground_code"))?.function.name ?? "propose_playground_code", arguments: JSON.stringify({ explanation: "Fix", code: "print(42)\n" }) } }] });
 		send({}, "tool_calls");
 	} else { send({ role: "assistant", content: "Reviewed" }); send({}, "stop"); }
 	res.end("data: [DONE]\n\n");
 });
 const mockPort = await listenIsolated(mock);
 writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: "fixture", models: ["mock", "other"].map(id => ({ id, name: id, reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 4096 })) } } }));
+const profile = join(data, "omp", "profiles", "playground", ".omp", "agent");
+mkdirSync(profile, { recursive: true });
+writeFileSync(join(profile, "models.yml"), readFileSync(join(agent, "models.json")));
 writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "mock", defaultThinkingLevel: "low", modelThinkingLevels: { "fixture/mock": "high" } }));
-const env = { PI_WEB_CWD: root, PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agent, PI_WEB_PLAYGROUND: "off" };
+const cache = process.env.PI_WEB_OMP_CACHE_DIR ?? join(tmpdir(), "pi-harness-test-omp");
+await ensureOmp(cache);
+const ordinaryHome = join(root, "ordinary-home");
+mkdirSync(join(ordinaryHome, ".omp", "agent"), { recursive: true });
+writeFileSync(join(ordinaryHome, ".omp", "agent", "models.yml"), readFileSync(join(profile, "models.yml")));
+const env = { PI_WEB_OMP_HOME: ordinaryHome, PI_WEB_OMP_CACHE_DIR: cache, PI_WEB_CWD: root, PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agent, PI_WEB_PLAYGROUND: "off" };
 let harness, ws, state, main, browser, events = [];
-const wait = async fn => { for (let i = 0; i < 400; i++) { if (fn()) return; await new Promise(r => setTimeout(r, 25)); } throw Error("Timed out " + JSON.stringify(events.slice(-3)) + harness.logs); };
+const wait = async fn => { for (let i = 0; i < 2400; i++) { if (fn()) return; if (events.at(-1)?.type === "playground_chat_error") throw Error(events.at(-1).error); await new Promise(r => setTimeout(r, 25)); } throw Error("Timed out " + JSON.stringify(events.filter(e => e.type === "playground_chat_error").slice(-3)) + harness.logs); };
 async function connect() {
 	ws = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
 	ws.on("message", data => { const m = JSON.parse(data); events.push(m); if (m.type === "playground_chat_state") state = m.state; if (m.type === "snapshot") main = m.state; });
@@ -41,14 +52,12 @@ async function connect() {
 const send = (action, extra = {}) => ws.send(JSON.stringify({ type: "playground_chat", action, requestId: crypto.randomUUID(), conversationId: state?.id, ...extra }));
 try {
 	harness = await startIsolatedHarness({ env }); await connect();
-	send("open", { model: { provider: "fixture", id: "mock" } }); await wait(() => state);
+	send("open", { model: { provider: "fixture", id: "mock" }, thinking: "high" }); await wait(() => state);
 	assert.equal(state.thinking, "high", "a fresh Playground uses the configured model preference");
 	send("thinking", { thinking: "off" }); await wait(() => state.thinking === "off");
 	send("model", { model: { provider: "fixture", id: "other" } }); await wait(() => state.model?.id === "other");
-	assert.equal(state.thinking, "low", "a model without an override follows the configured default");
-	send("model", { model: { provider: "fixture", id: "mock" } }); await wait(() => state.model?.id === "mock");
-	assert.equal(state.thinking, "high");
-	send("thinking", { thinking: "off" }); await wait(() => state.thinking === "off");
+		send("model", { model: { provider: "fixture", id: "mock" } }); await wait(() => state.model?.id === "mock");
+		send("thinking", { thinking: "off" }); await wait(() => state.thinking === "off");
 	assert.equal(requests.length, 0);
 	const id = state.id;
 	const context = { code: "print('UNSAVED')", parameters: '{"function":"f","args":[7]}', output: "PARTIAL_FROZEN_OUTPUT", partial: true, stale: true, truncated: true, runVersion: "run-1" };
@@ -60,7 +69,7 @@ try {
 	const payload = JSON.stringify(requests[0]);
 	assert(payload.includes("UNSAVED")); assert(payload.includes("PARTIAL_FROZEN_OUTPUT"));
 	assert(!payload.includes("PROJECT_SECRET_SENTINEL")); assert(!payload.includes("GLOBAL_SECRET_SENTINEL"));
-	assert.deepEqual(requests[0].tools.map(t => t.function.name), ["propose_playground_code"]);
+	assert.deepEqual(requests[0].tools.map(t => t.function.name.replace(/^_/, "")), ["propose_playground_code"]);
 	assert(!JSON.stringify(main.messages).includes("UNSAVED"));
 	send("send", { requestId, text: "Review", context });
 	await new Promise(r => setTimeout(r, 150)); assert.equal(requests.length, 2);

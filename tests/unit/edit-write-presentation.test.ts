@@ -84,3 +84,19 @@ test("preview drops trailing context so it does not fake a fold at the cut", () 
 	// 全是上下文（无标记的纯文本 diff）时仍按行数截断，不能切出空预览。
 	expect(clampDiffPreview(Array.from({ length: 20 }, (_, index) => context(index + 1)))).toHaveLength(EDIT_WRITE_PREVIEW_LINES);
 });
+
+test("OMP tool results preserve native unified hunks, file identity and line numbers", async () => {
+	const { projectMessage } = await import("../../server/omp/presentation.js");
+	const diff = "@@ -8,2 +9,2 @@\n unchanged\n-old\n+new";
+	const message = projectMessage({ role: "toolResult", toolCallId: "e", toolName: "edit", content: [], details: {
+		path: "src/main.ts", diff, firstChangedLine: 10, oldText: "unrelated source content",
+	} }, 0);
+	expect(message?.details).not.toHaveProperty("oldText");
+	const change = editWriteChange(call("e", "edit", { input: "native edit" }), message);
+	expect(change).toMatchObject({ path: "src/main.ts", firstChangedLine: 10, added: 1, removed: 1 });
+	expect(change?.hunks[0]?.lines).toEqual([{ marker: " ", oldLine: 8, newLine: 9, text: "unchanged" }, { marker: "-", oldLine: 9, text: "old" }, { marker: "+", newLine: 10, text: "new" }]);
+	const multi = projectMessage({ role: "toolResult", toolCallId: "m", toolName: "apply_patch", content: [],
+		details: { perFileResults: [{ path: "one", diff }, { path: "two", diff, newText: "hidden" }] } }, 0);
+	expect(multi?.details).toMatchObject({ perFileResults: [{ path: "one", diff }, { path: "two", diff }] });
+	expect(JSON.stringify(multi)).not.toContain("hidden");
+});

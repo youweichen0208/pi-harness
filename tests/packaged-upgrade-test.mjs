@@ -20,20 +20,15 @@ import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 const [mode,root,temp]=process.argv.slice(2);
 const load=p=>import(pathToFileURL(root+'/'+p).href);
-const require=createRequire(root+'/package.json');
-const sdk=require.resolve.paths('@earendil-works/pi-coding-agent').map(p=>p+'/@earendil-works/pi-coding-agent/dist/index.js').find(p=>fs.existsSync(p));
-assert(sdk,'SDK must be shipped with the runtime');
-const {SessionManager}=await import(pathToFileURL(sdk).href);
 const agent=temp+'/agent',data=temp+'/data',cwd=temp+'/workspace';
 if(mode==='seed') {
- fs.writeFileSync(agent+'/settings.json',JSON.stringify({defaultTools:['read'],reviewPreference:'preserved'}));
+ fs.writeFileSync(agent+'/settings.json',JSON.stringify({reviewPreference:'preserved'}));
  fs.writeFileSync(agent+'/auth.json',JSON.stringify({fixture:{type:'api_key',key:'fake-upgrade-fixture'}}));
- const session=SessionManager.create(cwd);
- session.appendMessage({role:'user',content:'upgrade-history-marker',timestamp:Date.now()});
- session.appendMessage({role:'assistant',content:[{type:'text',text:'upgrade-reply-marker'}],api:'openai-completions',provider:'fixture',model:'fixture',stopReason:'stop',timestamp:Date.now(),usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}});
+ const legacy=agent+'/history.jsonl';
+ fs.writeFileSync(legacy,'{"type":"session","id":"legacy-upgrade-marker"}\\n');
  fs.mkdirSync(data+'/uploads/upgrade',{recursive:true});
  fs.writeFileSync(data+'/uploads/upgrade/attachment.txt','upgrade-attachment-marker');
- fs.writeFileSync(temp+'/session-path',session.getSessionFile());
+ fs.writeFileSync(temp+'/session-path',legacy);
  const {ClientStateStore}=await load('dist/server/client-state.js');
  const store=new ClientStateStore(data+'/client-state.json');
  store.saveSettings('upgrade',{thinkingWrap:false,toolsWrap:true});
@@ -41,23 +36,22 @@ if(mode==='seed') {
 } else {
  const path=fs.readFileSync(temp+'/session-path','utf8');
  const before=fs.readFileSync(path,'utf8');
- const {ClientSession}=await load('dist/server/agent-service.js');
  const {ClientStateStore}=await load('dist/server/client-state.js');
- const {ThinkingDurationStore}=await load('dist/server/thinking-timing.js');
  const store=new ClientStateStore(data+'/client-state.json');
  assert.equal(store.getSettings('upgrade').thinkingWrap,false);
  assert.equal(store.getSettings('upgrade').toolsWrap,true);
  assert.equal(fs.readFileSync(data+'/desktop-client-id','utf8'),'upgrade');
- const client=await ClientSession.create('upgrade',cwd,store,new ThinkingDurationStore(data+'/timing.json'));
+ const {OmpWorkbench}=await load('dist/server/omp/workbench.js');
+ const {WikiService}=await load('dist/server/wiki-service.js');
+ const client=new OmpWorkbench('upgrade',cwd,store,()=>false,new WikiService(data+'/wiki'));
  try {
-  assert.equal(client.conv.session.sessionFile,path);
-  assert.equal(client.conv.session.messages.length,2);
-  assert.match(JSON.stringify(client.conv.session.messages),/upgrade-history-marker/);
+  let snapshot;client.attach(msg=>{if(msg.type==='snapshot') snapshot=msg.state});
+  assert(snapshot.omp && !snapshot.messages.length && snapshot.sessionFile!==path);
   assert.equal(JSON.parse(fs.readFileSync(agent+'/settings.json')).reviewPreference,'preserved');
   assert.equal(JSON.parse(fs.readFileSync(agent+'/auth.json')).fixture.key,'fake-upgrade-fixture');
   assert.equal(fs.readFileSync(data+'/uploads/upgrade/attachment.txt','utf8'),'upgrade-attachment-marker');
-  assert(fs.readFileSync(path,'utf8').startsWith(before),'existing transcript entries are preserved');
- } finally { await client.dispose(); }
+  assert(fs.readFileSync(path,'utf8')===before,'existing transcript entries are preserved');
+ } finally { await client.close(); }
 }
 console.log('PASS packaged upgrade '+mode);
 `);

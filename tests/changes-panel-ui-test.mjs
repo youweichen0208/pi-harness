@@ -1,3 +1,4 @@
+import { historyFixture } from "./lib/omp-history-fixture.mjs";
 /** 35a: real browser + isolated Git repository, deterministic SDK transcript. */
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -21,17 +22,6 @@ writeFileSync(join(cwd, 'app.ts'), Array.from({length: 120}, (_, n) => `const va
 git('checkout', '-b', 'feature');
 writeFileSync(join(cwd, 'app.ts'), Array.from({length: 120}, (_, n) => `const value${n} = "${n === 5 || n === 25 ? 'new' : 'old'}";`).join('\n')+'\n'); git('commit', '-am', 'edit');
 writeFileSync(join(cwd, 'untracked.txt'), 'new file\n');
-// Seeded transcript with a real user turn. Ordinary attach resumes the most
-// recent session, so the server starts on this non-blank chat: the fixture
-// messages are injected into snapshots only, and without real work new_chat
-// would reuse the blank chat in place instead of opening a fresh one.
-const sessionsDir = join(root, 'agent', 'sessions', `--${cwd.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
-mkdirSync(sessionsDir, { recursive: true });
-const seededSession = join(sessionsDir, '2026-10-19T00-00-00-000Z_seed.jsonl');
-writeFileSync(seededSession, [
-	{ type: 'session', version: 3, id: 'seed', timestamp: '2026-10-19T00:00:00.000Z', cwd },
-	{ type: 'user', id: 'user-seed', parentId: null, timestamp: '2026-10-19T00:00:01.000Z', message: { role: 'user', content: [{ type: 'text', text: 'SEEDED_TURN' }], timestamp: Date.now() } },
-].map(row => JSON.stringify(row)).join('\n') + '\n');
 const messages = [
 	{ id:'user', role:'user', content:[{type:'text',text:'Update the application'}] },
 	{ id:'intro', role:'assistant', content:[{type:'text',text:'先检查应用配置。'}] },
@@ -43,21 +33,19 @@ const messages = [
 ];
 let server, browser, snapshot, socket, upstreamSocket, forceNotRepo = false, regenerated, logWire = false;
 try {
-	// Give the real session the same user turn so new_chat opens a second conversation.
-	process.env.PI_CODING_AGENT_DIR = join(root, 'agent');
-	const { SessionManager } = await import('@earendil-works/pi-coding-agent');
-	SessionManager.create(cwd).appendMessage({ role: 'user', content: messages[0].content, timestamp: Date.now() });
-	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:join(root,'data')},stdio:['ignore','pipe','pipe']});
+	const fixture = historyFixture(root, "changes-ui", [{ cwd, messages: [{ role: "user", content: messages[0].content, timestamp: Date.now() }] }]);
+	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_CWD:cwd,...fixture},stdio:['ignore','pipe','pipe']});
 	let log=''; server.stdout.on('data', data=>log+=data); server.stderr.on('data',data=>log+=data);
 	for(let n=0;n<100&&!await portUp(port);n++) await sleep(100); assert(await portUp(port),log);
 	browser=await chromium.launch({executablePath:CHROME_PATH});
 	const page=await browser.newPage({viewport:{width:1440,height:1000}}); page.setDefaultTimeout(10000);
+	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "changes-ui"));
 	const errors=[]; page.on('pageerror',error=>errors.push(error.message));
 	await page.routeWebSocket('**/ws',route=>{
 		socket = route; const upstream=route.connectToServer(); upstreamSocket = upstream; route.onMessage(wire=>{ const message = JSON.parse(String(wire)); if (message.type === 'edit_message') { regenerated = message; return; } upstream.send(wire); });
 		upstream.onMessage(wire=>{
 			const msg=JSON.parse(String(wire));
-			if(msg.type==='snapshot') Object.assign(msg.state,{messages,piConfigured:true,isStreaming:false,taskProgress:{id:'task',conversationId:msg.state.conversationId,sourceMessageId:'user',title:'Update',status:'done',startedAt:1,completed:1,steps:[{id:'step',messageId:'edit',title:'Edit',status:'done',startedAt:1,artifacts:[{toolCallId:'edit1',kind:'edit',path:'app.ts',label:'app.ts'}]}]}});
+			if(msg.type==='snapshot') Object.assign(msg.state,{messages,isStreaming:false,taskProgress:{id:'task',conversationId:msg.state.conversationId,sourceMessageId:'user',title:'Update',status:'done',startedAt:1,completed:1,steps:[{id:'step',messageId:'edit',title:'Edit',status:'done',startedAt:1,artifacts:[{toolCallId:'edit1',kind:'edit',path:'app.ts',label:'app.ts'}]}]}});
 			if (msg.type === 'snapshot') snapshot = structuredClone(msg);
 			if (forceNotRepo && msg.type === 'scm_data' && msg.kind === 'status') Object.assign(msg, { notRepo: true, files: [], branches: [] });
 			if (logWire) console.log('WIRE', msg.type, msg.type==='snapshot' ? JSON.stringify({msgs: msg.state.messages.length, streaming: msg.state.isStreaming, conv: msg.state.conversationId, rev: msg.state.rev, file: msg.state.sessionFile}) : msg.type==='snapshot_delta' ? JSON.stringify({conv: msg.conversationId, baseRev: msg.baseRev}) : '');

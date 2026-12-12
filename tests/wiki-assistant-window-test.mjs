@@ -9,32 +9,42 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
 import { portUp } from "./lib/port-utils.mjs";
+import { testEnv } from "./lib/test-env.mjs";
 
 const port = 9297;
 assert.equal(await portUp(port), false, "local model port must be free");
 const base = mkdtempSync(join(tmpdir(), "wiki-chat-links-"));
-const cwd = join(base, "work"), agent = join(base, "agent");
+const cwd = join(base, "work"), home = join(base, "home"), data = join(base, "data");
 const second = join(base, "second"), empty = join(base, "empty");
 mkdirSync(second); mkdirSync(empty);
 writeFileSync(join(second, "README.md"), "# Second workspace\n\nOther folder content.\n");
-mkdirSync(cwd); mkdirSync(agent);
+mkdirSync(cwd);
 writeFileSync(join(cwd, "README.md"), "# Starting document\n\nOriginal content.\n");
 writeFileSync(join(cwd, "other.md"), "# Other document\n\nTarget content.\n");
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ local: { type: "api_key", key: "unused" } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "local", defaultModel: "unused" }));
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { local: {
+const models = JSON.stringify({ providers: { local: {
 	api: "openai-completions", baseUrl: `http://127.0.0.1:${port}`, apiKey: "unused",
-	models: [{ id: "unused", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
-} } }));
+	models: [{ id: "unused", name: "Local fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+} } });
+for (const agent of [join(home, ".omp", "agent"), join(data, "omp", "profiles", "wiki", ".omp", "agent")]) {
+	mkdirSync(agent, { recursive: true });
+	writeFileSync(join(agent, "models.yml"), models);
+}
 
 const replies = [];
 const copyCode = "SELECT 你好;\nSELECT 2;";
 const mock = createServer(async (req, res) => {
-	for await (const chunk of req) { /* Drain the local prompt. */ }
+	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"unused"}]}'); return; }
+	let raw = ""; for await (const chunk of req) raw += chunk;
 	res.writeHead(200, { "content-type": "text/event-stream" });
 	const emit = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({
 		id: "local", object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }],
 	})}\n\n`);
+	if (!raw.includes("Keep this draft") && !raw.includes("Keep running")) {
+		emit({ role: "assistant", content: "Wiki" });
+		emit({}, "stop");
+		res.end("data: [DONE]\n\n");
+		return;
+	}
 	const target = replies.length === 0 ? "other.md" : "README.md";
 	replies.push({
 		append: text => emit({ content: text }),
@@ -45,11 +55,11 @@ const mock = createServer(async (req, res) => {
 });
 let app, wiki;
 const errors = [];
-try {
+async function verifyWindow() {
 	await new Promise((resolve, reject) => { mock.once("error", reject); mock.listen(port, "127.0.0.1", resolve); });
-	app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env: {
-		...process.env, PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: agent,
-	} });
+	app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env: testEnv({
+		PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home,
+	}) });
 	// Record external opens instead of launching the user's real browser.
 	await app.evaluate(({ shell, BrowserWindow }) => {
 		globalThis.wikiLinkExternal = [];
@@ -90,8 +100,13 @@ try {
 	}
 	assert(floating, "assistant opens a native window");
 	await floating.locator(".wiki-assistant").waitFor();
+	assert.equal(await floating.title(), "问 OMP");
 	const bounds = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === "about:blank"); return { ...w.getBounds(), fullscreen: w.isFullScreen() }; });
 	assert(!bounds.fullscreen && bounds.width < 700, `assistant must open as a compact window: ${JSON.stringify(bounds)}`);
+	if (process.argv.includes("--window-only")) {
+		console.log("PASS Electron first-launch Wiki document and detached OMP assistant title");
+		return;
+	}
 	await floating.locator(".inputbar textarea").fill("Keep this draft across windows");
 	await floating.getByRole("button", { name: "收起对话面板", exact: true }).click();
 	await wiki.locator(".wiki-ask-toggle[aria-expanded=false]").waitFor();
@@ -132,6 +147,7 @@ try {
 	}
 	await floating.locator(".inputbar textarea").waitFor();
 	assert.equal(await floating.locator(".inputbar textarea").inputValue(), "Keep this draft across windows");
+	await floating.locator(".chip-model", { hasText: "Local fixture" }).waitFor({ timeout: 30000 });
 
 	await floating.locator(".inputbar textarea").press("Enter");
 	for (let i = 0; i < 100 && replies.length === 0; i++) await sleep(100);
@@ -194,7 +210,8 @@ try {
 	assert.equal(main.isClosed(), false);
 	assert.deepEqual(errors, []);
 	console.log("PASS native assistant: independent window, resize, picker, dock, draft, close/reopen and guarded native close");
-} catch (error) { console.error(error); throw error; } finally {
+}
+try { await verifyWindow(); } finally {
 	if (app) { await app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.destroy(); }).catch(() => {}); await app.close(); }
 	mock.closeAllConnections(); mock.close();
 	rmSync(base, { recursive: true, force: true });

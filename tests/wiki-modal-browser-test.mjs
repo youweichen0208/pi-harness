@@ -17,8 +17,8 @@ const port = 9270;
 assert.equal(await portUp(port), false, "isolated port must be free");
 assert.equal(await portUp(port + 1), false);
 const base = realpathSync(mkdtempSync(join(tmpdir(), "doc-evidence-")));
-const cwd = join(base, "workspace"), agent = join(base, "agent");
-mkdirSync(agent); mkdirSync(join(cwd, "knowledge/evidence/source"), { recursive: true });
+const cwd = join(base, "workspace"), home = join(base, "home"), data = join(base, "data");
+mkdirSync(join(cwd, "knowledge/evidence/source"), { recursive: true });
 writeFileSync(join(cwd, "README.md"), "# Knowledge entry\n\nSelected exact passage.\n\n[Other](./other.md)\n\n" + Array.from({length: 80}, (_, i) => `Paragraph ${i}.\n\n`).join(""));
 writeFileSync(join(cwd, "knowledge/manifest.json"), JSON.stringify({ kind: "pi-harness-knowledge", version: 1, evidenceDirectory: "evidence" }));
 const rawPath = join(cwd, "knowledge/evidence/source/original.md"), raw = "# Archived evidence\n\n原始文件内容应保持不变。\n";
@@ -28,17 +28,27 @@ writeFileSync(join(cwd, "other.md"), "# Other document\n\nOther text.\n");
 let releaseReply;
 let responseGate = new Promise(resolve => { releaseReply = resolve; });
 const mock = createServer(async (req, res) => {
-	for await (const chunk of req) {}
+	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"unused"}]}'); return; }
+	let raw = ""; for await (const chunk of req) raw += chunk;
 	res.writeHead(200, { "content-type": "text/event-stream" });
-	await responseGate;
+	const isTitleGen = /concise title|session title|short title/i.test(raw);
+	if (isTitleGen) {
+		for (const [delta, finish_reason] of [[{role: "assistant", content: "Wiki"}, null], [{}, "stop"]]) res.write(`data: ${JSON.stringify({id: "local", object: "chat.completion.chunk", choices: [{index: 0, delta, finish_reason}]})}\n\n`);
+		res.end("data: [DONE]\n\n");
+		return;
+	}
+	await Promise.race([responseGate, new Promise(resolve => res.once("close", resolve))]);
+	if (res.destroyed || res.writableEnded) return;
 	for (const [delta, finish_reason] of [[{role: "assistant", content: Array.from({length: 50}, (_, i) => `Reply paragraph ${i}.\n\n`).join("")}, null], [{}, "stop"]]) res.write(`data: ${JSON.stringify({id: "local", object: "chat.completion.chunk", choices: [{index: 0, delta, finish_reason}]})}\n\n`);
 	res.end("data: [DONE]\n\n");
 });
 await new Promise(r => mock.listen(port + 1, "127.0.0.1", r));
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${port + 1}`, apiKey: "unused", models: [{ id: "unused", name: "Unused local model", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "unused" }));
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "unused" } }));
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: agent }, stdio: ["ignore", "pipe", "pipe"] });
+const modelsYml = JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${port + 1}`, apiKey: "unused", models: [{ id: "unused", name: "Unused local model", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } });
+for (const dir of [join(home, ".omp", "agent"), join(data, "omp", "profiles", "wiki", ".omp", "agent")]) {
+	mkdirSync(dir, { recursive: true });
+	writeFileSync(join(dir, "models.yml"), modelsYml);
+}
+const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home }, stdio: ["ignore", "pipe", "pipe"] });
 let log = "", browser;
 const errors = [];
 server.stdout.on("data", data => { log += data; }); server.stderr.on("data", data => { log += data; });
@@ -63,7 +73,7 @@ try {
 		states.set(target, state);
 		target.on("pageerror", error => errors.push(error.message));
 		target.on("websocket", ws => {
-			ws.on("framereceived", ({payload}) => { const message = JSON.parse(String(payload)); if (message.type === "snapshot") state.conversation = `${clientOf(target)}:${message.state.conversationId}`; });
+			ws.on("framereceived", ({payload}) => { const message = JSON.parse(String(payload)); if (message.type === "snapshot" || message.type === "snapshot_delta") { state.conversation = `${clientOf(target)}:${message.state.conversationId}`; state.lastState = { id: message.state.conversationId, ready: message.state.omp?.ready, model: message.state.model?.id, err: message.state.errorMessage, isStreaming: message.state.isStreaming }; } });
 			ws.on("framesent", ({payload}) => { const message = JSON.parse(String(payload)); if (message.type === "switch_conversation") state.navigation.push(message); if (message.type === "prompt") state.prompts.push(message); });
 		});
 		return state;
@@ -81,6 +91,7 @@ try {
 	});
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator(".conn-dot.ok").first().waitFor({state: "attached"});
+	await page.locator(".inputbar .chip-model", { hasText: "Unused local model" }).waitFor({ timeout: 30000 });
 	const input = page.locator(".inputbar textarea");
 	/** @type {import("playwright-core").Page | null} */
 	let wikiPage = null, wiki;
@@ -123,7 +134,7 @@ try {
 	const append = async text => { await wiki.editor.locator("p").first().evaluate(el => { el.closest("[contenteditable]").focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }); await wiki.page.keyboard.type(text); };
 	const saved = () => wiki.page.locator(".wiki-save-status.saved").waitFor();
 	const showChat = async () => {
-		if (!await wiki.page.locator(".wiki-agent-host").isVisible()) await wiki.page.getByRole("button", {name: "问 pi", exact: true}).click();
+		if (!await wiki.page.locator(".wiki-agent-host").isVisible()) await wiki.page.getByRole("button", {name: "问 OMP", exact: true}).click();
 		await wiki.page.locator(".wiki-agent-host").waitFor();
 	};
 
@@ -337,6 +348,8 @@ try {
 	// A page refresh re-enters Wiki mode and reattaches the SAME ephemeral
 	// conversation (Q15); the chat transcript survives the reload.
 	await showChat();
+	try { await wiki.page.locator(".wiki-assistant .chip-model", { hasText: "Unused local model" }).waitFor({ timeout: 20000 }); }
+	catch (e) { console.error("DIAG 351:", wiki.state.lastState, await wiki.page.locator(".wiki-assistant").innerText()); throw e; }
 	responseGate = new Promise(resolve => { releaseReply = resolve; });
 	await wiki.input.fill("Wiki only question"); await wiki.input.press("Enter");
 	await wiki.page.waitForFunction(() => document.querySelector(".wiki-prose [contenteditable=false]"));
@@ -441,7 +454,7 @@ try {
 	await wiki.page.setViewportSize({width: 390, height: 844});
 	assert(await wiki.page.locator(".wiki-window-header").evaluate(el => el.scrollWidth <= el.clientWidth), "390px titlebar stays inside the window");
 	await wiki.page.screenshot({path: "tests/scratch/wiki-window-390.png"});
-	await wiki.page.getByRole("button", {name: "问 pi", exact: true}).click();
+	await wiki.page.getByRole("button", {name: "问 OMP", exact: true}).click();
 	assert(await wiki.page.locator(".wiki-assistant").isVisible());
 	await wiki.page.getByRole("button", {name: "收起对话面板", exact: true}).click();
 	assert.equal(await wiki.page.locator(".wiki-assistant").isVisible(), false);

@@ -163,4 +163,17 @@ describe("applyMessageDelta", () => {
 		const ui = makeUi();
 		expect(applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", delta: "" } }))).toBe(ui);
 	});
+
+	it("accumulates mapped contentIndex cleanly after a skipped native block", () => {
+		let ui = makeUi();
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "First ", summaryDelta: true } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "thought.", summaryDelta: true } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "thinking_end", contentIndex: 0 } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta: "Reply " } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta: "done." } }));
+		expect(ui.streamingMessage?.content).toEqual([
+			{ type: "thinking", thinking: "First thought.", displaySummary: "First thought.", ended: true },
+			{ type: "text", text: "Reply done." },
+		]);
+	});
 });

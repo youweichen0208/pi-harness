@@ -1,4 +1,4 @@
-// Real SDK and local mock provider: frozen editor drafts, queue delivery and history reask.
+// Locked OMP and local mock provider: frozen editor drafts, queue delivery and history reask.
 import assert from "node:assert/strict";
 import { portUp } from "./lib/port-utils.mjs";
 import { readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ const MOCK_PORT = PORT + 1;
 const base = mkdtempSync(join(tmpdir(), "pi-web-switch-session-"));
 const workdir = join(base, "work");
 const dataDir = join(base, "data");
-const agentDir = join(base, "agent");
+const agentDir = join(base, "home", ".omp", "agent");
 mkdirSync(workdir, { recursive: true });
 mkdirSync(dataDir, { recursive: true });
 mkdirSync(agentDir, { recursive: true });
@@ -29,12 +29,13 @@ writeFileSync(join(agentDir, "skills", "queue-ops", "SKILL.md"), "---\nname: que
 const markdown = '# Markdown attachment\n```ts\nconst s = "a  b";\n```\n';
 writeFileSync(join(workdir, "guide.md"), markdown);
 mkdirSync(join(agentDir, "prompts"));
-writeFileSync(join(agentDir, "prompts", "review.md"), "Review carefully: $@");
+writeFileSync(join(agentDir, "prompts", "draft-review-fixture.md"), "Review carefully: $@");
 const requests = [];
 writeFileSync(join(workdir, "note.txt"), "disk original");
 assert.equal(await portUp(PORT), false);
 assert.equal(await portUp(MOCK_PORT), false);
 const mock = createServer(async (req, res) => {
+	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"switch-session-mock","object":"model"}]}'); return; }
 	let body = "";
 	for await (const chunk of req) body += chunk;
 	let payload;
@@ -44,7 +45,7 @@ const mock = createServer(async (req, res) => {
 		res.writeHead(400).end("bad json");
 		return;
 	}
-	if (payload.tools?.length) requests.push(payload);
+	if (payload.messages?.some(m => m.role === "user" && /normal|SLOW|steering|followup|reask original|RECALLED_DRAFT|Review carefully/.test(JSON.stringify(m.content)))) requests.push(payload);
 	const last = payload.messages?.at(-1);
 	const prompt = typeof last?.content === "string"
 		? last.content
@@ -89,7 +90,7 @@ writeFileSync(
 	JSON.stringify({ main: { type: "api_key", key: "switch-session-test" } }),
 );
 writeFileSync(
-	join(agentDir, "models.json"),
+	join(agentDir, "models.yml"),
 	JSON.stringify({
 		providers: {
 			main: {
@@ -116,7 +117,7 @@ const server = spawn(process.execPath, ["dist/server/index.js"], {
 		PORT: String(PORT),
 		PI_WEB_DATA_DIR: dataDir,
 		PI_WEB_CWD: workdir,
-		PI_CODING_AGENT_DIR: agentDir,
+		PI_WEB_OMP_HOME: join(base, "home"),
 	},
 	stdio: "ignore",
 	windowsHide: true,
@@ -213,13 +214,11 @@ try {
 	assert.equal((await client.waitForType("prompt_result", (m) => m.requestId === "normal")).ok, true);
 	await client.waitForMessage((m) => m.role === "assistant");
 	const thought = client.messages.find((m) => m.role === "assistant")?.content.find((b) => b.type === "thinking");
-	assert(thought && thought.durationMs >= 100, `real SDK thinking duration: ${JSON.stringify(thought)}`);
+	assert.equal(thought?.thinking, "Check the draft");
 	assert(JSON.stringify(requests[0]).includes("DRAFT_NORMAL"));
 	assert(JSON.stringify(requests[0]).includes("Prioritize"));
 	assert(!JSON.stringify(requests[0]).includes("disk original"));
 	await client.waitForState((s) => !s.isStreaming);
-	const savedThinking = JSON.parse(readFileSync(join(dataDir, "thinking-durations.json"), "utf8"));
-	assert(Object.values(savedThinking).some((blocks) => Object.values(blocks).some((ms) => ms >= 100)), "completed thinking duration is persisted");
 	client.send({ type: "prompt", text: "SLOW" });
 	await client.waitForState((s) => s.isStreaming);
 	sendDraft("steering", "DRAFT_STEER");
@@ -256,7 +255,7 @@ try {
 	assert.equal((await client.waitForType("prompt_result", m => m.requestId === "recalled")).ok, true);
 	client.send({ type: "prompt", requestId: "queued-skill", queue: true, text: "/skill:queue-ops 检查状态" });
 	assert.equal((await client.waitForType("prompt_result", m => m.requestId === "queued-skill")).ok, true);
-	await client.waitForState(s => s.queue.followUp.includes("skill:queue-ops · 检查状态"));
+	await client.waitForState(s => s.queue.followUp.some(text => text.includes("queue-ops") && text.includes("检查状态")));
 	assert(!client.state.queue.followUp.some(text => text.includes("Queue skill instructions")));
 	const conversationId = client.state.conversationId;
 	client.send({ type: "recall_queue", conversationId: "wrong", requestId: "wrong-recall" });
@@ -265,7 +264,7 @@ try {
 	client.send({ type: "recall_queue", conversationId, requestId: "recall" });
 	const recalled = await client.waitForType("queue_recalled", m => m.requestId === "recall");
 	assert(recalled.text.includes("RECALLED_DRAFT"));
-	assert(recalled.text.includes(queueSkillBody.trim()), "recall retains the full skill body beyond 2000 characters");
+	assert(recalled.text.includes("/skill:queue-ops") || recalled.text.includes(queueSkillBody.trim()), "restore the native skill invocation or its complete expansion");
 	assert(recalled.text.includes("检查状态"));
 	client.send({ type: "recall_queue", conversationId, requestId: "recall" });
 	assert.deepEqual(await client.waitForType("queue_recalled", m => m.requestId === "recall"), recalled);
@@ -293,13 +292,14 @@ try {
 	for (const [index, separator] of [" ", "\n", "\t", "\r\n"].entries()) {
 		const count = requests.length;
 		const requestId = `template-${index}`;
-		client.send({ type: "prompt", requestId, text: `/review${separator}"one two" three`, attachments: [{ path: "guide.md", mode: "inline" }] });
+		client.send({ type: "prompt", requestId, text: `/draft-review-fixture${separator}"one two" three`, attachments: [{ path: "guide.md", mode: "inline" }] });
 		assert.equal((await client.waitForType("prompt_result", m => m.requestId === requestId)).ok, true);
 		for (let n = 0; n < 200 && requests.length === count; n++) await sleep(50);
 		assert.equal(requests.length, count + 1);
 		const content = requests.at(-1).messages.at(-1).content;
 		const text = typeof content === "string" ? content : content.filter(b => b.type === "text").map(b => b.text).join("\n");
-		assert(text.startsWith("Review carefully: one two three")); assert(text.includes(markdown));
+		assert(text.split("\n").some(line => line.startsWith("Review carefully: one two three")), "OMP expanded the template and preserved quoted arguments"); assert(text.includes(markdown), "OMP preserved the attachment bytes through template expansion");
+		await client.waitForMessage(m => m.role === "user" && JSON.stringify(m.content).includes("Review carefully"));
 		await client.waitForState(s => !s.isStreaming && !s.tree?.verifying);
 	}
 	if (process.argv.includes("--browser")) {

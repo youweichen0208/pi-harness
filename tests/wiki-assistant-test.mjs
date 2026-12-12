@@ -12,19 +12,28 @@ import { portUp } from './lib/port-utils.mjs';
 import { testEnv } from "./lib/test-env.mjs";
 const port=9330;
 assert(!await portUp(port)); assert(!await portUp(port+1));
-const base=mkdtempSync(join(tmpdir(),'wiki-assistant-')), cwd=join(base,'workspace'), agent=join(base,'agent');
-mkdirSync(cwd); mkdirSync(agent);
+const base=mkdtempSync(join(tmpdir(),'wiki-assistant-')), cwd=join(base,'workspace'), home=join(base,'home'), data=join(base,'data');
+mkdirSync(cwd);
 const knowledge=join(base,'knowledge');mkdirSync(knowledge);writeFileSync(join(knowledge,'source.md'),'# Reference evidence');
-mkdirSync(join(base,'data'));writeFileSync(join(base,'data','project-workspaces.json'),JSON.stringify({revision:1,workspaces:[{id:'research',name:'Research',paths:[knowledge]}]}));
+mkdirSync(data);writeFileSync(join(data,'project-workspaces.json'),JSON.stringify({revision:1,workspaces:[{id:'research',name:'Research',paths:[knowledge]}]}));
 for(const [name,text] of [['note.md','# First document\n\nOriginal passage.\n'],['other.md','# Second document\n\nOther evidence.\n'],['third.txt','Third source.\n']]) writeFileSync(join(cwd,name),text);
 const requests=[];
-const mock=createServer(async(req,res)=>{let body='';for await(const part of req)body+=part;requests.push(JSON.parse(body));res.writeHead(200,{'content-type':'text/event-stream'});for(const [delta,finish_reason]of [[{role:'assistant',content:`Local answer with evidence. [request ${requests.length}]`},null],[{},'stop']])res.write(`data: ${JSON.stringify({id:'fixture',object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})}\n\n`);res.end('data: [DONE]\n\n');});
+const mock=createServer(async(req,res)=>{
+	if(req.method==='GET'){res.writeHead(200,{'content-type':'application/json'});res.end('{"data":[{"id":"fixture"}]}');return;}
+	let body='';for await(const part of req)body+=part;
+	const parsed=JSON.parse(body);
+	const isUserPrompt=JSON.stringify(parsed.messages??[]).includes('Summarize this document')||JSON.stringify(parsed.messages??[]).includes('Analyze the project with this document')||JSON.stringify(parsed.messages??[]).includes('Only this document');
+	res.writeHead(200,{'content-type':'text/event-stream'});
+	if(!isUserPrompt){for(const [delta,finish_reason]of [[{role:'assistant',content:'Wiki'},null],[{},'stop']])res.write(`data: ${JSON.stringify({id:'fixture',object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})}\n\n`);res.end('data: [DONE]\n\n');return;}
+	requests.push(parsed);
+	for(const [delta,finish_reason]of [[{role:'assistant',content:`Local answer with evidence. [request ${requests.length}]`},null],[{},'stop']])res.write(`data: ${JSON.stringify({id:'fixture',object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})}\n\n`);
+	res.end('data: [DONE]\n\n');
+});
 await new Promise(resolve=>mock.listen(port+1,'127.0.0.1',resolve));
-writeFileSync(join(agent,'models.json'),JSON.stringify({providers:{fixture:{api:'openai-completions',baseUrl:`http://127.0.0.1:${port+1}`,apiKey:'unused',models:[{id:'fixture',name:'Local model',input:['text'],contextWindow:32000,maxTokens:4096}]}}}));
-writeFileSync(join(agent,'settings.json'),JSON.stringify({defaultProvider:'fixture',defaultModel:'fixture'}));
-writeFileSync(join(agent,'auth.json'),JSON.stringify({fixture:{type:'api_key',key:'unused'}}));
+const modelsYml=JSON.stringify({providers:{fixture:{api:'openai-completions',baseUrl:`http://127.0.0.1:${port+1}`,apiKey:'unused',models:[{id:'fixture',name:'Local model',input:['text'],contextWindow:32000,maxTokens:4096}]}}});
+for(const dir of [join(home,'.omp','agent'),join(data,'omp','profiles','wiki','.omp','agent')]){mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'models.yml'),modelsYml);}
 let server,browser,page,otherSocket,log='';
-const start=async()=>{server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:'',PI_WEB_HOST:'127.0.0.1',PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:join(base,'data'),PI_CODING_AGENT_DIR:agent},stdio:['ignore','pipe','pipe']});server.stdout.on('data',b=>log+=b);server.stderr.on('data',b=>log+=b);for(let i=0;i<150&&!await portUp(port);i++){assert.equal(server.exitCode,null,log);await new Promise(r=>setTimeout(r,100));}};
+const start=async()=>{server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:'',PI_WEB_HOST:'127.0.0.1',PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:data,PI_WEB_OMP_HOME:home},stdio:['ignore','pipe','pipe']});server.stdout.on('data',b=>log+=b);server.stderr.on('data',b=>log+=b);for(let i=0;i<150&&!await portUp(port);i++){assert.equal(server.exitCode,null,log);await new Promise(r=>setTimeout(r,100));}};
 const stop=async()=>{if(server?.exitCode===null){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}};
 try{
  await start();browser=await chromium.launch({executablePath:CHROME_PATH||chromium.executablePath()});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(12000);
@@ -34,7 +43,7 @@ try{
  const api=(action,args={})=>page.evaluate(async({action,args})=>{const state=JSON.parse(sessionStorage.getItem('pi-wiki-view'));const response=await fetch('/api/wiki',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({clientId:new URL(location.href).searchParams.get('client'),cwd:state.cwd,conversationId:state.conversationId,action,...args})});return {status:response.status,body:await response.json()};},{action,args});
  await page.locator('.wiki-ask-toggle').click();await page.locator('.wiki-assistant.is-floating').waitFor();
  assert.equal(await page.locator('.wiki-analysis-mode, .wiki-analysis-scope').count(),0);
- await page.locator('.wiki-assistant .input-tools-left .chip-model').waitFor({state:'visible'});
+ await page.locator('.wiki-assistant .input-tools-left .chip-model', { hasText: 'Local model' }).waitFor({state:'visible',timeout:30000});
  await page.locator('.wiki-assistant .input-tools-left .dropdown > button').first().click();
  await page.locator('.wiki-assistant .dd-menu-model').waitFor({state:'visible'});await page.locator('.wiki-assistant .input-tools-left .dropdown > button').first().click();
  const floating=page.locator('.wiki-assistant');const initialBox=await floating.boundingBox();
@@ -100,7 +109,7 @@ try{
  await stop();await start();await page.reload();await page.locator('.wiki-prose .fp-rich-document').waitFor();await input.waitFor();
  assert.equal((await api('chat-context')).body.sessionId,original);assert.equal(await input.inputValue(),'Saved draft');
  assert.equal(await page.locator('.wiki-reference-chips').count(),0);
- await page.getByRole('button',{name:'问 pi 历史',exact:true}).click();const sheet=page.locator('.wiki-assistant-sheet');
+ await page.getByRole('button',{name:'问 OMP 历史',exact:true}).click();const sheet=page.locator('.wiki-assistant-sheet');
  await sheet.locator('.wiki-history-row').waitFor();assert.equal(await sheet.locator('.wiki-history-row').count(),1);
  await page.keyboard.press('Escape');
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(250);
@@ -116,7 +125,7 @@ try{
   otherSocket.on('error',reject);
  });
  const occupied=await api('chat-open',{clientId:'lifecycle-other',conversationId:otherState.conversationId,id:original});
- assert.equal(occupied.status,400);assert.match(occupied.body.error,/another window/);
+ assert.equal(occupied.status,400);assert.match(occupied.body.error,/another window|exclusive OMP session ownership/);
  otherSocket.terminate();
  assert.equal((await api('chat-rename',{id:original,title:'Lifecycle regression'})).status,200);
  assert.equal((await api('chat-list',{path:'note.md'})).body[0].title,'Lifecycle regression');

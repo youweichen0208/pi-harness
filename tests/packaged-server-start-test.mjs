@@ -1,5 +1,6 @@
 // Exercise the shipped server with the shipped Electron runtime, without using
 // the checkout's node_modules. No model calls or user configuration are needed.
+import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
 import { fork, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, realpathSync } from "node:fs";
@@ -25,47 +26,12 @@ assert(!JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8")).pi?.exte
 // A checkout-local package can otherwise hide missing runtime dependencies by
 // resolving them from the repository's parent node_modules directory.
 const packagedRequire = createRequire(join(appRoot, "package.json"));
-for (const name of ["undici", "unified", "remark-parse", "@vscode/ripgrep", "@lezer/python", "typescript"]) {
+for (const name of ["unified", "remark-parse", "@vscode/ripgrep", "@lezer/python", "typescript"]) {
 	const resolved = packagedRequire.resolve(name);
 	const inside = relative(appRoot, resolved);
 	assert(!isAbsolute(inside) && inside !== ".." && !inside.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`), `${name} must resolve inside the packaged app: ${resolved}`);
 }
-// Pi packages expose import-only entry points; resolve them with the shipped ESM loader.
-execFileSync(executable, ["--input-type=module", "--eval", `
-	import assert from 'node:assert/strict';
-	import {relative, isAbsolute, sep} from 'node:path';
-	import {fileURLToPath} from 'node:url';
-	for (const name of ['@earendil-works/pi-schema','@earendil-works/pi-ai','@earendil-works/pi-coding-agent','@earendil-works/pi-mcp','@earendil-works/pi-codemode']) {
-		const resolved = import.meta.resolve(name);
-		const inside = relative(process.cwd(), fileURLToPath(resolved));
-		assert(!isAbsolute(inside) && inside !== '..' && !inside.startsWith('..' + sep), name + ' escaped the package');
-		await import(resolved);
-	}
-`], {cwd:appRoot,env:{...testEnv(),ELECTRON_RUN_AS_NODE:"1",NODE_PATH:"",NODE_OPTIONS:""},timeout:30000,stdio:"pipe"});
-console.log("PASS runtime dependencies resolve inside the packaged app");
-execFileSync(executable, ["--input-type=module", "--eval", `
-	import assert from 'node:assert/strict';
-	import {mkdtempSync, rmSync} from 'node:fs';
-	import {tmpdir} from 'node:os';
-	import {join} from 'node:path';
-	import {DefaultResourceLoader, SettingsManager} from '@earendil-works/pi-coding-agent';
-	import {engineeringResources, engineeringSkillNames} from './dist/server/engineering-skills.js';
-	const root = mkdtempSync(join(tmpdir(), 'packaged-engineering-skills-'));
-	try {
-		const loader = new DefaultResourceLoader({cwd:root,agentDir:root,settingsManager:SettingsManager.inMemory(),noExtensions:true,noSkills:true,noThemes:true,noContextFiles:true,noPromptTemplates:true,...engineeringResources('normal')});
-		await loader.reload();
-		assert.deepEqual(loader.getSkills().skills.map(skill => skill.name).sort(), [...engineeringSkillNames].sort());
-		assert.deepEqual(loader.getPrompts().prompts, []);
-		for (const skill of loader.getSkills().skills) assert.equal(skill.filePath, join(process.cwd(), 'assets/skills', skill.name, 'SKILL.md'));
-		await loader.reload();
-		assert.deepEqual(loader.getSkills().skills.map(skill => skill.name).sort(), [...engineeringSkillNames].sort());
-		const wiki = new DefaultResourceLoader({cwd:root,agentDir:root,settingsManager:SettingsManager.inMemory(),noExtensions:true,noSkills:true,noThemes:true,noContextFiles:true,noPromptTemplates:true,...engineeringResources('wiki')});
-		await wiki.reload();
-		assert.deepEqual(wiki.getSkills().skills, []);
-	} finally {rmSync(root,{recursive:true,force:true});}
-`], {cwd:appRoot,env:{...testEnv({PI_WEB_PKG_ROOT:appRoot}),ELECTRON_RUN_AS_NODE:"1",NODE_PATH:"",NODE_OPTIONS:""},timeout:30000,stdio:"pipe"});
-console.log("PASS packaged Engineering Skills, installed paths, reload and Wiki isolation");
-
+assert(!existsSync(join(appRoot, "node_modules", "@earendil-works")), "Desktop must contain only the OMP runtime");
 const playgroundMethods = pathToFileURL(join(appRoot, "dist/server/playground-methods.js")).href;
 execFileSync(executable, ["--input-type=module", "--eval", `
 	import assert from 'node:assert/strict';
@@ -86,17 +52,6 @@ assert.match(execFileSync(rgPath, ["--version"], { encoding: "utf8", timeout: 10
 console.log("PASS packaged ripgrep binary runs without a system installation");
 const { agentRuntimeEnvironment, desktopPythonEnvironment } = await import(pathToFileURL(join(appRoot, "electron/agent-runtime-env.mjs")).href);
 assert.equal(agentRuntimeEnvironment(appRoot, "", executable).PI_WEB_NODE_RUNTIME, executable);
-const approvalTemp = mkdtempSync(join(tmpdir(), "pi-packaged-approval-"));
-try {
-	const document = join(approvalTemp, "change.md"), script = join(appRoot, "assets/skills/engineering/scripts/approval-fingerprint.mjs");
-	writeFileSync(document, "# Approved\n\n## Goal\nKeep runtime access.\n\n## Design\nDesign revision: 1\nUse the bundled executable.\n\n## Approval\nStatus: pending\nApproved revision: none\nApproved content SHA-256: none\nEvidence: no user confirmation recorded\n\n## Acceptance Criteria\n- [ ] Verification works without system Node\n");
-	const env = { ...testEnv(), ELECTRON_RUN_AS_NODE: "1", PI_WEB_NODE_RUNTIME: executable, PATH: process.platform === "win32" ? `${process.env.SystemRoot}\\System32` : "/usr/bin:/bin", NODE_PATH: "", NODE_OPTIONS: "" };
-	const run = command => execFileSync(env.PI_WEB_NODE_RUNTIME, [script, command, document], { env, encoding: "utf8", timeout: 30000 });
-	const fingerprint = run("fingerprint").trim();
-	writeFileSync(document, readFileSync(document, "utf8").replace("Status: pending\nApproved revision: none\nApproved content SHA-256: none\nEvidence: no user confirmation recorded", `Status: approved\nApproved revision: 1\nApproved content SHA-256: ${fingerprint}\nEvidence: User confirmed revision 1`));
-	assert.match(run("verify"), /APPROVED revision 1/);
-} finally { rmSync(approvalTemp, { recursive: true, force: true }); }
-console.log("PASS packaged approval fingerprint uses Electron without a system Node on PATH");
 const runtime = desktopPythonEnvironment(resolve(appRoot, ".."), "");
 execFileSync(executable, ["--input-type=module", "--eval", `
 	import assert from 'node:assert/strict';
@@ -123,21 +78,9 @@ if (process.platform === "win32") {
 	assert.match(helper, /pi-harness: the console may already be gone during ConPTY teardown/);
 	console.log("PASS packaged node-pty includes the ConPTY cleanup patch");
 }
-// Loading the lazy provider is essential: startup alone does not import it.
-for (const module of ["api/anthropic-messages.js", "auth/oauth/openai-chatgpt.js", "auth/oauth/anthropic.js", "auth/oauth/radius.js"]) {
-const provider = pathToFileURL(join(appRoot, "node_modules/@earendil-works/pi-ai/dist", module)).href;
-execFileSync(executable, ["--input-type=module", "--eval", `await import(${JSON.stringify(provider)})`], {
-	env: { ...testEnv(), ELECTRON_RUN_AS_NODE: "1", NODE_PATH: "", NODE_OPTIONS: "" },
-	timeout: 30000,
-	stdio: "pipe",
-});
-}
 const temp = mkdtempSync(join(tmpdir(), "pi-packaged-start-"));
 const workspace = join(temp, "workspace");
 mkdirSync(workspace);
-const marker = join(temp, "user-extension-loaded"), agent = join(temp, "agent");
-mkdirSync(join(agent, "extensions"), { recursive: true });
-writeFileSync(join(agent, "extensions/local.js"), `import { writeFileSync } from 'node:fs'; export default pi => pi.on('session_start', () => writeFileSync(${JSON.stringify(marker)}, 'loaded'));`);
 // Use the packaged runtime and worker, not the checkout's SQLite reader.
 const databasePath = join(workspace, "graph.db");
 const database = new DatabaseSync(databasePath);
@@ -195,7 +138,8 @@ const child = fork(join(appRoot, "dist/server/index.js"), [], {
 		PI_WEB_HOST: "127.0.0.1",
 		PI_WEB_CWD: workspace,
 		PI_WEB_DATA_DIR: join(temp, "data"),
-		PI_CODING_AGENT_DIR: join(temp, "agent"),
+		PI_WEB_OMP_HOME: join(temp, "home"),
+		PI_WEB_OMP_CACHE_DIR: join(temp, "data", "omp", "runtime"),
 		PI_WEB_PKG_ROOT: appRoot,
 		PI_WEB_NO_BROWSER: "1",
 		// An explicitly configured unavailable interpreter still reports an error.
@@ -242,7 +186,6 @@ try {
 			ws.on("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "packaged-local-extensions" })));
 			ws.on("message", data => { if (JSON.parse(data).type === "snapshot") { clearTimeout(timer); resolve(); } });
 		});
-		assert.equal(readFileSync(marker, "utf8"), "loaded", "packaged server loads the user's native Pi extensions");
 	} finally { ws.terminate(); }
 	console.log(`PASS packaged server: ${appRoot}`);
 } catch (error) {
@@ -254,10 +197,10 @@ try {
 		child.kill();
 		await exited;
 	}
-	rmSync(temp, { recursive: true, force: true });
+	await removeOmpFixture(temp, [join(temp, "home")], cachedOmp(join(temp, "data", "omp", "runtime")));
 }
 
-// Exercise the Knowledge extension through the packaged service and its own ripgrep.
-execFileSync(process.execPath, [resolve("tests/knowledge-engine-test.mjs"), "--package", appRoot, "--executable", executable], {
+// Run the ordinary and restricted Wiki handshakes with the bundled OMP executable.
+execFileSync(process.execPath, [resolve("tests/omp-packaged-test.mjs"), appRoot, executable], {
 	env: testEnv(), timeout: 180000, stdio: "inherit",
 });

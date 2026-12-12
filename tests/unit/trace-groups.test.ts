@@ -5,7 +5,7 @@ import type { UiMessage } from "../../server/protocol.js";
 const result = (text: string): UiMessage => ({ id: "r", role: "toolResult", durationMs: 120, content: [{ type: "text", text }] });
 
 it("classifies adjacent search and skill calls independently of their arguments", () => {
-	expect(cardStage("find")).toBe(cardStage("tool_search"));
+	expect(cardStage("find")).toBe(cardStage("grep"));
 	expect(cardStage("read", { name: "engineering" })).toBe("traceSkill");
 	expect(cardStage("read")).toBeUndefined();
 });

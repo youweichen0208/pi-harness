@@ -195,8 +195,8 @@ try {
 	await page.locator('.task-progress.failed').waitFor({ state: 'attached' });
 	assert.equal(await page.locator('.task-progress.done').count(), 0);
 
-	// Older servers send skill bodies truncated before </skill>; previews stay compact.
-	snapshot.state.queue = { steering: [('<skill name="digitalocean-server-ops" location="/tmp/skills/server/SKILL.md">\n' + 'private instruction\n'.repeat(180)).slice(0, 2000) + '…'], followUp: ['普通待发问题'] };
+	// The queue contains the authored OMP draft.
+	snapshot.state.queue = { steering: ['/skill:digitalocean-server-ops'], followUp: ['普通待发问题'] };
 	snapshot.state.isStreaming = true;
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
 	await page.locator('.queue-toggle').click();
