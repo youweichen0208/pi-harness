@@ -46,11 +46,25 @@ export function clampDiffPreview(lines: ChangeLine[], max = EDIT_WRITE_PREVIEW_L
 	return lines.slice(0, end > 0 ? end : max);
 }
 
-/** SDK edit details contain one line number per row and ` ...` gaps. */
+/** Native edits can supply unified hunks or explicit per-row line numbers. */
 export function parseEditDiff(diff: string, context = 2): ChangeHunk[] {
 	const segments: ChangeLine[][] = [[]];
 	let offset = 0;
+	let oldLine: number | undefined, newLine = 0;
 	for (const raw of diff.replace(/\r\n/g, "\n").split("\n")) {
+		const header = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
+		if (header) {
+			oldLine = Number(header[1]); newLine = Number(header[2]);
+			if (segments.at(-1)?.length) segments.push([]);
+			continue;
+		}
+		if (oldLine !== undefined) {
+			const text = raw.slice(1);
+			if (raw.startsWith("+")) segments.at(-1)!.push({ marker: "+", newLine: newLine++, text });
+			else if (raw.startsWith("-")) segments.at(-1)!.push({ marker: "-", oldLine: oldLine++, text });
+			else if (raw.startsWith(" ")) segments.at(-1)!.push({ marker: " ", oldLine: oldLine++, newLine: newLine++, text });
+			continue;
+		}
 		if (/^\s*\.\.\.\s*$/.test(raw)) { if (segments.at(-1)?.length) segments.push([]); continue; }
 		const match = /^([+\- ])\s*(\d+) (.*)$/.exec(raw);
 		if (!match) continue;
@@ -83,13 +97,11 @@ export function parseEditDiff(diff: string, context = 2): ChangeHunk[] {
 }
 
 export function editWriteChange(block: UiToolCallBlock, result?: UiMessage, context = 2): EditWriteChange | null {
-	if (block.name !== "edit" && block.name !== "write") return null;
+	if (block.name !== "edit" && block.name !== "write" && block.name !== "apply_patch") return null;
 	let args: Record<string, unknown> = {};
 	try { args = JSON.parse(block.argumentsText ?? "{}"); } catch { /* streamed arguments may be incomplete */ }
-	// pi 的 edit/write 工具用的是 `file_path`，早期/自定义调用用 `path`。只读 `path`
-	// 会让 path 落空，卡片就退化成 `change.path || item.block.name`，界面上变成
-	// 「编辑 edit」这种没有文件名的行。agent-activity 与 Wiki 聊天都已兼容两者。
-	const rawPath = args.path ?? args.file_path;
+	const details = result?.details as { path?: unknown; diff?: unknown; firstChangedLine?: unknown; diffTruncated?: boolean; errorText?: string } | undefined;
+	const rawPath = details?.path ?? args.path ?? args.file_path;
 	const path = typeof rawPath === "string" ? rawPath : "";
 	const output = result?.content.filter((part) => part.type === "text").map((part) => (part as { text: string }).text).join("\n") ?? "";
 	const error = !!result?.isError;
@@ -98,8 +110,7 @@ export function editWriteChange(block: UiToolCallBlock, result?: UiMessage, cont
 		const lines = content ? content.replace(/\r\n/g, "\n").replace(/\n$/, "").split("\n") : [];
 		return { path, kind: "write", added: error ? 0 : lines.length, removed: 0, firstChangedLine: 1, hunks: lines.length ? [{ line: 1, lines: lines.map((text, index) => ({ marker: "+", newLine: index + 1, text })) }] : [], error, errorText: error ? output : "", output, empty: !lines.length };
 	}
-	const details = result?.details as { diff?: unknown; firstChangedLine?: unknown; diffTruncated?: boolean } | undefined;
-	const diff = !error && typeof details?.diff === "string" ? details.diff : "";
+	const diff = !error && typeof details?.diff === "string" ? details.diff : !result && typeof args.previewDiff === "string" ? args.previewDiff : "";
 	let hunks = parseEditDiff(diff, context);
 	let fromArguments = false;
 	// Issue #66: don't require a result — a live edit whose arguments already
@@ -133,7 +144,7 @@ export function editWriteChange(block: UiToolCallBlock, result?: UiMessage, cont
 		const edits = Array.isArray(args.edits) ? args.edits : [args];
 		const oldTexts = edits.map((edit) => typeof edit === "object" && edit && "oldText" in edit && typeof edit.oldText === "string" ? edit.oldText : "").filter(Boolean);
 		const missing = oldTexts.join("\n\n");
-		return { path, kind: "edit", added: 0, removed: 0, firstChangedLine: 1, hunks: missing ? [{ line: 1, lines: missing.replace(/\n$/, "").split("\n").map((text) => ({ marker: " ", text })) }] : [], error, errorText: output, output, empty: !missing };
+		return { path, kind: "edit", added: 0, removed: 0, firstChangedLine: 1, hunks: missing ? [{ line: 1, lines: missing.replace(/\n$/, "").split("\n").map((text) => ({ marker: " ", text })) }] : [], error, errorText: details?.errorText ?? output, output, empty: !missing };
 	}
 	return { path, kind: "edit", added: lines.filter((line) => line.marker === "+").length, removed: lines.filter((line) => line.marker === "-").length, firstChangedLine: typeof details?.firstChangedLine === "number" ? details.firstChangedLine : hunks[0]?.line ?? 1, hunks, error, errorText: "", output, empty: !hunks.length, fromArguments, diffTruncated: details?.diffTruncated === true };
 }

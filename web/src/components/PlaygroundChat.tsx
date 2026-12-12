@@ -12,13 +12,13 @@ import { WelcomeMotto } from "./WelcomeMotto";
 import { CopyButton } from "./copy-button";
 
 const emptyMap = new Map();
-function ChatMessage({ message, streaming = false }: { message: UiMessage; streaming?: boolean }) {
+function ChatMessage({ message, streaming = false, thinkingWrap = false }: { message: UiMessage; streaming?: boolean; thinkingWrap?: boolean }) {
 	let content = message.content;
 	if (message.role === "user") content = content.map(block => {
 		if (block.type !== "text") return block;
 		try { const parsed = JSON.parse(String(block.text)); return { type: "text" as const, text: parsed.question ?? block.text }; } catch { return block; }
 	});
-	return <Message message={{ ...message, content: content.filter(b => b.type === "text" || b.type === "thinking") }} toolResults={emptyMap} liveOutputs={emptyMap} toolStatuses={emptyMap} streaming={streaming} isLast={streaming} thinkingWrap={false} />;
+	return <Message message={{ ...message, content: content.filter(b => b.type === "text" || b.type === "thinking" || b.type === "serverTool") }} toolResults={emptyMap} liveOutputs={emptyMap} toolStatuses={emptyMap} streaming={streaming} isLast={streaming} thinkingWrap={thinkingWrap} />;
 }
 export function PlaygroundChat({ context, apply }: { context: PlaygroundChatContext; apply: (base: string, code: string) => boolean }) {
 	const t = useT();
@@ -56,8 +56,8 @@ export function PlaygroundChat({ context, apply }: { context: PlaygroundChatCont
 		<div ref={messages} onScroll={e => { const el = e.currentTarget; followOutput.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48; }} className={`messages pg-chat-messages ${empty ? "is-empty" : ""}`} aria-live="polite">
 			{empty && <div className="pg-chat-welcome"><WelcomeMotto /></div>}
 			{state?.interrupted && <p role="status">{t("pgChatInterrupted")}</p>}
-			{state?.messages.filter(m => m.role === "user" || m.role === "assistant").map((m, i) => <ChatMessage key={i} message={m} />)}
-			{state?.streaming && <ChatMessage message={state.streaming} streaming />}
+			{state?.messages.filter(m => m.role === "user" || m.role === "assistant").map((m, i) => <ChatMessage key={i} message={m} thinkingWrap={!!host.thinkingWrap} />)}
+			{state?.streaming && <ChatMessage message={state.streaming} streaming thinkingWrap={!!host.thinkingWrap} />}
 			{state?.proposals.filter(p => !dismissed.includes(p.id)).map(p => <article className="pg-chat-proposal" key={p.id}>
 				<Markdown text={p.explanation} />
 				<details><summary>{t("pgChatDiff")}</summary><div className="change-lines">

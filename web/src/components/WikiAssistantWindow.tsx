@@ -1,9 +1,11 @@
 import { desktopAPI } from "../desktop";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useT } from "../i18n";
 
 /** One React portal and DOM tree, moved between Wiki and its native blank window. */
 export function WikiAssistantWindow({ detached, onClose, children }: { detached: boolean; onClose: () => void; children: ReactNode }) {
+	const title = useT()("wikiAsk");
 	const home = useRef<HTMLDivElement>(null);
 	const popupRef = useRef<Window | null>(null);
 	const close = useRef(onClose);
@@ -17,7 +19,6 @@ export function WikiAssistantWindow({ detached, onClose, children }: { detached:
 		popupRef.current = popup;
 		if (!popup) return; // Keep the in-page assistant usable if opening failed.
 		const target = popup.document;
-		target.title = "问 pi · pi";
 		target.head.replaceChildren();
 		const base = target.createElement("base");
 		base.href = document.baseURI;
@@ -47,6 +48,10 @@ export function WikiAssistantWindow({ detached, onClose, children }: { detached:
 			void desktopAPI?.assistantVisibility?.(false);
 		};
 	}, [detached, container]);
+	useLayoutEffect(() => {
+		const popup = popupRef.current;
+		if (detached && popup && !popup.closed) popup.document.title = title;
+	}, [detached, title]);
 	useLayoutEffect(() => () => { container.remove(); }, [container]);
 	return <><div className="wiki-assistant-home" ref={home} />{createPortal(children, container)}</>;
 }

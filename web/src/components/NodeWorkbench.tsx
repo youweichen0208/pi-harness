@@ -30,7 +30,7 @@ function authLabel(node: NodeProfile) {
 
 const draftNode = (): Partial<Node> => ({ name: "", group: "默认", host: "", port: 22, username: "root", auth: "password", defaultDir: "/" });
 
-export function NodeWorkbench({ send, active, dirBrowse }: { send: (msg: ClientMessage) => boolean; active: boolean; dirBrowse: DirBrowse | null }) {
+export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send: (msg: ClientMessage) => boolean; active: boolean; dirBrowse: DirBrowse | null; thinkingWrap?: boolean }) {
 	const t = useT();
 	const [sources, setSources] = useState<NodeSource[]>([]);
 	const [detected, setDetected] = useState<Partial<NodeSource>[]>([]);
@@ -305,7 +305,7 @@ export function NodeWorkbench({ send, active, dirBrowse }: { send: (msg: ClientM
 			{showFiles && <><div className="node-filebar"><input value={path} onChange={(e) => setPath(e.target.value)} aria-label={t("nodeDefaultDir")} /><button disabled={connections[selected] !== "connected"} onClick={() => listFiles(path)}>{t("nodeBrowse")}</button></div><div className="node-files">{entries.map((entry) => { const target = `${path.replace(/\/$/, "")}/${entry.name}`; return <button key={entry.name} onClick={() => entry.type === "dir" ? (setPath(target), listFiles(target)) : openFile(target)}>{entry.type === "dir" ? "▸" : "·"} {entry.name}</button>; })}</div></>}
 			{file?.nodeId === selected && <div className="node-file-editor"><span>{file.path}</span><button onClick={saveFile}>{t("save")}</button><button onClick={() => setFile(null)}>{t("close")}</button><textarea aria-label={file.path} spellCheck={false} value={file.text} onChange={(e) => setFile({ ...file, text: e.target.value })} /></div>}
 			</div>
-			<div className="node-agent-container"><NodeAgentPanel key={selected} nodeId={selected} defaultDir={node.defaultDir} connected={connections[selected] === "connected"} agent={agents[selected]} request={request} draft={agentDrafts[selected] ?? ""} setDraft={value => setAgentDrafts(all => ({ ...all, [selected]: typeof value === "function" ? value(all[selected] ?? "") : value }))} consumedEditors={consumedAgentEditors.current} onViewTerminal={(terminalId, commandId) => {
+			<div className="node-agent-container"><NodeAgentPanel key={selected} nodeId={selected} defaultDir={node.defaultDir} connected={connections[selected] === "connected"} agent={agents[selected]} request={request} thinkingWrap={thinkingWrap} draft={agentDrafts[selected] ?? ""} setDraft={value => setAgentDrafts(all => ({ ...all, [selected]: typeof value === "function" ? value(all[selected] ?? "") : value }))} consumedEditors={consumedAgentEditors.current} onViewTerminal={(terminalId, commandId) => {
 				setActiveTabs(all => ({ ...all, [selected]: terminalId }));
 				requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("pi-node-terminal-jump", { detail: { nodeId: selected, terminalId, commandId } })));
 			}} /></div>

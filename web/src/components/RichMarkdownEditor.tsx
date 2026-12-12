@@ -134,7 +134,7 @@ export interface DocumentHost {
 	toolbar?: { host: HTMLElement; variant: "wiki" | "compat" };
 	/** Internal link handling; `paths` missing means no `[[` completion is offered. */
 	links?: { paths?: string[]; open: (href: string) => void };
-	/** Ask pi about a selection. Missing means no floating toolbar and no per-code ask button. */
+	/** Ask OMP about a selection. Missing means no floating toolbar and no per-code ask button. */
 	ask?: (text: string) => void;
 	/** Standard/wide width toggle. Missing means no width control anywhere. */
 	width?: { focused: boolean; onToggle: () => void };

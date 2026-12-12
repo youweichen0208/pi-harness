@@ -1,11 +1,10 @@
-import type { ServerMessage, UiCodemodeDetails } from "../../server/protocol.js";
+import type { ServerMessage } from "../../server/protocol.js";
 
 export interface LiveToolOutput {
 	toolName: string;
 	/** Browser receipt time; cleared on reconnect. Never inferred from rendered text. */
 	lastOutputAt?: number;
 	text: string;
-	codemode?: UiCodemodeDetails;
 }
 
 type OutputUpdate = Pick<Extract<ServerMessage, { type: "tool_delta" }>, "delta" | "replace">;
@@ -38,14 +37,13 @@ export function outputSilenceSeconds(lastOutputAt: number | undefined, now: numb
 	return seconds >= 30 ? seconds : undefined;
 }
 
-export function observeToolOutput(previous: LiveToolOutput | undefined, update: OutputUpdate & { toolName: string; receivedAt?: number; codemode?: UiCodemodeDetails }): LiveToolOutput {
+export function observeToolOutput(previous: LiveToolOutput | undefined, update: OutputUpdate & { toolName: string; receivedAt?: number }): LiveToolOutput {
 	const text = mergeLiveToolOutput(previous?.text ?? "", update);
 	const newOutput = update.delta.length > 0 && (!update.replace || text !== previous?.text);
 	return {
 		toolName: update.toolName,
 		text,
 		lastOutputAt: newOutput ? update.receivedAt : previous?.lastOutputAt,
-		codemode: update.codemode ?? previous?.codemode,
 	};
 }
 

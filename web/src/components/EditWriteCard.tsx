@@ -60,7 +60,23 @@ function ChangeBody({ change, state, path, toolId, generating = false }: { chang
 	</div>;
 }
 
-export function EditWriteCard({ item, compact = false, retried = false, live = false }: { item: Item; compact?: boolean; retried?: boolean; live?: boolean }) {
+type EditCardProps = { item: Item; compact?: boolean; retried?: boolean; live?: boolean };
+function perFileItems(item: Item): Item[] {
+	const result = item.view.result;
+	const details = result?.details as { perFileResults?: Record<string, unknown>[] } | undefined;
+	if (!result || !Array.isArray(details?.perFileResults) || !details.perFileResults.length) return [item];
+	return details.perFileResults.map(file => ({ ...item, view: { ...item.view, result: { ...result, details: file,
+		isError: file.isError === true, content: typeof file.errorText === "string" ? [{ type: "text", text: file.errorText }] : result.content } } }));
+}
+
+export function EditWriteCard(props: EditCardProps) {
+	const t = useChatT();
+	const details = props.item.view.result?.details as { omitted?: number } | undefined;
+	return <>{perFileItems(props.item).map((item, index) => <EditFileCard key={index} {...props} item={item} />)}
+		{!!details?.omitted && <small>{t("toolOutputTruncated")}</small>}</>;
+}
+
+function EditFileCard({ item, compact = false, retried = false, live = false }: EditCardProps) {
 	const t = useChatT();
 	const change = useMemo(() => editWriteChange(item.block, item.view.result), [item.block, item.view.result]);
 	// Show the change directly, including historical edits; an explicit collapse wins.
@@ -117,7 +133,7 @@ export function EditWriteGroup({ items, retriedIds }: { items: Item[]; retriedId
 		window.addEventListener("pi:jump-tool", onJump);
 		return () => window.removeEventListener("pi:jump-tool", onJump);
 	}, [items]);
-	const changes = items.map(({ block, view }) => editWriteChange(block, view.result));
+	const changes = items.flatMap(perFileItems).map(({ block, view }) => editWriteChange(block, view.result));
 	const added = changes.reduce((sum, change) => sum + (change?.added ?? 0), 0);
 	const removed = changes.reduce((sum, change) => sum + (change?.removed ?? 0), 0);
 	const failed = items.some((item) => status(item) === "err" && !retriedIds?.has(item.block.id));

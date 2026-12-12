@@ -1,6 +1,6 @@
 import { memo, useId, useCallback, useEffect, useRef, useState } from "react";
 import { FiCheck, FiEyeOff, FiChevronRight, FiFolder, FiFile, FiSearch, FiMaximize2, FiMoreHorizontal, FiPlus, FiRefreshCw, FiX } from "react-icons/fi";
-import type { BackgroundCommand, EngineeringTodo, ClientMessage, FileEntry, FileListing, ScmFileEntry, TaskProgress, UiMessage } from "../types";
+import type { OmpActivity, ClientMessage, FileEntry, FileListing, ScmFileEntry, UiMessage } from "../types";
 import { useT } from "../i18n";
 import { mentionedHiddenDirs } from "../conversation-files";
 import { CreateFileForm } from "./CreateFileForm";
@@ -33,10 +33,7 @@ interface RightPanelProps {
 	widgets: { key: string; lines: string[] }[];
 	messages: UiMessage[];
 	streamingMessage: UiMessage | null;
-	taskProgress?: TaskProgress | null;
-	engineeringTodo?: EngineeringTodo | null;
-	engineeringRequestId?: string | null;
-	backgroundCommands?: BackgroundCommand[];
+	activity?: OmpActivity;
 	isStreaming?: boolean;
 	conversationId: string;
 	cwd: string;
@@ -45,7 +42,7 @@ interface RightPanelProps {
 	onPreview: (path: string, name: string) => void;
 }
 
-export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFilePaths, onRemoveInlineFiles, selectedPath, taskFocusRequest = 0, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, taskProgress, engineeringTodo, engineeringRequestId, backgroundCommands, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
+export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFilePaths, onRemoveInlineFiles, selectedPath, taskFocusRequest = 0, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, activity, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
 	const t = useT();
 	const tabId = useId();
 	const [selection, setSelection] = useState<{ cwd: string; path: string }>();
@@ -71,8 +68,8 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 	const [directories, setDirectories] = useState<Record<string, FileListing>>({});
 	const [expanded, setExpanded] = useState<Set<string>>(new Set());
 	const [showOtherDirectories, setShowOtherDirectories] = useState(false);
-	useEffect(() => setShowOtherDirectories(false), [cwd, taskProgress?.id]);
-	const compactTree = taskProgress?.status === "running" && !notRepo && changed.length > 0 && !showOtherDirectories;
+	useEffect(() => setShowOtherDirectories(false), [cwd, conversationId]);
+	const compactTree = isStreaming && !notRepo && changed.length > 0 && !showOtherDirectories;
 	const [showHidden, setShowHidden] = useState(false);
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const controlsRef = useRef<HTMLDivElement>(null);
@@ -250,7 +247,7 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 			</div>
 		</div>
 		</div>
-		<div className="panel-lower" role="tabpanel" id={`${tabId}-task`} aria-labelledby={`${tabId}-task-tab`} hidden={filesOnly || tab !== "task"}><TaskProgressPanel key={conversationId} engineeringTodo={engineeringTodo} engineeringRequestId={engineeringRequestId} backgroundCommands={backgroundCommands} messages={messages} /></div>
+		<div className="panel-lower" role="tabpanel" id={`${tabId}-task`} aria-labelledby={`${tabId}-task-tab`} hidden={filesOnly || tab !== "task"}><TaskProgressPanel activity={activity} conversationId={conversationId} /></div>
 			{widgets.filter((w) => w.lines.length > 0).length > 0 && (
 				<div className="panel-widgets">
 					{widgets

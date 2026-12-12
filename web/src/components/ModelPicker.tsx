@@ -1,18 +1,20 @@
 import { ThinkingLabel } from "./ThinkingLabel";
-import { MODEL_SOURCE_NAMES } from "./ModelSources";
 import { UiIcon } from "./UiIcon";
-import { memo, useEffect, useId, useMemo, useState } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState } from "react";
 import { FiAlertCircle, FiCpu, FiSearch } from "react-icons/fi";
-import type { ClientMessage, ModelInfo, UiState } from "../types";
+import type { ClientMessage, ModelInfo, OmpModelPickerRow, ServerMessage, UiState } from "../types";
 import { Dropdown, DropdownItem } from "./Dropdown";
 import { useT } from "../i18n";
+import { randomUuid } from "../uuid";
 
 /** Messages this component sends (a subset shared by TopBar and ChatInput). */
 export type ModelPickerMsg =
 	| Extract<ClientMessage, { type: "login_provider" }>
+	| Extract<ClientMessage, { type: "list_logout_accounts" }>
+	| Extract<ClientMessage, { type: "logout_provider" }>
+	| Extract<ClientMessage, { type: "omp_model_picker" }>
 	| { type: "list_models" }
-	| { type: "set_model"; modelId: string }
-	| Extract<ClientMessage, { type: "set_handoff" }>
+	| { type: "set_model"; modelId: string; role?: string; thinkingLevel?: string }
 	| Extract<ClientMessage, { type: "set_cache_warming" }>
 	| Extract<ClientMessage, { type: "set_run_settings" }>;
 
@@ -20,7 +22,7 @@ export type ModelPickerMsg =
  *  stable while tokens stream in, so the shallow-compared memo() below keeps
  *  both toolbars idle during streaming. */
 interface Props {
-	state: Pick<UiState, "thinkingStatus" | "model" | "routedModel" | "conversationId" | "runSettings"> | null;
+	state: Pick<UiState, "thinkingStatus" | "model" | "routedModel" | "conversationId" | "runSettings" | "wiki"> | null;
 	accounts?: import("../types").ModelAccount[];
 	models: ModelInfo[];
 	modelsLoading: boolean;
@@ -39,7 +41,6 @@ export function isCurrentModelUnavailable(model: UiState["model"] | undefined, m
 export const ModelPicker = memo(function ModelPicker({ state, models, accounts, modelsLoading, send, onManageModels, compact = false }: Props) {
 	const t = useT();
 	const warmingHint = useId();
-	const repetitionHint = useId();
 	const model = state?.model;
 	// snapshot model.id is the bare id; list ids are "provider/id".
 	const currentModelId = model ? `${model.provider}/${model.id}` : null;
@@ -48,9 +49,30 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 	// Model dropdown filter — the list can be long (all providers × models),
 	// so a type-to-filter box sits above it. Reset when the dropdown closes.
 	const [modelFilter, setModelFilter] = useState("");
+	const [roleRows, setRoleRows] = useState<OmpModelPickerRow[] | null>(null);
+	const pickerReq = useRef("");
+	const isRoleQuery = !state?.wiki && modelFilter.trim().startsWith("@");
 	useEffect(() => {
-		if (!modelOpen) setModelFilter("");
+		if (!modelOpen) { setModelFilter(""); setRoleRows(null); pickerReq.current = ""; }
 	}, [modelOpen]);
+	useEffect(() => {
+		const onResult = (e: Event) => {
+			const msg = (e as CustomEvent<Extract<ServerMessage, { type: "omp_model_picker_result" }>>).detail;
+			if (!msg || msg.requestId !== pickerReq.current) return;
+			setRoleRows(msg.rows);
+		};
+		window.addEventListener("omp_model_picker_result", onResult);
+		return () => window.removeEventListener("omp_model_picker_result", onResult);
+	}, []);
+	useEffect(() => {
+		if (!modelOpen || !isRoleQuery || !state?.conversationId) { setRoleRows(null); return; }
+		const timer = window.setTimeout(() => {
+			const id = randomUuid();
+			pickerReq.current = id;
+			send({ type: "omp_model_picker", conversationId: state.conversationId, requestId: id, query: modelFilter.trim(), limit: 50 });
+		}, 120);
+		return () => window.clearTimeout(timer);
+	}, [modelOpen, isRoleQuery, modelFilter, state?.conversationId, send]);
 	const filteredModels = useMemo(() => {
 		const q = modelFilter.trim().toLowerCase();
 		if (!q) return models;
@@ -65,21 +87,40 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 
 
 	const runSettings = state?.runSettings && <details className="model-run-settings"><summary>{t("modelMenuSettings")}</summary><div className="model-run-settings-body">
-		{state.runSettings.handoff && <>
-			<label><input type="checkbox" checked={state.runSettings.handoff.enabled} onChange={event => send({ type: "set_handoff", enabled: event.target.checked, thresholdPercent: state.runSettings!.handoff!.thresholdPercent })} />{t("handoffSetting")}</label>
-			<label>{t("handoffThreshold")}<select disabled={!state.runSettings.handoff.enabled} value={state.runSettings.handoff.thresholdPercent} onChange={event => send({ type: "set_handoff", enabled: true, thresholdPercent: Number(event.target.value) })}>{Array.from({ length: 31 }, (_, i) => i + 40).map(value => <option key={value} value={value}>{value}%</option>)}</select></label>
-			<p className="model-cache-hint">{t("handoffCost")}</p>
-		</>}
-		{(["autoCompaction", "autoRetry"] as const).map(key => <label key={key}>
+		{(["autoCompaction", "autoRetry"] as const).filter(key => typeof state.runSettings?.[key] === "boolean").map(key => <label key={key}>
 			<input type="checkbox" checked={state.runSettings![key]} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, [key]: event.target.checked })} />
 			{t(key === "autoCompaction" ? "conversationAutoCompaction" : "conversationAutoRetry")}
 		</label>)}
-		<label>
-			<input type="checkbox" checked={state.runSettings.repetitionProtection ?? true} aria-describedby={repetitionHint} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, repetitionProtection: event.target.checked })} />
-			{t("conversationRepetitionProtection")}
-		</label>
-		<p id={repetitionHint} className="model-cache-hint">{t("conversationRepetitionProtectionHint")}</p>
-		<label className="model-cache-warming">
+		{typeof state.runSettings.fastMode === "boolean" && <label>
+			<input type="checkbox" checked={state.runSettings.fastMode} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, fastMode: event.target.checked })} />
+			{t("ompFastMode")}
+		</label>}
+		{state.runSettings.slowModeSupported && typeof state.runSettings.slowMode === "boolean" && <label>
+			<input type="checkbox" checked={state.runSettings.slowMode} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, slowMode: event.target.checked })} />
+			{t("ompSlowMode")}
+		</label>}
+		{state.runSettings.steeringMode && <label className="model-cache-warming">
+			<span>{t("ompSteeringMode")}</span>
+			<select value={state.runSettings.steeringMode} aria-label={t("ompSteeringMode")} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, steeringMode: event.target.value as "all" | "one-at-a-time" })}>
+				<option value="one-at-a-time">{t("ompQueueModeOne")}</option>
+				<option value="all">{t("ompQueueModeAll")}</option>
+			</select>
+		</label>}
+		{state.runSettings.followUpMode && <label className="model-cache-warming">
+			<span>{t("ompFollowUpMode")}</span>
+			<select value={state.runSettings.followUpMode} aria-label={t("ompFollowUpMode")} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, followUpMode: event.target.value as "all" | "one-at-a-time" })}>
+				<option value="one-at-a-time">{t("ompQueueModeOne")}</option>
+				<option value="all">{t("ompQueueModeAll")}</option>
+			</select>
+		</label>}
+		{state.runSettings.interruptMode && <label className="model-cache-warming">
+			<span>{t("ompInterruptMode")}</span>
+			<select value={state.runSettings.interruptMode} aria-label={t("ompInterruptMode")} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, interruptMode: event.target.value as "immediate" | "wait" })}>
+				<option value="immediate">{t("ompInterruptImmediate")}</option>
+				<option value="wait">{t("ompInterruptWait")}</option>
+			</select>
+		</label>}
+		{state.runSettings.cacheWarming && <><label className="model-cache-warming">
 			<span>{t("cacheWarmingGlobal")}</span>
 			<select value={state.runSettings.cacheWarming ?? "streaming"} aria-label={t("cacheWarmingGlobal")} aria-describedby={warmingHint} onChange={event => send({ type: "set_cache_warming", mode: event.target.value as "off" | "streaming" | "idle" })}>
 				<option value="off">{t("cacheWarmingOff")}</option>
@@ -87,17 +128,14 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 				<option value="idle">{t("cacheWarmingIdle")}</option>
 			</select>
 		</label>
-		<p id={warmingHint} className="model-cache-hint">{t("cacheWarmingHint")}</p>
+		<p id={warmingHint} className="model-cache-hint">{t("cacheWarmingHint")}</p></>}
 	</div></details>;
 
 	useEffect(() => {
 		if (!modelOpen) return;
-		const channel = new BroadcastChannel("pi-account-updates");
-		channel.onmessage = () => send({ type: "list_models" });
 		const refresh = () => send({ type: "list_models" });
 		window.addEventListener("focus", refresh);
-		const timer = window.setInterval(refresh, 5000);
-		return () => { window.clearInterval(timer); channel.close(); window.removeEventListener("focus", refresh); };
+		return () => window.removeEventListener("focus", refresh);
 	}, [modelOpen, send]);
 
 	return (
@@ -128,7 +166,7 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 				onOpenChange={open => { setModelOpen(open); if (open) send({ type: "list_models" }); }}
 				menuClassName="dd-menu-model"
 			>
-				<div className="dd-header">{t("availableModels")} <span className="model-count">{filteredModels.length}{modelFilter ? " / " + models.length : ""}</span></div>
+				<div className="dd-header">{t("availableModels")} <span className="model-count">{isRoleQuery && roleRows ? roleRows.length : filteredModels.length}{!isRoleQuery && modelFilter ? " / " + models.length : ""}</span></div>
 				{modelUnavailable && <p className="dd-model-unavailable" role="status">{t("modelUnavailableSelectAnother")}</p>}
 				<div className="dd-search-row">
 					<FiSearch aria-hidden="true" />
@@ -163,10 +201,36 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 						!modelsLoading && (
 							<div className="dd-loading">{t("noModels")}</div>
 						)}
-					{filteredModels.length === 0 && models.length > 0 && !accounts?.some(a => a.name.toLowerCase().includes(modelFilter.trim().toLowerCase())) && (
+					{!isRoleQuery && filteredModels.length === 0 && models.length > 0 && !accounts?.some(a => a.name.toLowerCase().includes(modelFilter.trim().toLowerCase())) && (
 						<div className="dd-loading">{t("noModelMatches")}</div>
 					)}
-					{filteredModels.map((m) => (
+					{isRoleQuery && roleRows ? (
+						roleRows.length === 0 ? <div className="dd-loading">{t("noModelMatches")}</div> : roleRows.map((row) => {
+							const id = `${row.provider}/${row.id}`;
+							return (
+								<DropdownItem
+									key={`${row.role ?? ""}:${id}`}
+									title={`${row.name} · ${row.provider}`}
+									active={row.current === true || (!row.role && currentModelId === id)}
+									onClick={() => {
+										send({ type: "set_model", modelId: id, ...(row.role ? { role: row.role } : {}), ...(row.thinkingLevel ? { thinkingLevel: row.thinkingLevel } : {}) });
+										setModelOpen(false);
+									}}
+								>
+									<span className="dd-model-cell">
+										<span className="dd-model-name">{row.role ? `@${row.role} · ` : ""}{row.name}</span>
+										<span className="dd-model-meta">
+											<span className="dd-model-provider">{row.provider}</span>
+											<span className="dd-model-badges">
+												{row.thinkingLevel && <span className="dd-model-badge">{row.thinkingLevel}</span>}
+												{row.overContext && <span className="dd-model-badge">{t("ompOverContext")}</span>}
+											</span>
+										</span>
+									</span>
+								</DropdownItem>
+							);
+						})
+					) : filteredModels.map((m) => (
 						<DropdownItem
 							key={m.id}
 							title={`${m.name} · ${m.provider}`}
@@ -181,7 +245,7 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 							<span className="dd-model-cell">
 								<span className="dd-model-name">{m.name}</span>
 								<span className="dd-model-meta">
-									<span className="dd-model-provider">{m.origin?.sources.some(source => source !== "pi") ? m.origin.sources.map(source => MODEL_SOURCE_NAMES[source]).join(" / ") : m.provider}{m.origin?.mode === "local" ? ` · ${t("modelLocal")}` : ""}</span>
+									<span className="dd-model-provider">{m.provider}</span>
 									{(m.reasoning || m.vision) && (
 										<span className="dd-model-badges">
 											{m.reasoning && (

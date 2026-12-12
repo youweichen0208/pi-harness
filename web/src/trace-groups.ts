@@ -7,7 +7,7 @@ export function emptyToolResult(result?: UiMessage) {
 	if (!result || result.isError) return false;
 	if (result.content.some(part => part.type !== "text" || part.truncated)) return false;
 	const text = result.content.map(part => part.type === "text" ? part.text : "").join("").trim();
-	if (result.toolOutputUrl) return result.toolName === "tool_search" && text === "No matching tools found.";
+	if (result.toolOutputUrl) return false;
 	return !text || /^(?:No matching tools found|No matches found|No files found matching pattern)\.?$/i.test(text);
 }
 
@@ -42,7 +42,7 @@ export function summarizeTrace(views: ToolView[]) {
 /** Calls whose individual cards can share a disclosure without losing a specialized group. */
 export function cardStage(name: string, skill?: unknown) {
 	if (skill) return "traceSkill";
-	if (["find", "grep", "tool_search"].includes(name)) return "traceSearchStage";
-	if (["bash", "bash_task", "read", "edit", "write", "engineering_todo", "codemode", "embedded_browser", "acp_delegate"].includes(name)) return undefined;
+	if (["find", "grep"].includes(name)) return "traceSearchStage";
+	if (["bash", "bash_task", "read", "edit", "write", "embedded_browser", "acp_delegate"].includes(name)) return undefined;
 	return "traceOther";
 }

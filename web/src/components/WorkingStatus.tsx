@@ -22,14 +22,15 @@ function WaitingIndicator({ stage, onStop }: { stage: WaitStage; onStop?: () => 
 
 /** Shared presentation; native retry, compaction and silence notices take precedence. */
 export function ConversationWorkingStatus({ state, connected, silenceNotified, toolStatuses, onStop }: {
-	state: Pick<UiState, "messages" | "streamingMessage" | "isStreaming" | "conversationId" | "recovery" | "runRecovery"> & Partial<Pick<UiState, "queue">>;
+	state: Pick<UiState, "messages" | "streamingMessage" | "isStreaming" | "conversationId" | "omp"> & Partial<Pick<UiState, "queue">>;
 	connected: boolean; silenceNotified: boolean; toolStatuses: ReadonlyMap<string, ToolStatus>; onStop?: () => void;
 }) {
 	const t = useChatT();
 	const completed = new Map([...toolStatuses].filter(([, s]) => !s.running && (!s.conversationId || s.conversationId === state.conversationId)));
 	const messages = state.streamingMessage ? [...state.messages.filter(m => m.id !== state.streamingMessage?.id), { ...state.streamingMessage, role: "assistant" }] : state.messages;
 	const stage = conversationWait(messages, completed);
-	if (!state.isStreaming || silenceNotified || state.runRecovery && state.runRecovery.phase !== "stopped" || state.recovery && [state.recovery.compaction, state.recovery.retry, state.recovery.summary, state.recovery.branch].some(Boolean)) return null;
+	if (!state.isStreaming || silenceNotified) return null;
+	if (connected && (state.omp?.activity?.compacting || state.omp?.activity?.retrying || state.omp?.activity?.advisorWaiting?.length)) return <div className="working-status" role="status">{t(state.omp.activity.compacting ? "ompCompacting" : state.omp.activity.retrying ? "ompRetrying" : "ompAdvisorWaiting")}</div>;
 	if (!connected) return <div className="agent-working disconnected" role="status">{t("workDisconnected")}</div>;
 	return stage && <WaitingIndicator key={`${state.conversationId}:${stage.key}:${stage.label}`} stage={stage} onStop={onStop} />;
 }

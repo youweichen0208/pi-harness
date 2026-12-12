@@ -19,7 +19,6 @@ import { QuestionCards } from "./QuestionCards";
 import {
 	FiChevronDown,
 	FiChevronRight,
-	FiChevronUp,
 	FiEdit3,
 	FiImage,
 	FiAlertCircle,
@@ -32,6 +31,7 @@ import type {
 	UiContentBlock,
 	UiImageBlock,
 	UiMessage,
+	UiServerToolBlock,
 	UiTextBlock,
 	UiThinkingBlock,
 	UiToolCallBlock,
@@ -48,9 +48,7 @@ import { EditWriteCard, EditWriteGroup } from "./EditWriteCard";
 import { useChatT, type Translate } from "../i18n";
 import { splitLeakedThinking } from "../leaked-thinking";
 import { type ToolTextIncident, unexecutedToolText } from "../tool-text";
-import { parseSkillBlock, type SkillBlock } from "../skill-block";
 import { isRasterImage, fileToProcessedImage } from "../image-paste";
-import { splitFrontmatter } from "../read-presentation";
 import { questionPreviewText } from "../question-markers";
 import { preserveUserTree } from "../user-message-presentation";
 import { BashGroup, latestAttemptStates } from "./BashGroup";
@@ -101,6 +99,13 @@ export function asBash(block: UiContentBlock): UiBashBlock | null {
 	return block.type === "bash" &&
 		typeof (block as UiBashBlock).command === "string"
 		? (block as UiBashBlock)
+		: null;
+}
+
+export function asServerTool(block: UiContentBlock): UiServerToolBlock | null {
+	return block.type === "serverTool" &&
+		typeof (block as UiServerToolBlock).name === "string"
+		? (block as UiServerToolBlock)
 		: null;
 }
 
@@ -290,7 +295,6 @@ export const Message = memo(function Message({
 	// under a prose paragraph). Known custom cards render on their own below, and
 	// settled failures / truncations keep their row even with `content: []`.
 	if (message.content.length === 0 && !keepsEmptyContentRow(message)) return null;
-	if (message.role === "custom" && message.customType === "pi-harness:handoff") return <details className="handoff-record" data-msg-id={message.id}><summary>{t("handoffComplete")}</summary><pre>{message.content.map(block => block.type === "text" ? block.text : "").join("\n")}</pre></details>;
 	if (message.role === "custom" && message.customType === "acp-delegate") return <DelegateNotification message={message} />;
 	if (message.origin === "auto-recovery") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t(message.autoRecovery?.reason === "no-text" ? "runRecoveryNoText" : message.autoRecovery?.reason === "length" ? "runRecoveryLengthEvent" : "runRecoveryRepetitionEvent")}{message.autoRecovery && ` · ${message.autoRecovery.attempt}/${message.autoRecovery.limit}`}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
 	if (message.origin === "auto-reminder") return <div className="tool-reminder-event" data-msg-id={message.id} title={message.content.map(b => b.type === "text" ? b.text : "").join("\n")}><span>↻ {t("toolReminderEvent")}{message.timestamp ? ` · ${formatTime(message.timestamp)}` : ""}</span></div>;
@@ -305,13 +309,7 @@ export const Message = memo(function Message({
 		.map((b) => asText(b)?.text ?? "")
 		.filter(Boolean)
 		.join("\n");
-	// A user message whose text is a `<skill …>` block (the SDK's /skill:name
-	// expansion) renders as a compact collapsible skill card instead of dumping
-	// the whole SKILL.md into the user bubble — same as the pi CLI.
-	const skillBlock = message.role === "user" ? parseSkillBlock(userText) : null;
-	const questionText = questionPreviewText(skillBlock
-		? skillBlock.userMessage ?? `skill:${skillBlock.name}`
-		: userText);
+	const questionText = questionPreviewText(userText);
 	const canEdit =
 		message.role === "user" && !message.archived && !streaming && !!onEdit;
 	/** Paste/drop handler inside the edit composer — same downscale pipeline
@@ -373,16 +371,7 @@ export const Message = memo(function Message({
 		if (imgs.length > 0) await addEditImageFiles(imgs);
 	};
 	const startEdit = () => {
-		setDraft(
-			skillBlock
-				? `/skill:${skillBlock.name}${
-						skillBlock.userMessage ? ` ${skillBlock.userMessage}` : ""
-				  }`
-				: message.questionText ?? message.content
-						.map((b) => asText(b)?.text ?? "")
-						.filter(Boolean)
-						.join("\n"),
-		);
+		setDraft(userText);
 		setEditAttachments(questionAttachments ?? []);
 		setEditing(true);
 	};
@@ -409,7 +398,7 @@ export const Message = memo(function Message({
 		(message.customType === "goal-review" || message.customType === "goal-wizard");
 	const isGoalWizard = message.role === "custom" && message.customType === "goal-wizard";
 
-	const renderContentBlocks = (skipText: boolean): ReactNode[] => {
+	const renderContentBlocks = (): ReactNode[] => {
 
 		// 3a: consecutive thinking/command/search rows share one list.
 		const elements: { node: ReactNode; stage?: "command" | "search"; tally?: (stats: ProcessStats) => void }[] = [];
@@ -428,14 +417,13 @@ export const Message = memo(function Message({
 		// Tools in a message that ended aborted/error and never received a
 		// result were never executed (issue #66) — mark them for the cards.
 		const abandoned = message.role === "assistant" && (message.stopReason === "aborted" || message.stopReason === "error");
-		const viewFor = (item: UiToolCallBlock): ToolView => ({ background: background.tasks?.find(task => task.id === item.id), result: toolResults.get(item.id), nestedCalls: liveNestedCalls(item.id, toolStatuses), liveOutput: liveOutputs.get(item.id)?.text, lastOutputAt: liveOutputs.get(item.id)?.lastOutputAt, connected, codemode: liveOutputs.get(item.id)?.codemode, status: toolStatuses.get(item.id), streaming, ...(abandoned ? { abandoned: true } : {}) });
+		const viewFor = (item: UiToolCallBlock): ToolView => ({ background: background.tasks?.find(task => task.id === item.id), result: toolResults.get(item.id), nestedCalls: liveNestedCalls(item.id, toolStatuses), liveOutput: liveOutputs.get(item.id)?.text, lastOutputAt: liveOutputs.get(item.id)?.lastOutputAt, connected, status: toolStatuses.get(item.id), streaming, ...(abandoned ? { abandoned: true } : {}) });
 		const blocks = message.content.filter((block, index) => {
 			const thought = asThinking(block);
-			return !thought || thought.displaySummary || index === message.content.length - 1;
+			return !thought || thought.displaySummary || thought.redacted || index === message.content.length - 1;
 		});
 		for (let i = 0; i < blocks.length; i++) {
 			const block = blocks[i];
-			if (skipText && block.type === "text") continue;
 			const first = asToolCall(block);
 			if (first && KNOWLEDGE_TOOLS.has(first.name)) {
 				const calls = [first];
@@ -447,11 +435,11 @@ export const Message = memo(function Message({
 				push(<KnowledgeGroup key={first.id} items={calls.map(block => ({ block, view: viewFor(block) }))} />);
 				continue;
 			}
-			if (first?.name === "write" || first?.name === "edit") {
+			if (first?.name === "write" || first?.name === "edit" || first?.name === "apply_patch") {
 				const changes: UiToolCallBlock[] = [first];
 				while (i + 1 < blocks.length) {
 					const next = asToolCall(blocks[i + 1]);
-					if (next?.name !== "write" && next?.name !== "edit") break;
+					if (next?.name !== "write" && next?.name !== "edit" && next?.name !== "apply_patch") break;
 					changes.push(next);
 					i++;
 				}
@@ -539,13 +527,13 @@ export const Message = memo(function Message({
 			const thinking = message.role === "assistant" ? asThinking(block) : null;
 			const lastBlock = i === blocks.length - 1;
 			if (thinking) {
-				if (!thinking.thinking.trim() && !thinking.displaySummary) continue;
+				if (!thinking.thinking.trim() && !thinking.displaySummary && !thinking.redacted) continue;
 				const segmentId = thinking.segmentId ?? `${message.id}:${i}`;
 				const outcome = lastBlock && (message.stopReason === "aborted" || message.stopReason === "error") ? message.stopReason : undefined;
 				const live = !outcome && !thinking.ended && lastBlock && isLast && (streaming || connected === false && !!toolsRunning);
-				if (live || outcome || thinking.displaySummary) {
+				if (live || outcome || thinking.displaySummary || thinking.redacted) {
 					push(<ThinkingBlock key={`${segmentId}:${live ? "live" : "settled"}`} segmentId={`${segmentId}:${live ? "live" : "settled"}`} summary={thinking.displaySummary}
-						outcome={outcome} paused={connected === false} wrap={thinkingWrap} streaming={live} />);
+						outcome={outcome} redacted={thinking.redacted} truncated={thinking.truncated} paused={connected === false} wrap={thinkingWrap} streaming={live} />);
 				}
 				continue;
 			}
@@ -780,25 +768,15 @@ export const Message = memo(function Message({
 						)}
 						{isFileAttachment ? (
 							<AttachmentCard message={message} />
-						) : skillBlock ? (
-							<>
-								<SkillCard block={skillBlock} />
-								{skillBlock.userMessage && (
-									<div className="msg-text">
-										<Markdown text={preserveUserTree(skillBlock.userMessage)} fileLinks />
-									</div>
-								)}
-								{renderContentBlocks(true)}
-							</>
 						) : message.role === "user" ? (
-							<div ref={userContentRef} className={`user-message-content${foldableUser && !userExpanded ? " collapsed" : ""}`}>{answerSummary ? <><AnswerSummary summary={answerSummary} />{message.content.filter(b => b.type === "image").map((b, i) => <Block key={i} block={b} user toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming} isLast={false} />)}</> : message.questionText !== undefined ? <><Markdown text={preserveUserTree(message.questionText)} fileLinks />{message.content.filter(b => b.type === "image").map((b, i) => <Block key={i} block={b} user toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming} isLast={false} />)}</> : renderContentBlocks(false)}</div>
+							<div ref={userContentRef} className={`user-message-content${foldableUser && !userExpanded ? " collapsed" : ""}`}>{answerSummary ? <><AnswerSummary summary={answerSummary} />{message.content.filter(b => b.type === "image").map((b, i) => <Block key={i} block={b} user toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming} isLast={false} />)}</> : message.questionText !== undefined ? <><Markdown text={preserveUserTree(message.questionText)} fileLinks />{message.content.filter(b => b.type === "image").map((b, i) => <Block key={i} block={b} user toolResults={toolResults} liveOutputs={liveOutputs} toolStatuses={toolStatuses} streaming={streaming} isLast={false} />)}</> : renderContentBlocks()}</div>
 						) : (
-							renderContentBlocks(false)
+							renderContentBlocks()
 						)}
 						{incident && incident.last.id === message.id && incident.state === "stopped" ? <ToolRecoveryCard incident={incident} model={message.model || incident.first.model || t("unknown")} recovery={recovery?.messageId === message.id ? recovery : undefined} /> : incident?.leaks.some(m => m.id === message.id) && <div className="tool-unexecuted-inline"><span>✗</span> {t("toolUnexecutedInline")}{incident.reminders.length > 0 && <small> · {t("toolAutoReminded")}</small>}</div>}
 						{message.summaryFiles && <SummaryFilesCard files={message.summaryFiles} conversationId={conversationId} />}
 						{message.role === "user" && message.userAttachments?.map((a, i) => <details className="user-attachment-card" key={i}><summary>{a.path}</summary><pre>{a.preview}</pre></details>)}
-						{foldableUser && userOverflow && !editing && !skillBlock && <button type="button" className="user-message-expand" onClick={() => setUserExpanded(value => !value)}>{userExpanded ? t("collapseCode") : t("expandAllLines", { n: userLineCount })}</button>}
+						{foldableUser && userOverflow && !editing && <button type="button" className="user-message-expand" onClick={() => setUserExpanded(value => !value)}>{userExpanded ? t("collapseCode") : t("expandAllLines", { n: userLineCount })}</button>}
 
 					</>
 				)}
@@ -959,44 +937,6 @@ function stripFileWrapper(text: string): string {
 	return vb ? vb[1].trim() : text.trim();
 }
 
-/**
- * Compact collapsible card for a skill invocation (the SDK's /skill:name
- * expansion) — the web counterpart of the CLI's SkillInvocationMessageComponent.
- * Collapsed by default so long SKILL.md content does not push the user's own
- * question out of view; collapsed shows a book icon + skill name + file path,
- * expanded shows the full SKILL.md content. The user's own question (args)
- * renders separately.
- */
-function SkillCard({ block }: { block: SkillBlock }) {
-	const t = useChatT();
-	const [expanded, setExpanded] = useState(false);
-	const content = splitFrontmatter(block.content);
-	return (
-		<div className={`skillcard${expanded ? " expanded" : ""}`}>
-			<button
-				type="button"
-				className="skillcard-head"
-				onClick={() => setExpanded((v) => !v)}
-				title={block.location}
-			>
-				<span className="skillcard-icon" aria-hidden="true">◆</span>
-				<span className="skillcard-name">{t("skillLabel")} · {block.name}</span>
-				{expanded && <span className="skillcard-path">{block.location}</span>}
-				<span className="skillcard-action">
-					{expanded ? <FiChevronUp /> : <FiChevronDown />}
-					{expanded ? t("collapseMsg") : t("expandMsg")}
-				</span>
-			</button>
-			{expanded && (
-				<div className="skillcard-body">
-					{content.fields.length > 0 && <dl className="toolcall-frontmatter">{content.fields.map(({ name, value }) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>}
-					<Markdown text={content.body} />
-				</div>
-			)}
-		</div>
-	);
-}
-
 function Block({
 	suppressLeak,
 	block,
@@ -1040,7 +980,7 @@ function Block({
 		// it folds away the moment the tag completes. Skipping this during
 		// streaming meant the leak sat in plain view for the whole turn,
 		// which is precisely when the user is watching.
-		const failedCall = !user && (!streaming || suppressLeak) ? unexecutedToolText(text.text) : null;
+		const failedCall = !user && suppressLeak ? unexecutedToolText(text.text) : null;
 		const displayText = failedCall ? failedCall.before : text.text;
 		const leak = user ? null : splitLeakedThinking(displayText);
 		const body = leak ? leak.visible : displayText;
@@ -1069,7 +1009,6 @@ function Block({
 			result,
 			liveOutput: live?.text,
 			lastOutputAt: live?.lastOutputAt,
-			codemode: live?.codemode,
 			streaming,
 			runActive,
 			...(abandoned ? { abandoned: true } : {}),
@@ -1092,7 +1031,7 @@ function Block({
 		return (
 			<div className="bashblock">
 				<div className="bashblock-command">
-					<span className="bashblock-prompt">$</span>
+					<span className="bashblock-prompt">{bash.language === "python" ? "py>" : "$"}</span>
 					<code>{bash.command}</code>
 					{bash.exitCode !== undefined && (
 						<span
@@ -1114,6 +1053,16 @@ function Block({
 		);
 	}
 
+	const serverTool = asServerTool(block);
+	if (serverTool) {
+		return (
+			<details className="thinking">
+				<summary className="thinking-toggle"><span className="thinking-label">{serverTool.name}</span></summary>
+				{serverTool.preview && <pre className="thinking-body">{serverTool.preview}</pre>}
+			</details>
+		);
+	}
+
 	return null;
 }
 
@@ -1127,6 +1076,8 @@ export function roleLabel(role: string, t: Translate): string {
 			return t("role.tool");
 		case "bashExecution":
 			return t("role.bash");
+		case "pythonExecution":
+			return "Python";
 		case "branchSummary":
 			return t("role.branch");
 		case "compactionSummary":

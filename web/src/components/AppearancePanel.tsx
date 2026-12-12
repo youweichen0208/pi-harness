@@ -12,7 +12,7 @@ const LABELS = {
 	graphite: ["1e", "themeGraphite", "themeGraphiteNote"],
 } as const satisfies Record<Theme, readonly [string, string, string]>;
 
-export function AppearancePanel({ fullTools, onFullToolsChange }: { fullTools: boolean; onFullToolsChange: (value: boolean) => void }) {
+export function AppearancePanel({ fullTools, onFullToolsChange, fullThinking, onFullThinkingChange }: { fullTools: boolean; onFullToolsChange: (value: boolean) => void; fullThinking?: boolean; onFullThinkingChange?: (value: boolean) => void }) {
 	const t = useT();
 	const [bubble, setBubble] = useState(getBubbleColor);
 	const [state, setState] = useState<AppearanceState>(getAppearanceState);
@@ -56,5 +56,9 @@ export function AppearancePanel({ fullTools, onFullToolsChange }: { fullTools: b
 			<div><span>{t("toolsWrap")}</span><small>{t("toolsWrapDesc")}</small></div>
 			<button type="button" role="switch" className="appearance-switch" aria-label={t("toolsWrap")} aria-checked={fullTools} onClick={() => onFullToolsChange(!fullTools)}><span /></button>
 		</div>
+		{onFullThinkingChange && <div className="appearance-follow">
+			<div><span>{t("thinkingWrap")}</span><small>{t("thinkingWrapDesc")}</small></div>
+			<button type="button" role="switch" className="appearance-switch" aria-label={t("thinkingWrap")} aria-checked={!!fullThinking} onClick={() => onFullThinkingChange(!fullThinking)}><span /></button>
+		</div>}
 	</div>;
 }

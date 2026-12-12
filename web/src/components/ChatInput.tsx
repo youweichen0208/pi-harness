@@ -1,5 +1,5 @@
 import { RemoteNodePicker } from "./RemoteNodePicker";
-import { ImageRequestPopover } from "./ImageRequestPopover";
+import { OmpComposerTools } from "./OmpComposerTools";
 import { copyText } from "../clipboard";
 import { getClientId } from "../use-chat";
 import type { WikiCoordinator } from "../wiki-coordinator";
@@ -15,7 +15,7 @@ import { mergeCurrentFile } from "../current-file";
 import { randomUuid } from "../uuid";
 import { memo, useCallback, useId, useLayoutEffect, useEffect, useRef, useState } from "react";
 import { FiAlertCircle, FiInfo, FiCornerUpLeft, FiPlus, FiPaperclip, FiArrowUp } from "react-icons/fi";
-import type { ClientMessage, WikiProjectReference, PromptAttachment, ServerMessage, ModelInfo, SlashCommandInfo, UiMessage, UiState } from "../types";
+import type { ClientMessage, WikiProjectReference, PromptAttachment, ServerMessage, ModelInfo, OmpUsageLimit, SlashCommandInfo, UiMessage, UiState } from "../types";
 import { useT, useI18n } from "../i18n";
 import { isRasterImage } from "../image-paste";
 
@@ -29,6 +29,10 @@ import { composeAnswers, isAnswered } from "../question-cards";
  *  by the server when the persisted set is unchanged), so the shallow-compared
  *  memo() below skips this input bar on every text delta. */
 interface ChatInputProps {
+	desktopAudio?: boolean;
+	webRtcAudio?: boolean;
+	tokensPerSecond?: number | null;
+	usageLimit?: OmpUsageLimit | null;
 	remoteNode?: { revision?: number; onOpenWorkbench: () => void };
 	coordinator?: WikiCoordinator;
 	sessionId?: string;
@@ -68,6 +72,7 @@ interface ChatInputProps {
 		thinkingStatus?: UiState["thinkingStatus"];
 		model: UiState["model"];
 		routedModel?: UiState["routedModel"];
+		wiki?: UiState["wiki"];
 	} | null;
 	models: ModelInfo[];
 	accounts?: import("../types").ModelAccount[];
@@ -115,7 +120,7 @@ interface ChatInputProps {
 }
 
 export const ChatInput = memo(function ChatInput({
-	remoteNode, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
+	remoteNode, desktopAudio, webRtcAudio, tokensPerSecond, usageLimit, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
 	stats,
 	ready, promptResult, verifying, pendingCount = 0, queue, workingStatus,
@@ -175,6 +180,9 @@ export const ChatInput = memo(function ChatInput({
 	const [queueOpen, setQueueOpen] = useState(false);
 	useEffect(() => { setQueueOpen(false); }, [activeConversationId, streaming]);
 	const recallQueue = () => send({ type: "recall_queue", conversationId: activeConversationId, requestId: randomUuid() });
+	const removeQueued = (item: { text: string; steer: boolean }) => send({ type: "remove_queued_message", conversationId: activeConversationId, message: item.text, queue: item.steer ? "steering" : "followUp" });
+	const promoteQueued = (text: string) => send({ type: "promote_queued_message", conversationId: activeConversationId, message: text });
+	const deliverQueueNow = () => send({ type: "abort_and_deliver_queue", conversationId: activeConversationId });
 	const stop = () => {
 		const accepted = send({ type: "abort" });
 		if (!connected) onNotice(accepted ? "warning" : "error", t(accepted ? "stopQueuedAfterReconnect" : "stopUnavailable"));
@@ -536,7 +544,7 @@ export const ChatInput = memo(function ChatInput({
 			if (!/^[\/!]/.test(trimmed)) {
 				if (selectedProject) promptText += "\n\n" + t("wikiProjectPrompt", { workspace: selectedProject.workspaceName, path: JSON.stringify(selectedProject.path) });
 			}
-			if (send({ type: "prompt", target: sessionId ? { cwd, conversationId: activeConversationId, sessionId } : undefined, text: promptText, queue, requestId, attachments: outgoing })) {
+			if (send({ type: "prompt", wikiProject: selectedProject ? { workspaceId: selectedProject.workspaceId, path: selectedProject.path } : undefined, target: sessionId ? { cwd, conversationId: activeConversationId, sessionId } : undefined, text: promptText, queue, requestId, attachments: outgoing })) {
 				pendingSubmit.current = { id: requestId, sessionId, conversation: activeConversationId, text, queued: streaming, newSessionCommand: /^\/new(?:\s|$)/.test(trimmed), attachments };
 				try { sessionStorage.setItem(pendingKey, JSON.stringify({ id: requestId, sessionId, conversation: activeConversationId, text, queued: streaming })); } catch { /* Live connection still tracks the receipt. */ }
 				setSubmissionEpoch(value => value + 1);
@@ -744,9 +752,12 @@ export const ChatInput = memo(function ChatInput({
 				<div className="composer-queue-head">
 					{pendingCount > 1 ? <button type="button" className="queue-toggle" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>{t("pendingMessages", { n: pendingCount })} {queueOpen ? "▴" : "▾"}</button> : <span className="queue-single"><span className="queue-badge">{t(queued[0]?.steer ? "queueSteerTag" : "queueFollowTag")}</span><span className="queued-text" title={queuedMessagePreview(queued[0]?.text ?? "")}>{queuedMessagePreview(queued[0]?.text ?? "")}</span></span>}
 					{pendingCount === 1 && <span className="queue-when">{t(queued[0]?.steer ? "deliverySteerHint" : "deliveryFollowHint")}</span>}
+					{pendingCount === 1 && queued[0] && !queued[0].steer && <button type="button" className="queue-item-action" title={t("ompQueuePromote")} disabled={!connected} onClick={() => promoteQueued(queued[0].text)}>{t("ompQueuePromote")}</button>}
+					{pendingCount === 1 && queued[0] && <button type="button" className="queue-item-action" title={t("ompQueueRemove")} aria-label={t("ompQueueRemove")} disabled={!connected} onClick={() => removeQueued(queued[0])}>×</button>}
+					{streaming && <button type="button" className="queue-item-action" title={t("ompQueueDeliverNow")} disabled={!connected} onClick={deliverQueueNow}>{t("ompQueueDeliverNow")}</button>}
 					<button type="button" className="recall-queue" title={t("recallQueue")} disabled={!connected} onClick={recallQueue}><FiCornerUpLeft aria-hidden="true" />{t("recallQueueEdit")}</button>
 				</div>
-				{queueOpen && pendingCount > 1 && <div className="composer-queue-list">{queued.map((item, i) => <div className="composer-queue-item" key={i}><span className="queue-badge">{t(item.steer ? "queueSteerTag" : "queueFollowTag")}</span><span className="queued-text" title={queuedMessagePreview(item.text)}>{queuedMessagePreview(item.text)}</span><span className="queue-when">{t(item.steer ? "deliverySteerHint" : "deliveryFollowHint")}</span></div>)}</div>}
+				{queueOpen && pendingCount > 1 && <div className="composer-queue-list">{queued.map((item, i) => <div className="composer-queue-item" key={i}><span className="queue-badge">{t(item.steer ? "queueSteerTag" : "queueFollowTag")}</span><span className="queued-text" title={queuedMessagePreview(item.text)}>{queuedMessagePreview(item.text)}</span><span className="queue-when">{t(item.steer ? "deliverySteerHint" : "deliveryFollowHint")}</span>{!item.steer && <button type="button" className="queue-item-action" title={t("ompQueuePromote")} disabled={!connected} onClick={() => promoteQueued(item.text)}>{t("ompQueuePromote")}</button>}<button type="button" className="queue-item-action" title={t("ompQueueRemove")} aria-label={t("ompQueueRemove")} disabled={!connected} onClick={() => removeQueued(item)}>×</button></div>)}</div>}
 			</div>}
 			{answering && <div className="question-answer-bar" role="group" aria-label={t("questionSend")}>
 				<strong>{t("questionSelected", { n: answeredCount, total: choices.length })}</strong>
@@ -867,11 +878,14 @@ export const ChatInput = memo(function ChatInput({
 				{modelUnavailable && <p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("modelUnavailableSelectAnother")}</p>}
 				<div className="input-tools">
 					<div className="input-tools-left">
+						{active && wikiReferences === undefined && <OmpComposerTools key={activeConversationId} conversationId={activeConversationId} audio={desktopAudio} webRtcAudio={webRtcAudio} ready={connected} text={text} cursor={() => taRef.current?.selectionEnd ?? text.length} send={send} insert={value => {
+							const start = taRef.current?.selectionStart ?? text.length, end = taRef.current?.selectionEnd ?? start;
+							setText(s => s.slice(0, start) + value + s.slice(end));
+							requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(start + value.length, start + value.length); });
+						}} />}
 						{remoteNode && sessionId ? <RemoteNodePicker key={`${activeConversationId}:${sessionId}`} cwd={cwd} conversationId={activeConversationId} sessionId={sessionId} ready={connected} revision={remoteNode.revision} onOpenWorkbench={remoteNode.onOpenWorkbench} onUpload={() => fileInputRef.current?.click()}>
-							{active && <ImageRequestPopover conversationId={activeConversationId} sessionId={sessionId} ready={connected} send={send} onSettings={onManageModels} onCodemodeSettings={onImageSettings ?? onManageModels} onApply={value => { setText(current => current.trim() ? `${current}\n\n${value}` : value); requestAnimationFrame(() => taRef.current?.focus()); }} />}
 						</RemoteNodePicker> : <>
 						<button type="button" className="btn composer-attach" title={t("uploadFile")} disabled={!connected} onClick={() => fileInputRef.current?.click()}><FiPlus /></button>
-						{active && wikiReferences === undefined && <ImageRequestPopover conversationId={activeConversationId} sessionId={sessionId} ready={connected} send={send} onSettings={onManageModels} onCodemodeSettings={onImageSettings ?? onManageModels} onApply={value => { setText(current => current.trim() ? `${current}\n\n${value}` : value); requestAnimationFrame(() => taRef.current?.focus()); }} />}
 						</>}
 						<ModelPicker
 							state={modelState}
@@ -884,7 +898,7 @@ export const ChatInput = memo(function ChatInput({
 
 					</div>
 					<div className="input-tools-right">
-						<UsagePopover stats={stats} conversationId={activeConversationId} send={send} />
+						<UsagePopover stats={stats} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} usageLimit={usageLimit} send={send} />
 						<button
 							type="button"
 							className="btn attach-img"
