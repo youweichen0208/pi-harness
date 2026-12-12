@@ -63,9 +63,9 @@ Xshell 公钥登录节点可在凭据弹窗指定本机 OpenSSH 私钥路径（�
 
 连接成功后左侧显示 SSH 终端与文件，右侧直接显示 Agent Chat；窄屏上下排列。`node-agent.ts` 使用本机原版 pi 1.4.0 SDK、本机模型和凭据创建隔离会话。连接只准备会话，用户发送消息才调用模型；节点不需要 Node、pi 或模型配置。手动关闭 Agent 后不会立即重开，右侧保留重开和目录选择入口。初始化失败只影响聊天，SSH 终端仍可用。
 
-每个 client/node 的会话位于 `<dataDir>/node-sessions/<clientId 的 SHA-256>/<nodeId>/`。同一服务重连后恢复最近历史，新的实例 ID 拒绝旧请求；新对话新建历史文件；SDK 在首条回复后才写文件，`fresh-session.json` 记住尚未写入的新对话，重连或重开时继续该空对话，不回到上一段历史（#74）。模型只返回思考就结束时，聊天区提示可发送「继续」。模型切换只影响该节点会话，不写本机默认模型。浏览器只接收模型名称等白名单字段，本机凭据不进入 SSH 命令或节点文件。
+每个 client/node 的 OMP 会话位于 `<dataDir>/omp/node-sessions/<clientId 的 SHA-256>/<nodeId>/<session UUID>/`。重连时复用持久化 UUID，运行实例另发新 ID，旧实例请求失效。新对话立即保存身份记录，空对话重连也能恢复。模型切换仅影响当前节点会话。
 
-这是主聊天原生上下文规则的明确例外：节点会话使用限定节点职责的提示词，只启用 `remote_command`、`remote_read`、`remote_write`。不加载本机项目上下文、用户扩展、技能、模板或 MCP，也不暴露本机 bash/read/write，防止误操作本机。主聊天保持原有工具、提示词与配置。
+本机以锁定的 OMP 二进制启动隔离进程，配置目录为 `<dataDir>/omp/profiles/ssh/.omp/agent`。SSH 工作台仅注册 `remote_command`、`remote_read`、`remote_write`，每次调用在服务端校验当前节点和授权。节点仅收到 SSH 操作；模型凭据由本机 OMP 使用。运行时所有权和二进制管理见 `docs/omp-runtime.md`。
 
 ### 5a 共享终端与执行确认
 

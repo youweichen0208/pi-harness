@@ -8,7 +8,7 @@
 
 ## 内置 Pi 与用户配置
 
-Desktop 使用安装包内精确锁定的 Pi SDK。桌面包不包含应用自己的 `extensions/`，包元数据不声明应用扩展；CLI 的 `/webui` 扩展只随 npm 包提供。用户扩展由原生资源加载器读取 `~/.pi/agent/extensions`、Pi settings.json 声明的本地/已安装扩展包和受信任项目 `.pi/extensions`；`PI_CODING_AGENT_DIR` 可指定其他用户配置目录。沿用原生启停、过滤和项目信任，不复制或删除用户文件。Codemode、tool_search、MCP 属于 Pi 原生能力，继续按原生配置启用。终端执行 `pi update` 更新的是外部 CLI，不会替换桌面内置依赖；内置版本随应用构建升级。`agentRuntimeEnvironment` 还向服务及 Agent 工具注入 `PI_WEB_NODE_RUNTIME`，值为当前 Electron 可执行文件绝对路径；Engineering 审批指纹脚本通过它和 `ELECTRON_RUN_AS_NODE=1` 运行，无系统 Node.js 也能验证。用户安装的原生扩展和凭据则由 Desktop 使用的 agent 目录加载，重启或 `/reload` 可加载其变化；不要把“内置版本固定”理解为“用户扩展配置永远无效”。
+桌面内置目标平台的官方 OMP 二进制。普通聊天读取 OMP profile，普通聊天以外的助手使用独立 profile。运行时随应用升级。详见 [OMP 运行时](omp-runtime.md)。
 
 Pi 1.0 的原生 MCP 配置入口和旧界面 MCP 桥不同，见 [插件文档](architecture-plugins.md)。模型管理提供官方账号登录桥，OpenAI 支持 ChatGPT 授权；真实账号授权由用户在浏览器完成。macOS 产物回归检查 ChatGPT 的 lazy 模块，不能仅凭应用能启动判断 OAuth 功能完整。
 
@@ -38,21 +38,21 @@ macOS 服务的 launchd 标识为 `com.youweichen.pi-harness`（`--name` 自定�
 
 > uninstall 会自动移除桌面图标；未装服务时桌面快捷方式启动的实例在 status/stop 中单独报告（PS1 前台+记录 PID）。
 
-开机自启安装保留显式 `PI_CODING_AGENT_DIR`，转换为绝对路径写入服务配置，避免服务启动后切回默认代理目录。桌面子进程诊断日志仅保留最后 64 Ki 个字符，不随长时间运行累计。
+开机自启安装持久化显式设置的 `PI_WEB_OMP_HOME`。
 
 ## Docker
 
-构建和运行阶段都安装 Python、make、g++，供 Linux node-pty 原生编译；git 随运行镜像提供。两个依赖安装阶段先检查 lockfile。运行阶段同时复制 `assets/notebook`、`assets/skills`、编译服务和前端产物；十三项随包 Skills 从镜像内 `/app/assets/skills` 加载，不能只验证服务健康而漏查资源。
+Docker 使用 Debian glibc，并在构建阶段校验与目标 CPU 相符的 OMP 二进制。每次安装依赖前检查 lockfile。
 
 `docker compose up -d` 构建并启动。镜像以 `node` 用户运行，需要保留的数据都放在卷 `/data` 下：
 
 | 路径 | 环境变量 | 内容 |
 | --- | --- | --- |
-| `/data/pi-agent` | `PI_CODING_AGENT_DIR` | pi 配置、`auth.json`、模型、技能与对话会话（`sessions/`） |
+| `/data/omp-home` | `PI_WEB_OMP_HOME` | 普通 OMP 模型与原生配置 |
 | `/data/pi-harness` | `PI_WEB_DATA_DIR` | 客户端状态、上传文件、插件、Wiki 改动记录与独立聊天历史 |
 | `/workspace` | `PI_WEB_CWD` | 智能体工作的项目，按需绑定主机目录 |
 
-会话写在 `PI_CODING_AGENT_DIR` 下，所以配置目录必须可写，不要以只读方式挂载。要沿用主机已有的 pi 配置，可把主机的 `~/.pi/agent` 读写挂载到 `/data/pi-agent`；否则首次打开页面按引导配置。
+新会话写入 `/data/pi-harness/omp/conversations`，同一命名卷同时持久化会话、工作台数据和模型配置。
 
 compose 默认只把端口映射到 `127.0.0.1`，并设置 `PI_WEB_ALLOW_HOSTS=localhost,127.0.0.1`：容器内必须监听 `0.0.0.0`，这会关闭默认的 loopback Host 白名单，显式白名单用来防 DNS rebinding。智能体可以在容器内执行命令；对局域网或公网开放前，先设置 `PI_WEB_TOKEN`，把访问用的主机名加入 `PI_WEB_ALLOW_HOSTS`，再修改端口映射。
 
@@ -60,7 +60,7 @@ compose 默认只把端口映射到 `127.0.0.1`，并设置 `PI_WEB_ALLOW_HOSTS=
 
 ### 旧容器迁移
 
-重建旧容器前先停止服务并备份。旧版默认实际数据可能在容器的 `/home/node/.pi/agent` 和 `/home/node/.pi-web`，不是旧 compose 声明的 `/app/.pi-web` 卷；若设置过自定义环境变量，以容器配置里的实际目录为准。先用 `docker cp <旧容器>:<实际目录> <备份目录>` 导出两个目录，再将其内容分别复制到新卷的 `/data/pi-agent` 与 `/data/pi-harness`，设置为 UID/GID 1000 可写。核对新容器能列出旧会话、配置和附件后，才删除旧容器及备份；已有同名文件时先合并核对，不覆盖新数据。新容器的 `/data` 命名卷会在普通容器重建后保留，`docker compose down -v` 会删除卷，不能用于保留数据的升级。
+旧容器升级前备份原数据卷。将 Harness 工作台数据保留在 `/data/pi-harness`，为 OMP 配置独立的 `/data/omp-home`。旧 Pi 会话、密钥和配置原样归档。重建后核对项目、Wiki、小记和附件，再测试一个新的 OMP 对话。保留数据卷时使用 `docker compose down`。
 
 ## Linux 安装
 
@@ -104,8 +104,8 @@ npm run publish:electron       # 同 build，但 --publish always——本地跑
 - 主窗口默认以 1585 × 1060 逻辑像素在主显示器工作区居中打开；工作区不足时，宽高分别收敛到工作区尺寸减 32px，四周至少留 16px。最小窗口尺寸通常为 800 × 600，极小工作区下随初始尺寸降低。Wiki 独立窗口仍为 1100 × 800。
 - 主进程 `fork()` 一个隐藏子进程跑 `dist/server/index.js`（`ELECTRON_RUN_AS_NODE=1`，
   即用 Electron 自带的 Node 运行时跑纯 Node 代码，不是渲染进程）。
-- 桌面 Pi SDK 精确锁定为 1.7.0；终端 `pi update` 只更新外部 CLI。
-- 打包排除仓库里的 `.pi`、`.omp`、`.env*`，以及本地 `.claude` 工作树、`.playwright-mcp`、`.scratch` 和 npm 压缩包。electron-builder 不读取 `.gitignore`，这些目录必须在 `files` 中显式排除，避免嵌套旧安装包和调试产物。产物运行 `tests/packaged-server-start-test.mjs`、`tests/native-tools-desktop-test.mjs`、`tests/provider-auth-test.mjs`，检查开发目录未被带入、终端、Codemode worker、SDK 文档、OAuth lazy 模块。
+- 桌面使用版本锁确定 OMP 版本和 SHA256，首次启动从安装包解压。
+- 打包排除工作树、测试缓存、配置、密钥和其他平台的二进制。用 `tests/omp-packaged-test.mjs` 从空缓存验证可执行文件和 RPC 会话。
 
 - 通过 stdout 里的 `⚡ pi-harness` 标记（见 `server/index.ts` 的 `httpServer.listen` 回调）
   判断 server 就绪，再让 `BrowserWindow` 加载 `http://127.0.0.1:{随机空闲端口}`。
@@ -115,8 +115,7 @@ npm run publish:electron       # 同 build，但 --publish always——本地跑
   `process.resourcesPath`，即 `electron-builder.yml` 里 `extraResources` 复制的
   `dist/`、`web/dist/`）。
 - `PI_WEB_DATA_DIR` 桌面版单独用 `~/.pi-web-desktop`，和命令行版的 `~/.pi-web` 分开，
-  避免两边同时跑时抢 `client-state.json` 等运行时状态；对话历史本身走 SDK 的
-  `~/.pi/agent`，两边共享，不受影响。
+  各自的会话索引和历史保存在对应数据目录的 `omp/` 下。
 - Workspace 列表两边共用：未显式设置 `PI_WEB_DATA_DIR` 时，主进程传
   `PI_WEB_WORKSPACES_FILE=~/.pi-web/project-workspaces.json`，桌面版与默认数据目录的命令行版读写同一份。
   启动时若 `~/.pi-web-desktop/project-workspaces.json` 仍存在，会并入共享文件（同名合并项目），
@@ -143,7 +142,7 @@ npm run publish:electron       # 同 build，但 --publish always——本地跑
   顶栏高 44px，项目栏全高显示；macOS 品牌区为原生窗口按钮留空，项目栏开关固定在红绿灯右侧，收起项目栏时标题仍避让这些控件。Windows/Linux 与 macOS 使用同一套窗口按钮：三枚红绿灯圆点固定在 `left: 18px; top: 17px`，顶栏只保留左侧 92px 避让，右侧不再预留按钮空间；顶栏横跨对话与文件栏。设置和文件按钮不压缩，视图入口在空间不足时依次将 Git、终端移入更多菜单。`tests/desktop-toolbar-test.mjs` 在 Chromium 中模拟两平台外壳，验证顶栏边界、状态数字与任务定位（不替代真机窗口验证）。详见 [界面布局](ui-design.md)。
 - 初始窗口背景匹配默认简白主题；Mac 界面使用 SF Pro／苹方，仅 Playground 与 Wiki 的代码保留原代码字体；Windows 界面优先 Segoe UI 与微软雅黑，代码保持 JetBrains Mono；字体子集外字符回退到系统字体。视觉以 `ui-design.md` 的语雀桌面参考为准。顶栏直接提供对话、终端、Git、节点与插件，窄屏横向滚动；Wiki 从左栏知识库进入；连接与路径位于底部状态栏。
 - 流畅界面与 Web 共用：窄窗口抽屉使用可中断弹簧与独立拖动区；系统减少动态效果/透明度与提高对比度设置有对应降级。窗口控件、拖动区域与 IPC 不变。
-- SDK 原生提示词引用的 README、docs 与 examples 通过 extraResources 原样保留，防止 electron-builder 的生产依赖剪枝删除扩展示例。afterPack 检查文档、示例入口及原生 HTML 导出模板/CSS/JS/vendor，并递归比较源码与包内 `assets/skills/`，拒绝 Engineering Skills 资源缺失、空文件或意外文件；packaged-server-start-test 从实际包路径加载十三项 Skills，native-tools-desktop-test 使用包内 SDK 读取资源并实际导出 HTML/JSONL，缺失时阻断打包回归。
+- OMP 读取普通会话的原生提示词、Skills、MCP 与扩展。会话设置显示实际发现的工具。
 - 原生模块（`node-pty`）：`electron-builder.yml` 里 `npmRebuild: true`，打包时自动
   rebuild 成 Electron 的 Node ABI，不需要手动 `electron-rebuild`；本机需要装好
   Xcode Command Line Tools（mac）/ Visual Studio Build Tools（win）。
@@ -190,11 +189,11 @@ Windows 发布先构建，再执行 `tests/packaged-server-start-test.mjs`（使
 
 Wiki 的 PDF.js 依赖和 `wiki-pdf-worker` 随服务打包。PDF 解析复用桌面 Node 子进程环境，具体限制见 [Wiki 架构](architecture-wiki.md)。沙箱 preload 新增固定 `openWikiFile` 方法：主进程使用 clientId/cwd/path 向本机服务验证当前文件，再通过系统默认应用打开；渲染进程不直接传任意可执行路径。
 
-Extensions 包管理的 `extensions-worker` 与服务端一起编译打包，在 Electron 下使用 Node 子进程执行原生包管理。固定 `openExtensionPath` IPC 按服务器验证过的包 ID 在文件管理器中显示路径；不执行渲染进程传入的任意文件。
+普通会话的扩展发现与启停由 OMP 原生配置管理。
 
 服务端 Wiki 解析使用 `unified` 与 `remark-parse`，必须列入生产依赖。打包启动检查要求这两个模块解析到产物自身目录，禁止借用仓库上层 node_modules；仅清空 NODE_PATH 不会禁止 Node 向父目录查找模块。
 
-会话文件校验的 `session-record-worker` 随服务端编译打包，使用 Node worker_threads 处理超长 JSON 记录；不启动额外 Electron 窗口。开发态使用源文件 URL，生产与桌面态使用 dist 中的 JavaScript。
+会话写入归属、恢复和 TUI 交接见 [OMP 运行时](omp-runtime.md)。
 
 三平台发布上传前还验证实际安装产物：macOS 从 DMG 复制应用、Windows 静默安装 NSIS、Linux 安装 deb。`packaged-upgrade-test.mjs` 使用最近一个已公开 Release 的运行时（首次发布没有旧版本时跳过）生成隔离配置、凭据、会话与附件，再由新安装运行时读取；不调用真实模型或使用用户数据。
 
@@ -204,13 +203,13 @@ Wiki 的「问 pi」浮动模式使用独立无边框助手窗口，可拖动到
 
 桌面安装包内置 Python 3.12 和 Jupyter 内核，首次运行 Notebook 可离线执行。桌面构建机需安装 uv 0.11.16，打包时下载对应平台的解释器与锁定的内核依赖。CLI 和 Docker 继续使用宿主 Python 3.9+。`PI_WEB_PYTHON` 可指定虚拟环境，Jedi 补全与 Black 格式化需安装到同一环境。首次检测到可用 Python 默认开启，保留已保存选择；`PI_WEB_PLAYGROUND=off` 强制关闭。执行不是沙箱，仍拥有服务用户权限。详见 [Playground 架构](architecture-playground.md)。
 
-桌面模型来源发现由服务子进程读取当前用户目录，不依赖 Pi CLI。生产依赖包含 smol-toml 和 jsonc-parser；三平台打包回归运行 `tests/model-sources-test.mjs <appRoot>`，检查真实包内模块、凭据隔离与同步。支持目录覆盖与 Finder 环境差异见 [模型配置来源](architecture-model-sources.md)。
+桌面端模型配置写入用户选择的 OMP profile。凭据留在服务端。
 
 ### 扩展安装所需环境
 
-Desktop 包含 Pi SDK 和扩展运行环境，普通本地扩展不要求独立安装 pi 或 Node.js。在「设置 → Extensions」打开个人扩展目录，放入文件后重载或新建会话即可。Windows 默认目录为 `%USERPROFILE%\.pi\agent\extensions\`，macOS/Linux 为 `~/.pi/agent/extensions/`；自定义 `PI_CODING_AGENT_DIR` 时以页面实际路径为准。
+在设置页查看当前 OMP 配置路径，普通会话可使用 OMP 原生扩展。
 
-Desktop 不额外内置 Git、npm 或独立 Node.js。npm 来源社区包使用系统包管理工具（也支持 Pi 的自定义 `npmCommand`）；Git 来源需要 Git，包依赖或安装脚本可能还需要 npm/Node.js。缺失时界面提示安装并重试，PATH 变更后可能需要重启应用。远程 Web 部署需在运行服务的电脑上准备工具及扩展文件。
+第三方扩展所需的 Git、npm 或其他外部工具由用户安装。
 
 ### Vercel 静态前端
 

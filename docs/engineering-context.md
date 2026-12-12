@@ -1,9 +1,6 @@
 # 本地工程上下文：设计与验证
 
-状态：个人使用的第一阶段验证方案。`dev/context-eval/` 提供离线资料盘点、隔离问答与引用校验；OpenViking 是待验证的可选检索后端，尚未成为产品依赖。新增来源管理界面以真实评测通过为前提。
-
-
-产品中的 `/ask` 与 `/learn` 复用已登记的本地来源、Markdown 文件和原文指纹。当前实现和证据预览契约见 [Knowledge Engine](architecture-knowledge.md)。下文记录 OpenViking 的独立评测。
+当前评测在临时 OMP 会话中执行，命令为 `npm run test:context-eval`。两组实验复用经过校验的语料副本和 `source_read`、`source_list`、`source_search`。OpenViking 组额外授予经过 URI 范围校验的只读 MCP 工具。显式自定义模型使用 `model.fromOmp=true`、`model.provider` 和 `model.id` 选择 `models.yml` 中的一项 API 配置。受控转发器只放行带评测问题的请求，报告排除凭据。以下 Pi SDK 对照数据保留作历史记录。
 
 ## 目标与设计修订
 

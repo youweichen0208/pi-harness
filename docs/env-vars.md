@@ -14,7 +14,8 @@
 | `PATH`（macOS 自动补全） | 追加 `/opt/homebrew/bin`、`/opt/homebrew/sbin`、`/usr/local/bin`、`/usr/local/sbin` | 桌面版从 Dock / Spotlight / launchd 启动时不经过登录 shell，`~/.zprofile` 的 `brew shellenv` 不执行，PATH 只剩 `/usr/bin:/bin:/usr/sbin:/sbin`，终端里 `npm`/`node`/`git` 全是 command not found。服务启动时**追加**（不前置、不重复、不存在的目录跳过）这几个系统标准目录；用户自己配的目录始终优先。nvm / volta / asdf / fnm 等版本管理器**不猜**，仍需用户在 `~/.zshenv` 里导出。见 `server/shell-path.ts` |
 | `PI_MAX_TOKENS` | 未设置 | 默认保留模型声明；显式设置只降低模型输出上限，受已知上下文窗口限制；不覆盖压缩等内部请求的显式额度。设为 `0` 关闭覆盖。 |
 | `PI_MAX_TOKENS_FLOOR` | 不再默认启用 | 兼容旧部署的输出下限；仅在显式设置且未设置 `PI_MAX_TOKENS` 时生效。 |
-| `PI_CODING_AGENT_DIR` | `~/.pi/agent` | pi 配置目录（auth.json / models.json / skills） |
+| `PI_WEB_OMP_HOME` | 当前用户主目录 | 普通聊天的 OMP 主目录，其中 `.omp/agent` 保存原生配置 |
+| `PI_WEB_OMP_CACHE_DIR` | `<dataDir>/omp/runtime` | 按版本与平台保存已校验的 OMP 二进制 |
 | `PI_WEB_HOST` | `127.0.0.1` | 监听地址。**默认只绑 loopback**（本地个人工具，不暴露到网络）；局域网/容器访问需显式 `0.0.0.0`（docker-compose 已内置，并同时设置 `PI_WEB_ALLOW_HOSTS`） |
 | `PI_WEB_ALLOW_ORIGINS` | 空 | 逗号分隔的额外 Origin 白名单（如 `http://localhost:5173` dev 代理、反代场景），用于绕过 WS 的 Origin/Host 同权威校验 |
 | `PI_WEB_ALLOW_HOSTS` | 空 | 请求 Host 的 hostname 白名单（逗号分隔）。**未设置且绑定 loopback 时默认只放行 `localhost` / `127.0.0.1` / `[::1]`**，防 DNS rebinding；绑定 `0.0.0.0` 或走反代时需自行设置（否则只做 Origin/Host 同权威校验） |

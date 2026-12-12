@@ -5,10 +5,10 @@ on:
     paths:
       - 'web/**'
       - 'electron/**'
-      - 'server/extensions-*.ts'
+      - 'server/omp/**'
       - 'tests/windows-rendering-test.mjs'
       - 'scripts/compare-desktop-rendering.mjs'
-      - 'tests/extensions-worker-test.mjs'
+      - 'tests/omp-workbench-test.mjs'
       - '.github/workflows/verify-rendering.yml'
 permissions:
   contents: read
@@ -37,16 +37,16 @@ jobs:
       - run: npm run check:lockfile
       - run: npm ci
       - run: npm run build
-      - name: Native npm removal worker
-        run: node tests/extensions-worker-test.mjs
+      - name: Native OMP workbench
+        run: node tests/omp-workbench-test.mjs
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.11.16"
       - name: Package actual desktop application
         run: npx electron-builder --${{ matrix.target }} --dir --publish never
-      - name: Packaged native npm removal worker
+      - name: Packaged OMP runtime
         shell: bash
-        run: ELECTRON_RUN_AS_NODE=1 "${{ matrix.executable }}" tests/extensions-worker-test.mjs "${{ matrix.root }}"
+        run: node tests/omp-packaged-test.mjs "${{ matrix.root }}" "${{ matrix.executable }}"
       - name: Actual platform fonts, layout and screenshots
         run: node tests/windows-rendering-test.mjs "${{ matrix.executable }}"
         env:

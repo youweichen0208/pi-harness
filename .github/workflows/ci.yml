@@ -47,6 +47,11 @@ jobs:
       - name: Protocol smoke tests
         run: node tests/run-smoke.mjs
 
+      - name: Native OMP background Eval and Task
+        run: |
+          npm run test:omp-workbench -- --background=eval
+          npm run test:omp-workbench -- --background=task
+
   node-workbench:
     strategy:
       fail-fast: false
@@ -64,8 +69,9 @@ jobs:
       - run: npm ci
       - run: npm run build:server
       - run: node tests/node-workbench-test.mjs
-      - run: node tests/handoff-session-test.mjs
-      - run: node tests/handoff-runtime-test.mjs
+      - run: node tests/omp-workbench-test.mjs
+      - run: node tests/omp-install-test.mjs
+      - run: npm run test:omp-binary
 
   desktop-rendering:
     strategy:
@@ -87,16 +93,20 @@ jobs:
         run: |
           npx playwright-core install chromium
           node tests/desktop-toolbar-test.mjs
-      - name: Pi CLI detection and installation UI (no global installation)
-        run: |
-          npx vitest run tests/unit/pi-cli-status.test.ts
-          node tests/pi-cli-setup-browser-test.mjs
+      - name: OMP startup, dialogs and protocol framing
+        run: npx vitest run tests/unit/omp-extension-ui.test.ts tests/unit/omp-framing.test.ts tests/unit/omp-transport.test.ts
       - name: SCM operations and worktrees (local Git only)
         run: |
           npx vitest run tests/unit/scm-operations.test.ts
           node tests/scm-operations-browser-test.mjs
       - name: Content-less provider failures and truncations stay visible
         run: node tests/provider-error-visible-browser-test.mjs
+      - name: Thinking streaming stability and zero layout jitter
+        run: |
+          node tests/thinking-stability-browser-test.mjs
+          node tests/thinking-layout-stability-test.mjs
+      - name: Real OMP thinking, settings, Goal, Todos and usage limits in browser
+        run: node tests/omp-thinking-and-controls-browser-test.mjs
       - run: npx electron-builder install-app-deps
       - name: Actual Electron typography and DPI regression
         run: node tests/windows-rendering-test.mjs
