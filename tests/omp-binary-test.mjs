@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
 import { listenIsolated } from "./lib/isolated-server.mjs";
+import "../server/patch-node-pty.ts";
 import pty from "node-pty";
 import { acquireSessionOwnership } from "../server/omp/ownership.ts";
 import { openOmpSession } from "../server/omp/session.ts";
@@ -156,7 +157,8 @@ try {
 		assert.throws(() => acquireSessionOwnership(root, sessionId), /exclusive OMP session/);
 		const tui = pty.spawn(executable, ["--session-dir", sessionDir, "--session-id", sessionId, "--no-tools", "--no-context-files", "--no-rules", "--no-skills", tuiMessage], { cwd, env: { ...sessionEnv, TERM: "xterm-256color" }, cols: 100, rows: 28 });
 		ownership.bind(tui.pid);
-		const closed = new Promise(resolve => tui.onExit(resolve));
+		let tuiExited = false;
+		const closed = new Promise(resolve => tui.onExit(status => { tuiExited = true; resolve(status); }));
 		let rendered = "";
 		tui.onData(data => { rendered = (rendered + data).slice(-16000); });
 		try {
@@ -166,7 +168,12 @@ try {
 			let exit;
 			try { exit = await closed; } finally { clearTimeout(timeout); }
 			assert.equal(exit.exitCode, 0, "TUI must drain and close normally");
-		} finally { tui.kill(); await closed; }
+		} catch (error) {
+			// A closed ConPTY no longer has a console that node-pty can attach to.
+			if (!tuiExited) tui.kill();
+			await closed;
+			throw error;
+		}
 		await start(true, true);
 		assert.ok(JSON.stringify(await request("get_entries", {})).includes(tuiMessage), "RPC must recover the change made by the official TUI");
 		assert.ok(events.some(e => e.type === "extension_ui_request" && e.method === "confirm" && e.title === "Startup probe"));
@@ -176,5 +183,6 @@ try {
 	await transport?.close();
 	ownership.release();
 	if (provider.listening) await new Promise(resolve => provider.close(resolve));
-	await rm(root, { recursive: true, force: true });
+	// OMP's per-home daemon exits after a three-second idle grace period.
+	await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
 }

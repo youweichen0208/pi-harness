@@ -240,5 +240,5 @@ try {
 	console.log("PASS OMP WebSocket streaming, native " + backgroundTool + " background wake and settle, isolation, receipts, worker crash recovery without replay, native exports, TUI, tree/fork, Wiki and first-launch model setup");
 } finally {
 	releaseJob();
-	for (const ws of clients) ws.terminate(); await harness?.stop(); model.closeAllConnections(); await new Promise(r => model.close(r)); await rm(root, { recursive: true, force: true });
+	for (const ws of clients) ws.terminate(); await harness?.stop(); model.closeAllConnections(); await new Promise(r => model.close(r)); await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
 }

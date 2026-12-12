@@ -88,11 +88,13 @@ export async function openManagedSession(options: ManagedSessionOptions) {
 					ownership.bind(pty.pid); records.transition(id, "tui", pty.pid);
 					pty.onData(onData); started();
 					await exited;
+				} catch (error) {
+					pty.kill();
+					await exited;
+					throw error;
 				} finally {
 					clearInterval(exitRetry); exitRetry = undefined;
 					if (terminal === pty) terminal = undefined;
-					try { pty.kill(); } catch { /* already exited */ }
-					await exited;
 				}
 			} finally {
 				if (!stopping) {

@@ -47,5 +47,5 @@ try {
 } finally {
 	ws?.terminate();
 	await harness?.stop();
-	await rm(root, { recursive: true, force: true });
+	await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
 }

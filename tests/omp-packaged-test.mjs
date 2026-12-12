@@ -42,4 +42,4 @@ try {
 		else assert(state.tools.includes("read"));
 	}
 	console.log("PASS packaged Electron server and offline OMP", lock.version, process.platform, process.arch);
-} finally { for (const ws of sockets) ws.terminate(); await harness?.stop(); await rm(dir, { recursive: true, force: true }); }
+} finally { for (const ws of sockets) ws.terminate(); await harness?.stop(); await rm(dir, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 }); }

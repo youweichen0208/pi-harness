@@ -195,7 +195,7 @@ try {
 		child.kill();
 		await exited;
 	}
-	rmSync(temp, { recursive: true, force: true });
+	rmSync(temp, { recursive: true, force: true, maxRetries: 12, retryDelay: 150 });
 }
 
 // Run the ordinary and restricted Wiki handshakes with the bundled OMP executable.
