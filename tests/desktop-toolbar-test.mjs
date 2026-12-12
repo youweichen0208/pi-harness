@@ -25,7 +25,7 @@ try {
 			upstream.onMessage(wire => {
 				const message = JSON.parse(wire.toString());
 				if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
-					message.state.piConfigured = true;
+					if (message.state.omp) message.state.omp = { ...message.state.omp, needsModel: false };
 					message.state.taskProgress = { id: 'toolbar-task', conversationId: message.state.conversationId, sourceMessageId: 'toolbar-user', title: 'Implement service', status: 'running', startedAt: Date.now(), completed: 1, steps: [], plan: { revision: 1, added: 0, removed: 0, items: Array.from({ length: 5 }, (_, i) => ({ id: `step-${i}`, title: `Step ${i + 1}`, status: i === 0 ? 'done' : i === 1 ? 'running' : 'pending' })) } };
 				}
 				if (message.type === 'git_branch') message.notRepo = false;

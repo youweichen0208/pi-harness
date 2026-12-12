@@ -30,7 +30,7 @@ try {
 			route.onMessage(raw => { const msg = JSON.parse(String(raw)); if (msg.type === 'prompt') throw Error('No model calls'); if (msg.type === 'run_command') terminalCommands.push(msg); upstream.send(raw); });
 			upstream.onMessage(raw => {
 				const msg = JSON.parse(String(raw));
-				if (msg.type === 'snapshot' || msg.type === 'snapshot_delta') msg.state.piConfigured = true;
+				if ((msg.type === 'snapshot' || msg.type === 'snapshot_delta') && msg.state?.omp) msg.state.omp = { ...msg.state.omp, needsModel: false };
 				route.send(JSON.stringify(msg));
 				if (msg.type === 'scm_data' && msg.kind === 'status' && msg.reqId > 0) route.send(JSON.stringify({ ...msg, reqId: -999 }));
 			});
