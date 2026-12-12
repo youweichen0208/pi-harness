@@ -112,7 +112,10 @@ export class OmpTransport {
 						this.protocolFailure();
 						return;
 					}
-					if (frame.success === false) waiter.reject(new OmpCommandRejectedError(`OMP ${waiter.command} command rejected`));
+					if (frame.success === false) {
+						const detail = typeof frame.error === "string" ? frame.error.replace(/\s+/g, " ").trim().slice(0, 240) : "";
+						waiter.reject(new OmpCommandRejectedError(detail ? `OMP ${waiter.command} command rejected: ${detail}` : `OMP ${waiter.command} command rejected`));
+					}
 					else waiter.resolve(frame);
 				}
 				continue;

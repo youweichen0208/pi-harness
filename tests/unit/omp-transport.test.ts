@@ -18,6 +18,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
  }
  if(m.type==='crash') return process.exit(7);
  if(m.type==='decline') return send({type:'response',id:m.id,success:false,command:m.type});
+ if(m.type==='decline_reason') return send({type:'response',id:m.id,success:false,command:m.type,error:'Nothing to compact (session too small)'});
  if(m.type==='bad') return process.stdout.write('not-json\\n');
  send({type:'response',id:m.id,success:true,command:m.type});
  if(m.type==='run') {
@@ -63,6 +64,7 @@ describe("OMP subprocess transport", () => {
 		const { transport } = start();
 		try {
 			await expect(transport.request("decline")).rejects.toBeInstanceOf(OmpCommandRejectedError);
+			await expect(transport.request("decline_reason")).rejects.toThrow("OMP decline_reason command rejected: Nothing to compact (session too small)");
 			await expect(transport.request("crash")).rejects.not.toBeInstanceOf(OmpCommandRejectedError);
 		} finally { await transport.close(); }
 	});
