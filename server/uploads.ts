@@ -45,9 +45,17 @@ export function saveUpload(
 		name
 			.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")
 			.slice(0, 80) || "file";
-	const abs = join(dir, `${Date.now()}-${displayName}`);
-	writeFileSync(abs, buf);
-	return { abs, displayName };
+	// Multiple recordings can have the same name and arrive in one tick.
+	// Never replace an earlier attachment referenced by an existing message.
+	for (let stamp = Date.now(); ; stamp++) {
+		const abs = join(dir, `${stamp}-${displayName}`);
+		try {
+			writeFileSync(abs, buf, { flag: "wx", mode: 0o600 });
+			return { abs, displayName };
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+		}
+	}
 }
 
 /**

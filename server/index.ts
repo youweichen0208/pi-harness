@@ -166,6 +166,33 @@ app.get("/api/health", (_req, res) => {
 	res.json({ ok: true, ompVersion, pid: process.pid });
 });
 
+// Serve only a clip already present in the active transcript. Browsers probe
+// the start and end of audio resources with single byte ranges before seeking.
+app.get("/api/message-audio", async (req, res) => {
+	res.set({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+	if (!originAllowed(req)) { res.sendStatus(403); return; }
+	const { clientId, conversationId, messageId, id } = req.query;
+	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof messageId !== "string" || typeof id !== "string") {
+		res.sendStatus(400); return;
+	}
+	const client = workspaceClient(clientId);
+	if (!client || client.switchingWorkspace || client.conversationId !== conversationId) { res.sendStatus(403); return; }
+	try {
+		const { name, mimeType, bytes } = await client.messageAudio(conversationId, messageId, id);
+		if (client !== workspaceClient(clientId) || client.switchingWorkspace || client.conversationId !== conversationId) {
+			res.sendStatus(409); return;
+		}
+		if (req.query.download === "1") res.attachment(name);
+		res.type(mimeType).set("Accept-Ranges", "bytes");
+		const ranges = req.range(bytes.length);
+		if (ranges === -1) { res.status(416).set("Content-Range", `bytes */${bytes.length}`).end(); return; }
+		if (Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1) {
+			const { start, end } = ranges[0];
+			res.status(206).set("Content-Range", `bytes ${start}-${end}/${bytes.length}`).send(bytes.subarray(start, end + 1));
+		} else res.send(bytes);
+	} catch { res.sendStatus(404); }
+});
+
 app.get("/api/sqlite", async (req, res) => {
 	res.setHeader("Cache-Control", "no-store");
 	if (!originAllowed(req)) { res.status(403).json({ error: "Forbidden" }); return; }

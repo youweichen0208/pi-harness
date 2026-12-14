@@ -16,6 +16,9 @@ await withSnapshotBrowser([["web", 1440, "en"]], async ({ page, snapshot, sent }
 		call("read-3", "sed -n '40,70p' src/auth.py"), result("read-3", "auth result")];
 	snapshot({ messages, isStreaming: true });
 	const header = page.locator(".execution-head .execution-summary");
+	await page.locator('[data-tool-call-id="read-3"]').waitFor();
+	assert.equal(await header.count(), 0, "the successful retries are still part of the continuing run");
+	snapshot({ messages });
 	await header.waitFor();
 	assert.equal(await header.getAttribute("aria-expanded"), "false");
 	// The failed attempt must remain visible and outside the collapsed retries.
@@ -37,7 +40,8 @@ await withSnapshotBrowser([["web", 1440, "en"]], async ({ page, snapshot, sent }
 	await page.setViewportSize({ width: 390, height: 900 });
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	await page.setViewportSize({ width: 1440, height: 1000 });
-	await page.locator(".activity-panel header button").click();
+	await page.locator(".workspace-files-toggle").click();
+	assert(await page.locator(".tree-root:focus").isVisible());
 	snapshot({ messages: [user, messages[6], messages[7], { id: "answer", role: "assistant", content: [{ type: "text", text: "Mapping verified." }] }] });
 	await page.getByText("Mapping verified.", { exact: true }).waitFor();
 	assert.equal(await header.count(), 0, "One action needs no group");

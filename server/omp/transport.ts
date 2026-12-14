@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import { killPidTree } from "../process-utils.js";
 import { OMP_FRAME_BYTES, OmpFrameDecoder } from "./framing.js";
 
@@ -39,6 +40,7 @@ export class OmpTransport {
 	private closePromise?: Promise<void>;
 	private exited: Promise<void>;
 	private busy = false;
+	private configUpdatedAt = -Infinity;
 	get pid() { return this.child.pid; }
 	get hasPendingRequests() { return this.pending.size > 0; }
 
@@ -140,6 +142,7 @@ export class OmpTransport {
 			if (frame.type === "agent_start") this.busy = true;
 			if (frame.type === "prompt_result") this.busy = frame.sessionSettled !== true;
 			if (frame.type === "session_settled") this.busy = false;
+			if (frame.type === "config_update") this.configUpdatedAt = performance.now();
 			try {
 				if (frame.type === "prompt_result" && typeof frame.id === "string") {
 					const result = this.promptResults.get(frame.id); this.promptResults.delete(frame.id); result?.(frame);
@@ -188,6 +191,11 @@ export class OmpTransport {
 	private async closeOnce(): Promise<void> {
 		const draining = !this.ended;
 		this.closing = true;
+		// OMP 19.6.1 acknowledges changes before its 100 ms debounced global
+		// save. RPC EOF can discard that write during an immediate TUI handoff.
+		// Leave a short drain window only for recently changed configuration.
+		const remaining = this.configUpdatedAt + 250 - performance.now();
+		if (draining && remaining > 0) await delay(remaining);
 		this.child.stdin.end();
 		const terminate = setTimeout(() => this.child.kill("SIGTERM"), 35_000);
 		const kill = setTimeout(() => this.kill(), 38_000);

@@ -78,12 +78,23 @@ async function runCase(c, relay, model, executable) {
 		clients.add(wire);
 		return wire;
 	}
-	async function start({ entry = "chat", settings = {}, lang = "en", vision = false, cycleModels = false, port } = {}) {
+	async function start({ entry = "chat", settings = {}, lang = "en", vision = false, cycleModels = false, persistent = false, port } = {}) {
 		if (!harness) {
 			if (!initialized) {
 				if (cycleModels && !c.live) {
 					Object.assign(target, { reasoning: true, maxTokens: 16384, thinking: { mode: "anthropic-adaptive", minLevel: "low", maxLevel: "high" } });
 					models.providers[provider].models.push({ ...target, id: model + "-second", name: "Alternate fixture" });
+					if (persistent) {
+						const thinking = { mode: "effort", efforts: ["low", "medium", "high", "persistent"] };
+						// OMP only exposes this opt-in setting for its Codex transport. This
+						// offline profile uses the local relay and never sends a prompt.
+						assert(c.noRequests && settings.models?.offline);
+						models.providers["openai-codex"] = {
+							...models.providers[provider], api: "openai-codex-responses",
+							models: [{ ...target, id: "persistent-fixture", name: "Persistent fixture", input: ["text", "audio"], thinking }],
+						};
+						config.modelRoles = { default: provider + "/" + model };
+					}
 				}
 				if (vision) {
 					assert(!c.live || c.vision, "No declared image support");

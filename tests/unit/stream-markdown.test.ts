@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { segmentStream } from "../../web/src/stream-markdown.js";
+import { segmentStream, streamPrefix } from "../../web/src/stream-markdown.js";
+
+it("does not split a grapheme while pacing a model burst", () => {
+	for (const grapheme of ["你", "e\u0301", "👩🏽‍💻", "🇨🇳"]) {
+		for (let i = 1; i <= grapheme.length; i++) {
+			expect(streamPrefix("A" + grapheme + "B", 1 + i)).toBe("A" + grapheme);
+		}
+	}
+	expect(streamPrefix("Done", 20)).toBe("Done");
+});
 
 describe("segmentStream", () => {
 	it("空文本 → 无 frozen、无 active", () => {
@@ -44,6 +53,12 @@ describe("segmentStream", () => {
 		expect(s.frozen).toEqual(["说明。", "```js\nconsole.log(1);\n```"]);
 		expect(s.active).toBe("下一段");
 		expect(s.inFence).toBe(false);
+	});
+
+	it("keeps prose separate when a streamed fence follows it on the next line", () => {
+		const text = "Example:\n```ts\nconst value = 42;";
+		expect(segmentStream(text)).toEqual({ frozen: ["Example:"], active: "```ts\nconst value = 42;", inFence: true });
+		expect(segmentStream(text + "\n```").frozen[0]).toBe("Example:");
 	});
 
 	it("波浪线围栏同样识别；短闭合线不结束长开线", () => {

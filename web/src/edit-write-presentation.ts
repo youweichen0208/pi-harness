@@ -161,6 +161,8 @@ export function* fileOutcomes(call: UiToolCallBlock, result: UiMessage) {
 		if (file?.unchanged) continue;
 		const path = file?.path || (!batch?.length && filePath(file, toolArguments(call.argumentsText)));
 		if (typeof path !== "string" || !path.trim() || nonFilePath(path)) continue;
+		// Session artifacts stay inspectable in the tool transcript, outside project Review.
+		if (path.startsWith("local://") && (!file?.sourcePath || file.sourcePath.startsWith("local://"))) continue;
 		yield { path, result: item, error: !!item.isError || !!file?.isError };
 	}
 }

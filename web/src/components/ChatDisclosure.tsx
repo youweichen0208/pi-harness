@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useState } from "react";
 // stream becoming history, offscreen unmounts and a refresh of the transcript.
 export const ChatDisclosure = createContext<Map<string, boolean> | null>(null);
 export const SearchReveal = createContext<string | undefined>(undefined);
+export const ChatFollowing = createContext(true);
 
 export function disclosureChoice(choices: ReadonlyMap<string, boolean> | null, id: string, slot?: string) {
 	return choices?.get(id) ?? (slot ? choices?.get(slot) : undefined);

@@ -31,6 +31,7 @@ try {
 	const submitted = [];
 	await page.routeWebSocket('**/ws', route => {
 		socket = route; const upstream = route.connectToServer();
+		let seeded = false;
 		route.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (['prompt', 'abort', 'recall_queue'].includes(message.type)) {
@@ -43,6 +44,10 @@ try {
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
+				// Seed once per connection. Later server snapshots (like deltas)
+				// describe the empty chat, not the transcript and tasks advanced below.
+				if (seeded) return;
+				seeded = true;
 				Object.assign(message.state, { messages, omp: projectedOmp(message.state), isStreaming: forceRunning });
 				if (forceRunning) message.state.queue = { steering: ["skill:server-ops"], followUp: ["pending message"] };
 				snapshot = structuredClone(message);
@@ -136,9 +141,12 @@ try {
 	snapshot.state.omp.activity.todos = [{ phase: "检查", text: "检查文档", status: "in_progress" }];
 	snapshot.state.stats = { ...snapshot.state.stats, tokens: { input: 6, cacheRead: 94, cacheWrite: 0, output: 10 }, contextUsage: { tokens: 600, contextWindow: 10000, percent: 6 } };
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	await openTaskPanel(page, "zh");
+	assert(await page.locator(".right-files-pane [role=tree]").isVisible());
 	await panel.locator('[data-step=in_progress]').filter({ hasText: "检查文档" }).waitFor();
-	assert.equal(await page.locator('.execution-summary').innerText(), 'Ran commands', "no invented duration");
+	const continuing = page.locator('.execution[data-continuing=true]');
+	await continuing.locator('[data-tool-call-id="read-0"]').waitFor();
+	assert.equal(await continuing.locator('.execution-tool[data-tool-state=success]').count(), 2);
+	assert.equal(await continuing.locator('.execution-summary').count(), 0, "the running turn stays inline");
 	const read = await openTool(page, "read-0");
 	assert.equal(await read.locator('.execution-input code').textContent(), JSON.parse(reads[0].argumentsText).command);
 	await read.getByRole('button', { name: '复制命令', exact: true }).click();
@@ -167,6 +175,7 @@ try {
 	snapshot.state.omp.activity.todos[0].status = "completed";
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
 	await panel.locator("[data-step=completed]").filter({ hasText: "检查文档" }).waitFor();
+	assert.equal(await page.locator('.execution-summary').innerText(), 'Ran commands', "no invented duration");
 	// A tool error does not mutate the independent native todo status.
 	snapshot.state.messages.push({ id: 'a-plan-error', role: 'assistant', content: [{ type: 'toolCall', id: 'bad-plan', name: 'todo', argumentsText: '{"action":"update","status":"completed"}' }] }, { id: 'r-plan-error', role: 'toolResult', toolName: 'todo', toolCallId: 'bad-plan', isError: true, content: [{ type: 'text', text: 'Validation failed for tool "plan": steps is required' }] });
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));

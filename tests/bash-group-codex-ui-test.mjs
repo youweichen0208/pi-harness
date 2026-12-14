@@ -188,7 +188,8 @@ await withSnapshotBrowser([["darwin", 1440, "zh"], ["web", 390, "en", "graphite"
 	assert.equal(await row("live").locator(".execution-status").count(), 0);
 	closeEnough(await row("done").locator(".execution-command").boundingBox(), await row("live").locator(".execution-command").boundingBox());
 	const thinking = page.locator(".execution-thinking[data-live]");
-	await thinking.waitFor();
+	// With motion enabled the first frame is only a prefix of the summary.
+	await thinking.locator(".execution-snippet").filter({ hasText: liveThought.displaySummary }).waitFor({ timeout: 1500 });
 	assert.equal(await thinking.locator(".execution-snippet").textContent(), liveThought.displaySummary);
 	assert.doesNotMatch(await page.locator(".messages").textContent(), /Internal text/);
 	await thinking.locator("button").click();

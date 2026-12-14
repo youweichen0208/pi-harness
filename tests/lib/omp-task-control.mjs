@@ -51,6 +51,7 @@ export async function taskControl(c) {
 		const article = panel?.locator("article").filter({ hasText: agent.id });
 		if (page) {
 			await openWorkbenchView(page, "trace");
+			await article.locator(".agent-toggle").click();
 			await article.getByText(/Live child events/).waitFor();
 			await article.getByRole("button", { name: "Steer agent" }).click();
 			await panel.locator("form.omp-activity-section textarea").fill(message);

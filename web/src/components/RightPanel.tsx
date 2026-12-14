@@ -5,7 +5,8 @@ import { useT } from "../i18n";
 import { mentionedHiddenDirs } from "../conversation-files";
 import { CreateFileForm } from "./CreateFileForm";
 import type { ActivityTarget } from "../activity-links";
-import { ActivityPanel } from "./ActivityPanel";
+import { WorkspacePanes } from "./WorkspacePanes";
+import { ActivityPanel, EmptyTaskPanel } from "./ActivityPanel";
 
 // Icon accents are file categories; filenames and Git status retain their own styling.
 function fileIconCategory(name: string): string {
@@ -21,6 +22,7 @@ function fileIconCategory(name: string): string {
 type AttachMode = "inline";
 interface RightPanelProps {
 	filesOnly?: boolean;
+	docked?: boolean;
 	inlineFilePaths?: ReadonlySet<string>;
 	onRemoveInlineFiles?: (path?: string) => void;
 	selectedPath?: string;
@@ -47,17 +49,18 @@ interface RightPanelProps {
 	onPreview: (path: string, name: string) => void;
 }
 
-export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFilePaths, onRemoveInlineFiles, selectedPath, activityTarget, onTabChange, activityState, onCloseActivity, connected = false, promptResult = null, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
+export const RightPanel = memo(function RightPanel({ filesOnly = false, docked = false, inlineFilePaths, onRemoveInlineFiles, selectedPath, activityTarget, onTabChange, activityState, onCloseActivity, connected = false, promptResult = null, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
 	const t = useT();
 	const tabId = useId();
 	const [selection, setSelection] = useState<{ cwd: string; path: string }>();
 	const currentPath = selectedPath ?? (selection?.cwd === cwd ? selection.path : undefined);
+	const split = docked && !filesOnly;
 	const tab = !filesOnly && activityTarget ? "task" : "files";
+	const showTasks = split || tab === "task";
 	const closeActivity = useCallback(() => {
 		onTabChange?.("files");
 		onCloseActivity?.();
-		document.getElementById(tabId + "-files-tab")?.focus({ preventScroll: true });
-	}, [onCloseActivity, onTabChange, tabId]);
+	}, [onCloseActivity, onTabChange]);
 	const [rootOpen, setRootOpen] = useState(true);
 	useEffect(() => setRootOpen(true), [cwd]);
 	const [creating, setCreating] = useState(false);
@@ -189,16 +192,11 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 	</>;
 	const hiddenRootEntries = directoryEntries("").filter(entry => entry.name.startsWith(".") && !(entry.type === "dir" && hiddenMentioned.has(entry.name)));
 	const otherDirectories = compactTree ? directoryEntries("").filter(entry => entry.type === "dir" && !changedTopLevel.has(entry.path) && (showHidden || !entry.name.startsWith("."))).length : 0;
-	return <aside className={`panel panel-right${filesOnly ? "" : " workspace-file-panel"}`}>
-		{!filesOnly && <div className="right-panel-tabs" role="tablist" aria-label={t("rightPanelTabs")} onKeyDown={event => {
-			if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-			event.preventDefault();
-			const next = event.key === "Home" ? "files" : event.key === "End" ? "task" : tab === "files" ? "task" : "files";
-			onTabChange?.(next); document.getElementById(`${tabId}-${next}-tab`)?.focus();
-		}}>
-			{(["files", "task"] as const).map(value => <button type="button" key={value} id={`${tabId}-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls={`${tabId}-${value}`} tabIndex={tab === value ? 0 : -1} onClick={() => onTabChange?.(value)}>{t(value === "files" ? "workspaceFiles" : "rightPanelTask")}</button>)}
-		</div>}
-		<div className="right-files-pane" role={filesOnly ? undefined : "tabpanel"} id={`${tabId}-files`} aria-labelledby={filesOnly ? undefined : `${tabId}-files-tab`} hidden={!filesOnly && tab !== "files"}>
+	const filesPane = (
+		<div className="right-files-pane" id={`${tabId}-files`} hidden={!split && tab !== "files"}
+			role={filesOnly ? undefined : split ? "region" : "tabpanel"}
+			aria-label={split ? t("workspaceFiles") : undefined}
+			aria-labelledby={filesOnly || split ? undefined : `${tabId}-files-tab`}>
 		<div className="panel-title"><span>{t(filesOnly ? "codeWorkspaceExplorer" : "workspaceFiles")}</span><button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")} disabled={isStreaming || !cwd} onClick={() => setCreating(value => !value)}><FiPlus /></button><button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")} onClick={refreshFiles}><FiRefreshCw /></button><div className="tree-controls" ref={controlsRef}><button type="button" className="tree-menu-trigger" aria-label={t("more")} aria-expanded={controlsOpen} onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>{controlsOpen && <div className="tree-controls-menu"><button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}><span>{t("showHiddenFiles")}</span><span className="tree-switch-track" /></button>{onRemoveInlineFiles && <button type="button" className="tree-clear-context" disabled={!inlineFilePaths?.size} onClick={() => { onRemoveInlineFiles(); setControlsOpen(false); controlsRef.current?.querySelector("button")?.focus(); }}>{t("clearFileSelection")}</button>}</div>}</div></div>
 		{creating && <CreateFileForm key={`${cwd}:${conversationId}`} cwd={cwd} conversationId={conversationId} disabled={isStreaming} onCancel={() => setCreating(false)} onCreated={path => { setCreating(false); refreshFiles(); onPreview(path, path.split("/").at(-1)!); }} />}
 		<button type="button" className="tree-search" onClick={onSearchFiles}><FiSearch aria-hidden="true" /><span>{t("treeSearchFiles")}</span><kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ P" : "Ctrl+P"}</kbd></button>
@@ -237,11 +235,27 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 			</div>
 		</div>
 		</div>
-		<div className="panel-lower" role="tabpanel" id={`${tabId}-task`} aria-labelledby={`${tabId}-task-tab`} hidden={filesOnly || tab !== "task"}>
-			{!filesOnly && tab === "task" && activityState && !activityState.wiki &&
-				<ActivityPanel key={activityState.conversationId + ":" + activityState.sessionId} state={activityState} active={active}
-					connected={connected} promptResult={promptResult} target={activityTarget} send={send} close={closeActivity} />}
+	);
+	const tasksPane = !filesOnly && (
+		<div className="panel-lower" role={split ? undefined : "tabpanel"} id={`${tabId}-task`}
+			onFocusCapture={() => { if (split && !activityTarget) onTabChange?.("task"); }}
+			aria-labelledby={split ? undefined : `${tabId}-task-tab`} hidden={!showTasks}>
+			{showTasks && (activityState && !activityState.wiki
+				? <ActivityPanel key={activityState.conversationId + ":" + activityState.sessionId} state={activityState} active={active} docked={split}
+					connected={connected} promptResult={promptResult} target={activityTarget} send={send} close={closeActivity} />
+				: <EmptyTaskPanel docked={split} />)}
 		</div>
+	);
+	return <aside className={`panel panel-right${filesOnly ? "" : " workspace-file-panel"}`}>
+		{!filesOnly && !split && <div className="right-panel-tabs" role="tablist" aria-label={t("rightPanelTabs")} onKeyDown={event => {
+			if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+			event.preventDefault();
+			const next = event.key === "Home" ? "files" : event.key === "End" ? "task" : tab === "files" ? "task" : "files";
+			onTabChange?.(next); document.getElementById(`${tabId}-${next}-tab`)?.focus();
+		}}>
+			{(["files", "task"] as const).map(value => <button type="button" key={value} id={`${tabId}-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls={`${tabId}-${value}`} tabIndex={tab === value ? 0 : -1} onClick={() => onTabChange?.(value)}>{t(value === "files" ? "workspaceFiles" : "rightPanelTask")}</button>)}
+		</div>}
+		<WorkspacePanes split={split} filesId={`${tabId}-files`} files={filesPane} tasks={tasksPane} />
 			{widgets.filter((w) => w.lines.length > 0).length > 0 && (
 				<div className="panel-widgets">
 					{widgets

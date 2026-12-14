@@ -1,6 +1,7 @@
 // A provider response is held until the UI and OMP agree the parent yielded.
 // The scheduler, delivery, child transcript and on-disk restoration are native.
 import assert from "node:assert/strict";
+import { leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { offlineCase } from "./lib/omp-suite.mjs";
 import { call, nonce } from "./lib/omp-case-utils.mjs";
 
@@ -30,8 +31,7 @@ await offlineCase("background", async c => {
 		await running.locator(".execution-agent").filter({ hasText: "Running" }).waitFor();
 		await running.locator(".execution-job").click();
 		await page.locator(".activity-job:focus").filter({ hasText: "Running in background" }).waitFor();
-		await page.keyboard.press("Escape");
-		await page.locator(".omp-activity").waitFor({ state: "detached" });
+		await leaveTaskPanel(page);
 		await page.locator(".msg-assistant").filter({ hasText: "Waiting for job" }).waitFor();
 	} finally {
 		gate.resolve();
@@ -53,8 +53,7 @@ await offlineCase("background", async c => {
 		await child.filter({ hasText: "Completed" }).waitFor();
 		assert.equal(await child.getByRole("button", { name: "Steer agent" }).count(), 0);
 		await child.locator(".omp-subagent-msg").filter({ hasText: proof }).waitFor({ timeout: 4500 });
-		await page.keyboard.press("Escape");
-		await page.locator(".omp-activity").waitFor({ state: "detached" });
+		await leaveTaskPanel(page);
 		await action.locator(".execution-job").filter({ hasText: "Completed" }).click();
 		const job = page.locator(".activity-job:focus").filter({ hasText: "Completed" });
 		await job.getByRole("button", { name: "Back to chat" }).click();

@@ -1,4 +1,5 @@
-import { ChatDisclosure, SearchReveal } from "./ChatDisclosure";
+import { OmpInteractive } from "./OmpInteractive";
+import { ChatDisclosure, ChatFollowing, SearchReveal } from "./ChatDisclosure";
 import { TurnLinks, useReviewTurns } from "../changes-context";
 import { buildTranscript, streamTranscript } from "../chat-transcript";
 import { useTranscriptViewport } from "./use-transcript-viewport";
@@ -146,9 +147,13 @@ function Conversation({ state, connected = true, silenceNotified = false, liveOu
 		return byOwner;
 	}, [turns, history, repeatedErrors, state.isStreaming, state.wiki]);
 	const current = model.current;
+	// A completed tool does not end the run. Only the unbroken tail can still
+	// absorb the next thought or call, even when its owner is an older message.
+	const interaction = state.omp?.interactive;
+	const continuing = state.isStreaming && !interaction?.review && !interaction?.panel ? model.tail : undefined;
 	const lastId = current.lastReply?.id;
 	const lastOwner = lastId && (model.owners.get(lastId) ?? repeatedErrors.hidden.get(lastId) ?? lastId);
-	const interactive = !state.isStreaming && connected && !state.tree?.verifying && !state.tree?.busy && !state.tree?.externallyModified;
+	const interactive = !state.isStreaming && !state.omp?.interactive && connected && !state.tree?.verifying && !state.tree?.busy && !state.tree?.externallyModified;
 	const visibleTimeline = state.streamingMessage?.content.length && !history.parts.has(state.streamingMessage.id)
 		? [...timeline, { kind: "message" as const, message: state.streamingMessage, index: state.messages.length }] : timeline;
 	// All user questions of the current conversation — the source for the
@@ -172,16 +177,16 @@ function Conversation({ state, connected = true, silenceNotified = false, liveOu
 	}, [questions]);
 
 	const {
-		choices, reveal, scrollRef, endRef, farFromBottom, scrollToBottom, searchOpen, closeSearch, ensureExpanded,
+		choices, reveal, following, scrollRef, endRef, farFromBottom, scrollToBottom, searchOpen, closeSearch, ensureExpanded,
 		onScroll, onWheelCapture, onPointerDown, onTouchStart, onTouchMove, storeHeight, attachEl, heightsRef,
 		jumpTo, virtualOn, alwaysSet, pinned, hidden, activeIdx, positionedQuestions, markerGroups, railRef, navOpen, setNavOpen, many,
-	} = useTranscriptViewport(state, messages, questions, liveOutputs, model.owners, model.toolOwners, repeatedErrors.hidden);
+	} = useTranscriptViewport(state, messages, questions, liveOutputs, model.owners, model.toolOwners, repeatedErrors.hidden, lastOwner);
 
 	return (
-		<ChatDisclosure.Provider value={choices}><SearchReveal.Provider value={reveal}>
+		<ChatDisclosure.Provider value={choices}><SearchReveal.Provider value={reveal}><ChatFollowing.Provider value={following}>
 		<div className="messages-wrap">
 			<div className="messages normal-chat-tools" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
-				{timeline.length === 0 && !state.streamingMessage && (
+				{timeline.length === 0 && !state.streamingMessage && !state.omp?.interactive && (
 					<div className="empty-state">
 						<div className="empty-logo-wrap"><BrandWordmark /></div>
 						<WelcomeMotto />
@@ -229,6 +234,7 @@ function Conversation({ state, connected = true, silenceNotified = false, liveOu
 							<TurnLinks turn={review}>
 								<Message message={m} parts={parts} live={live} connected={connected}
 									turnId={user?.id} latestWork={turn?.lastWork} currentTurn={currentTurn && !state.wiki}
+									continuingWork={continuing?.owner === m.id ? continuing.key : undefined}
 									todos={currentTurn ? state.omp?.activity?.todos ?? turn?.todos : turn?.todos}
 									agents={currentTurn ? state.omp?.activity?.agents : undefined}
 									agentOwners={currentTurn ? model.agentOwners : undefined}
@@ -264,6 +270,7 @@ function Conversation({ state, connected = true, silenceNotified = false, liveOu
 						<span className="pending-echo-tag" role="status">{t("sending")}</span>
 					</div>
 				)}
+				{state.omp?.interactive && !state.wiki && <OmpInteractive session={state.omp.interactive} conversationId={state.conversationId} connected={connected} />}
 				{/* 贴底跟随的探测哨兵：被挤出视口即内容变高（见 IntersectionObserver）。 */}
 				<div className="messages-end" ref={endRef} aria-hidden="true" />
 
@@ -323,6 +330,6 @@ function Conversation({ state, connected = true, silenceNotified = false, liveOu
 				</div>
 			)}
 		</div>
-		</SearchReveal.Provider></ChatDisclosure.Provider>
+		</ChatFollowing.Provider></SearchReveal.Provider></ChatDisclosure.Provider>
 	);
 }

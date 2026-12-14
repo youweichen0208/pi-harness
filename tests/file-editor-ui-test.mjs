@@ -64,9 +64,12 @@ try {
 	await page.locator(".project-item.active").waitFor();
 	assert.equal(await page.locator('.unified-nav [data-nav-id=chat]').getAttribute('aria-current'), 'page');
 	const toggle = page.locator(".workspace-files-toggle");
+	const tasks = page.locator(".workspace-tasks-toggle");
+	await tasks.click();
+	assert.equal(await tasks.getAttribute("aria-expanded"), "true");
 	await toggle.click();
-	assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-	await toggle.click();
+	assert.equal(await toggle.getAttribute("aria-expanded"), "true");
+	assert.equal(await tasks.getAttribute("aria-expanded"), "true", "focusing files keeps tasks visible");
 	await page.locator(".panel-right").waitFor();
 	const drawerWidth = Math.round((await page.locator(".drawer-right").boundingBox()).width);
 	await page.locator(".file-dir-main", { hasText: "sub" }).click();
@@ -124,6 +127,7 @@ try {
 	assert.equal(readFileSync(join(cwd, "sub/note.txt"), "utf8"), "retained draft");
 	await page.locator(".fp-back").click();
 	await page.locator(".file-name", { hasText: "note.txt" }).waitFor();
+	await page.locator(".activity-panel:visible").waitFor();
 	assert.equal(await page.locator(".file-dir-main", { hasText: "sub" }).evaluate((node) => node.closest('[role="treeitem"]').getAttribute("aria-expanded")), "true");
 
 	console.log("✓ conflict, failed save retains draft, cancel departure, explicit overwrite, directory restoration");

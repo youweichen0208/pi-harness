@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { FiChevronRight } from "react-icons/fi";
 import { useT } from "../i18n";
 import { splitFrontmatter } from "../read-presentation";
 import { Markdown } from "./Markdown";
@@ -16,7 +17,7 @@ export function SkillReadPreview({ path, source, raw, full }: { path: string; so
 	const parts = path.split(/[\\/]/).filter(Boolean);
 	const filename = parts.pop();
 	const skillsIndex = parts.map(part => part.toLowerCase()).lastIndexOf("skills");
-	const breadcrumb = parts.slice(skillsIndex < 0 ? -1 : skillsIndex).join(" / ");
+	const breadcrumb = path.startsWith("skill://") ? path : parts.slice(skillsIndex < 0 ? -1 : skillsIndex).join(" / ");
 	const { fields, body } = splitFrontmatter(source);
 
 	useLayoutEffect(() => {
@@ -33,7 +34,7 @@ export function SkillReadPreview({ path, source, raw, full }: { path: string; so
 		<div className="skill-preview-body">
 			<div className="skill-preview-path"><CopyButton text={path} description={t("skillCopyPath") + " · " + path}>{breadcrumb || filename}</CopyButton></div>
 			{!raw && fields.length > 0 && <details className="skill-preview-meta" open={full || undefined}>
-				<summary>{t("skillMetadataCount", { n: fields.length })}</summary>
+				<summary><FiChevronRight aria-hidden="true" />{t("skillMetadataCount", { n: fields.length })}</summary>
 				<dl className="toolcall-frontmatter">{fields.map(({ name, value }, i) => <div key={i}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
 			</details>}
 			<div className="skill-preview-clip" style={{ maxHeight: full || expanded ? undefined : collapsedHeight }}>

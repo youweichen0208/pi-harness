@@ -64,7 +64,9 @@ export function Dropdown({
 	}, [open, onOpenChange, keyboardNavigation]);
 
 	useEffect(() => {
-		if (open && keyboardNavigation) ref.current?.querySelector<HTMLButtonElement>(".dd-item:not(:disabled)")?.focus();
+		if (!open || !keyboardNavigation) return;
+		const current = ref.current?.querySelector<HTMLButtonElement>('.dd-item[aria-current="true"]:not(:disabled)');
+		(current ?? ref.current?.querySelector<HTMLButtonElement>(".dd-item:not(:disabled)"))?.focus();
 	}, [open, keyboardNavigation]);
 
 	return (

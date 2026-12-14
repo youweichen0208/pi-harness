@@ -21,6 +21,7 @@ import {
 	sniffImageMime,
 } from "./text-sniff.js";
 import { saveUpload, uploadsRoot } from "./uploads.js";
+import { MAX_UPLOAD_BYTES, uploadAudioType, uploadFileName } from "./upload-types.js";
 
 /** Keep the outer fence longer than every backtick run in the frozen content. */
 function inlineFile(path: string, text: string, lines?: string): string {
@@ -90,7 +91,7 @@ export async function buildAttachmentMessages(
 		wirePath: string,
 		buf: Buffer,
 	): void => {
-		if (buf.length <= MAX_INLINE_BYTES && looksLikeText(buf)) {
+		if (!uploadAudioType(wirePath) && buf.length <= MAX_INLINE_BYTES && looksLikeText(buf)) {
 			const lines = countLines(buf);
 			out.push({
 				message: {
@@ -237,7 +238,6 @@ export async function buildAttachmentMessages(
 		// reference.
 		if (att.fileData) {
 			const buf = Buffer.from(att.fileData, "base64");
-			const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 			if (buf.length === 0) {
 				ctx.emit({
 					type: "notice",
@@ -257,11 +257,9 @@ export async function buildAttachmentMessages(
 			// Uploaded files live in a GLOBAL per-user dir (not inside the project
 			// or the per-client session store) so browsing a repo never picks up
 			// uploaded junk: <dataDir>/uploads/<clientId>/（保留期自动清理，见 uploads.ts）。
-			const { abs, displayName: safeName } = saveUpload(
-				ctx.clientId,
-				att.name ?? "file",
-				buf,
-			);
+			const name = att.name ?? "file";
+			const uploadName = uploadFileName(name, att.mimeType);
+			const { abs, displayName: safeName } = saveUpload(ctx.clientId, uploadName, buf);
 			// Wire format: forward-slash absolute path (the read tool accepts
 			// absolute paths; Windows uses "C:/..." — safe inside the XML-ish tag).
 			const wirePath = abs.split(sep).join("/");

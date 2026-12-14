@@ -126,5 +126,8 @@ describe("OMP message & thinking projection", () => {
 		expect(projectThinkingStatus({ thinkingLevel: "medium", thinkingLevels: ["off", "low", "medium", "high"] }, { reasoning: true })).toEqual({ mode: "level", level: "medium" });
 		expect(projectThinkingStatus({ thinkingLevel: "high", thinkingLevels: ["off", "high"] }, { reasoning: true })).toEqual({ mode: "single", level: "high" });
 		expect(projectThinkingStatus({ thinkingLevel: "off", thinkingLevels: [] }, { reasoning: false })).toBeNull();
+		// OMP clears an incompatible Persistent selection when a new model has no explicit default.
+		expect(projectThinkingStatus({ thinkingLevels: ["off", "auto", "low", "high"] }, { reasoning: true })).toEqual({ mode: "level", level: "off" });
+		expect(projectThinkingStatus({ thinkingLevels: [] }, { reasoning: true })).toBeNull();
 	});
 });

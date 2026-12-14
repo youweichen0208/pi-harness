@@ -64,8 +64,22 @@ try {
 	// 1) 停在底部：每帧新内容都把视口带到最新（高度变高、距离为 0）。
 	const initial = await scrollState(page);
 	assert.equal(initial.distance, 0, '挂载后就在底部');
+	// Sample every committed preview, including between a React commit and
+	// the next animation frame. A final snapshot alone can miss a one-line lag.
+	await page.evaluate(() => {
+		const root = document.querySelector(".messages");
+		const distances = [];
+		const observer = new MutationObserver(() => queueMicrotask(() => {
+			distances.push(Math.round(root.scrollHeight - root.scrollTop - root.clientHeight));
+		}));
+		observer.observe(root.querySelector('[data-msg-id="live"] .msg-text'), { childList: true, subtree: true, characterData: true });
+		window.stopMeasuringTail = () => { observer.disconnect(); return distances; };
+	});
 	await streamFrames(3);
 	const followed = await scrollState(page);
+	const distances = await page.evaluate(() => window.stopMeasuringTail());
+	assert(distances.length > 0, "the live preview must have grown");
+	assert.equal(Math.max(...distances), 0, "the viewport must already follow each committed preview");
 	assert(followed.height > initial.height, '流式内容确实变高了');
 	assert.equal(followed.distance, 0, '停在底部时跟随流式内容');
 

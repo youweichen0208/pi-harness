@@ -48,12 +48,14 @@ it("pushes command metadata only from the active chat and keeps inactive updates
 	}, () => {});
 	try {
 		update(1, "skill:inactive");
-		expect(chat.commands.map(command => command.name)).toEqual(["skill:inactive", "alias"]);
+		expect(chat.commands.filter(command => !command.route).map(command => command.name)).toEqual(["skill:inactive", "alias"]);
+		expect(chat.commands.filter(command => command.name === "plan")).toMatchObject([{ route: "interactive" }]);
 		expect(emit).not.toHaveBeenCalled();
 		active = true;
 		update(2, "skill:active");
 		expect(emit).toHaveBeenCalledExactlyOnceWith({ type: "slash_commands", commands: chat.commands });
-		expect(chat.commands.map(command => command.name)).toEqual(["skill:active", "alias"]);
+		expect(chat.commands.filter(command => !command.route).map(command => command.name)).toEqual(["skill:active", "alias"]);
+		expect(chat.commands.filter(command => command.name === "plan")).toHaveLength(1);
 	} finally {
 		await chat.close();
 		await fx.cleanup();

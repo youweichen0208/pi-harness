@@ -25,6 +25,17 @@
  * Pure and dependency-free (unit-tested from tsconfig.tests.json).
  */
 
+const graphemes = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : undefined;
+
+/** Cut at a grapheme boundary, including joined emoji and combining marks. */
+export function streamPrefix(text: string, end: number) {
+	if (end >= text.length) return text;
+	if (end <= 0) return "";
+	const last = graphemes?.segment(text).containing(end - 1);
+	if (last) return text.slice(0, last.index + last.segment.length);
+	return text.slice(0, (text.codePointAt(end - 1) ?? 0) > 0xffff ? end + 1 : end);
+}
+
 export interface StreamSegments {
 	/** Complete blocks — render once via memoized Markdown, keyed by index. */
 	frozen: string[];
@@ -72,7 +83,13 @@ export function segmentStream(text: string): StreamSegments {
 		}
 
 		const marker = fenceMarker(line);
-		if (marker && !isBlank(line)) {
+		if (marker) {
+			// A fence can follow prose without an intervening blank line.
+			// Keep the paragraph visible while the plain code preview grows.
+			if (current.length) {
+				frozen.push(current.join("\n"));
+				current = [];
+			}
 			fence = marker;
 			current.push(line);
 			continue;

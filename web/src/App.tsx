@@ -1,3 +1,5 @@
+import { readUploadBase64 } from "./file-upload";
+import { MAX_UPLOAD_BYTES } from "../../server/upload-types.js";
 import { LoadingIndicator } from "./components/LoadingIndicator";
 import { CodeWorkspace } from "./components/CodeWorkspace";
 import { langFromPath } from "./hljs-lite";
@@ -811,9 +813,7 @@ export function App() {
 			localStorage.setItem("pi-harness:editor-share", String(share));
 		}
 	}, []);
-	// Mobile: which side panel is open as a drawer (null = both closed).
-	const [filesCollapsed, setFilesCollapsed] = useState(false);
-
+	// The desktop dock is permanent. Only overlays need an open/closed state.
 	const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
 	const [isMobile, setIsMobile] = useState(
 		() => window.matchMedia("(max-width: 768px)").matches,
@@ -853,43 +853,56 @@ export function App() {
 	// Nodes keep the file tree docked instead of the editor split.
 	const inlinePreviewHere = inlinePreview && view === "chat";
 	const filesOverlay = !inlinePreviewHere && filesOverlayForChat;
-	const [activityTarget, setActivityTarget] = useState<ActivityTarget>();
+	type PanelTarget = ActivityTarget | { conversationId: string; section: "files" };
+	const [panelTarget, setPanelTarget] = useState<PanelTarget>();
 	const activityId = conversationState?.conversationId;
-	const activeTask = activityTarget?.conversationId === chat.activeConversationId ? activityTarget : undefined;
+	const activeTask = panelTarget?.conversationId === activityId && panelTarget?.section !== "files" ? panelTarget : undefined;
+	const panelVisible = !notesOpen && !scratchOpen && !browserOpen && !inlinePreviewHere && !changesOpen && (!filesOverlay || drawer === "right");
 	const selectRightTab = useCallback((tab: "files" | "task") => {
-		setActivityTarget(tab === "task" && activityId ? { conversationId: activityId } : undefined);
+		setPanelTarget(tab === "task" && activityId ? { conversationId: activityId } : undefined);
 	}, [activityId]);
+	const closeTaskDrawer = useCallback(() => { if (filesOverlay) setDrawer(null); }, [filesOverlay]);
 	const wasOverlay = useRef(filesOverlayForChat);
 	useLayoutEffect(() => {
 		if (wasOverlay.current === filesOverlayForChat) return;
 		wasOverlay.current = filesOverlayForChat;
-		// Keep an active task open across the dock/drawer breakpoint, including
-		// a side-question draft or an expanded agent record.
-		const keepTask = activityTarget && activityTarget.conversationId === activityId
-			&& view === "chat" && !filesCollapsed && !inlinePreviewHere && !changesOpen && !browserOpen;
+		// Preserve an explicit task visit across the breakpoint; the passive
+		// desktop dock must not open a drawer over the conversation on resize.
+		const keepTask = activeTask && !notesOpen && !scratchOpen && !inlinePreviewHere && !changesOpen && !browserOpen;
 		setDrawer(current => filesOverlayForChat && keepTask ? "right" : current === "right" ? null : current);
-	}, [filesOverlayForChat, activityTarget, activityId, view, filesCollapsed, inlinePreviewHere, changesOpen, browserOpen]);
+	}, [filesOverlayForChat, activeTask, notesOpen, scratchOpen, inlinePreviewHere, changesOpen, browserOpen]);
 	useEffect(() => {
-		setActivityTarget(undefined);
+		setPanelTarget(undefined);
 	}, [activityId]);
+	const visitPanel = useCallback((target: PanelTarget) => {
+		const show = () => {
+			setContentMode("workspace");
+			setBrowserOwner(undefined);
+			if (view === "chat") setPreviewFile(null);
+			setDrawer(filesOverlayForChat ? "right" : null);
+			setPanelTarget(target);
+		};
+		if (view === "chat" && fileGuard.current) fileGuard.current(show);
+		else show();
+	}, [filesOverlayForChat, view]);
 	useEffect(() => {
 		if (switching || !activityId || conversationState?.wiki || isWikiWindow || view === "wiki") return;
 		const showActivity = (event: Event) => {
 			const target = (event as CustomEvent<ActivityTarget>).detail;
 			if (target?.conversationId && target.conversationId !== activityId) return;
-			const show = () => {
-				setBrowserOwner(undefined);
-				setPreviewFile(null);
-				setFilesCollapsed(false);
-				setDrawer(filesOverlayForChat ? "right" : null);
-				setActivityTarget({ conversationId: activityId, section: target?.section ?? "session", agentId: target?.agentId, jobId: target?.jobId });
-			};
-			if (fileGuard.current) fileGuard.current(show);
-			else show();
+			visitPanel({ conversationId: activityId, section: target?.section ?? "session", agentId: target?.agentId, jobId: target?.jobId });
 		};
 		window.addEventListener("omp_activity_open", showActivity);
 		return () => window.removeEventListener("omp_activity_open", showActivity);
-	}, [activityId, switching, conversationState?.wiki, filesOverlayForChat, isWikiWindow, view]);
+	}, [activityId, switching, conversationState?.wiki, isWikiWindow, view, visitPanel]);
+	useLayoutEffect(() => {
+		if (panelTarget?.section !== "files" || panelTarget.conversationId !== activityId || !panelVisible || filesOverlay) return;
+		const tree = document.querySelector(".workspace-file-panel [role=tree]");
+		const row = tree?.querySelector<HTMLButtonElement>('[aria-current="page"]') ?? tree?.querySelector<HTMLButtonElement>(".tree-root");
+		row?.focus({ preventScroll: true });
+		row?.scrollIntoView({ block: "nearest" });
+		setPanelTarget(undefined);
+	}, [activityId, panelTarget, panelVisible, filesOverlay]);
 	const attach = useCallback((
 		path: string,
 		name: string,
@@ -1001,6 +1014,7 @@ export function App() {
 	const [setupDismissed, setSetupDismissed] = useState(false);
 	// Custom model config panel (model dropdown → 管理模型).
 	const [manageModelsOpen, setManageModelsOpen] = useState(false);
+	const [manageProvider, setManageProvider] = useState<string>();
 	// Settings panel (system prompt / skills / extensions / presets).
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [settingsInitialTab, setSettingsInitialTab] = useState<"prompt" | "runtime" | "appearance">("runtime");
@@ -1138,6 +1152,7 @@ export function App() {
 			const next = [...previous];
 			for (const item of restored) {
 				if (!next.some(a => a.path === item.path && a.mode === item.mode && a.lines?.start === item.lines?.start && a.lines?.end === item.lines?.end
+					&& a.audioRef?.id === item.audioRef?.id && a.audioRef?.messageId === item.audioRef?.messageId
 					&& a.imageData === item.imageData && a.fileData === item.fileData && a.uploadPath === item.uploadPath
 					&& a.nativeRef?.entryId === item.nativeRef?.entryId && a.nativeRef?.index === item.nativeRef?.index && a.name === item.name)) next.push(item);
 			}
@@ -1225,8 +1240,6 @@ export function App() {
 	};
 
 	// -- dropped / uploaded files (any type, no workspace path) ---------------
-	/** Keep in sync with MAX_UPLOAD_BYTES in agent-service.ts. */
-	const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
 	const uploadId = useRef(0);
 	const attachLocalFile = async (f: File, owner: string, reservedKey?: string) => {
 		if (f.size > MAX_UPLOAD_BYTES) {
@@ -1238,13 +1251,7 @@ export function App() {
 		}
 		let base64: string;
 		try {
-			const dataUrl = await new Promise<string>((res, rej) => {
-				const r = new FileReader();
-				r.onload = () => res(r.result as string);
-				r.onerror = () => rej(r.error ?? new Error("read failed"));
-				r.readAsDataURL(f);
-			});
-			base64 = dataUrl.replace(/^data:[^;]*;base64,/, "");
+			base64 = await readUploadBase64(f);
 		} catch {
 			pushNotice("error", t("fileLoadFailed", { name: f.name }));
 			return;
@@ -1304,8 +1311,8 @@ export function App() {
 	// Stable callbacks for memoized panels (LeftPanel/RightPanel/ChatInput/
 	// GoalBar skip re-render while tokens stream in — inline closures here
 	// would break their shallow prop comparison every render).
-	const openManageModels = useCallback(() => {
-		const open = () => { setWikiFileRequest(null); setManageModelsOpen(true); };
+	const openManageModels = useCallback((provider?: string) => {
+		const open = () => { setWikiFileRequest(null); setManageProvider(provider); setManageModelsOpen(true); };
 		if (wikiGuard.current) wikiGuard.current(open); else open();
 	}, []);
 	const clearAttachments = useCallback((conversationId: string, sent: PendingAttachment[]) => {
@@ -1424,7 +1431,7 @@ export function App() {
 		// drop attaches. The plain preventDefault used to merely stop the browser
 		// navigating away; children with their own handlers (input bar / edit
 		// composer) call stopPropagation and keep priority.
-		<ChangesProvider activityTarget={activityTarget} conversationId={conversationState?.conversationId ?? ""} turns={turns} active={view === "chat"} onOpenChange={onChangesOpen}><PlaygroundProvider value={playgroundHost}><div
+		<ChangesProvider panelTarget={panelTarget} conversationId={conversationState?.conversationId ?? ""} turns={turns} active={view === "chat"} onOpenChange={onChangesOpen}><PlaygroundProvider value={playgroundHost}><div
 			className={`app design-workspace dual-navigation ${notesOpen || scratchOpen ? "notes-open" : ""} ${view === "wiki" ? "wiki-mode" : ""} ${changesOpen && view === "chat" ? "changes-open" : ""} ${leftCollapsed ? "left-collapsed" : ""} ${inlinePreview && view === "chat" ? "document-open" : ""}`}
 			style={{ "--left-w": `${visibleLeftWidth}px`, "--right-w": `${visibleRightWidth}px` } as CSSProperties}
 			onDragOver={(e) => {
@@ -1514,7 +1521,8 @@ export function App() {
 					leftCollapsed={leftCollapsed}
 					hideSettingsFallback={navigationLocked && !isMobile}
 					browserOpen={browserOpen}
-					filesOpen={!browserOpen && (filesOverlay ? drawer === "right" : !filesCollapsed || inlinePreview)}
+					filesOpen={panelVisible && (!filesOverlay || !activeTask)}
+					tasksOpen={panelVisible && (!filesOverlay || !!activeTask)}
 					gitChangeCount={workspaceScm.files.length}
 					chat={chat}
 					send={send}
@@ -1536,23 +1544,17 @@ export function App() {
 						const changeView = () => { setView(v); setDrawer(null); };
 						changeView();
 					}}
-					onOpenPanel={(side) => {
-						if (side === "right") { setContentMode("workspace"); setView("chat"); }
-						if (side === "right" && browserOpen) {
-							setBrowserOwner(undefined);
-							setFilesCollapsed(false);
-							setDrawer(filesOverlay ? "right" : null);
+					onOpenPanel={side => {
+						if (side !== "left") {
+							visitPanel({ conversationId: activityId ?? "", section: side === "tasks" ? "todos" : "files" });
 							return;
 						}
-						if (side === "left" && navigationLocked) return;
-						if (side === "left" && !isNarrow) {
+						if (navigationLocked) return;
+						if (isNarrow) setDrawer(value => value === "left" ? null : "left");
+						else {
 							setDrawer(null);
 							changesLeftRestore.current = null;
-							setLeftCollapsed((value) => { if (view !== "terminal") localStorage.setItem("pi-left-collapsed", String(!value)); return !value; });
-						} else if (side === "right" && !filesOverlay && !inlinePreview) setFilesCollapsed((value) => !value);
-						else {
-							if (side === "right") setFilesCollapsed(false);
-							setDrawer((value) => value === side ? null : side);
+							setLeftCollapsed(value => { localStorage.setItem("pi-left-collapsed", String(!value)); return !value; });
 						}
 					}}
 					onManageModels={() => setManageModelsOpen(true)}
@@ -1626,7 +1628,11 @@ export function App() {
 							{/* 扩展问卷：非模态内联面板，插在输入框上方，对话内容保持可见 */}
 							{chat.dialog && <Dialog dialog={chat.dialog} send={send} />}
 							<ChatInput
-								continueShortcuts={conversationState?.omp?.continueShortcuts?.join("")}
+								sessions={chat.sessions}
+								sessionFile={conversationState?.sessionFile}
+								interactive={conversationState?.omp?.interactive}
+								hasGoal={["active","paused"].includes(conversationState?.omp?.activity?.goal?.status ?? "")}
+								continueShortcuts={!conversationState?.omp?.interactive ? conversationState?.omp?.continueShortcuts?.join("") : undefined}
 								bashRunning={conversationState?.omp?.bashRunning}
 								ompReady={!!conversationState?.omp?.ready && !conversationState.omp.tui && !switching}
 								desktopAudio={conversationState?.omp?.desktopAudio}
@@ -1634,7 +1640,7 @@ export function App() {
 								tokensPerSecond={conversationState?.omp?.tokensPerSecond}
 								usageLimit={conversationState?.omp?.usageLimit}
 								remoteNode={view === "chat" && !switching && !wikiFileRequest && !chat.state?.wiki
-									&& chat.state?.omp?.ready && !chat.state.omp.tui && chat.state.conversationId === chat.activeConversationId
+									&& chat.state?.omp?.ready && !chat.state.omp.tui && !chat.state.omp.interactive && chat.state.conversationId === chat.activeConversationId
 									&& conversationState?.sessionId === chat.state.sessionId ? {
 										revision: chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp,
 										onOpenWorkbench: () => setView("nodes"),
@@ -1738,18 +1744,19 @@ export function App() {
 					{/* The file column is a sibling of the view panes so Terminal, Git and
 					    Nodes keep it. The inline editor split stays conversation-only. */}
 					{view !== "wiki" && !(browserOpen && browserOwner) && <>
-						{!isMobile && !filesOverlay && (!filesCollapsed || inlinePreviewHere) && (
+						{!isMobile && !filesOverlay && (
 							<ResizeHandle side={inlinePreviewHere ? "editor" : "right"} width={inlinePreviewHere ? 480 : visibleRightWidth} onResize={inlinePreviewHere ? resizeEditor : resizeRight} onReset={inlinePreviewHere ? () => { setEditorShare(0.45); localStorage.setItem("pi-harness:editor-share", "0.45"); } : undefined} />
 						)}
 						<FluidDrawer side="right" onOpen={() => setDrawer("right")} open={drawer === "right"} overlay={filesOverlay} label={t(activeTask ? "rightPanelTask" : "workspaceFiles")} onClose={() => setDrawer(null)}
-							className={`panel-drawer drawer-right ${inlinePreviewHere ? "preview-open" : ""} ${filesCollapsed && !inlinePreviewHere ? "files-collapsed" : ""} ${drawer === "right" ? "open" : ""}`}
+							className={`panel-drawer drawer-right ${inlinePreviewHere ? "preview-open" : ""} ${drawer === "right" ? "open" : ""}`}
 						>
 							<div className="file-list-host" hidden={inlinePreviewHere}>
 								<RightPanel
 									inlineFilePaths={inlineFilePaths}
 									onRemoveInlineFiles={removeInlineFiles}
 									onSearchFiles={openFileSearch}
-									active={!codePreview && !filesCollapsed && !inlinePreviewHere && !switching && (!filesOverlay || drawer === "right")}
+									docked={!filesOverlay}
+									active={!codePreview && panelVisible && !switching}
 									send={send}
 									files={chat.files}
 									changed={workspaceScm.files}
@@ -1761,7 +1768,7 @@ export function App() {
 									activityState={conversationState}
 									activityTarget={activeTask}
 									onTabChange={selectRightTab}
-									onCloseActivity={() => { if (filesOverlay) setDrawer(null); }}
+									onCloseActivity={closeTaskDrawer}
 									connected={chat.ready && !switching}
 									promptResult={chat.promptResult}
 									isStreaming={conversationState?.isStreaming}
@@ -1809,7 +1816,7 @@ export function App() {
 
 			{chat.state?.omp?.tui === "active" && <OmpTui id={chat.state.conversationId} send={send} />}
 			{chat.ready && chat.state?.omp && (manageModelsOpen || chat.state.omp.needsModel && !setupDismissed) &&
-				<OmpSetupModal state={chat.state} accounts={chat.accounts} send={send} close={() => { setSetupDismissed(true); setManageModelsOpen(false); }} />}
+				<OmpSetupModal state={chat.state} initialProvider={manageProvider} accounts={chat.accounts} send={send} close={() => { setSetupDismissed(true); setManageProvider(undefined); setManageModelsOpen(false); }} />}
 			<SessionTreeWorkbench state={conversationState} connected={chat.ready} send={send} />
 			{settingsOpen && (
 				<SettingsModal

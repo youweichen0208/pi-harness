@@ -779,7 +779,7 @@ export function useChat() {
 			switch (msg.type) {
 				case "playground_chat_state": case "playground_chat_result": case "playground_chat_error":
 					playgroundChatEvent(msg); break;
-				case "omp_activity_open": case "omp_btw_history": case "omp_subagent_transcript": case "omp_last_assistant_result": case "omp_prediction_result": case "omp_audio_event": case "logout_accounts": case "omp_model_picker_result":
+				case "omp_interaction_result": case "omp_session_preview_result": case "omp_activity_open": case "omp_btw_history": case "omp_subagent_transcript": case "omp_last_assistant_result": case "omp_prediction_result": case "omp_audio_event": case "logout_accounts": case "omp_model_picker_result":
 					window.dispatchEvent(new CustomEvent(msg.type, { detail: msg })); break;
 				case "omp_tui_output": window.dispatchEvent(new CustomEvent("omp-tui-output", { detail: msg })); break;
 				case "node_event":

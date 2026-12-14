@@ -5,7 +5,11 @@ import { createHash, X509Certificate } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 
+const { values: { tag: requestedTag } } = parseArgs({ options: { tag: { type: "string" } } });
+const stableTag = /^v\d+\.\d+\.\d+$/;
+if (requestedTag !== undefined) assert.match(requestedTag, stableTag, "Expected --tag vMAJOR.MINOR.PATCH");
 const api = "https://api.github.com/repos/can1357/oh-my-pi";
 const publisher = "5E:1D:D8:0C:FE:02:F0:2E:35:E0:C0:27:0B:A4:0C:8C:8B:CC:4E:51:E9:A9:66:D0:FB:3D:10:9F:E1:C3:1A:6E";
 const targets = ["darwin-arm64", "darwin-x64", "windows-x64", "windows-arm64", "linux-x64", "linux-arm64", "linux-musl-x64", "linux-musl-arm64"];
@@ -15,9 +19,10 @@ const json = url => JSON.parse(download(url));
 const digest = bytes => createHash("sha256").update(bytes).digest("hex");
 const dir = mkdtempSync(join(tmpdir(), "omp-release-"));
 try {
-	const release = json(api + "/releases/latest");
+	const release = json(api + (requestedTag ? "/releases/tags/" + requestedTag : "/releases/latest"));
 	const tag = release.tag_name;
-	assert.match(tag, /^v\d+\.\d+\.\d+$/);
+	assert.match(tag, stableTag);
+	if (requestedTag) assert.equal(tag, requestedTag);
 	assert.equal(release.draft || release.prerelease, false);
 	const commit = json(api + "/commits/" + tag).sha;
 	assert.match(commit, /^[a-f0-9]{40}$/);

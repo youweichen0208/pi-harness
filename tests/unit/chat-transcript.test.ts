@@ -82,6 +82,17 @@ describe("native transcript", () => {
 		] as UiMessage[]) expect(buildTranscript([call("a"), separator, call("b")]).owners.has("b")).toBe(false);
 		expect(buildTranscript([call("a"), call("b")], new Set([1])).owners.size).toBe(0);
 	});
+	it("closes planning work at a proposal or the end of the archived context", () => {
+		const proposal = { ...call("p"), content: [{ ...call("p").content[0], name: "propose" }] };
+		const planning = [call("a"), result("a"), proposal, result("p")];
+		const review = buildTranscript(planning);
+		expect(review.tail).toBeUndefined();
+		expect(work(review, "a").actions).toHaveLength(2);
+		expect(streamTranscript(review, call("after")).owners.has("after")).toBe(false);
+		const archived = planning.slice(0, 2).map(m => ({ ...m, archived: true }));
+		expect(buildTranscript(archived).tail).toBeUndefined();
+		expect(buildTranscript([...archived, call("execution")]).owners.has("execution")).toBe(false);
+	});
 	it("only describes recorded file outcomes as edits", () => {
 		const block = { type: "toolCall", id: "write", name: "write", argumentsText: '{"path":"a.ts"}' } as const;
 		const action = { key: "tool:write", index: 0, source: call("a"), block };

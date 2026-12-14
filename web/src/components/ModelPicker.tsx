@@ -30,6 +30,7 @@ interface Props {
 	send: (msg: ModelPickerMsg) => boolean;
 	/** Opens the custom-model config modal (App-level state). */
 	onManageModels: () => void;
+	onOpenPresets?: () => void;
 	/** Compact triggers for narrow toolbars (mobile input row). */
 	compact?: boolean;
 	separateEffort?: boolean;
@@ -68,7 +69,7 @@ function ComposerEffort({ state, send }: { state: NonNullable<Props["state"]>; s
 }
 
 /** Shared model picker and native run settings. */
-export const ModelPicker = memo(function ModelPicker({ state, models, accounts, modelsLoading, send, onManageModels, compact = false, separateEffort = false }: Props) {
+export const ModelPicker = memo(function ModelPicker({ state, models, accounts, modelsLoading, send, onManageModels, onOpenPresets, compact = false, separateEffort = false }: Props) {
 	const t = useT();
 	const warmingHint = useId();
 	const model = state?.model;
@@ -252,6 +253,7 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 										{row.thinkingLevel ? <span className="dd-model-badge">{row.thinkingLevel}</span>
 											: meta?.reasoning && <span className="dd-model-badge">{t("reasoning")}</span>}
 										{meta?.vision && <span className="dd-model-badge">{t("vision")}</span>}
+										{meta?.audio && <span className="dd-model-badge">{t("audioInput")}</span>}
 										{row.overContext && <span className="dd-model-badge">{t("ompOverContext")}</span>}
 									</span>
 								</span>
@@ -273,6 +275,8 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 					{runSettings}
 					{/* Fixed footer — refresh / manage never scroll away. */}
 					<div className="dd-footer">
+						{onOpenPresets && <button type="button" className="dd-refresh" title={t("ompPresetHint")}
+							onClick={() => { setModelOpen(false); onOpenPresets(); }}>{t("ompPresets")}</button>}
 						<button
 							type="button"
 							className="dd-refresh"

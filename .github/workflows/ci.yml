@@ -67,6 +67,10 @@ jobs:
           node --test tests/context-session-test.mjs
           node tests/omp-session-controls-test.mjs
           node tests/omp-native-tools-browser-test.mjs
+          node tests/omp-interactive-browser-test.mjs
+          node tests/omp-plan-review-browser-test.mjs
+          node tests/omp-presets-browser-test.mjs
+          node tests/omp-message-audio-browser-test.mjs
           node tests/omp-transcript-browser-test.mjs
           node tests/omp-background-browser-test.mjs
           node tests/omp-operator-browser-test.mjs
@@ -155,6 +159,8 @@ jobs:
           node tests/playground-merged-run-test.mjs
           node tests/notes-body-edit-test.mjs
           node tests/agent-working-ui-test.mjs
+          node tests/chat-motion-browser-test.mjs
+          node tests/chat-autoscroll-browser-test.mjs
           node tests/fluid-interface-browser-test.mjs
           node tests/download-test.mjs
           node tests/image-paste-browser-test.mjs

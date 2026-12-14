@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { readFileSync } from "node:fs";
-import { expandWork, openTool } from "./lib/chat-actions.mjs";
+import { captureClipboard, expandWork, openTool } from "./lib/chat-actions.mjs";
 import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 
 const output = JSON.stringify({
@@ -158,4 +159,147 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["win32", 390, "en", "graphite"]
 	assert(await pending.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "long tool name at " + width);
 	await fits();
 });
-console.log("PASS native extension results, JSON color and download, Wiki isolation, failed calls, jumps, locales and themes");
+await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]], async ({ page, snapshot, sent, lang }) => {
+	const clipboard = await captureClipboard(page);
+	const context = "# Goal\nRead the project without making changes.\n\n# Contract\n- Prioritize evidence\n- Include references";
+	const tasks = ["ServerScout", "WebScout", "DesktopReleaseScout", "TestScout"].map((name, index) => ({
+		agent: "scout", name, solutionSpace: "Read only", tools: ["read", "find"],
+		task: "# Target\n" + "src/components/".repeat(25) + index + "\n\n# Change\n1. Outline the modules\n2. List the tests\n\n# Acceptance\n[Reference](about:blank) ![image](about:blank)",
+	}));
+	const args = { context, tasks };
+	const launch = "Spawned 4 background agents\n\nDetails of all assignments";
+	const [call, result] = pair("batch", "task", args, launch);
+	// Order and role are not identities. A failed child must not hide the launch or attribute failure to its siblings.
+	result.agents = tasks.map(({ name, task }, i) => ({
+		id: name, name: "scout", task, parentToolCallId: "batch", status: i === 2 ? "failed" : "completed",
+	})).reverse();
+	result.jobs = result.agents.map(({ id, status }) => ({ id: "job-" + id, agentId: id, label: id, type: "task", status }));
+	snapshot({ messages: [user, call, result] }, { agents: result.agents, jobs: result.jobs });
+	const card = await openTool(page, "batch");
+	const rows = card.locator(".tool-task");
+	assert.deepEqual(await rows.locator(".tool-task-toggle strong").allTextContents(), tasks.map(item => item.name));
+	assert.equal(await card.locator(".execution-agent").count(), 4);
+	assert.equal(await card.locator(".execution-job").count(), 4);
+	assert.equal(await rows.nth(2).locator(".execution-agent").getAttribute("data-status"), "failed");
+	assert.equal(await card.locator(".execution-output[data-failed], pre:visible").count(), 0);
+	assert(await card.evaluate(el => el.clientHeight < 480 && el.scrollWidth <= el.clientWidth + 1));
+	const first = rows.first();
+	await first.locator(".tool-task-toggle").press("Enter");
+	assert.equal(await first.locator(".tool-task-body li").count(), 2);
+	assert.equal(await first.locator("img, a").count(), 0);
+	assert.match(await first.innerText(), /Read only[\s\S]*read, find/);
+	await card.locator(".tool-context button").press("Space");
+	assert.equal(await card.locator(".tool-context li").count(), 2);
+	await card.locator(".execution-disclosure").click();
+	assert.equal(await card.locator(".tool-task-shortcut").count(), 4);
+	await openTool(page, "batch");
+	await first.locator(".tool-task-body").waitFor();
+	await card.locator(".execution-zoom").click();
+	await page.locator("dialog.execution-reader .tool-context li").first().waitFor();
+	await page.keyboard.press("Escape");
+	await page.locator("dialog.execution-reader").waitFor({ state: "detached" });
+	await first.locator(".tool-task-body").waitFor();
+	await card.locator(".tool-raw summary").click();
+	assert.equal(await card.locator(".tool-raw pre:visible").textContent(), JSON.stringify(args));
+	await card.getByRole("button", { name: lang === "zh" ? "复制参数" : "Copy args", exact: true }).click();
+	assert.equal(await clipboard(), JSON.stringify(args));
+	await card.locator(".tool-raw summary").click();
+	await card.locator(".tool-launch summary").click();
+	assert.equal(await card.locator(".tool-launch pre:visible").textContent(), launch);
+	await card.locator(".execution-controls > .copy-btn").click();
+	assert.equal(await clipboard(), launch);
+	await first.locator(".execution-agent").click();
+	await page.locator(".activity-child[data-agent-id=ServerScout]:focus").waitFor();
+	assert.deepEqual(sent.filter(m => m.type === "omp_activity" && m.action === "transcript").map(m => m.id), ["ServerScout"]);
+	await leaveTaskPanel(page);
+	await first.locator(".execution-job").click();
+	await page.locator(".activity-job:focus").filter({ hasText: "ServerScout" }).waitFor();
+	await leaveTaskPanel(page);
+
+	const params = { options: { limit: 0, disabled: false, cursor: null, filters: ["one", "two"] }, instructions: context };
+	snapshot({ messages: [user, ...pair("custom", "custom_tool", params, "Result")] });
+	const fields = (await openTool(page, "custom")).locator(".toolcall-parameters");
+	await fields.locator(".tool-field-toggle").first().click();
+	assert.deepEqual(await fields.locator("dl dl dd").allTextContents().then(values => values.slice(0, 3)), ["0", "false", "null"]);
+	await fields.locator("dl dl .tool-field-toggle").click();
+	assert.deepEqual(await fields.locator("dl dl dl dd").allTextContents(), ["one", "two"]);
+	const source = fields.locator(".execution-parameter-title [aria-pressed]");
+	await source.click();
+	assert.equal(await fields.locator("pre").textContent(), JSON.stringify(params));
+	await source.click();
+	assert.equal(await fields.locator("pre").count(), 0);
+	const json = ' { "found": 2, "files": [{ "path": "a.ts" }, { "path": "b.ts" }] } ';
+	snapshot({ messages: [user, ...pair("mcp", "mcp__workspace__search", { query: "projects" }, json)] });
+	const mcp = await openTool(page, "mcp");
+	const outputPanel = mcp.locator(".execution-output");
+	assert.equal(await outputPanel.locator("pre").count(), 0);
+	await outputPanel.locator(".tool-field-toggle").click();
+	assert.deepEqual(await outputPanel.locator("dl dl button").allTextContents(), ["a.ts", "b.ts"]);
+	await outputPanel.locator(".execution-parameter-title button").click();
+	await outputPanel.locator(".hljs-attr").first().waitFor();
+	await mcp.locator(".execution-controls .copy-btn").click();
+	assert.equal(await clipboard(), json);
+
+	const items = Array.from({ length: 7 }, (_, i) => ({ content: "Read file " + i, status: "pending" }));
+	const [steps, stepResult] = pair("steps", "todo_write", { phases: [{ name: "Audit", tasks: items }] }, "Updated");
+	snapshot({ messages: [user, steps], isStreaming: true });
+	const checklist = (await openTool(page, "steps")).locator(".tool-steps");
+	assert.equal(await checklist.locator("[data-step]").count(), 5);
+	await checklist.locator(".tool-fields-more").click();
+	assert.equal(await checklist.locator("[data-step]").count(), 7);
+	stepResult.todos = [{ phase: "Revised", text: "Read the index", status: "completed" }];
+	snapshot({ messages: [user, steps, stepResult] });
+	await checklist.locator("[data-step=completed]").waitFor();
+	assert.equal(await checklist.locator("[data-step]").count(), 1, "committed steps replace the request");
+	assert.equal(await checklist.locator("h4").textContent(), "Revised");
+
+	const browserOutput = JSON.stringify({
+		snapshot: "fixture", title: "Documentation", url: "https://example.test/docs", text: "Read this first",
+		elements: [{ id: 1, role: "link", label: "Overview" }],
+	});
+	snapshot({ messages: [user, ...pair("browser", "embedded_browser", { action: "read" }, browserOutput)] });
+	const browser = await openTool(page, "browser");
+	const tabs = browser.getByRole("tab");
+	await tabs.first().press("ArrowRight");
+	await browser.locator(".snap-table").getByText("Overview").waitFor();
+	await tabs.nth(1).press("End");
+	assert.deepEqual(JSON.parse(await browser.locator(".snap-json").textContent()), JSON.parse(browserOutput));
+	await browser.locator(".execution-controls .copy-btn").click();
+	assert.equal(await clipboard(), browserOutput);
+	await browser.locator(".execution-zoom").click();
+	await page.locator(".execution-reader .snap-title").waitFor();
+	await page.keyboard.press("Escape");
+	await page.locator("dialog.execution-reader").waitFor({ state: "detached" });
+	assert.equal(await tabs.last().getAttribute("aria-selected"), "true");
+
+	const [partial] = pair("partial", "task", {});
+	partial.content[0].argumentsText = '{"tasks":[';
+	snapshot({ messages: [user, partial], isStreaming: true });
+	const incomplete = await openTool(page, "partial");
+	await incomplete.locator(".tool-raw summary").click();
+	assert.equal(await incomplete.locator(".tool-raw pre").textContent(), partial.content[0].argumentsText);
+	snapshot({ messages: [user, ...pair("ambiguous", "task", { tasks: [tasks[0], tasks[0]] }, "No result")] });
+	const ambiguous = await openTool(page, "ambiguous");
+	assert.equal(await ambiguous.locator(".tool-task").count(), 0);
+	await ambiguous.locator(".tool-field-toggle").click();
+	assert.equal(await ambiguous.locator("dl dl > div").count(), 2);
+
+	const longText = "abcdef".repeat(300) + " final line";
+	snapshot({ messages: [user,
+		{ id: "provided", role: "assistant", content: [{ type: "serverTool", name: "web_search", preview: JSON.stringify(params) }] },
+		{ id: "saved", role: "pythonExecution", content: [{ type: "bash", language: "python", command: "print(values)", output: longText }] },
+	] });
+	const provider = page.locator('[data-msg-id="provided"] .execution-local');
+	await provider.locator("summary").click();
+	assert.equal(await provider.locator("dt").count(), 2);
+	assert.equal(await provider.locator(".execution-output").count(), 0, "provider previews are inputs");
+	const saved = page.locator('[data-msg-id="saved"] .execution-local');
+	await saved.locator("summary").click();
+	assert.doesNotMatch(await saved.locator(".execution-output pre").innerText(), /final line/);
+	await saved.locator(".execution-controls .copy-btn").click();
+	assert.equal(await clipboard(), longText);
+	await saved.locator(".execution-output .execution-more").click();
+	assert.equal(await saved.locator(".execution-output pre").textContent(), longText);
+	assert(!sent.some(m => m.type === "prompt"));
+});
+console.log("PASS tool readers, native assignments, nested arguments, JSON download, Wiki isolation, failed calls, jumps, locales and themes");

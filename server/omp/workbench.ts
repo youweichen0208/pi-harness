@@ -1,3 +1,6 @@
+import { lastConversationTarget, localDirectory, messageText, previewLocalFile } from "./session-preview.js";
+import { lookupCommand } from "./command-catalog.js";
+import { readMessageAudio, restoreQueue } from "./message-audio.js";
 import { checkUpdate } from "../app-version.js";
 import { readTree } from "./tree.js";
 import { configureOmpModel } from "./model-config.js";
@@ -36,21 +39,30 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 function routeInput(chat: OmpChat, text: string) {
 	const input = text.trim();
 	const slash = !chat.identity.wiki ? /^\/([^\s]+)/u.exec(input)?.[1] : undefined;
-	const command = slash ? chat.commands.find(c => c.name === slash)
-		?? chat.commands.find(c => c.source === "builtin" && slash.startsWith(c.name + ":")) : undefined;
-	let action: "export" | "btw" | "tree" | "fork" | undefined;
+	const command = slash ? lookupCommand(chat.commands, slash) : undefined;
+	const name = command?.canonical ?? command?.name;
+	const args = command ? input.slice(command.name.length + 1).replace(/^[:\s]+/, "") : "";
+	let action: "export" | "btw" | "tree" | "fork" | "hub" | "goal" | "queue" | "clear" | "interactive" | undefined;
 	if (slash) {
+		if (/^\/session[\s:]\s*delete(?:\s|$)/i.test(input)) throw Error("Use the workbench conversation picker for session transitions");
 		if (!command && /^\/(?:live|dictation)(?:[\s:]|$)/i.test(input)) throw Error("Use the desktop microphone control to start voice input");
-		if (/^\/session[\s:]\s*delete(?:\s|$)/i.test(input) || (!command && input !== "/fork" && /^\/(?:new|resume|branch|fork)(?:\s|$)/i.test(input)))
-			throw Error("Use the workbench conversation picker or session tree for session transitions");
-		if (/^\/export(?:[\s:]|$)/.test(input)) action = "export";
-		else if (!command && /^\/btw(?:\s|$)/.test(input)) action = "btw";
-		else if (!command && (input === "/tree" || input === "/fork")) action = input === "/tree" ? "tree" : "fork";
+		if (command?.route) {
+			const blocked = command.unavailable ?? command.subcommands?.find(s => s.name === args.split(/\s/, 1)[0])?.unavailable;
+			if (blocked) throw Error(blocked === "private" ? "This operation needs a private terminal input" : "This operation requires an interactive terminal");
+			if (command.route === "interactive") action = "interactive";
+			else if (name === "btw" || name === "queue" || name === "goal") action = name;
+			else if (!args && (name === "tree" || name === "fork" || name === "hub" || name === "clear")) action = name;
+			else throw Error("Use the workbench action for /" + name);
+		} else if (command?.source === "builtin" && name === "modelpreset" && (!args || chat.interactive)) {
+			// RPC lists the saved names. The native interactive command opens the selector.
+			action = "interactive";
+		} else if (/^\/export(?:[\s:]|$)/.test(input)) action = "export";
+		else if (!command && /^\/(?:new|resume|branch|fork)(?:\s|$)/i.test(input)) throw Error("Use the workbench conversation picker or session tree for session transitions");
 	}
 	// Templates can be executable even when omitted from command discovery.
 	const template = !!slash && !slash.startsWith("skill:") && (!command || command.source === "prompt");
 	const retain = !!action || command?.source === "extension" || command?.source === "builtin";
-	return { input, command, action, template, retain };
+	return { input, command, action, template, retain, args, name };
 }
 
 export class OmpWorkbench {
@@ -89,7 +101,10 @@ export class OmpWorkbench {
 			const saved = JSON.parse(readFileSync(this.file, "utf8"));
 			if (saved.version !== 1 || !Array.isArray(saved.chats)) throw Error("Invalid OMP conversation index");
 			for (const item of saved.chats) {
-				if (!uuid.test(item.id) || item.storageId !== undefined && !uuid.test(item.storageId) || item.owner !== clientId || typeof item.cwd !== "string") throw Error("Invalid OMP conversation identity");
+				if (!uuid.test(item.id) || item.nativeId !== undefined && !uuid.test(item.nativeId) || item.storageId !== undefined && !uuid.test(item.storageId) || item.owner !== clientId || typeof item.cwd !== "string") throw Error("Invalid OMP conversation identity");
+				if (item.planOrigins !== undefined && (!Array.isArray(item.planOrigins) || item.planOrigins.some((origin: unknown) =>
+					!isRecord(origin) || typeof origin.id !== "string" || !uuid.test(origin.id) || typeof origin.file !== "string" ||
+					typeof origin.leaf !== "string" || !origin.leaf))) throw Error("Invalid OMP plan history");
 				this.identities.set(item.id, item);
 			}
 			active = this.identities.get(saved.active);
@@ -202,7 +217,7 @@ export class OmpWorkbench {
 		this.catalogs(); this.flushSnapshot(true);
 	}
 	private catalogs() {
-		this.emit({ type: "models", accounts: this.active.accounts, models: this.active.models.map(({ provider, id, name, reasoning, vision }) => ({ id: provider + "/" + id, provider, name, reasoning, vision })) });
+		this.emit({ type: "models", accounts: this.active.accounts, models: this.active.models.map(({ provider, id, name, reasoning, vision, audio }) => ({ id: provider + "/" + id, provider, name, reasoning, vision, audio })) });
 		this.emit({ type: "slash_commands", commands: this.active.commands });
 		this.sessions(); this.projects();
 	}
@@ -284,7 +299,10 @@ export class OmpWorkbench {
 	}
 	private async forkChat(chat: OmpChat, entryId?: string, position?: "at" | "before") {
 		const { destination, editorText } = await chat.fork(entryId, position);
-		const next: ChatIdentity = { ...chat.identity, ...destination, created: Date.now(), updated: Date.now() };
+		// A native fork owns its own transcript. In particular deleting it must
+		// never remove the parent's planning history or reuse its writer lock.
+		const next: ChatIdentity = { ...chat.identity, ...destination, nativeId: undefined, planOrigins: undefined,
+			resumePlan: undefined, reopenReview: undefined, created: Date.now(), updated: Date.now() };
 		this.identities.set(next.id, next);
 		this.save();
 		if (this.active !== chat) throw Error("Conversation changed");
@@ -326,7 +344,7 @@ export class OmpWorkbench {
 					sessionId: target.sessionId, commandExecuted: true, ok: true }));
 				return true;
 			}
-			const { input, command, action, template, retain } = routeInput(chat, msg.text);
+			const { input, command, action, template, retain, args, name } = routeInput(chat, msg.text);
 			const pending = retain ? undefined : msg.attachments;
 			validateEditorSnapshots(target.cwd, pending);
 			if (chat.identity.wiki) {
@@ -346,8 +364,35 @@ export class OmpWorkbench {
 			check();
 			if (this.active !== chat || this.paused() || this.navigating) throw Error("Conversation changed");
 			let local: boolean;
-			if (action === "btw") {
-				const question = input.slice(4).trim();
+			if (action === "interactive" || chat.interactive && action === "btw") {
+				await chat.interactiveCommand(name!, args, () => { check(); dispatched = true; });
+				local = true;
+			} else if (action === "hub") {
+				this.emit({ type: "omp_activity_open", conversationId: target.conversationId, section: "agents" });
+				local = true;
+			} else if (action === "clear") {
+				if (chat.busy) throw Error("Wait for this conversation to settle");
+				await chat.activityAction({ type: "omp_activity", action: "clear_context", conversationId: target.conversationId });
+				local = true;
+			} else if (action === "goal") {
+				const [verb, ...rest] = args.split(/\s+/);
+				if (!args || verb === "show" || verb === "pause" || verb === "resume" || verb === "drop") {
+					if (rest.length) throw Error("Unexpected goal arguments");
+					const op = verb === "pause" || verb === "resume" || verb === "drop" ? verb : "get";
+					await chat.goalAction({ type: "omp_goal", conversationId: target.conversationId, op });
+					this.emit({ type: "omp_activity_open", conversationId: target.conversationId, section: "goal" });
+				} else {
+					// Native /goal starts the initial task as well as recording its objective.
+					await chat.interactiveCommand("goal", args, () => { check(); dispatched = true; });
+				}
+				local = true;
+			} else if (action === "queue") {
+				if (!args || /^[!/]/.test(args)) throw Error("Use /queue <message>");
+				dispatched = true;
+				await chat.submit(args, [], true);
+				local = true;
+			} else if (action === "btw") {
+				const question = args;
 				if (question) await chat.activityAction({ type: "omp_activity", action: "btw", conversationId: target.conversationId, text: question });
 				this.emit({ type: "omp_activity_open", conversationId: target.conversationId, section: "questions" }); local = true;
 			} else if (action === "export") {
@@ -383,6 +428,19 @@ export class OmpWorkbench {
 				case "prompt": await this.prompt(msg); return;
 				case "query_prompt_receipt": this.emit(promptReceiptsFor(join(this.store.dataDir, "omp")).query(this.clientId, msg.requestId)); return;
 				case "abort": await chat.abort(); return;
+				case "omp_interaction": {
+					const { requestId, conversationId } = msg;
+					const send = source ?? ((result: ServerMessage) => this.emit(result));
+					try {
+						if (this.paused() || this.navigating || this.wikiWindow || chat.identity.wiki || conversationId !== this.conversationId ||
+							typeof requestId !== "string" || !uuid.test(requestId)) throw Error("OMP interaction unavailable");
+						await chat.interact(msg);
+						send({ type: "omp_interaction_result", requestId, conversationId, ok: true });
+					} catch (error) {
+						send({ type: "omp_interaction_result", requestId, conversationId, ok: false, error: (error as Error).message });
+					}
+					return;
+				}
 				case "omp_tui":
 					if (msg.conversationId !== this.conversationId || this.wikiWindow || msg.action === "open" && this.paused()) throw Error("OMP TUI unavailable");
 					await chat.tui(msg.action, msg.data, msg.cols, msg.rows);
@@ -392,13 +450,35 @@ export class OmpWorkbench {
 					if (msg.conversationId !== this.conversationId || this.wikiWindow || this.navigating || this.paused()) throw Error("OMP action unavailable");
 					await chat.setStream(msg.settings);
 					return;
+				case "omp_session_preview": {
+					const { requestId, conversationId, name, kind } = msg;
+					if (conversationId !== this.conversationId || this.wikiWindow || chat.identity.wiki || this.paused() || this.navigating ||
+						typeof requestId !== "string" || !uuid.test(requestId) || name !== undefined && typeof name !== "string" ||
+						kind !== "local" && kind !== "link") throw Error("Conversation unavailable");
+					const reply = source ?? ((result: ServerMessage) => this.emit(result));
+					const id = chat.identity.nativeId ?? chat.identity.id;
+					const preview = kind === "link" ? { link: lastConversationTarget(chat.state.messages, "link") } :
+						await previewLocalFile(chat.sessionDir, id, chat.identity.file, name).catch(() => ({ unavailable: true }));
+					if (this.active === chat && !this.navigating && !this.disposed && id === (chat.identity.nativeId ?? chat.identity.id)) {
+						reply({ type: "omp_session_preview_result", requestId, conversationId, ...preview });
+					}
+					return;
+				}
 				case "omp_last_assistant": {
 					if (msg.conversationId !== this.conversationId || this.navigating || this.paused() ||
 						typeof msg.requestId !== "string" || !msg.requestId || msg.requestId.length > 128) throw Error("Conversation unavailable");
 					await chat.open();
 					if (this.active !== chat) return;
-					const { data } = await chat.command("get_last_assistant_text");
-					if (this.active === chat && !this.navigating && !this.disposed) this.emit({
+					const id = chat.identity.nativeId ?? chat.identity.id;
+					let data: unknown;
+					if (msg.target !== undefined) {
+						if (this.wikiWindow || chat.identity.wiki || !["local","cmd","code","link"].includes(msg.target)) throw Error("Copy target unavailable");
+						data = { text: msg.target === "local" ? await localDirectory(chat.sessionDir, id, chat.identity.file).catch(() => undefined)
+							: lastConversationTarget(chat.state.messages, msg.target) };
+					} else data = chat.interactive ? { text: messageText(chat.state.messages.findLast(m => m.role === "assistant")) }
+						: (await chat.command("get_last_assistant_text")).data;
+					const reply = source ?? ((result: ServerMessage) => this.emit(result));
+					if (this.active === chat && !this.navigating && !this.disposed && id === (chat.identity.nativeId ?? chat.identity.id)) reply({
 						type: "omp_last_assistant_result", conversationId: chat.identity.id, requestId: msg.requestId,
 						text: isRecord(data) && typeof data.text === "string" ? data.text : undefined,
 					});
@@ -474,10 +554,12 @@ export class OmpWorkbench {
 					const prior = this.recalled.get(key); if (prior) { this.emit(prior); return; }
 					const { data } = await chat.command("abort_and_restore_queue");
 					if (!isRecord(data)) throw Error("Invalid OMP queue reply");
-					const items = [data.steering,data.followUp].flatMap(group => Array.isArray(group) ? group.filter(isRecord) : []);
-					const images = items.flatMap(item => Array.isArray(item.images) ? item.images.flatMap(i => isRecord(i) && typeof i.data === "string" && typeof i.mimeType === "string" ? [{ data:i.data, mimeType:i.mimeType }] : []) : []);
-					const value = { type: "queue_recalled" as const, conversationId: msg.conversationId, requestId: msg.requestId, text: items.map(item => String(item.text ?? "")).join("\n\n"), images };
+					const { text, images, attachments, omittedAudio } = restoreQueue(data, this.clientId, this.store.dataDir);
+					const value = { type: "queue_recalled" as const, conversationId: msg.conversationId, requestId: msg.requestId,
+						text, images, ...(attachments.length && { attachments }) };
 					this.recalled.set(key, value); this.emit(value);
+					if (omittedAudio) this.emit({ type: "notice", conversationId: msg.conversationId, level: "warning",
+						text: `Could not restore ${omittedAudio} audio attachment(s). Check the file format, 20 MiB limit and upload storage.` });
 					if (data.truncated || data.imagesDropped) this.emit({ type: "notice", conversationId: msg.conversationId, level: "warning", text: "OMP returned a partial queue because it exceeded the transfer limit" });
 					return;
 				}
@@ -535,12 +617,14 @@ export class OmpWorkbench {
 					if (chat.busy || this.navigating || this.paused() || msg.conversationId && msg.conversationId !== this.conversationId || this.wikiWindow) throw Error("Conversation unavailable for edit");
 					await chat.history();
 					const original = chat.state.messages.find(m => m.id === msg.messageId && m.role === "user");
-					if (!original?.entryId || msg.entryId && original.entryId !== msg.entryId || !msg.text?.trim()) throw Error("Original OMP entry unavailable");
+					if (!original?.entryId || msg.entryId && original.entryId !== msg.entryId || typeof msg.text !== "string" ||
+						!msg.text.trim() && !msg.attachments?.some(a => a.audioRef)) throw Error("Original OMP entry unavailable");
 					const { action, template, retain } = routeInput(chat, msg.text);
 					if (action || retain && msg.attachments?.length) throw Error("Use the composer for this command");
 					const attachments = await resolveOmpAttachments(chat, msg.attachments);
 					const asides = await buildAttachmentMessages({ cwd: chat.identity.cwd, clientId: this.clientId, emit: m => this.emit(m) }, attachments);
 					const prompt = composeOmpPrompt(msg.text, asides, template);
+					if (!prompt.message.trim() && !prompt.images.length) throw Error("Empty edit");
 					if (this.active !== chat || chat.busy || this.navigating) throw Error("Conversation changed");
 					let target = chat;
 					if (msg.newSession) ({ target } = await this.forkChat(chat, original.entryId, "before"));
@@ -565,14 +649,23 @@ export class OmpWorkbench {
 					} else {
 						if (target.id === this.conversationId) await this.select(this.create(this.cwd));
 						await runtime?.close(); this.chats.delete(target.id);
-						const lock = acquireSessionOwnership(join(this.store.dataDir, "omp"), target.id);
+						const registry = join(this.store.dataDir, "omp");
+						const transcripts = [...(target.planOrigins ?? []), { id: target.nativeId ?? target.id, file: target.file }];
+						const locks = [];
 						try {
-							if (target.file && existsSync(target.file)) {
-								if (!target.file.endsWith(".jsonl") || dirname(realpathSync(target.file)) !== realpathSync(join(this.store.dataDir, "omp", "conversations", target.storageId ?? target.id))) throw Error("Invalid OMP transcript path");
-								rmSync(target.file, { force: true }); rmSync(target.file.slice(0,-6), { recursive: true, force: true });
+							for (const id of new Set([target.id, ...transcripts.map(t => t.id)])) locks.push(acquireSessionOwnership(registry, id));
+							const paths = [];
+							for (const { id, file } of transcripts) {
+								if (!file || !existsSync(file)) continue;
+								if (!file.endsWith("_" + id + ".jsonl") || dirname(realpathSync(file)) !== realpathSync(join(registry, "conversations", target.storageId ?? target.id))) throw Error("Invalid OMP transcript path");
+								paths.push(file);
+							}
+							for (const file of paths) {
+								rmSync(file, { force: true });
+								rmSync(file.slice(0, -6), { recursive: true, force: true });
 							}
 							this.identities.delete(target.id);
-						} finally { lock.release(); }
+						} finally { for (const lock of locks.reverse()) lock.release(); }
 					}
 					this.save(); this.catalogs(); this.flushSnapshot(true); return;
 				}
@@ -618,7 +711,7 @@ export class OmpWorkbench {
 					const payload: Record<string, unknown> = { provider: key.slice(0, slash), modelId: key.slice(slash + 1) };
 					if (typeof msg.role === "string" && msg.role.trim() && msg.role.length <= 120) payload.role = msg.role.trim();
 					if (typeof msg.thinkingLevel === "string" && msg.thinkingLevel.trim() && msg.thinkingLevel.length <= 64) payload.thinkingLevel = msg.thinkingLevel.trim();
-					await chat.command("set_model", payload); await chat.refresh(); return;
+					await chat.setModel(payload); return;
 				}
 				case "cycle_model": case "cycle_thinking": {
 					if (msg.conversationId !== this.conversationId || this.wikiWindow || chat.identity.wiki || this.paused() || this.navigating || chat.busy) throw Error("OMP action unavailable");
@@ -628,7 +721,7 @@ export class OmpWorkbench {
 						text: msg.type === "cycle_model" ? "OMP has no other model in this scope" : "No other thinking level is available for this model" });
 					return;
 				}
-				case "set_thinking": await chat.open(); await chat.command("set_thinking_level", { level: msg.level }); await chat.refresh(); return;
+				case "set_thinking": await chat.open(); await chat.setThinking(msg.level); return;
 				case "get_cache_warming": await chat.refresh(); return;
 				case "set_cache_warming": {
 					if (this.paused()) throw Error("Service paused");
@@ -691,7 +784,7 @@ export class OmpWorkbench {
 				case "set_settings": case "get_settings": {
 					if (msg.type === "set_settings") this.store.saveSettings(this.clientId, msg);
 					const prefs = this.store.getSettings(this.clientId);
-					const data = chat.isOpen ? (await chat.command("get_state")).data : undefined;
+					const data = chat.isOpen && !chat.interactive ? (await chat.command("get_state")).data : undefined;
 					this.emit({ type: "settings_state", settings: { ...prefs, disabledPlugins: prefs.disabledPlugins ?? [], effectiveSystemPrompt: isRecord(data) && Array.isArray(data.systemPrompt) ? data.systemPrompt.filter(v => typeof v === "string").join("\n\n") : "" } }); return;
 				}
 				case "terminal_create": case "terminal_input": case "terminal_resize": case "terminal_kill": case "terminal_rename": case "terminal_replay": case "run_command": {
@@ -715,6 +808,9 @@ export class OmpWorkbench {
 				default: throw Error("Unsupported OMP workbench operation: " + msg.type);
 			}
 		} catch (error) { this.emit({ type: "notice", conversationId: chat.identity.id, level: "error", text: (error as Error).message }); }
+	}
+	messageAudio(conversationId: string, messageId: string, id: string) {
+		return readMessageAudio(this.active.state, { conversationId, messageId, id });
 	}
 	toolOutput(conversationId: string, toolCallId: string, resultId?: string) {
 		if (conversationId !== this.conversationId) throw Error("Unknown conversation");

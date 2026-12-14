@@ -159,11 +159,13 @@ export const Markdown = memo(function Markdown({ text, imageSrc, sourceLines, fi
 	);
 });
 
-function PreWithCopy({ children, fileLinks, showLanguage, ...props }: JSX.IntrinsicElements["pre"] & { fileLinks?: boolean; showLanguage?: boolean }) {
+export function PreWithCopy({ children, fileLinks, showLanguage, streaming, ...props }: JSX.IntrinsicElements["pre"] & {
+	fileLinks?: boolean; showLanguage?: boolean; streaming?: boolean;
+}) {
 	const reply = useContext(ReplyDocument);
 	const [wrap, setWrap] = useState(false);
 	const t = useT();
-	if (isMermaidCodeBlock(children)) {
+	if (!streaming && isMermaidCodeBlock(children)) {
 		return <MermaidDiagram code={codeText(children)} />;
 	}
 	const code = codeText(children);
@@ -171,7 +173,7 @@ function PreWithCopy({ children, fileLinks, showLanguage, ...props }: JSX.Intrin
 	const language = child && typeof child === "object" && "props" in child ? /language-([\w+-]+)/.exec(String(child.props.className ?? ""))?.[1] : undefined;
 	const asciiTable = fileLinks && isAsciiTableCodeBlock(children);
 	// Replies draw design trees as box-drawing art; user-pasted text keeps its exact shape.
-	const tree = !fileLinks && !showLanguage ? parseTextTree(code) : null;
+	const tree = !streaming && !fileLinks && !showLanguage ? parseTextTree(code) : null;
 	if (tree) return <DesignTree tree={tree} source={code} />;
 	if (reply) return <div className="codeblock reply-codeblock">
 		<div className="codeblock-bar"><span>{language}</span>

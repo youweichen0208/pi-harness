@@ -1,4 +1,4 @@
-import { FiFile, FiChevronRight } from "react-icons/fi";
+import { FiFile, FiFolder, FiChevronRight } from "react-icons/fi";
 import type { ChangedFile } from "../changes";
 
 const marks = new Map(Object.entries({
@@ -12,20 +12,21 @@ export function FileMark({ path }: { path: string }) {
 	return code ? <span className="chat-file-mark" data-kind={code} aria-hidden="true">{code}</span> : <FiFile className="chat-file-mark" aria-hidden="true" />;
 }
 
-export function FileName({ file }: { file: Pick<ChangedFile, "path" | "oldPath"> }) {
+export function FileName({ file, folder }: { file: Pick<ChangedFile, "path" | "oldPath">; folder?: boolean }) {
 	const { path, oldPath } = file;
-	const parts = path.replace(/\\/g, "/").split("/");
-	const name = parts.pop();
+	const parts = path.replace(/\\/g, "/").replace(/\/+$/, "").split("/");
+	const name = parts.pop() || path;
+	const directory = parts.join("/");
 	const moved = oldPath && oldPath !== path;
 	const before = oldPath?.replace(/\\/g, "/").split("/");
-	const original = before?.slice(0, -1).join("/") === parts.join("/") ? before?.at(-1) : oldPath;
+	const original = before?.slice(0, -1).join("/") === directory ? before?.at(-1) : oldPath;
 	return <>
-		<FileMark path={path} />
+		{folder ? <FiFolder className="chat-file-mark" aria-hidden="true" /> : <FileMark path={path} />}
 		<span className="chat-file-name" title={moved ? `${oldPath} → ${path}` : path}>
 			{moved && <><span>{original}</span><FiChevronRight aria-hidden="true" /></>}
 			<span>{name}</span>
 		</span>
-		{parts.length > 0 && <span className="change-directory">{parts.join("/")}</span>}
+		{directory && <span className="change-directory">{directory === "local:/" ? "local://" : directory}</span>}
 	</>;
 }
 

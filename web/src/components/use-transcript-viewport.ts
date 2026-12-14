@@ -21,7 +21,7 @@ const scrollPositions = new Map<string, { top: number; bottom: boolean; hidden: 
 /** Per-session viewport, including the lazy window and the question rail.
  * A scroll caused by collapsing a row never implies a user scroll gesture. */
 export function useTranscriptViewport(state: UiState, messages: UiMessage[], questions: { id: string; text: string }[],
-	liveOutputs: ReadonlyMap<string, LiveToolOutput>, owners: Map<string, string>, toolOwners: Map<string, string>, errors: Map<string, string>) {
+	liveOutputs: ReadonlyMap<string, LiveToolOutput>, owners: Map<string, string>, toolOwners: Map<string, string>, errors: Map<string, string>, lastOwner?: string) {
 	const sessionKey = state.conversationId + ":" + state.sessionId;
 	const [choices] = useState(() => scrollPositions.get(sessionKey)?.choices ?? new Map<string, boolean>());
 	const [reveal, setReveal] = useState<string>();
@@ -30,29 +30,26 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 	const endRef = useRef<HTMLDivElement>(null);
 
 	const [farFromBottom, setFarFromBottom] = useState(false);
-	const stickRef = useRef(true);
+	// Layout callbacks need immediate intent. The same value suspends pending
+	// disclosure timers in React while the reader is away from the bottom.
+	const [following, setFollowing] = useState(() => scrollPositions.get(sessionKey)?.bottom ?? true);
+	const stickRef = useRef(following);
+	const follow = useCallback((value: boolean) => {
+		if (stickRef.current === value) return;
+		stickRef.current = value;
+		setFollowing(value);
+	}, []);
 	/** 上一帧 scrollTop —— 判定滚动方向（向上 = 用户要离开底部）。 */
 	const prevStRef = useRef(0);
-	/** 用户已主动离开底部：流式结束 / finalize 塌缩时不再自动吸回。 */
-	const escapedRef = useRef(false);
 	/** 用户手势判定：指针按住（拖滚动条 / 拖选文本自动滚屏）与触摸下拖。
 	 *  只有这些手势与滚轮才算「主动离开底部」——布局变化（惰性窗口化、
 	 *  折叠换高、finalize 塌缩）也会让 scrollTop 回退，但那是被动的。 */
 	const pointerHoldRef = useRef(false);
 	const touchYRef = useRef<number | null>(null);
-	/** 停止跟随最新内容（滚轮向上、拖滚动条、跳转、搜索）。 */
-	const escapeBottom = useCallback(() => {
-		escapedRef.current = true;
-		stickRef.current = false;
-
-	}, []);
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
 		const saved = scrollPositions.get(sessionKey);
 		if (el && saved) {
-			stickRef.current = saved.bottom;
-			escapedRef.current = !saved.bottom;
-
 			el.scrollTop = saved.bottom ? el.scrollHeight : saved.top;
 			prevStRef.current = el.scrollTop;
 		}
@@ -67,15 +64,13 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 	/** 会话内搜索栏（Ctrl+F / Cmd+F）。 */
 	const [searchOpen, setSearchOpen] = useState(false);
 	useEffect(() => {
-		if (searchOpen) { escapeBottom(); return; }
+		if (searchOpen) { follow(false); return; }
 		// 关搜索时如果视口就在底部，重新开启贴底跟随。
 		const el = scrollRef.current;
 		if (el && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLOP) {
-			escapedRef.current = false;
-			stickRef.current = true;
-
+			follow(true);
 		}
-	}, [searchOpen, escapeBottom]);
+	}, [searchOpen, follow]);
 	// ---- 惰性窗口化（lazy windowing，纯函数见 lazy-window.ts）----------------
 	// 视口缓冲带之外的重型消息替换为等高占位 div；滚动临近时换回真实内容并
 	// 在同一帧内补偿 scrollTop。占位保留 data-msg-id，导航/跳转/搜索不受影响。
@@ -307,11 +302,11 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 					void el.offsetWidth; // restart the highlight animation
 					el.classList.add("msg-flash");
 					// 跳转 = 主动离开底部：流式探测与结尾兜底都不再把视口拉回最新内容。
-					escapeBottom();
+					follow(false);
 				}
 			});
 		},
-		[owners, errors, escapeBottom],
+		[owners, errors, follow],
 	);
 	useEffect(() => {
 		const onTaskJump = (event: Event) => {
@@ -353,34 +348,30 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 		if (pointerHoldRef.current && dSt < -4 && distance > FOLLOW_SLOP) {
 			// 拖滚动条 / 拖选文本向上：松开贴底（滚轮由 onWheelCapture 覆盖）。
 			// distance <= FOLLOW_SLOP 不算：那是内容变矮时浏览器把视口 clamp 回底部。
-			escapeBottom();
+			follow(false);
 		} else if (distance <= FOLLOW_SLOP && dSt > 0 && !stickRef.current) {
 			// 滚回了底部：重新贴底跟随（不等哨兵，手感更直接）。
-			escapedRef.current = false;
-			stickRef.current = true;
-
+			follow(true);
 		}
 		updateActiveFromScroll();
 		updateMarkerPositions();
 		scheduleSweep();
-	}, [updateActiveFromScroll, updateMarkerPositions, scheduleSweep, escapeBottom]);
+	}, [updateActiveFromScroll, updateMarkerPositions, scheduleSweep, follow]);
 	const onWheelCapture = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
 		const el = scrollRef.current;
 		if (!el) return;
 		if (event.deltaY > 0) {
 			// 已经在底部还继续往下滚 = 重新贴底（此时不会产生 scroll 事件）。
 			if (!stickRef.current && el.scrollHeight - el.scrollTop - el.clientHeight <= FOLLOW_SLOP) {
-				escapedRef.current = false;
-				stickRef.current = true;
-
+				follow(true);
 			}
 			return;
 		}
 		// Chromium may have scrolled the compositor all the way to the top
 		// before React sees this passive wheel event. It is still user intent.
 		if (event.deltaY >= 0 || el.scrollHeight <= el.clientHeight) return;
-		escapeBottom();
-	}, [escapeBottom]);
+		follow(false);
+	}, [follow]);
 	/** 滚动条拖动、拖选文本自动滚屏与触摸拖动：这几种手势不产生 wheel 事件。 */
 	const onPointerDown = useCallback(() => { pointerHoldRef.current = true; }, []);
 	const onTouchStart = useCallback((event: ReactTouchEvent<HTMLDivElement>) => {
@@ -390,9 +381,9 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 		const y = event.touches[0]?.clientY;
 		if (y === undefined) return;
 		// 手指向下拖 = 内容向上翻 = 离开底部。
-		if (touchYRef.current !== null && y - touchYRef.current > 4) escapeBottom();
+		if (touchYRef.current !== null && y - touchYRef.current > 4) follow(false);
 		touchYRef.current = y;
-	}, [escapeBottom]);
+	}, [follow]);
 	useEffect(() => {
 		const release = () => { pointerHoldRef.current = false; };
 		window.addEventListener("pointerup", release);
@@ -401,19 +392,15 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 	}, []);
 
 	// 流结束兜底：finalize 瞬间 streaming→persisted 切换可能让内容高度塌缩一帧，
-	// 浏览器把视口 clamp 到半路；若用户并未主动离开（!escaped），等布局稳定后吸回底部。
+	// 浏览器把视口 clamp 到半路。仅在仍跟随输出时等布局稳定后吸回底部。
 	const wasStreamingRef = useRef(false);
 	useEffect(() => {
 		const was = wasStreamingRef.current;
 		wasStreamingRef.current = !!state.isStreaming;
-		if (was && !state.isStreaming && !escapedRef.current) {
+		if (was && !state.isStreaming && stickRef.current) {
 			const snap = () => {
 				const el = scrollRef.current;
-				if (el && !escapedRef.current) {
-					el.scrollTop = el.scrollHeight;
-					stickRef.current = true;
-
-				}
+				if (el && stickRef.current) el.scrollTop = el.scrollHeight;
 			};
 			requestAnimationFrame(() => requestAnimationFrame(snap));
 			const t = setTimeout(snap, 180);
@@ -446,8 +433,7 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 				// The observation can predate a wheel gesture or a history jump.
 				if (root.scrollHeight - root.scrollTop - root.clientHeight > FOLLOW_SLOP) return;
 				setFarFromBottom(false);
-				escapedRef.current = false;
-				stickRef.current = true;
+				follow(true);
 				return;
 			}
 			if (stickRef.current) root.scrollTop = root.scrollHeight;
@@ -466,33 +452,39 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 		resize.observe(root);
 		measure();
 		return () => { io.disconnect(); resize.disconnect(); range?.disconnect(); };
-	}, [state.conversationId, state.sessionId]);
+	}, [state.conversationId, state.sessionId, follow]);
 
-	/**
-	 * 流式期间逐帧贴底：异步渲染（markdown、高亮、图片解码、工具栏）可能在 React
-	 * 提交之后才把内容撑高，只靠 IntersectionObserver 会慢一两帧（看得见的位移）。
-	 * 贴底模式下每帧最多补一次，不需要时不写（避免无谓的 scroll 事件）。
-	 */
-	useEffect(() => {
-		if (!state.isStreaming || searchOpen) return;
-		let frame = requestAnimationFrame(function tick() {
-			const el = scrollRef.current;
-			if (el && stickRef.current) {
-				const max = el.scrollHeight - el.clientHeight;
-				if (max - el.scrollTop > 0.5) el.scrollTop = max;
-			}
-			frame = requestAnimationFrame(tick);
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [state.isStreaming, searchOpen]);
+	// The Markdown tail can commit after a frame callback, even just after
+	// settlement. Follow its actual layout before paint, and leave a reader
+	// who scrolled away, jumped or opened search exactly where they are.
+	const liveRow = state.streamingMessage?.content.length ? state.streamingMessage.id : undefined;
+	const hasInteraction = !!state.omp?.interactive;
+	useLayoutEffect(() => {
+		const root = scrollRef.current;
+		if (!root || searchOpen) return;
+		const align = () => {
+			if (!stickRef.current) return;
+			const max = root.scrollHeight - root.clientHeight;
+			if (max - root.scrollTop > 0.5) root.scrollTop = max;
+		};
+		// A text commit precedes ResizeObserver delivery. Close that gap before
+		// another input event, and retain resize tracking for images and panels.
+		const commit = new MutationObserver(align);
+		const resize = new ResizeObserver(align);
+		const row = lastOwner && root.querySelector(`:scope > [data-lazy-id="${CSS.escape(lastOwner)}"]`);
+		if (row) {
+			commit.observe(row, { childList: true, characterData: true, subtree: true });
+			resize.observe(row);
+		}
+		for (const el of root.querySelectorAll(":scope > .trailing-working, :scope > .omp-interaction")) resize.observe(el);
+		return () => { commit.disconnect(); resize.disconnect(); };
+	}, [lastOwner, liveRow, searchOpen, hasInteraction]);
 
 	const scrollToBottom = useCallback(() => {
 		const el = scrollRef.current;
 		if (el) el.scrollTop = el.scrollHeight;
-		stickRef.current = true;
-		escapedRef.current = false;
-
-	}, []);
+		follow(true);
+	}, [follow]);
 
 	// The rail is a pointer-event target so it can expand on hover; forward
 	// wheel over it (collapsed strip or expanded panel) to the message list.
@@ -544,7 +536,7 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 	const many = markerGroups.some((group) => group.ids.length > 1);
 
 	return {
-		choices, reveal, scrollRef, endRef, farFromBottom, scrollToBottom, searchOpen, closeSearch, ensureExpanded,
+		choices, reveal, following, scrollRef, endRef, farFromBottom, scrollToBottom, searchOpen, closeSearch, ensureExpanded,
 		onScroll, onWheelCapture, onPointerDown, onTouchStart, onTouchMove, storeHeight, attachEl, heightsRef,
 		jumpTo, virtualOn, alwaysSet, pinned, hidden, activeIdx, positionedQuestions, markerGroups, railRef, navOpen, setNavOpen, many,
 	};

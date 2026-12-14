@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, utimesSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync, mkdtempSync, rmSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -36,6 +36,17 @@ describe("uploadRetentionDays", () => {
 });
 
 describe("saveUpload", () => {
+	it("retains both same-name recordings uploaded in the same millisecond", () => {
+		const dataDir = tempDataDir();
+		const now = vi.spyOn(Date, "now").mockReturnValue(1797243135000);
+		try {
+			const one = saveUpload("client", "recording.wav", Buffer.from("first"), dataDir);
+			const two = saveUpload("client", "recording.wav", Buffer.from("second"), dataDir);
+			expect(two.abs).not.toEqual(one.abs);
+			expect(readFileSync(one.abs, "utf8")).toBe("first");
+			expect(readFileSync(two.abs, "utf8")).toBe("second");
+		} finally { now.mockRestore(); }
+	});
 	it("落在 <dataDir>/uploads/<clientId>/ 且清洗文件名", () => {
 		const dataDir = tempDataDir();
 		const { abs, displayName } = saveUpload(

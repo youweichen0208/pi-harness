@@ -67,6 +67,7 @@ export const Message = memo(function Message(props: MessageProps) {
 					const conclusion = assistant && last && !turnContinues && !streaming && !interrupted(message) && !plainTool;
 					return <ReportConclusion.Provider key={part.index} value={!!conclusion}>
 						<MessageBody block={part.block} failedCall={last ? plainTool : null} live={live && last}
+							immediate={!last || props.connected === false || interrupted(message) || !!replyQuestions.length}
 							source={message.id} answerKey={answerKey} conversationId={conversationId} />
 					</ReportConclusion.Provider>;
 				})}
@@ -83,7 +84,7 @@ export const Message = memo(function Message(props: MessageProps) {
 						<span>{t(hasPartialReply ? "replyLengthLimit" : "replyLengthNoText")}</span>
 						{message.usage && <span>{t("replyOutputUsed", { n: message.usage.output })}</span>}
 						{isLast && canOpenSession && conversationId && hasPartialReply && <div className="reply-output-actions">
-							<button type="button" className="btn" onClick={() => openActivity(conversationId, "session")}>{t("ompActivity")}</button>
+							<button type="button" className="btn" onClick={() => openActivity(conversationId, "session")}>{t("activitySession")}</button>
 						</div>}
 					</div>
 				)}

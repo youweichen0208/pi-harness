@@ -2,6 +2,21 @@ import assert from "node:assert/strict";
 import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, emit, sent, respond }) => {
+	await page.locator(".empty-state .welcome-motto").waitFor();
+	await page.evaluate(() => document.fonts.ready);
+	for (const [width, height] of [[1728, 940], [844, 390], [320, 568], [1440, 950]]) {
+		await page.setViewportSize({ width, height });
+		const gaps = await page.locator(".messages").evaluate(list => {
+			const area = list.getBoundingClientRect();
+			const logo = list.querySelector(".empty-logo-wrap .brand-wordmark").getBoundingClientRect();
+			const motto = list.querySelector(".welcome-motto").getBoundingClientRect();
+			const main = list.closest(".main");
+			const composer = main.querySelector(".inputbar").getBoundingClientRect();
+			return { above: logo.top - area.top, below: area.bottom - motto.bottom, bottom: main.getBoundingClientRect().bottom - composer.bottom };
+		});
+		assert(gaps.above > 0 && Math.abs(gaps.above - gaps.below) <= 3, `Welcome centered at ${width}×${height}: ${JSON.stringify(gaps)}`);
+		assert(Math.abs(gaps.bottom) <= 1, "Composer stays at the bottom of an empty chat");
+	}
 	const settings = page.locator(".topbar-more .chip");
 	await settings.click();
 	await page.locator(".workspace-settings-menu").getByRole("button", { name: "所有设置" }).click();

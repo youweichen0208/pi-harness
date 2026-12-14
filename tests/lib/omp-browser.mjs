@@ -45,6 +45,7 @@ export async function openBrowser(url, options, lang = "en") {
 				const panel = page.locator(".activity-panel:visible");
 				const article = panel.locator(".activity-child").filter({ hasText: agent.id });
 				await article.filter({ hasText: agent.name }).filter({ hasText: "Completed" }).waitFor();
+				await article.locator(".agent-toggle").click();
 				await article.getByRole("button", { name: "View transcript" }).click();
 			},
 			async answerVisible(code) {

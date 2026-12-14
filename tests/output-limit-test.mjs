@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { offlineCase } from "./lib/omp-suite.mjs";
@@ -29,7 +30,7 @@ await offlineCase("output-limit", async c => {
 await withSnapshotBrowser([["web", 1360, "zh"], ["web", 390, "en"]], async ({ page, snapshot, lang, sent }) => {
 	const input = page.locator(".inputbar textarea");
 	const limited = page.locator(".reply-output-limit");
-	const prepare = limited.getByRole("button", { name: lang === "zh" ? "OMP 会话活动" : "OMP session activity", exact: true });
+	const prepare = limited.getByRole("button", { name: lang === "zh" ? "会话操作" : "Session actions", exact: true });
 	const show = (id, content, stopReason = "length") => snapshot({ messages: [
 		{ id: "question", role: "user", content: [{ type: "text", text: "Write the report" }] },
 		{ id, role: "assistant", stopReason, content, usage: { input: 2, output: 1700 } },
@@ -51,8 +52,7 @@ await withSnapshotBrowser([["web", 1360, "zh"], ["web", 390, "en"]], async ({ pa
 	assert.equal(await input.inputValue(), "Keep my draft");
 	assert(!sent.some(m => m.type === "prompt"));
 	await activity.getByRole("button", { name: lang === "zh" ? "继续执行" : "Resume run", exact: true }).click();
-	await page.keyboard.press("Escape");
-	await activity.waitFor({ state: "hidden" });
+	await leaveTaskPanel(page);
 	assert.equal(await input.inputValue(), "Keep my draft");
 	const prompts = sent.filter(m => m.type === "prompt");
 	assert.equal(prompts.length, 1);

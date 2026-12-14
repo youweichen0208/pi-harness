@@ -8,11 +8,15 @@ import { preserveUserTree } from "../user-message-presentation";
 import { jobLabels } from "../activity-history";
 import { durationText } from "../tool-presentation";
 import { compactCommandLabel } from "../bash-presentation";
-import type { UiContentBlock, UiTextBlock, UiMessage, PromptAttachment } from "../types";
+import { MessageAudio } from "./MessageAudio";
+import type { UiAudioBlock, UiContentBlock, UiTextBlock, UiMessage, PromptAttachment } from "../types";
 import { Markdown, ReplyDocument } from "./Markdown";
 import { StreamMarkdown } from "./StreamMarkdown";
+import { useStreamText } from "./use-stream-text";
 import { QuestionCards } from "./QuestionCards";
 import { CopyButton } from "./copy-button";
+import { ToolCard, ToolText } from "./ToolCard";
+import { ToolParameters } from "./ToolParameters";
 import { UiIcon } from "./UiIcon";
 import { SearchReveal, useDisclosure } from "./ChatDisclosure";
 
@@ -21,6 +25,14 @@ export function asText(block: UiContentBlock): UiTextBlock | null {
 		typeof (block as UiTextBlock).text === "string"
 		? (block as UiTextBlock)
 		: null;
+}
+
+function AssistantReply({ text, live, immediate, answerKey, conversationId }: {
+	text: string; live?: boolean; immediate?: boolean; answerKey?: string; conversationId?: string;
+}) {
+	const shown = useStreamText(text, !!live, immediate);
+	if (live || shown !== text) return <StreamMarkdown text={shown} />;
+	return <ReplyMarkdown text={text} answerKey={answerKey} conversationId={conversationId} />;
 }
 
 function ReplyMarkdown({ text, answerKey, conversationId }: { text: string; answerKey?: string; conversationId?: string }) {
@@ -145,11 +157,12 @@ function stripFileWrapper(text: string): string {
 }
 
 
-export function MessageBody({ block, failedCall, user, live, answerKey, conversationId, source }: {
+export function MessageBody({ block, failedCall, user, live, immediate, answerKey, conversationId, source }: {
 	block: UiContentBlock;
 	failedCall?: UnexecutedToolText | null;
 	user?: boolean;
 	live?: boolean;
+	immediate?: boolean;
 	answerKey?: string;
 	conversationId?: string;
 	source: string;
@@ -168,46 +181,53 @@ export function MessageBody({ block, failedCall, user, live, answerKey, conversa
 					<summary title={t("leakedThinkingHint")}>{t("leakedThinking")}<FiChevronRight className="execution-chevron" /></summary>
 					<div className="execution-reasoning">{leak.leaked}</div>
 				</details>}
-				{body && <ReplyDocument.Provider value={!user}>{live ? (
-						<StreamMarkdown text={user ? preserveUserTree(body) : body} />
-					) : user ? (
-						<Markdown text={preserveUserTree(body)} fileLinks />
-					) : (
-						<ReplyMarkdown text={body} answerKey={answerKey} conversationId={conversationId} />
-					)}</ReplyDocument.Provider>}
+				{body && <ReplyDocument.Provider value={!user}>{user ?
+					<Markdown text={preserveUserTree(body)} fileLinks /> :
+					<AssistantReply text={body} live={live} immediate={immediate || reveal || !!failedCall || !!text.truncated}
+						answerKey={answerKey} conversationId={conversationId} />}
+				</ReplyDocument.Provider>}
 				{text.truncated && <div className="trunc-note">{t("truncated")}</div>}
 			</div>
 		);
 	}
 
 
+	if (block.type === "audio") return <MessageAudio block={block as UiAudioBlock} />;
 	if (block.type === "image" && typeof block.dataUrl === "string") {
 		return <a className="msg-image" href={block.dataUrl} target="_blank" rel="noreferrer">
 			<img src={block.dataUrl} alt={t("attachment")} loading="lazy" />
 		</a>;
 	}
 	if (block.type === "bash" && typeof block.command === "string") {
+		const command = block.command;
+		const output = typeof block.output === "string" ? block.output : "";
 		return <details className="execution-local" open={reveal || undefined}>
 			<summary>
 				<span>{block.language === "python" ? "Python" : "Ran"}</span>
-				<code>{compactCommandLabel(block.command)}</code>
+				<code>{compactCommandLabel(command)}</code>
 				{block.excludeFromContext === true && <span>{t("ompBashExcluded")}</span>}
 				{typeof block.exitCode === "number" && <span data-error={!!block.exitCode}>{t("exitCode", { code: block.exitCode })}</span>}
 				{block.cancelled === true && <span>{t("cancelled")}</span>}
 				<FiChevronRight className="execution-chevron" />
 			</summary>
-			<div className="execution-details">
-				<div className="execution-input"><pre>{block.command}</pre><CopyButton text={block.command} /></div>
-				{typeof block.fullOutputError === "string" && <p role="status">{t("fullOutputSaveFailed")} · {block.fullOutputError}</p>}
-				{typeof block.output === "string" && !!block.output && <div className="execution-output"><pre>{block.output}</pre><CopyButton text={block.output} /></div>}
-				{block.truncated === true && <div className="trunc-note">{t("outputTruncated")}</div>}
-			</div>
+			<ToolCard name={block.language === "python" ? "python" : "bash"} output={output}
+				download={block.truncated ? undefined : "text"}>
+				{({ zoomed }) => <>
+					<div className="execution-input"><ToolText text={command} full={zoomed || reveal} /><CopyButton text={command} description={t("bashCopyCommand")} /></div>
+					{typeof block.fullOutputError === "string" && <p role="status">{t("fullOutputSaveFailed")} · {block.fullOutputError}</p>}
+					{output && <div className="execution-output" data-failed={!!block.exitCode || undefined}><ToolText text={output} full={zoomed || reveal} /></div>}
+					{block.truncated === true && <div className="trunc-note">{t("outputTruncated")}</div>}
+				</>}
+			</ToolCard>
 		</details>;
 	}
 	if (block.type === "serverTool" && typeof block.name === "string") {
+		if (typeof block.preview !== "string" || !block.preview) return <span className="execution-verb">{block.name}</span>;
 		return <details className="execution-local" open={reveal || undefined}>
 			<summary>{block.name}<FiChevronRight className="execution-chevron" /></summary>
-			{typeof block.preview === "string" && <pre className="execution-details">{block.preview}</pre>}
+			<ToolCard name={block.name}>
+				{reveal ? <pre>{block.preview}</pre> : <ToolParameters text={block.preview} />}
+			</ToolCard>
 		</details>;
 	}
 	return null;
@@ -222,6 +242,7 @@ export function BackgroundResult({ message, wrap }: { message: UiMessage; wrap?:
 	const reveal = useContext(SearchReveal) === message.id;
 	const [open, toggle] = useDisclosure("delivery:" + message.id, !!wrap || failed, reveal);
 	const text = message.content.map(b => asText(b)?.text ?? "").join("");
+	const truncated = message.content.some(block => asText(block)?.truncated);
 	const single = jobs.length === 1 ? jobs[0] : undefined;
 	const label = jobs.map(job => job.label || job.id).join(", ");
 	const states = [...new Set(jobs.map(job => t(jobLabels[job.status])))].join(" · ");
@@ -236,13 +257,15 @@ export function BackgroundResult({ message, wrap }: { message: UiMessage; wrap?:
 			{single?.exitCode !== undefined && <span className="execution-exit">exit {single.exitCode}</span>}
 			<FiChevronRight className="execution-chevron" aria-hidden="true" />
 		</div>
-		{open && <div className="execution-details">
-			<div className="execution-output" data-failed={failed || undefined}>
-				{text ? <><CopyButton text={text} description={t("bashCopyOutput")} /><pre>{text}</pre></> :
-					!message.content.length && <span>{t("traceEmpty")}</span>}
-				{message.content.some(block => asText(block)?.truncated) && <p className="trunc-note">{t("truncated")}</p>}
-			</div>
-			{message.content.map((block, index) => block.type === "image" && <MessageBody key={index} block={block} source={message.id} />)}
-		</div>}
+		{open && <ToolCard name={t("activityJobs")} title={label} icon="turn" output={text} download={truncated ? undefined : "text"}>
+			{({ zoomed }) => <>
+				<div className="execution-output" data-failed={failed || undefined}>
+					{text ? <ToolText text={text} full={zoomed || reveal} /> :
+						!message.content.length && <span>{t("traceEmpty")}</span>}
+					{truncated && <p className="trunc-note">{t("truncated")}</p>}
+				</div>
+				{message.content.map((block, index) => (block.type === "image" || block.type === "audio") && <MessageBody key={index} block={block} source={message.id} />)}
+			</>}
+		</ToolCard>}
 	</div>;
 }

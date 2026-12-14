@@ -29,7 +29,7 @@ const ALL = [
 	"omp-relay-guard-test", "omp-evidence-test", "session-export-protocol-test", "handoff-runtime-test",
 	"settings-test", "omp-todo-test", "context-edit-contract-test", "extension-ui-test",
 	"model-sources-protocol-test", "automatic-thinking-entries-test", "omp-mcp-recovery-test", "omp-task-control-test",
-	"omp-native-input-test", "omp-activity-stream-test",
+	"omp-native-input-test", "omp-activity-stream-test", "omp-interactive-test", "omp-modes-presets-test",
 	"client-eviction-test", "session-413-test", "switch-session-background-test", "system-prompt-test", "slash-commands-test",
 	"omp-knowledge-boundary-test", "tool-text-continue-test", "steer-queue-smoke", "left-panel-delete-test",
 	"conv-cwd-test", "title-jsonl-test", "snapshot-delta-test",

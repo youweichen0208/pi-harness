@@ -15,7 +15,7 @@
  * 既不 import ./types（单测在 NodeNext 下会因扩展名缺失 shim 报 TS2835），
  * 也让任意 UiMessage 都能传入。
  */
-import type { PromptAttachment } from "../../server/protocol.js";
+import type { PromptAttachment, UiAudioBlock } from "../../server/protocol.js";
 
 export type EditPromptAttachment = PromptAttachment;
 
@@ -69,6 +69,10 @@ export function collectQuestionAttachments(
 		// the user content itself).
 		const atts: EditPromptAttachment[] = (msg.userAttachments ?? []).map(a => ({ path: a.path, mode: a.mode, nativeRef: a.nativeRef }));
 		pushImageAttachments(atts, msg.content);
+		for (const block of msg.content as readonly UiAudioBlock[]) {
+			if (block.type === "audio" && block.audioRef) atts.push({ path: "", name: block.name,
+				mimeType: block.mimeType, size: block.size, audioRef: block.audioRef });
+		}
 		// Then the attachment-card run that follows this question (stops at
 		// any other message kind — assistant/toolResult/next user/etc.).
 		for (

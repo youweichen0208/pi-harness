@@ -138,7 +138,9 @@ function append(state: Transcript, message: UiMessage, live = false) {
 		state.current.lastWork = work.key;
 		if (item.type === "toolCall") state.toolOwners.set(key, work.owner);
 		if (work.owner !== message.id) donor = work.owner;
-		if (separate) state.tail = undefined;
+		// A native proposal belongs to preparation. Approval can resume OMP
+		// without another user message, including in a fresh execution context.
+		if (separate || item.type === "toolCall" && item.name === "propose") state.tail = undefined;
 	}
 	if (stopped) state.tail = undefined;
 	if (!parts.length && donor) state.owners.set(message.id, donor);
@@ -156,6 +158,7 @@ export function buildTranscript(messages: readonly UiMessage[], barriers = new S
 	for (const [index, message] of messages.entries()) {
 		if (barriers.has(index)) { state.tail = undefined; state.anchor = undefined; }
 		append(state, message);
+		if (message.archived && !messages[index + 1]?.archived) state.tail = undefined;
 	}
 	return state;
 }

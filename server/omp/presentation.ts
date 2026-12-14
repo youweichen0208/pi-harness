@@ -3,6 +3,7 @@ import { milliseconds, projectAsyncDelivery, projectToolResult } from "./tool-pr
 import { isRecord } from "./framing.js";
 import { parseUserAttachments, visibleUserPrompt } from "../user-attachments.js";
 import { skillUserDraft } from "./native-messages.js";
+import { nativeAudio } from "./message-audio.js";
 import { parseDelegateNotification } from "../delegate-notification.js";
 
 export interface OmpModel {
@@ -13,13 +14,17 @@ export interface OmpModel {
 	maxTokens: number | null;
 	reasoning: boolean;
 	vision: boolean;
+	audio?: boolean;
 }
 /** Explicit projection: provider credentials, headers and arbitrary SDK metadata stay in the worker. */
 export function projectModel(value: unknown): OmpModel | undefined {
 	if (!isRecord(value) || typeof value.provider !== "string" || typeof value.id !== "string") return;
 	const capacity = (limit: unknown): limit is number | null => limit === null || typeof limit === "number" && Number.isFinite(limit) && limit > 0;
 	if (!capacity(value.contextWindow) || !capacity(value.maxTokens)) return;
-	return { provider: value.provider, id: value.id, name: typeof value.name === "string" ? value.name : value.id, contextWindow: value.contextWindow, maxTokens: value.maxTokens, reasoning: value.reasoning === true, vision: Array.isArray(value.input) && value.input.includes("image") };
+	const input = Array.isArray(value.input) ? value.input : [];
+	return { provider: value.provider, id: value.id, name: typeof value.name === "string" ? value.name : value.id,
+		contextWindow: value.contextWindow, maxTokens: value.maxTokens, reasoning: value.reasoning === true,
+		vision: input.includes("image"), ...(input.includes("audio") && { audio: true }) };
 }
 
 /** Derive read-only toolbar thinking status from OMP native state without inventing unsupported modes. */
@@ -32,7 +37,9 @@ export function projectThinkingStatus(data: Record<string, unknown>, model?: { r
 	}
 	const nonOff = levels.filter(l => l !== "off");
 	if (nonOff.length === 1 && (!effective || effective === nonOff[0])) return { mode: "single", level: nonOff[0] };
-	const level = effective ?? configured;
+	// On leaving Persistent, OMP can omit both fields on a model without
+	// a default. Keep the selector usable when off is an actual option.
+	const level = effective ?? configured ?? (levels.includes("off") ? "off" : undefined);
 	if (!level) return null;
 	if (level === "off" && !model?.reasoning && !nonOff.length) return null;
 	return { mode: "level", level };
@@ -129,7 +136,7 @@ function block(value: unknown, durationMs?: number, full = false): UiContentBloc
 		const preview = isRecord(raw.input) ? bounded(displayArguments(raw.input), 4_000).text : undefined;
 		return { type: "serverTool", name, preview };
 	}
-	return imageBlock(value);
+	return value.type === "audio" ? nativeAudio(value) : imageBlock(value);
 }
 
 const KNOWN_VISIBLE_CUSTOM_TYPES = new Set(["file", "acp-delegate", "goal-review", "goal-wizard"]);
@@ -216,7 +223,8 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 	} else {
 		// OMP emits this transient cancellation event but does not persist it.
 		// The session interruption state carries the stop; retain all partial content.
-		const sourceContent = skillDraft === undefined ? value.content : [{ type: "text", text: skillDraft }, ...(Array.isArray(value.content) ? value.content.filter(part => isRecord(part) && part.type === "image") : [])];
+		const sourceContent = skillDraft === undefined ? value.content : [{ type: "text", text: skillDraft },
+			...(Array.isArray(value.content) ? value.content.filter(part => isRecord(part) && (part.type === "image" || part.type === "audio")) : [])];
 		// The user block is also the source of edit and regenerate. Display
 		// previews must never become the input of a new native turn.
 		const preserveText = full || role === "user";

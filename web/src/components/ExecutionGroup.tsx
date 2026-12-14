@@ -1,13 +1,14 @@
-import { useContext } from "react";
+import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
 import type { OmpAgent, OmpTodo, ToolStatus, UiMessage } from "../types";
+import { useT } from "../i18n";
 import type { LiveToolOutput } from "../live-tool-output";
 import { agentSnapshots, visibleAgents } from "../activity-history";
 import { actionSummary, interrupted, latestCall, workDuration, type Action, type Work } from "../chat-transcript";
 import { activeTool, chatToolState, showToolOutcome, type ToolView } from "../chat-tool-state";
 import { elapsedLabel } from "../bash-presentation";
 import { durationText } from "../tool-presentation";
-import { ChatDisclosure, disclosureChoice, SearchReveal, useDisclosure } from "./ChatDisclosure";
+import { ChatDisclosure, ChatFollowing, disclosureChoice, SearchReveal, useDisclosure } from "./ChatDisclosure";
 import { StepProgress } from "./StepProgress";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolCallBlock } from "./ToolCallBlock";
@@ -24,6 +25,7 @@ export interface ExecutionProps {
 	currentTurn?: boolean;
 	turnId?: string;
 	latestWork?: string;
+	continuingWork?: string;
 	streaming: boolean;
 	thinkingWrap?: boolean;
 	toolsWrap?: boolean;
@@ -68,7 +70,49 @@ function Summary({ text, open, toggle }: { text: string; open: boolean; toggle: 
 	</button>;
 }
 
+/** Only a group seen running gets a reading pause and a single exit.
+ * History and explicit toggles must never replay that transition. */
+function useWorkFold(ready: boolean, expanded: boolean) {
+	const root = useRef<HTMLElement>(null);
+	const [phase, setPhase] = useState<"inline" | "folding" | "grouped">(ready ? "grouped" : "inline");
+	const previousHeight = useRef(0);
+	const following = useContext(ChatFollowing);
+	const reading = phase === "inline" && !following;
+	useLayoutEffect(() => {
+		if (!ready) {
+			if (phase !== "inline") setPhase("inline");
+			return;
+		}
+		if (phase === "grouped" || reading && !expanded) return;
+		const el = root.current!;
+		if (expanded || window.matchMedia("(prefers-reduced-motion: reduce)").matches || document.hidden) {
+			setPhase("grouped");
+			return;
+		}
+		if (phase === "inline") {
+			const timer = window.setTimeout(() => {
+				previousHeight.current = el.offsetHeight;
+				setPhase("folding");
+			}, 900);
+			return () => window.clearTimeout(timer);
+		}
+		const outgoing = el.querySelector<HTMLElement>(":scope > .execution-outgoing")!;
+		outgoing.inert = true;
+		const fold = el.animate([
+			{ height: previousHeight.current + "px" },
+			{ height: el.offsetHeight + "px" },
+		], { duration: 300, easing: "cubic-bezier(.4, 0, .2, 1)" });
+		fold.onfinish = () => setPhase("grouped");
+		return () => { fold.cancel(); outgoing.inert = false; };
+	}, [ready, expanded, phase, reading]);
+	const grouped = ready && (expanded || phase !== "inline");
+	return { root, grouped, folding: grouped && !expanded && phase === "folding" };
+}
+
+const RECENT_ACTIONS = 5;
+
 export function ExecutionGroup({ work, ...props }: ExecutionProps & { work: Work }) {
+	const t = useT();
 	const { actions } = work;
 	const saved = useContext(ChatDisclosure);
 	const reveal = useContext(SearchReveal);
@@ -77,22 +121,32 @@ export function ExecutionGroup({ work, ...props }: ExecutionProps & { work: Work
 		const thinking = action.block.type === "thinking" && action.live && !action.block.ended && action.index === action.source.content.length - 1;
 		return { action, view, thinking, state: view && chatToolState(view) } as const;
 	});
-	const active = rows.some(({ thinking, state }) => thinking || state && activeTool(state));
+	const running = rows.findIndex(({ thinking, state }) => thinking || state && activeTool(state));
+	const active = running !== -1;
 	const hit = !!reveal && actions.some(a => reveal === a.source.id || reveal === a.result?.id || reveal === a.key);
-	const explicit = actions.some(a => disclosureChoice(saved, a.disclosureId ?? a.key, a.disclosureSlot) === true);
+	const explicit = actions.findIndex(a => disclosureChoice(saved, a.disclosureId ?? a.key, a.disclosureSlot) === true);
 	const preference = actions.some(a => a.block.type === "thinking" ? props.thinkingWrap : props.toolsWrap);
-	const initial = explicit || preference;
 	const groupId = actions[0].disclosureId ?? work.key;
+	const [earlier, toggleEarlier] = useDisclosure("earlier:" + groupId, false);
+	const initial = explicit !== -1 || preference || earlier;
 	const [open, toggle] = useDisclosure("work:" + groupId, initial, hit);
 	const [list, toggleList] = useDisclosure("actions:" + groupId, initial, hit);
 	// A status can report failure before the corresponding result arrives.
-	const group = actions.length > 1 && !active && !rows.some(({ state }) => state && showToolOutcome(state));
-	const duration = group ? workDuration(actions, props.toolStatuses, props.callOccurrences) : undefined;
+	const continuing = props.continuingWork === work.key;
+	const outcome = rows.some(({ state, action }) => interrupted(action.source) || state && showToolOutcome(state));
+	const ready = actions.length > 1 && !active && !continuing && !outcome;
+	const duration = ready ? workDuration(actions, props.toolStatuses, props.callOccurrences) : undefined;
+	const { root, grouped: group, folding } = useWorkFold(ready, duration === undefined ? list : open);
 	const label = duration === undefined ? "" : "Worked for " + (duration < 1000 ? durationText(duration) : elapsedLabel(duration / 1000));
 	const progress = props.latestWork === work.key && !!props.todos?.length &&
 		<StepProgress id={props.turnId ?? work.key} todos={props.todos} conversationId={props.currentTurn ? props.conversationId : undefined} />;
+	// Bound long runs without losing an in-flight call, an explicit disclosure
+	// or a search hit. Keep the same window through the reading pause and exit.
+	const previous = !hit && !preference && !outcome && (!group || folding)
+		? Math.min(rows.length - RECENT_ACTIONS, running < 0 ? Infinity : running, explicit < 0 ? Infinity : explicit) : 0;
 	const details = <div className="execution-rows">
-		{rows.map(({ action, view, thinking }) => {
+		{previous > 1 && <Summary text={t("earlierActions", { n: previous })} open={earlier} toggle={toggleEarlier} />}
+		{(previous > 1 && !earlier ? rows.slice(previous) : rows).map(({ action, view, thinking }) => {
 			const { block, source, key } = action;
 			return block.type === "thinking" ?
 				<ThinkingBlock key={key} id={key} source={source.id} block={block} live={thinking} paused={props.connected === false}
@@ -101,14 +155,14 @@ export function ExecutionGroup({ work, ...props }: ExecutionProps & { work: Work
 					block={block} view={view!} wrap={props.toolsWrap} conversationId={props.conversationId} />;
 		})}
 	</div>;
-	return <section className="execution" data-work={work.key} data-live={active || undefined}>
+	return <section ref={root} className="execution" data-work={work.key} data-live={active || undefined} data-continuing={continuing || undefined} data-folding={folding || undefined}>
 		{group && <div className="execution-head">
 			{label ? <Summary text={label} open={open} toggle={toggle} /> : <Summary text={actionSummary(actions)} open={list} toggle={toggleList} />}
 			{progress}
 		</div>}
-		{(!group || !label || open) && <div className={group ? "execution-branch" : undefined}>
-			{group && label && <Summary text={actionSummary(actions)} open={list} toggle={toggleList} />}
-			{(!group || list) && details}
+		{(!group || folding || (label ? open : list)) && <div className={folding ? "execution-outgoing" : group ? "execution-branch" : undefined}>
+			{group && !folding && label && <Summary text={actionSummary(actions)} open={list} toggle={toggleList} />}
+			{(!group || folding || list) && details}
 		</div>}
 		{!group && progress && <div className="execution-head">{progress}</div>}
 	</section>;

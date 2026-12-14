@@ -9,7 +9,7 @@ type ModelRequest = Extract<ClientMessage, { type: "omp_configure_model" }>;
 type AccountList = Extract<ServerMessage, { type: "logout_accounts" }>;
 type Inspection = Pick<AccountList, "provider" | "conversationId" | "requestId"> & { result?: AccountList };
 
-export function OmpSetupModal({ state, accounts, send, close }: { state: UiState; accounts?: ModelAccount[]; send(msg: ClientMessage): boolean; close(): void }) {
+export function OmpSetupModal({ state, accounts, initialProvider, send, close }: { state: UiState; initialProvider?: string; accounts?: ModelAccount[]; send(msg: ClientMessage): boolean; close(): void }) {
 	const t = useT();
 	const ref = useDialogFocus<HTMLElement>();
 	const [api, setApi] = useState<ModelRequest["api"]>("anthropic-messages");
@@ -34,6 +34,10 @@ export function OmpSetupModal({ state, accounts, send, close }: { state: UiState
 		window.addEventListener("logout_accounts", onAccounts);
 		return () => window.removeEventListener("logout_accounts", onAccounts);
 	}, []);
+
+	useEffect(() => {
+		if (initialProvider && !state.wiki && accounts?.some(a => a.loggedIn && a.provider === initialProvider)) inspectProvider(initialProvider);
+	}, [initialProvider, conversationId]);
 
 	function inspectProvider(provider: string, credentialId?: number) {
 		const query = { provider, conversationId, requestId: randomUuid() };

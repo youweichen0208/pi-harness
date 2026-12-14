@@ -2,7 +2,7 @@
 // the next from the activity panel during native backoff.
 import assert from "node:assert/strict";
 import { offlineCase } from "./lib/omp-suite.mjs";
-import { openTaskPanel } from "./lib/open-task-panel.mjs";
+import { leaveTaskPanel, openTaskPanel } from "./lib/open-task-panel.mjs";
 import { textOf } from "./lib/omp-workbench.mjs";
 
 await offlineCase("retry", async c => {
@@ -30,8 +30,7 @@ await offlineCase("retry", async c => {
 	await activity.getByRole("button", { name: "Stop retrying" }).click();
 	await wire.wait(() => seen("auto_retry_end") === 2 && !wire.activity.retrying && !wire.state.isStreaming, "retry cancelled");
 	assert.equal(c.requests.length, 3);
-	await page.keyboard.press("Escape");
-	await activity.waitFor({ state: "hidden" });
+	await leaveTaskPanel(page);
 	assert.equal(await wire.turn("New instruction", { browser: c.browser }), "fresh reply");
 	assert.equal(c.requests.length, 4);
 	assert.equal(wire.sent.filter(m => m.type === "prompt").length, 3);

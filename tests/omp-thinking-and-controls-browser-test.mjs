@@ -155,6 +155,7 @@ try {
 	const activity = page.locator(".omp-activity");
 	await activity.waitFor();
 
+	await activity.locator('[data-section="goal"] > h3 button').click();
 	const goalInput = activity.locator('input[placeholder*="目标"], input[placeholder*="Goal objective"]');
 	await goalInput.fill(`Goal for ${tag}`);
 	await activity.locator("button").filter({ hasText: /设定目标|Set goal/ }).click();
@@ -166,6 +167,7 @@ try {
 	await activity.locator("button").filter({ hasText: /取消目标|Drop goal/ }).click();
 	await banner.waitFor({ state: "detached" });
 
+	await page.locator(".activity-panel .activity-new-task").click();
 	const todoInput = activity.locator('input[placeholder*="待办"], input[placeholder*="New todo"]');
 	await todoInput.fill(`Task ${tag}`);
 	await activity.locator("button").filter({ hasText: /^添加$|^Add$/ }).click();

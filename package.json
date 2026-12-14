@@ -79,6 +79,7 @@
     "test:omp-stability": "node tests/omp-advanced-test.mjs --scenario=vision,switch,reconnect,parallel,long,million --max-requests=44",
     "test:omp-conditional": "node tests/omp-conditional-test.mjs --browser",
     "test:omp-audio": "node tests/omp-audio-test.mjs",
+    "test:omp-interactive": "node tests/omp-interactive-test.mjs && node tests/omp-modes-presets-test.mjs && node tests/omp-interactive-browser-test.mjs && node tests/omp-plan-review-browser-test.mjs && node tests/omp-presets-browser-test.mjs && node tests/omp-message-audio-browser-test.mjs",
     "test:omp-native": "node tests/omp-advanced-test.mjs --scenario=auto-compact-off,auto-compact,fallback --max-requests=30 && node tests/omp-context-tools-test.mjs && node tests/omp-remote-test.mjs && npm run test:omp-conditional && npm run test:omp-audio",
     "test:omp-live": "node tests/omp-live-workbench-test.mjs"
   },

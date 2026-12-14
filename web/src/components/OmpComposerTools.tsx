@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 import { FiEdit3, FiMic, FiMicOff, FiMessageCircle, FiPlus, FiTerminal, FiType, FiUpload, FiX } from "react-icons/fi";
 import { Dropdown, DropdownItem } from "./Dropdown";
 import type { ClientMessage, ServerMessage } from "../types";
@@ -36,8 +36,9 @@ function waitForIce(pc: RTCPeerConnection, timeoutMs = 4000): Promise<void> {
 	});
 }
 
-export function OmpComposerTools({ conversationId, audio, webRtcAudio, ready, text, cursor, insert, send, onUpload, onAssociate, renderDraftBar, toolbar, onModeChange }: {
+export function OmpComposerTools({ conversationId, startLive, audio, webRtcAudio, ready, text, cursor, insert, send, onUpload, onAssociate, renderDraftBar, toolbar, onModeChange }: {
 	conversationId: string; audio?: boolean; webRtcAudio?: boolean; ready: boolean; text: string; cursor(): number; insert(s: string): void; send: Send;
+	startLive?: Ref<() => boolean>;
 	toolbar(add: ReactNode, microphone: ReactNode): ReactNode;
 	onModeChange(): void;
 	onUpload(): void; onAssociate?: () => void;
@@ -219,6 +220,12 @@ export function OmpComposerTools({ conversationId, audio, webRtcAudio, ready, te
 		if (!send({ type: "omp_audio", captureId: id, conversationId, action: mode === "dictation" ? "dictation_start" : "live_start" })) return;
 		capture.current = { id, mode }; setRecording(true); setDraft(""); setTranscripts([]); setLivePhase(mode === "live" ? "connecting" : ""); setMuted(false);
 	}
+
+	useImperativeHandle(startLive, () => () => {
+		if (!ready || capture.current || !audio && !canWebRtc) return false;
+		begin("live");
+		return !!capture.current;
+	});
 
 	function toggleMute() {
 		const c = capture.current;

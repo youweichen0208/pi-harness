@@ -1,8 +1,9 @@
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { profileEnv } from "./lib/omp-profile.mjs";
+import { cachedOmp, removeOmpFixture } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -17,7 +18,8 @@ await new Promise((r) => probe.listen(0, "127.0.0.1", r));
 const port = probe.address().port;
 await new Promise((r) => probe.close(r));
 assert(port >= 8900);
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: projects[0], ...profileEnv(join(base, "data")), PI_WEB_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
+const env = { ...testEnv(), PORT: String(port), PI_WEB_CWD: projects[0], ...profileEnv(join(base, "data")), PI_WEB_TOKEN: "" };
+const server = spawn(process.execPath, ["dist/server/index.js"], { env, stdio: ["ignore", "pipe", "pipe"] });
 let logs = "";
 server.stdout.on("data", (data) => { logs += data; });
 server.stderr.on("data", (data) => { logs += data; });
@@ -124,8 +126,12 @@ try {
 		assert.equal(outgoing.filter((m) => m.type === "new_chat").length, newChatCount + 1);
 		assert.equal(switches(), before, "new chat does not switch cwd when the current project is outside the selected Workspace");
 		assert.equal(await current(), "Work");
+		const split = page.locator(".workspace-splitter");
+		await split.press("ArrowDown");
+		const share = await split.getAttribute("aria-valuenow");
 		await page.reload();
 		await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
+		assert.equal(await split.getAttribute("aria-valuenow"), share, "pane sizes survive reload");
 		await page.locator(`.project-item[title="${projects[1]}"]`).waitFor();
 		assert.equal(await current(), "Work");
 
@@ -142,8 +148,15 @@ try {
 		await page.getByRole("dialog").getByRole("button", { name: "重命名", exact: true }).click();
 		await currentIs("Engineering");
 		await page.locator(".workspace-name-dialog").waitFor({state:"detached"});
+		await page.locator(".activity-new-task").click();
+		const taskDraft = page.locator('.activity-panel input[maxlength="2000"]');
+		await taskDraft.fill("Only for the original project");
 		await page.locator(`.project-item[title="${projects[1]}"]`).click();
 		await page.locator(`.project-item.active[title="${projects[1]}"]`).waitFor();
+		await page.locator(`.workspace-file-panel .tree-root[title="${projects[1]}"]`).waitFor();
+		await page.locator(".activity-panel [data-section=todos]").waitFor();
+		assert.equal(await split.getAttribute("aria-valuenow"), share);
+		assert.equal(await taskDraft.inputValue(), "", "the new project must not inherit a task draft");
 		assert.equal(switches(), before + 1);
 		await page.locator(`.project-item.active[title="${projects[1]}"]`).click({ button: "right" });
 		assert.equal(await page.getByRole("menuitem", {name:"新对话", exact:true}).count(), 1);
@@ -257,5 +270,5 @@ try {
 	server.kill("SIGTERM");
 	await Promise.race([new Promise((r) => server.once("exit", r)), sleep(5000)]);
 	if (server.exitCode === null) { server.kill("SIGKILL"); await new Promise((r) => server.once("exit", r)); }
-	rmSync(base, { recursive: true, force: true });
+	await removeOmpFixture(base, [env.PI_WEB_OMP_HOME], cachedOmp(env.PI_WEB_OMP_CACHE_DIR));
 }

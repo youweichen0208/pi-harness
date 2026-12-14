@@ -17,6 +17,10 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, snapshot, 
 	];
 	snapshot({ messages, isStreaming: true });
 	const card = id => page.locator('.execution-tool[data-tool-call-id="' + id + '"]');
+	// The current turn stays inline until the stream settles.
+	await card("w2").waitFor();
+	assert.equal(await page.locator(".execution-summary").count(), 0);
+	snapshot({ messages });
 	await page.locator(".execution-summary").waitFor();
 	const first = await openTool(page, "w1");
 	assert.equal(await page.locator(".execution-tool").count(), 2);

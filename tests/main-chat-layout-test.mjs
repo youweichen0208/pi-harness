@@ -63,7 +63,7 @@ try {
 		await page.evaluate(() => { document.documentElement.dataset.theme = 'warm'; document.documentElement.dataset.appearance = 'light'; });
 		const input = page.locator('.inputbox textarea:visible');
 		assert.equal((await input.boundingBox()).height, 44, "Two lines of space above the toolbar");
-		assert.equal(await page.locator('.panel-lower').isVisible(), false);
+		assert(await page.locator('.panel-lower').isVisible() && await page.locator('.right-files-pane').isVisible());
 		await input.fill('保留这份草稿');
 		// The packaged desktop window has an 800px minimum. Web also supports phones.
 		for (const width of [1440, 1280, 1181, 1180, 1100, 1024, 901, 900, 800, ...(platform === 'web' ? [768, 390] : [])]) {
@@ -180,7 +180,7 @@ try {
 		snapshot.state.rev += 1;
 		socket.send(JSON.stringify(snapshot));
 		await page.locator('.activity-panel .omp-todo-list li[data-step=completed]').filter({ hasText: '验证任务进度' }).waitFor();
-		await page.locator('.right-panel-tabs [role=tab]').first().click();
+		assert(await page.locator('.right-files-pane [role=tree]').isVisible(), 'file tree stays visible alongside tasks');
 		const file = page.locator('.file-item.file', { hasText: 'example.txt' });
 		assert.equal(await page.locator('.panel-right .file-attach.download, .panel-right .file-attach.ref').count(), 0);
 		await file.hover();

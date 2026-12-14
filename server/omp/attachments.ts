@@ -3,6 +3,7 @@ import { frozenAttachmentText, resolveNativeAttachments } from "../user-attachme
 import { isRecord } from "./framing.js";
 import type { AttachmentMessage } from "../attachments.js";
 import { nativeEntryMessage, skillUserDraft } from "./native-messages.js";
+import { readMessageAudio, type AudioState } from "./message-audio.js";
 
 export function composeOmpPrompt(text: string, asides: { message: AttachmentMessage }[], template = false) {
 	const images: { type: "image"; data: string; mimeType: string }[] = [];
@@ -33,7 +34,15 @@ export function composeOmpPrompt(text: string, asides: { message: AttachmentMess
 }
 
 /** Resolve against this native session before navigation can change its history. */
-export async function resolveOmpAttachments(session: { command(name: string): Promise<{ data?: unknown }> }, attachments?: PromptAttachment[]): Promise<PromptAttachment[] | undefined> {
+export async function resolveOmpAttachments(session: { state?: AudioState; command(name: string): Promise<{ data?: unknown }> }, attachments?: PromptAttachment[]): Promise<PromptAttachment[] | undefined> {
+	if (attachments?.some(a => a.audioRef)) {
+		attachments = await Promise.all(attachments.map(async attachment => {
+			if (!attachment.audioRef) return attachment;
+			if (!session.state) throw Error("Audio requires a conversation");
+			const { name, mimeType, bytes, uploadPath } = await readMessageAudio(session.state, attachment.audioRef);
+			return { path: "", name, mimeType, size: bytes.length, ...(uploadPath ? { uploadPath } : { fileData: bytes.toString("base64") }) };
+		}));
+	}
 	if (!attachments?.some(attachment => attachment.nativeRef && frozenAttachmentText(attachment) === undefined)) return attachments;
 	const response = await session.command("get_entries");
 	if (!isRecord(response.data) || !Array.isArray(response.data.entries)) throw Error("Native attachment history unavailable");

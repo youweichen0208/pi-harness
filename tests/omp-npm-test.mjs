@@ -1,6 +1,7 @@
 // Exercise a consumer installation from the actual npm tarball in an empty prefix.
 import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,6 +19,7 @@ let harness, ws;
 try {
 	await Promise.all([prefix, profile, cwd].map(path => mkdir(path, { recursive: true })));
 	const [pack] = JSON.parse(execFileSync(process.execPath, [npm, "pack", "--pack-destination", root, "--json"], { encoding: "utf8" }));
+	assert(pack.files.some(f => f.path === "runtime/omp-chat-extension.mjs"), "Pack the interactive OMP extension");
 	execFileSync(process.execPath, [npm, "install", "--prefix", prefix, "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org", join(root, pack.filename)], { stdio: "inherit" });
 	const pkg = join(prefix, "node_modules", "@youweichen", "pi-harness");
 	const metadata = JSON.parse(await readFile(join(pkg, "package.json"), "utf8"));
@@ -44,6 +46,22 @@ try {
 	const platform = basename(dirname(native.executable));
 	assert.equal(dirname(native.executable), join(cache, lock.tag, platform));
 	assert.equal((await stat(native.executable)).size, lock.platforms[platform].size);
+	await new Promise((resolve, reject) => {
+		const requestId = randomUUID();
+		const deadline = setTimeout(() => reject(Error("Installed CLI did not enter Plan mode")), 45000);
+		ws.on("message", raw => {
+			const msg = JSON.parse(raw);
+			if (msg.state?.errorMessage || msg.type === "prompt_result" && msg.requestId === requestId && !msg.ok) {
+				clearTimeout(deadline);
+				reject(Error(msg.state?.errorMessage ?? "Installed CLI rejected /plan"));
+			}
+			if (msg.state?.omp?.interactive?.modes.plan === "active") {
+				clearTimeout(deadline);
+				resolve();
+			}
+		});
+		ws.send(JSON.stringify({ type: "prompt", requestId, text: "/plan" }));
+	});
 	console.log("PASS installed npm CLI", pack.version, "cold-started OMP", native.version, platform);
 } finally {
 	ws?.terminate();

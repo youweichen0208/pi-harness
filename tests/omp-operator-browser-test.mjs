@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { offlineCase } from "./lib/omp-suite.mjs";
 import { nonce } from "./lib/omp-case-utils.mjs";
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
@@ -22,10 +23,13 @@ await offlineCase("operator-ui", async c => {
 	const activity = page.locator(".omp-activity");
 	const input = page.locator("textarea.chat-prompt-field");
 	const action = name => activity.getByRole("button", { name, exact: true });
-	const open = async () => { await openWorkbenchView(page, "trace"); await activity.waitFor(); };
-	const close = async () => { await page.keyboard.press("Escape"); await activity.waitFor({ state: "detached" }); };
+	const open = async () => { await openWorkbenchView(page, "trace"); await page.locator(".activity-panel header select").selectOption("session"); };
+	const close = () => leaveTaskPanel(page);
 	const waitEmpty = () => page.waitForFunction(() => document.querySelector("textarea.chat-prompt-field")?.value === "");
 	await open();
+	const resume = action("Resume run");
+	assert.match(await resume.getAttribute("title"), /Send “\.” on its own/, "hint reflects the configured shortcut");
+	assert.equal(await activity.locator("kbd").count(), 0, "no stray shortcut characters");
 	const options = activity.locator(".omp-options").filter({ hasText: "Model and event settings" });
 	await options.locator("summary").click();
 	const model = wire.state.model.id;
@@ -72,6 +76,7 @@ await offlineCase("operator-ui", async c => {
 	c.evidence.push("private Bash, ordinary disabled shortcut, native resume, atomic replacement");
 	await input.fill("Keep my draft");
 	await open();
+	await activity.getByRole("button", { name: "Side question", exact: true }).click();
 	await activity.getByRole("textbox", { name: "Side question" }).fill("New topic");
 	await activity.locator("form.omp-activity-section button[type=submit]").click();
 	const topic = activity.locator(".omp-side-topic");

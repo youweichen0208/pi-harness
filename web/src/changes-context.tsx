@@ -1,5 +1,4 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
-import type { ActivityTarget } from "./activity-links";
 import type { ChangedFile, ReviewTurn } from "./changes";
 
 export type ChangesScope = "turn" | "branch" | "work";
@@ -28,7 +27,7 @@ export function TurnLinks({ turn, children }: { turn?: ReviewTurn; children: Rea
 	return <Links.Provider value={value}>{children}</Links.Provider>;
 }
 
-export function ChangesProvider({ conversationId, turns, active, onOpenChange, activityTarget, children }: { activityTarget?: ActivityTarget; conversationId: string; turns: ReviewTurn[]; active: boolean; onOpenChange: (open: boolean) => void; children: ReactNode }) {
+export function ChangesProvider({ conversationId, turns, active, onOpenChange, panelTarget, children }: { panelTarget?: { conversationId: string }; conversationId: string; turns: ReviewTurn[]; active: boolean; onOpenChange: (open: boolean) => void; children: ReactNode }) {
 	const key = `pi-harness:changes:${conversationId}`;
 	const load = (): ChangesState => {
 		try {
@@ -60,8 +59,8 @@ export function ChangesProvider({ conversationId, turns, active, onOpenChange, a
 		if ("turnId" in patch) setFocusRequest(n => n + 1);
 	}, []);
 	useEffect(() => {
-		if (activityTarget?.conversationId === conversationId) set({ open: false });
-	}, [activityTarget, conversationId, set]);
+		if (panelTarget?.conversationId === conversationId) set({ open: false });
+	}, [panelTarget, conversationId, set]);
 	const show = useCallback((target: ChangedFile[], path?: string) => {
 		const turn = turns.find(item => item.files === target);
 		set({ open: true, scope: "turn", selected: path ?? "", turnId: turn?.id });

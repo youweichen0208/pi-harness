@@ -1,3 +1,5 @@
+import { readUploadBase64 } from "../file-upload";
+import { MAX_UPLOAD_BYTES } from "../../../server/upload-types.js";
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { FiEdit3, FiImage, FiX } from "react-icons/fi";
 import { useT, type Translate } from "../i18n";
@@ -14,16 +16,13 @@ import { CopyButton } from "./copy-button";
 import { asText, MessageBody } from "./MessageBody";
 import { SearchReveal, useDisclosure } from "./ChatDisclosure";
 
-/** 编辑重问编辑器里直接拖入/粘贴文件的上限（与服务端 MAX_UPLOAD_BYTES 一致）。 */
-const MAX_EDIT_UPLOAD_BYTES = 20 * 1024 * 1024;
-
 /** Editor chip kind: raster image (thumb), restored upload (uploadPath),
  *  newly-added raw file (fileData) or workspace-path attachment. */
 type EditAttKind = "image" | "upload" | "file" | "path";
 function editAttKind(att: PromptAttachment): EditAttKind {
 	if (att.imageData) return "image";
 	if (att.uploadPath) return "upload";
-	if (att.fileData) return "file";
+	if (att.audioRef || att.fileData) return "file";
 	return "path";
 }
 
@@ -32,7 +31,7 @@ function editAttLabel(att: PromptAttachment, t: Translate): string {
 	if (att.editorSnapshot) return `${att.path} · ${t(att.editorSnapshot.dirty ? "currentFileDraft" : "currentFileLabel")}`;
 	if (att.imageData) return t("attachImage", { name: att.name ?? "image" });
 	if (att.uploadPath) return t("attachFile", { name: att.name ?? att.uploadPath });
-	if (att.fileData) return t("attachFile", { name: att.name ?? "file" });
+	if (att.audioRef || att.fileData) return t("attachFile", { name: att.name ?? "file" });
 	const base = att.path.split("/").pop() ?? att.path;
 	if (att.mode === "lines" && att.lines)
 		return t("attachLines", {
@@ -126,19 +125,13 @@ export function UserMessage({ message, onEdit, questionAttachments, qnIndex, qnA
 	/** Add a raw uploaded file (non-image, dropped in the editor) — read into
 	 *  base64 fileData, same 20MB cap as the main input bar. */
 	const addEditFile = async (f: File) => {
-		if (f.size > MAX_EDIT_UPLOAD_BYTES) {
-			pushEditNotice(t("fileTooLarge", { name: f.name, size: 20 }));
+		if (f.size > MAX_UPLOAD_BYTES) {
+			pushEditNotice(t("fileTooLarge", { name: f.name, size: MAX_UPLOAD_BYTES / 1024 / 1024 }));
 			return;
 		}
 		let base64: string;
 		try {
-			const dataUrl = await new Promise<string>((res, rej) => {
-				const r = new FileReader();
-				r.onload = () => res(r.result as string);
-				r.onerror = () => rej(r.error ?? new Error("read failed"));
-				r.readAsDataURL(f);
-			});
-			base64 = dataUrl.replace(/^data:[^;]*;base64,/, "");
+			base64 = await readUploadBase64(f);
 		} catch {
 			pushEditNotice(t("fileLoadFailed", { name: f.name }));
 			return;
@@ -169,9 +162,10 @@ export function UserMessage({ message, onEdit, questionAttachments, qnIndex, qnA
 		setEditAttachments(questionAttachments ?? []);
 		setEditing(true);
 	};
+	const canSubmitEdit = !!draft.trim() || editAttachments.some(a => a.audioRef);
 	const submitEdit = (newSession?: boolean) => {
 		const text = draft.trim();
-		if (!text) return;
+		if (!canSubmitEdit) return;
 		onEdit?.(
 			message.id,
 			text,
@@ -283,7 +277,7 @@ export function UserMessage({ message, onEdit, questionAttachments, qnIndex, qnA
 					/>
 					{exceedsOmpHistoryLimit(draft) && <div className="composer-receipt-status" role="status">{t("ompHistoryLimit")}</div>}
 					<div className="msg-editor-actions">
-						<details className="tree-edit-menu"><summary>{t("treeEditOptions")}</summary><button disabled={!draft.trim()} onClick={() => submitEdit(true)}>{t("treeFork")}</button></details>
+						<details className="tree-edit-menu"><summary>{t("treeEditOptions")}</summary><button disabled={!canSubmitEdit} onClick={() => submitEdit(true)}>{t("treeFork")}</button></details>
 						<span className="msg-editor-hint">
 							<FiImage /> {t("editAttachmentHint")}
 						</span>
@@ -297,7 +291,7 @@ export function UserMessage({ message, onEdit, questionAttachments, qnIndex, qnA
 						<button
 							type="button"
 							className="chip primary"
-							disabled={!draft.trim()}
+							disabled={!canSubmitEdit}
 							title={t("reaskFromHere")}
 							onClick={() => submitEdit()}
 						>
@@ -310,7 +304,7 @@ export function UserMessage({ message, onEdit, questionAttachments, qnIndex, qnA
 					<div ref={userContentRef} className={"user-message-content" + (foldableUser && !userExpanded ? " collapsed" : "")}>
 						{answerSummary ? <AnswerSummary summary={answerSummary} /> : message.questionText !== undefined ?
 							<Markdown text={preserveUserTree(message.questionText)} fileLinks /> : null}
-						{message.content.map((block, i) => (answerSummary || message.questionText !== undefined) && block.type !== "image" ? null :
+						{message.content.map((block, i) => (answerSummary || message.questionText !== undefined) && block.type !== "image" && block.type !== "audio" ? null :
 							<MessageBody key={i} block={block} user source={message.id} />)}
 					</div>
 					{message.userAttachments?.map((a, i) => <details className="user-attachment-card" key={i} open={reveal || undefined}><summary>{a.path}</summary><pre>{a.preview}</pre></details>)}

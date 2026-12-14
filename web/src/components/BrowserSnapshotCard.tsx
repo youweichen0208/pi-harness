@@ -1,9 +1,8 @@
 import { useId, useMemo, useState } from "react";
-import { FiCheck, FiChevronDown, FiCopy, FiGlobe, FiMousePointer } from "react-icons/fi";
+import { FiChevronDown, FiChevronRight, FiCopy, FiMousePointer } from "react-icons/fi";
 import { appendComposerText } from "../composer-text";
 import { copyText } from "../clipboard";
 import { useT } from "../i18n";
-import { ToolOutputDownload } from "./ToolOutputDownload";
 
 type ElementRow = { id: number; role: string; label: string };
 type Snapshot = {
@@ -41,12 +40,12 @@ function group(role: string) {
 export function BrowserSnapshotCard({
 	raw,
 	truncated,
-	downloadUrl,
+	full,
 	conversationId,
 }: {
 	raw: string;
 	truncated: boolean;
-	downloadUrl?: string;
+	full: boolean;
 	conversationId?: string;
 }) {
 	const t = useT();
@@ -55,7 +54,7 @@ export function BrowserSnapshotCard({
 	const [tab, setTab] = useState<(typeof tabs)[number]>("snapSummary");
 	const [filter, setFilter] = useState<(typeof groups)[number]>("snapAll");
 	const [search, setSearch] = useState("");
-	const [expanded, setExpanded] = useState(false);
+	const [expanded, setExpanded] = useState(full);
 	const [open, setOpen] = useState(true);
 	const [notice, setNotice] = useState("");
 	const rows = data?.elements ?? [];
@@ -106,23 +105,16 @@ export function BrowserSnapshotCard({
 	};
 	return (
 		<section className="snapshot-card">
-			<button className="snap-head" aria-expanded={open} onClick={() => setOpen(!open)}>
-				<FiGlobe aria-hidden="true" />
-				<strong>{t("browserActionSnapshot")}</strong>
+			<button type="button" className="snap-head" aria-expanded={open} onClick={() => setOpen(!open)}>
+				<span className="snap-page-copy">
+					<strong className="snap-title">{data ? title : t("browserActionSnapshot")}</strong>
+					{data?.url && <span className="snap-url" title={data.url}>{data.url}</span>}
+					{data && <span className="snap-counts">{counts}</span>}
+				</span>
 				<FiChevronDown className={open ? "" : "closed"} aria-hidden="true" />
 			</button>
 			{open && (
 				<div className="snap-body">
-					{data && (
-						<header className="snap-page">
-							<span className="snap-status" aria-hidden="true"><FiCheck /></span>
-							<div className="snap-page-copy">
-								<strong className="snap-title">{title}</strong>
-								{data.url && <div className="snap-url">{data.url}</div>}
-								<div className="snap-counts">{counts}</div>
-							</div>
-						</header>
-					)}
 					<div className="snap-tabs" role="tablist" aria-label={t("browserActionSnapshot")}>
 						{tabs
 							.filter(k => data || k !== "snapElements")
@@ -210,7 +202,7 @@ export function BrowserSnapshotCard({
 										)}
 									</div>
 									<details className="snap-meta">
-										<summary>{t("snapMetadata")}</summary>
+										<summary><FiChevronRight aria-hidden="true" />{t("snapMetadata")}</summary>
 										<div>
 											<code>{data.snapshot}</code>
 											{copyButton(t("snapCopyId"), data.snapshot)}
@@ -280,13 +272,7 @@ export function BrowserSnapshotCard({
 								</div>
 							</>
 						)}
-						{tab === "snapRaw" && (
-							<>
-								{!truncated && copyButton(t("snapCopyRaw"), raw)}
-								<pre className="snap-json">{json}</pre>
-							</>
-						)}
-						{truncated && downloadUrl && <ToolOutputDownload url={downloadUrl} />}
+						{tab === "snapRaw" && <pre className="snap-json">{json}</pre>}
 					</div>
 					{notice && <small role="status">{notice}</small>}
 				</div>

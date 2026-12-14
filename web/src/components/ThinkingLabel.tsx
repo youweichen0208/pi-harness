@@ -9,6 +9,7 @@ export const effortLabels = {
 	high: "effortHigh",
 	xhigh: "effortXhigh",
 	max: "effortMax",
+	persistent: "effortPersistent",
 } as const;
 
 export function ThinkingLabel({ status }: { status?: ThinkingStatus | null }) {

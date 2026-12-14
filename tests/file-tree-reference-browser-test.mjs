@@ -61,7 +61,7 @@ try {
 	await panel.locator('[data-tree-node=".pytest_cache"]').waitFor();
 	await hidden.click();
 	assert.equal(await panel.locator('[data-tree-node=".pytest_cache"]').count(),0);
-	for(const [selector,height] of [['.right-panel-tabs button',32],['.panel-title',36],['.tree-search',32],['.file-item',28]]) {
+	for(const [selector,height] of [['.activity-panel > header',36],['.panel-title',36],['.tree-search',32],['.file-item',28]]) {
 		assert.equal(await panel.locator(selector).first().evaluate(el=>el.offsetHeight),height,selector);
 	}
 	assert.equal(await docs.evaluate(el=>getComputedStyle(el).fontSize),'13px');
@@ -89,10 +89,14 @@ try {
 	assert.equal(await longFile.getAttribute('title'),longName);
 	assert(await longFile.locator('.file-name-text').evaluate(el=>el.scrollWidth>el.clientWidth));
 	assert(await panel.locator('[role=tree]').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-	await panel.getByRole('tab').first().focus();
-	await page.keyboard.press('ArrowRight');
-	assert.equal(await panel.getByRole('tab').last().getAttribute('aria-selected'),'true');
-	await page.keyboard.press('ArrowLeft');
+	const split = panel.getByRole('separator', {name:'拖动调整文件和任务的高度，双击复位'});
+	const height = () => panel.locator('.right-files-pane').evaluate(el => el.clientHeight);
+	const initial = await height();
+	await split.press('ArrowUp');
+	assert(await height() < initial);
+	await split.press('ArrowDown');
+	assert.equal(await height(), initial);
+	assert(await panel.locator('.activity-panel').isVisible());
 	for(const theme of ['light','dark']) {
 		await page.evaluate(theme=>document.documentElement.dataset.appearance=theme,theme);
 		await sleep(350);

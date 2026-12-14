@@ -84,13 +84,14 @@ try {
 		assert.equal(await page.locator('.right-files-pane').isVisible(), true, `${name}: file tree is visible`);
 	}
 
-	// The toggle works from a non-chat view and brings the column back.
-	await toggle.click();
-	await sleep(250);
-	assert.equal(await drawer.isVisible(), false, 'terminal: toggle collapses the file column');
-	await toggle.click();
-	await sleep(250);
-	assert.equal(await drawer.isVisible(), true, 'terminal: toggle restores the file column');
+	// A shortcut focuses its pane without leaving the current workbench view.
+	for (const shortcut of ['.workspace-tasks-toggle', '.workspace-files-toggle']) {
+		await page.locator(shortcut).click();
+		await page.locator(shortcut.includes('tasks') ? '.activity-panel [data-section=todos]:focus' : '.tree-root:focus').waitFor();
+		assert(await page.locator('[data-nav-id=nodes][aria-current=page]').isVisible());
+		assert(await page.locator('.right-files-pane').isVisible());
+		assert(await page.locator('.activity-panel').isVisible());
+	}
 
 	await page.locator('[data-nav-id="chat"]').click();
 	await sleep(300);
@@ -103,10 +104,10 @@ try {
 	assert.equal(await drawer.isVisible(), true, '1100px: file column stays docked');
 	await page.setViewportSize({ width: 900, height: 900 });
 	await sleep(300);
-	if (!await drawer.isVisible()) {
+	if (!await drawer.getAttribute('role')) {
 		await toggle.click();
 		await sleep(400);
-		assert.equal(await drawer.isVisible(), true, '900px: toggle opens the file drawer');
+		assert.equal(await drawer.getAttribute('role'), 'dialog', '900px: toggle opens the file drawer');
 	}
 
 	assert.deepEqual(errors, []);

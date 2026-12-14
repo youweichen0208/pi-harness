@@ -1,3 +1,8 @@
+import { commandCatalog, lookupCommand } from "./command-catalog.js";
+import { InteractiveSession } from "./interactive-session.js";
+import { readPlanHistory, type PlanOrigin } from "./plan-history.js";
+import { bindMessageAudio } from "./message-audio.js";
+import { projectSessionPaths } from "./session-preview.js";
 import { OmpAudio } from "./audio.js";
 import { activityEvent, applyActivity, applyUsage, initialActivity, nativeAgent, nativeGoal, nativeQuestion, nativeUsageLimit } from "./activity.js";
 import { savedChildTranscript } from "./child-history.js";
@@ -16,7 +21,7 @@ import { initialOmpProfile, openManagedSession } from "./managed-session.js";
 import { readOmpHistory, listOmpModels } from "./history.js";
 import { isRecord } from "./framing.js";
 import { displayArguments, projectMessageWithMap, projectModel, projectThinkingStatus, type OmpModel } from "./presentation.js";
-import { OmpModelRequiredError, type OmpEnvelope, type OmpFrame } from "./transport.js";
+import { OmpCommandRejectedError, OmpModelRequiredError, type OmpEnvelope, type OmpFrame } from "./transport.js";
 
 type Emit = (message: ServerMessage) => void;
 export interface ChatIdentity {
@@ -29,22 +34,17 @@ export interface ChatIdentity {
 	created: number;
 	file?: string;
 	storageId?: string;
+	nativeId?: string;
+	planOrigins?: PlanOrigin[];
+	resumePlan?: boolean;
+	reopenReview?: boolean;
 	title?: string;
 	count: number;
 	updated: number;
 }
 function strings(value: unknown) { return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []; }
 
-function commands(data: unknown): SlashCommandInfo[] {
-	if (!Array.isArray(data)) return [];
-	return data.flatMap(entry => {
-		if (!isRecord(entry) || typeof entry.name !== "string") return [];
-		const source = entry.source === "builtin" || entry.source === "skill" || entry.source === "extension" ? entry.source : "prompt";
-		return [entry.name, ...strings(entry.aliases)].map(name => ({ name, source,
-			description: typeof entry.description === "string" ? entry.description : undefined,
-			argumentHint: isRecord(entry.input) && typeof entry.input.hint === "string" ? entry.input.hint : undefined }));
-	});
-}
+
 
 /** One UI projection per OMP process. The only durable message source is the native transcript. */
 export class OmpChat {
@@ -59,9 +59,14 @@ export class OmpChat {
 	private epoch = 0;
 	private admissions = 0;
 	private transitioning = false;
+	private native?: InteractiveSession;
+	private readonly interactions = new Set<string>();
+	private archived: UiMessage[] = [];
+	private get nativeId() { return this.identity.nativeId ?? this.identity.id; }
+	get interactive() { return !!this.native; }
 	private tuiBuffer = "";
 	private remote?: OmpRemote;
-	get remotePrincipal() { return this.state.omp?.ready && !this.state.omp.tui ? this.remote?.principal : undefined; }
+	get remotePrincipal() { return this.state.omp?.ready && !this.native && !this.state.omp.tui ? this.remote?.principal : undefined; }
 	private wiki?: WikiCapabilities;
 	private cancelEpoch = 0;
 	private deltaSequence = 0;
@@ -83,14 +88,14 @@ export class OmpChat {
 			model: null, thinkingLevel: "off", availableThinkingLevels: [], queue: { steering: [], followUp: [] }, tools: [],
 			stats: { totalMessages: 0, cost: 0, tokens: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }, contextUsage: { tokens: null, contextWindow: 0, percent: null } } };
 	}
-	get running() { return this.audio.active || !!this.state.omp?.tui || this.transitioning || this.admissions > 0 || this.state.isStreaming; }
+	get running() { return !!this.native || this.audio.active || !!this.state.omp?.tui || this.transitioning || this.admissions > 0 || this.state.isStreaming; }
 	get busy() { return this.running || !!this.opening; }
 	get initializing() { return this.opening; }
 	get reusableBlank() {
 		return !this.identity.wiki && !this.busy && !this.identity.count && !this.ui.hasDialogs(this.identity.id)
 			&& !this.state.queue.steering.length && !this.state.queue.followUp.length;
 	}
-	get generation() { return this.runtime?.transport.generation; }
+	get generation() { return this.native?.generation ?? this.runtime?.transport.generation; }
 	get sessionDir() { return join(this.dataDir, "omp", "conversations", this.identity.storageId ?? this.identity.id); }
 	get isOpen() { return !!this.runtime; }
 	open() {
@@ -112,8 +117,8 @@ export class OmpChat {
 			const wiki = this.identity.wiki ? new WikiCapabilities(this.wikiService, cwd, id) : undefined;
 			this.wiki = wiki;
 			if (!wiki) this.remote = new OmpRemote(owner, id, this.emit, this.active, () => this.state.model?.vision === true);
-			const hasSessionFile = !!file && existsSync(file) || (!this.identity.count && existsSync(this.sessionDir) && readdirSync(this.sessionDir).some(name => name.endsWith(".jsonl")));
-			const runtime = await openManagedSession({ id, cwd: wiki ? join(this.dataDir, "omp", "wiki-workspaces", id) : cwd, workspace: cwd, owner: wiki ? cwd : owner, entry: wiki ? "wiki" : "chat", dataDir: this.dataDir,
+			const hasSessionFile = !!file && existsSync(file) || (!this.identity.count && existsSync(this.sessionDir) && readdirSync(this.sessionDir).some(name => name.endsWith("_" + this.nativeId + ".jsonl")));
+			const runtime = await openManagedSession({ id, nativeId: this.nativeId, cwd: wiki ? join(this.dataDir, "omp", "wiki-workspaces", id) : cwd, workspace: cwd, owner: wiki ? cwd : owner, entry: wiki ? "wiki" : "chat", dataDir: this.dataDir,
 				onProfile: profile => { if (!this.ended && generation === this.epoch) this.state.omp!.profile = profile; },
 				systemPrompt: wiki ? "Assist the user in their Wiki library. Read and search documents using the registered Wiki tools. Only change a document when the user requests it. For updates, read its current version before writing." : undefined,
 				sessionDir: this.sessionDir, askDialog: true, resume: hasSessionFile, tools: wiki?.tools ?? this.remote!.tools, schemes: wiki?.schemes ?? [],
@@ -132,16 +137,25 @@ export class OmpChat {
 			this.apply(runtime.state);
 			await this.subscribe();
 			await this.refresh();
-			const [history] = await Promise.all([readOmpHistory(runtime.transport), this.refreshCatalogs()]);
+			const [history, archived] = await Promise.all([readOmpHistory(runtime.transport), readPlanHistory(this.sessionDir, this.identity.planOrigins), this.refreshCatalogs()]);
 			if (this.ended || generation !== this.epoch) return;
 			history.forEach(m => this.outputUrl(m));
-			this.state.messages = history;
+			archived.forEach(m => bindMessageAudio(m, owner, id, this.dataDir));
+			this.archived = archived;
+			this.state.messages = [...this.archived, ...history];
 			this.state.omp!.ready = true;
 			this.state.omp!.needsModel = false;
 			this.state.omp!.startupMs = Math.round(performance.now() - started);
 			this.state.errorMessage = undefined;
-			this.identity.count = history.length;
+			this.identity.count = this.state.messages.length;
 			this.update(true);
+			if (!wiki && this.identity.resumePlan && hasSessionFile) {
+				const reopen = this.identity.reopenReview;
+				try {
+					const session = await this.enterInteractive(true);
+					if (reopen && session.view.modes.plan && !session.view.review && !session.view.panel) await session.command("plan-review", "", () => {});
+				} catch (error) { this.state.errorMessage = (error as Error).message; this.update(); }
+			}
 		} catch (error) {
 			const runtime = this.runtime; this.runtime = undefined;
 			await runtime?.close();
@@ -200,7 +214,7 @@ export class OmpChat {
 		} catch (error) { this.wiki.revokeSource(); throw error; }
 	}
 	setPermission(key: "browserGlobal" | "desktop", enabled: boolean, version: string) {
-		if (!this.remote || this.identity.wiki || this.state.omp?.tui) throw Error("Desktop permission unavailable");
+		if (!this.remote || this.native || this.identity.wiki || this.state.omp?.tui) throw Error("Desktop permission unavailable");
 		this.remote.permission(key, enabled, version);
 		this.state.omp!.permissions = this.remote.permissions; this.update();
 	}
@@ -220,7 +234,7 @@ export class OmpChat {
 	private apply(data: Record<string, unknown>, currentActivity = true) {
 		this.state.omp!.permissions = this.remote?.permissions;
 		if (!this.identity.wiki) this.state.omp!.continueShortcuts = strings(data.continueShortcuts).filter(s => s === "." || s === "c");
-		if (data.sessionId !== this.identity.id) throw Error("OMP changed the bound session");
+		if (data.sessionId !== this.nativeId) throw Error("OMP changed the bound session");
 		if (typeof data.sessionFile === "string") this.identity.file = this.state.sessionFile = data.sessionFile;
 		if (typeof data.sessionName === "string" && data.sessionName.trim()) this.identity.title = data.sessionName.trim().slice(0, 120);
 		this.activeModel = projectModel(data.model);
@@ -301,7 +315,7 @@ export class OmpChat {
 			this.update();
 			return;
 		}
-		if (this.transitioning) return;
+		if (this.transitioning && type !== "command_output") return;
 		if (type.startsWith("live_") || type.startsWith("dictation_")) return this.audio.event(frame);
 		if (type === "btw_record" || type === "btw_delta") this.questionRevision++;
 		if (type === "subagent_lifecycle" || type === "subagent_progress") this.agentRevision++;
@@ -415,7 +429,13 @@ export class OmpChat {
 		}
 		if (type === "config_update") {
 			const nextModel = projectModel(frame.model);
-			if (nextModel) { this.activeModel = nextModel; this.state.model = nextModel; }
+			if (nextModel) {
+				if (this.activeModel?.id !== nextModel.id || this.activeModel.provider !== nextModel.provider) {
+					this.state.availableThinkingLevels = [];
+					this.state.thinkingStatus = null;
+				}
+				this.activeModel = this.state.model = nextModel;
+			}
 			if (typeof frame.thinkingLevel === "string") {
 				this.state.thinkingLevel = frame.thinkingLevel;
 				this.state.thinkingStatus = projectThinkingStatus({ thinkingLevel: frame.thinkingLevel, thinkingLevels: this.state.availableThinkingLevels }, this.activeModel);
@@ -474,7 +494,7 @@ export class OmpChat {
 		}
 		if (type === "notice" || type === "command_output" || type === "extension_error") this.emit({ type: "notice", conversationId, level: type === "extension_error" || frame.level === "error" ? "error" : "info", text: String(frame.message ?? frame.text ?? frame.error ?? frame.output ?? type).slice(0, 64000) });
 		if (type === "available_commands_update") {
-			this.commands = commands(frame.commands);
+			this.commands = commandCatalog(frame.commands, !this.identity.wiki);
 			// slash_commands has no conversation ID. Background chats refresh
 			// their own list and publish it only when they become active.
 			if (this.active()) this.emit({ type: "slash_commands", commands: this.commands });
@@ -483,6 +503,8 @@ export class OmpChat {
 		this.update(type === "session_settled" || type === "session_info_update");
 	}
 	private outputUrl(message: UiMessage, landed = false) {
+		bindMessageAudio(message, this.identity.owner, this.identity.id, this.dataDir);
+		if (message.role === "toolResult") projectSessionPaths(message, this.sessionDir, this.nativeId);
 		if (landed && message.role === "toolResult" && message.toolCallId) {
 			const timed = this.toolTimes.get(message.toolCallId);
 			if (timed?.completedAt !== undefined) {
@@ -496,6 +518,7 @@ export class OmpChat {
 		}
 	}
 	async history() {
+		if (this.native) return;
 		const runtime = this.runtime;
 		if (!runtime) throw Error("OMP unavailable");
 		const revision = ++this.historyRevision;
@@ -526,8 +549,8 @@ export class OmpChat {
 			this.outputUrl(m);
 		}
 		for (const [id, time] of this.toolTimes) if (time.completedAt !== undefined) this.toolTimes.delete(id);
-		this.state.messages = messages;
-		this.identity.count = messages.length;
+		this.state.messages = [...this.archived, ...messages];
+		this.identity.count = this.state.messages.length;
 		this.update(true);
 	}
 	async fork(entryId?: string, position: "at" | "before" = "at") {
@@ -541,15 +564,15 @@ export class OmpChat {
 			if (!isRecord(data) || data.cancelled !== false) throw Error("OMP cancelled the fork");
 			try {
 				const native = (await transport.request("get_state")).data;
-				if (!isRecord(native) || typeof native.sessionId !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(native.sessionId) || native.sessionId === this.identity.id ||
+				if (!isRecord(native) || typeof native.sessionId !== "string" || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(native.sessionId) || native.sessionId === this.nativeId ||
 					typeof native.sessionFile !== "string" || !existsSync(native.sessionFile) || dirname(realpathSync(native.sessionFile)) !== realpathSync(this.sessionDir)) throw Error("Invalid native fork destination");
 				return {
 					destination: { id: native.sessionId, file: native.sessionFile, storageId: this.identity.storageId ?? this.identity.id },
 					editorText: typeof data.text === "string" ? data.text : undefined,
 				};
 			} finally {
-				const restored = (await transport.request("open_session", { sessionId: this.identity.id, sessionDir: this.sessionDir })).data;
-				if (!isRecord(restored) || restored.sessionId !== this.identity.id || restored.resumed !== true) {
+				const restored = (await transport.request("open_session", { sessionId: this.nativeId, sessionDir: this.sessionDir })).data;
+				if (!isRecord(restored) || restored.sessionId !== this.nativeId || restored.resumed !== true) {
 					await this.runtime?.close(); this.runtime = undefined; this.state.omp!.ready = false;
 					throw Error("Unable to rebind original OMP session");
 				}
@@ -563,11 +586,12 @@ export class OmpChat {
 		const [available] = await Promise.all([transport.request("get_available_commands"), this.refreshModels()]);
 		// A newer available_commands_update must win over a late snapshot.
 		if (this.runtime?.transport === transport && this.commands === previous) {
-			this.commands = commands(isRecord(available.data) && available.data.commands);
+			this.commands = commandCatalog(isRecord(available.data) && available.data.commands, !this.identity.wiki);
 		}
 	}
 	private catalogRevision = 0;
 	async refreshModels() {
+		if (this.native) return;
 		const revision = ++this.catalogRevision;
 		const transport = this.runtime?.transport;
 		if (!transport) return;
@@ -604,6 +628,7 @@ export class OmpChat {
 		});
 	}
 	async refresh() {
+		if (this.native) return;
 		const transport = this.runtime?.transport;
 		if (!transport) return;
 		const revision = this.activityRevision, questionsAt = this.questionRevision, agentsAt = this.agentRevision;
@@ -711,6 +736,15 @@ export class OmpChat {
 		if (!this.active() || typeof msg.requestId !== "string" || !msg.requestId || msg.requestId.length > 128) throw Error("OMP model picker unavailable");
 		const query = typeof msg.query === "string" ? msg.query.slice(0, 240) : undefined;
 		const limit = typeof msg.limit === "number" && Number.isInteger(msg.limit) && msg.limit >= 1 && msg.limit <= 200 ? msg.limit : 50;
+		if (this.native) {
+			const key = query?.trim().toLowerCase() ?? "";
+			const selected = this.state.model;
+			const models = this.models.filter(m => (m.provider + "/" + m.id + " " + m.name).toLowerCase().includes(key));
+			const rows = models.slice(0, limit).map(({ id, provider, name }) => ({ id, provider, name,
+				current: id === selected?.id && provider === selected?.provider }));
+			this.emit({ type: "omp_model_picker_result", conversationId: this.identity.id, requestId: msg.requestId, rows, total: models.length, recent: 0 });
+			return;
+		}
 		const { data } = await this.command("get_model_picker", { ...(query !== undefined ? { query } : {}), limit });
 		if (!isRecord(data) || !Array.isArray(data.rows)) throw Error("Invalid OMP model picker reply");
 		const rows: OmpModelPickerRow[] = data.rows.flatMap<OmpModelPickerRow>(row => {
@@ -750,11 +784,36 @@ export class OmpChat {
 				payload.token_budget = msg.tokenBudget;
 			}
 		}
+		if (this.native) {
+			const session = this.native;
+			if (msg.op !== "get") await session.configure("mode", { request: { mode: "goal",
+				action: msg.op === "create" ? "enter" : msg.op, objective: payload.objective, tokenBudget: payload.token_budget } });
+			if (msg.op === "drop" && session.view.canReturn && !session.view.keepOpen) await session.returnToRpc();
+			return;
+		}
 		const { data } = await this.command("goal", payload);
 		if (isRecord(data)) {
 			this.state.omp!.activity!.goal = data.goal === null ? null : nativeGoal(data.goal);
 		}
 		await this.refresh();
+	}
+	async setModel(payload: Record<string, unknown>) {
+		if (this.native) {
+			if (payload.role || payload.thinkingLevel) throw Error("Use a model name in interactive mode");
+			await this.native.configure("model", { provider: payload.provider, modelId: payload.modelId });
+		} else {
+			await this.command("set_model", payload);
+			await this.refresh();
+		}
+	}
+	async setThinking(level: string) {
+		if (this.native) {
+			if (!this.state.availableThinkingLevels.includes(level)) throw Error("Thinking level unavailable");
+			await this.native.configure("thinking", { level });
+		} else {
+			await this.command("set_thinking_level", { level });
+			await this.refresh();
+		}
 	}
 	async setTodos(msg: Extract<ClientMessage, { type: "omp_set_todos" }>) {
 		if (this.identity.wiki || !this.active()) throw Error("OMP todos unavailable");
@@ -776,9 +835,10 @@ export class OmpChat {
 		}
 		this.update();
 	}
-	get allowsAudio() { return !!this.runtime && !!this.state.omp?.ready && !this.transitioning && !this.state.omp.tui && !this.identity.wiki && this.active(); }
+	get allowsAudio() { return !this.native && !!this.runtime && !!this.state.omp?.ready && !this.transitioning && !this.state.omp.tui && !this.identity.wiki && this.active(); }
 	command(name: string, payload: Record<string, unknown> = {}) {
 		if (this.transitioning) return Promise.reject(Error("OMP session transition in progress"));
+		if (this.native) return Promise.reject(Error("Return to Normal mode before using this action"));
 		if (this.state.omp?.tui) return Promise.reject(Error("This conversation is open in OMP TUI"));
 		if (!this.runtime) return Promise.reject(Error("OMP is unavailable. Configure a model in the OMP profile and reopen this conversation."));
 		return this.runtime.transport.request(name, payload);
@@ -811,6 +871,17 @@ export class OmpChat {
 			await this.open(); check();
 			// Restricted Wiki input must never dispatch native local commands.
 			if (this.identity.wiki && /^[!/]/.test(message.trimStart())) message = "User message:\n" + message;
+			if (this.native) {
+				if (operation) throw new OmpCommandRejectedError("This operation requires Normal mode");
+				const token = /^\/([^\s]+)/.exec(message.trimStart())?.[1];
+				const command = token && lookupCommand(this.commands, token);
+				if (command && (command.route || ["move","wt","handoff","fresh"].includes(command.canonical ?? command.name))) {
+					throw new OmpCommandRejectedError("Return to Normal mode before using this action");
+				}
+				const literal = !command && /^[!/]/.test(message.trimStart());
+				await this.native.submit(message, images, queue, literal);
+				return !!command && (command.source === "builtin" || command.source === "extension");
+			}
 			const settled = this.settledRevision;
 			const frame = operation === "resume" ? await this.command("resume")
 				: operation === "abort_and_prompt" ? await this.command("abort_and_prompt", { message, images })
@@ -825,10 +896,209 @@ export class OmpChat {
 			return local;
 		} finally { this.admissions--; }
 	}
-	async abort() { this.cancelEpoch++; if (this.runtime) await this.command(this.state.omp?.bashRunning ? "abort_bash" : "abort"); }
+	async abort() { this.cancelEpoch++; if (this.native) return this.native.abort(); if (this.runtime) await this.command(this.state.omp?.bashRunning ? "abort_bash" : "abort"); }
+	private async enterInteractive(restoring = false) {
+		const runtime = this.runtime, info = this.state.omp;
+		if (!runtime || !info || this.identity.wiki || this.ended || info.tui || !restoring && !this.active()) throw new OmpCommandRejectedError("Interactive OMP is unavailable");
+		if (this.native) return this.native;
+		if (this.running || this.ui.hasDialogs(this.identity.id)) throw new OmpCommandRejectedError("Wait for the current OMP task to settle");
+		const { id, owner } = this.identity;
+		// The interactive extension reports the current model and setting, but
+		// not its selector steps. Keep the native RPC picker's steps for the
+		// lifetime of this handoff only. Unknown models never inherit levels.
+		const levels = new Map<string, string[]>();
+		if (this.models.length > 1) {
+			this.transitioning = true;
+			const result = await runtime.transport.request("get_model_picker", { limit: this.models.length })
+				.catch(() => undefined).finally(() => { this.transitioning = false; });
+			if (this.ended || this.runtime !== runtime || !restoring && !this.active() || this.running || this.ui.hasDialogs(id)) {
+				throw new OmpCommandRejectedError("Conversation changed");
+			}
+			if (isRecord(result?.data) && Array.isArray(result.data.rows)) for (const row of result.data.rows) {
+				if (isRecord(row) && !row.role && typeof row.id === "string" && typeof row.provider === "string" && Array.isArray(row.thinking)) {
+					levels.set(row.provider + "/" + row.id, strings(row.thinking));
+				}
+			}
+			const current = this.state.model;
+			if (current) levels.set(current.provider + "/" + current.id, this.state.availableThinkingLevels);
+		}
+		let sequence = 0;
+		const session: InteractiveSession = new InteractiveSession(runtime, this.nativeId, {
+			started: () => {
+				this.clearDialogs();
+				this.remote?.close();
+				this.remote = undefined;
+				delete info.permissions;
+				this.deltaAssembler.clear();
+				this.state.runSettings = undefined;
+			},
+			event: frame => {
+				if (this.ended || this.native !== session) return;
+				this.event({ conversationId: id, generation: session.generation, sequence: ++sequence, frame }, () => {});
+			},
+			changed: (view, busy, state) => {
+				if (this.ended || this.native !== session) return;
+				const changed = info.interactive?.review?.revision !== view.review?.revision ||
+					info.interactive?.panel?.revision !== view.panel?.revision || info.interactive?.phase !== view.phase;
+				const persist = this.state.isStreaming !== busy || info.interactive?.review?.id !== view.review?.id;
+				info.interactive = { ...view };
+				this.state.isStreaming = busy;
+				if (state) {
+					if (typeof state.file === "string" && state.file.endsWith("_" + this.nativeId + ".jsonl") &&
+						realpathSync(dirname(state.file)) === realpathSync(this.sessionDir) && existsSync(state.file)) {
+						this.identity.file = this.state.sessionFile = state.file;
+					}
+					const model = projectModel(state.model);
+					if (model) {
+						if (model.id !== this.state.model?.id || model.provider !== this.state.model?.provider) {
+							this.state.availableThinkingLevels = levels.get(model.provider + "/" + model.id) ?? [];
+							this.state.thinkingLevel = "off";
+							this.state.thinkingStatus = projectThinkingStatus({ thinkingLevels: this.state.availableThinkingLevels }, model);
+							this.state.routedModel = undefined;
+						}
+						this.activeModel = this.state.model = model;
+					}
+					if (typeof state.thinking === "string") {
+						this.state.thinkingLevel = state.thinking;
+						this.state.thinkingStatus = projectThinkingStatus({ thinkingLevel: state.thinking, thinkingLevels: this.state.availableThinkingLevels }, this.activeModel);
+					}
+					if (isRecord(state.modes) && info.activity) {
+						const goal = nativeGoal(state.modes.goal);
+						info.activity.goal = goal ? { ...info.activity.goal, ...goal, tokenBudget: goal.tokenBudget } : null;
+					}
+					if (isRecord(state.usage) && typeof state.usage.contextWindow === "number") {
+						const usage = state.usage;
+						this.state.stats.contextUsage = { contextWindow: state.usage.contextWindow,
+							tokens: typeof usage.tokens === "number" ? usage.tokens : null, percent: typeof usage.percent === "number" ? usage.percent : null };
+					}
+				}
+				if (view.phase === "ready") {
+					const dirty = !!view.modes.plan !== !!this.identity.resumePlan || !!view.review !== !!this.identity.reopenReview;
+					this.identity.resumePlan = !!view.modes.plan || undefined;
+					this.identity.reopenReview = !!view.review || undefined;
+					if (dirty) { this.update(true, true); return; }
+				}
+				this.update(persist, changed);
+			},
+			adopt: (next, file, leaf) => {
+				if (this.ended || this.native !== session || !leaf || !this.identity.file || !existsSync(this.identity.file)) throw Error("Invalid plan history");
+				const previous = { file: this.identity.file, id: this.nativeId, leaf };
+				runtime.adoptPlanSession(next, file);
+				this.identity.nativeId = next;
+				this.identity.file = this.state.sessionFile = file;
+				(this.identity.planOrigins ??= []).push(previous);
+				this.identity.resumePlan = this.identity.reopenReview = undefined;
+				this.update(true, true);
+			},
+			returned: async (error, preset) => {
+				if (this.ended || this.native !== session || this.runtime !== runtime) return;
+				this.transitioning = true;
+				this.native = undefined;
+				this.state.isStreaming = false;
+				this.state.streamingMessage = null;
+				this.state.activeTools = [];
+				this.deltaAssembler.clear();
+				try {
+					this.remote ??= new OmpRemote(owner, id, this.emit, this.active, () => this.state.model?.vision === true);
+					await this.subscribe();
+					if (preset) {
+						await this.refreshCatalogs();
+						try {
+							if (!this.active() || this.ended || this.runtime !== runtime || lookupCommand(this.commands, "modelpreset")?.source !== "builtin") {
+								throw new OmpCommandRejectedError("The conversation or preset command changed");
+							}
+							const message = "name" in preset ? "/modelpreset switch " + preset.name : "/modelpreset clear";
+							const { data } = await runtime.transport.request("prompt", { message });
+							if (!isRecord(data) || data.agentInvoked !== false) throw Error("OMP did not confirm the preset command");
+						} catch (commandError) { error = commandError as Error; }
+					}
+					await this.refresh();
+					this.archived = await readPlanHistory(this.sessionDir, this.identity.planOrigins);
+					this.archived.forEach(m => bindMessageAudio(m, owner, id, this.dataDir));
+					await Promise.all([this.history(), !preset && this.refreshCatalogs()]);
+					if (this.active()) this.emit({ type: "slash_commands", commands: this.commands });
+				} catch (restoreError) {
+					error ??= restoreError as Error;
+					this.remote?.close();
+					this.runtime = undefined;
+					info.ready = false;
+					await runtime.close().catch(() => {});
+				} finally {
+					delete info.interactive;
+					this.transitioning = false;
+					if (error) this.state.errorMessage = error.message;
+					this.update(true, true);
+				}
+				if (preset && error) throw error;
+			},
+		});
+		this.native = session;
+		info.interactive = { ...session.view };
+		this.update();
+		await session.start();
+		return session;
+	}
+	private async runInteractive(name: string | undefined, run: (session: InteractiveSession) => Promise<void>) {
+		const opening = !this.native;
+		const goal = this.state.omp?.activity?.goal;
+		// The writer handoff itself pauses an active goal. Refuse a conflicting
+		// Precise request before handing over, even when coming from a stale UI.
+		if (opening && name === "precise" && (goal?.status === "active" || goal?.status === "paused")) {
+			throw new OmpCommandRejectedError("Finish the current goal before entering Precise mode");
+		}
+		const session = await this.enterInteractive();
+		try {
+			if (!this.active() || this.native !== session) throw new OmpCommandRejectedError("Conversation changed");
+			await run(session);
+		} catch (error) {
+			// If OMP rejects entry (for example plan.enabled=false), restore
+			// the ordinary writer without ever submitting the task as a prompt.
+			if (opening && error instanceof OmpCommandRejectedError && session.view.canReturn) {
+				await session.returnToRpc().catch(() => {});
+			}
+			throw error;
+		}
+	}
+	async interactiveCommand(name: string, args: string, admit: () => void) {
+		if (name === "plan-review" && !this.native) throw new OmpCommandRejectedError("Enter Plan mode first");
+		if (name === "debug" && !["system","clear-cache"].includes(args)) throw new OmpCommandRejectedError("Choose /debug system or /debug clear-cache");
+		if (name === "secrets" && !/^(?:list|rm (?:[\w.-]+|#\d+))?$/.test(args)) throw new OmpCommandRejectedError("Use a private terminal for secret entry");
+		if (name === "join" && (!args || /\s/.test(args))) throw new OmpCommandRejectedError("Use /join <invite>");
+		if (name === "queue" && (!args || /^[!/]/.test(args))) throw new OmpCommandRejectedError("Use /queue <message>");
+		const goal = this.state.omp?.activity?.goal;
+		if (name === "goal") {
+			if (goal?.status === "paused") throw new OmpCommandRejectedError("Resume or drop the paused goal first.");
+			if (/^budget(?:\s|$)/.test(args)) {
+				if (!goal) throw new OmpCommandRejectedError("No active goal.");
+				const value = args.slice(6).trim();
+				if (value.toLowerCase() !== "off" && (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(Number(value)))) {
+					throw new OmpCommandRejectedError("Use /goal budget <positive integer|off>");
+				}
+			}
+		}
+		const standalonePreset = name === "modelpreset" && !args && !this.native;
+		const changingActiveGoal = name === "goal" && !this.native && goal?.status === "active" && /^(budget|set)\s/.test(args);
+		await this.runInteractive(name, async session => {
+			// OMP pauses a running goal on writer handoff. Only an explicit edit
+			// of that active goal can continue it, never a reconnect or a read.
+			if (changingActiveGoal && session.view.modes.goal === "paused") {
+				admit();
+				await session.configure("mode", { request: { mode: "goal", action: "resume" } });
+			}
+			await session.command(name, args, admit, standalonePreset);
+		});
+	}
+	async interact(msg: Extract<ClientMessage, { type: "omp_interaction" }>) {
+		if (!this.active() || this.ended || this.identity.wiki || !msg.action || this.native?.generation !== msg.generation) throw Error("This OMP action has expired");
+		if (!this.native && !(msg.action.kind === "mode" && msg.action.action === "enter" && ["plan","precise","vibe","loop"].includes(msg.action.mode))) throw Error("This OMP session has ended");
+		if (this.interactions.has(msg.requestId)) throw Error("This OMP action has already been handled");
+		this.interactions.add(msg.requestId);
+		if (this.interactions.size > 256) this.interactions.delete(this.interactions.values().next().value!);
+		await this.runInteractive(msg.action.kind === "mode" ? msg.action.mode : undefined, session => session.interact(msg.action));
+	}
 	async tui(action: "open" | "input" | "resize" | "close" | "replay", data?: string, cols = 100, rows = 28) {
 		const runtime = this.runtime, info = this.state.omp;
-		if (this.identity.wiki || !runtime || !info) throw Error("OMP TUI unavailable");
+		if (this.native || this.identity.wiki || !runtime || !info) throw Error("OMP TUI unavailable");
 		if (!Number.isInteger(cols) || cols < 2 || cols > 500 || !Number.isInteger(rows) || rows < 2 || rows > 300) throw Error("Invalid TUI dimensions");
 		if (action === "input") { if (info.tui === "active" && typeof data === "string" && data.length <= 65536) runtime.tuiInput(data); return; }
 		if (action === "resize") { if (info.tui === "active") runtime.tuiResize(cols, rows); return; }

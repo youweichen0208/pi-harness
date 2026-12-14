@@ -15,6 +15,18 @@ await offlineCase("slash-commands", async c => {
 	wire.send({ type: "get_commands" });
 	const commands = await wire.wait(() => wire.events.slice(after).find(e => e.type === "slash_commands")?.commands, "command inventory");
 	assert(commands.some(cmd => cmd.source === "builtin" && cmd.name === "security"));
+	const builtins = commands.filter(cmd => cmd.source === "builtin");
+	const primary = builtins.filter(cmd => !cmd.canonical);
+	assert.equal(new Set(builtins.map(cmd => cmd.name)).size, 105, "95 commands plus 10 aliases");
+	assert.equal(primary.length, 95);
+	assert.equal(primary.filter(cmd => cmd.route).length, 44);
+	assert.equal(primary.filter(cmd => cmd.subcommands?.length).length, 30);
+	assert.equal(primary.reduce((n, cmd) => n + (cmd.subcommands?.length ?? 0), 0), 162);
+	assert.equal(builtins.find(cmd => cmd.name === "precise").route, "interactive");
+	assert.deepEqual(builtins.find(cmd => cmd.name === "modelpreset").subcommands.map(s => s.name), ["list","save","switch","clear","delete"]);
+	assert(builtins.find(cmd => cmd.name === "effort").subcommands.some(s => s.name === "persistent"));
+	assert.deepEqual(builtins.find(cmd => cmd.name === "plugin").subcommands.map(s => s.name), ["list","enable","disable"]);
+	assert.equal(builtins.find(cmd => cmd.name === "plan").route, "interactive");
 	// Native /trace is distinct from the retired Harness trace store.
 	for (const name of ["model", "export", "trace"]) assert(commands.some(cmd => cmd.name === name && cmd.source === "builtin"));
 
@@ -25,7 +37,7 @@ await offlineCase("slash-commands", async c => {
 		assert(response.some(e => e.type === "notice" && e.text.includes("Session: " + initial)), text);
 		assert(response.some(e => e.type === "prompt_result" && e.requestId === requestId && e.commandExecuted && e.attachmentsConsumed === false));
 	}
-	for (const text of ["/new", "/resume", "/session delete", "/session:delete", "/branch x", "/fork x", "/live", "/dictation", "/export invalid"]) {
+	for (const text of ["/new", "/resume", "/session delete", "/session:delete", "/branch x", "/fork x", "/live", "/dictation", "/export invalid", "/exit", "/q", "/fork tab", "/debug request", "/secrets add", "/plan-review"]) {
 		const requestId = randomUUID();
 		wire.send({ type: "prompt", text, requestId });
 		const reply = await wire.wait(() => wire.events.find(e => e.type === "prompt_result" && e.requestId === requestId && e.receipt !== "processing"), text);
