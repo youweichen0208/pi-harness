@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { processIsAlive } from "../process-alive.js";
 
 export type EntryType = "chat" | "playground" | "ssh" | "wiki";
 type Identity = { id: string; workspace: string; owner: string; entry: EntryType; sessionDir: string; profile: string; version: string };
@@ -28,12 +29,8 @@ export class OmpSessionRegistry {
 		this.db.exec("BEGIN IMMEDIATE");
 		try {
 			const running = this.db.prepare("SELECT id, workspace, owner, pid, hostPid FROM sessions WHERE phase IN ('starting','rpc','handoff_pending','tui') AND id <> ?").all(id);
-			const alive = (pid: unknown) => {
-				if (typeof pid !== "number" || pid < 1) return false;
-				try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
-			};
 			const live = running.filter(row => {
-				if (alive(row.hostPid) || alive(row.pid)) return true;
+				if (processIsAlive(row.hostPid) || processIsAlive(row.pid)) return true;
 				this.db.prepare("UPDATE sessions SET phase='interrupted',pid=NULL,hostPid=NULL WHERE id=?").run(row.id);
 				return false;
 			});

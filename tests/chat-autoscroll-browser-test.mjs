@@ -1,3 +1,4 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /**
  * 对话贴底跟随：停在底部时随流式内容一起往下走；一旦用户自己往上翻（滚轮、
  * 拖动、跳转、搜索），就不再被新内容拉回去；重新滚回底部后恢复跟随。
@@ -26,7 +27,7 @@ const scrollState = page => page.evaluate(() => {
 });
 let harness, browser;
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	const errors = [];
@@ -39,7 +40,7 @@ try {
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
-				message.state = { ...message.state, piConfigured: true, messages, isStreaming: true, streamingMessage: { id: 'live', role: 'assistant', timestamp: at + 999999, content: [{ type: 'text', text: live }] } };
+				message.state = { ...message.state, omp: projectedOmp(message.state), messages, isStreaming: true, streamingMessage: { id: 'live', role: 'assistant', timestamp: at + 999999, content: [{ type: 'text', text: live }] } };
 				baseline = message.state;
 			}
 			route.send(JSON.stringify(message));

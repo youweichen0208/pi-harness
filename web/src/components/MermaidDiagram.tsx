@@ -42,7 +42,7 @@ function renderDiagram(id: string, code: string) {
 }
 
 /** Renders a ```mermaid fenced block as an SVG diagram (flowcharts, sequence
- *  diagrams, etc. — see docs/AI_Investment_OS_SYSTEM_DESIGN.md for examples).
+ *  diagrams, etc.).
  *  Falls back to the raw source in a codeblock if mermaid can't parse it, so
  *  a typo never blanks out the rest of the document. */
 export function MermaidDiagram({ code }: { code: string }) {

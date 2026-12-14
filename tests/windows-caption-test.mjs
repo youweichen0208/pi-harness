@@ -5,11 +5,12 @@ import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
 import { startIsolatedHarness } from './lib/isolated-server.mjs';
+import { profileEnv } from "./lib/omp-profile.mjs";
 const root = mkdtempSync(join(tmpdir(), 'pi-caption-'));
 let server, browser;
 try {
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, ...profileEnv(join(root, "data")) } });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage();
 	await page.addInitScript(() => {
 		window.captionActions = [];
@@ -17,7 +18,6 @@ try {
 	});
 	await page.goto(`http://127.0.0.1:${server.port}`);
 	await page.locator('.desktop-window-controls').waitFor();
-	await page.locator('.setup-modal .modal-close').click({ timeout: 2000 }).catch(() => {});
 	for (const width of [1440, 900, 768]) {
 		await page.setViewportSize({ width, height: 900 });
 		const box = await page.locator('.desktop-window-controls').boundingBox();

@@ -15,13 +15,27 @@ writeFileSync(join(cwd,'code/attention_demo.py'),source);writeFileSync(join(cwd,
 let backend,vite,browser;
 try{
  assert(!await portUp(9410));assert(!await portUp(9411));
- backend=spawn(process.execPath,['--import','tsx','server/index.ts'],{env:testEnv({PORT:'9411',PI_WEB_ALLOW_ORIGINS:'http://localhost:9410',PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:join(root,'data'),PI_CODING_AGENT_DIR:join(root,'agent')}),stdio:'ignore'});
+ backend=spawn(process.execPath,['--import','tsx','server/index.ts'],{env:testEnv({PORT:'9411',PI_WEB_ALLOW_ORIGINS:'http://localhost:9410',PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:join(root,'data'),PI_WEB_OMP_HOME:join(root,'agent')}),stdio:'ignore'});
  for(let i=0;i<100&&!await portUp(9411);i++)await sleep(100);
- vite=await createServer({configFile:resolve('web/vite.config.ts'),server:{port:9410,strictPort:true,proxy:{'/ws':{target:'ws://localhost:9411',ws:true},'/api':'http://localhost:9411','/plugins':'http://localhost:9411'}}});await vite.listen();
+	vite = await createServer({
+		configFile: resolve('web/vite.config.ts'),
+		configLoader: 'runner',
+		cacheDir: join(root, 'vite'),
+		server: {
+			port: 9410,
+			strictPort: true,
+			proxy: {
+				'/ws': {target: 'ws://localhost:9411', ws: true},
+				'/api': 'http://localhost:9411',
+				'/plugins': 'http://localhost:9411',
+			},
+		},
+	});
+	await vite.listen();
  browser=await chromium.launch({executablePath:CHROME_PATH});const page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(15000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto('http://localhost:9410');await page.locator('.conn-dot.ok').first().waitFor({state:'attached'});
- if(await page.locator('.setup-modal .modal-close').isVisible())await page.locator('.setup-modal .modal-close').click();
+ if(await page.locator('.setup-modal .modal-head > button').isVisible())await page.locator('.setup-modal .modal-head > button').click();
  await page.locator('.file-dir-main',{hasText:'code'}).click();await page.locator('button.file-name',{hasText:'attention_demo.py'}).click();
  const modal=page.locator('dialog.code-workspace');await modal.waitFor();await modal.locator('.fp-editor').waitFor();
  const tree=modal.locator('.code-workspace-tree');await tree.locator('.file-dir-main',{hasText:'code'}).click();

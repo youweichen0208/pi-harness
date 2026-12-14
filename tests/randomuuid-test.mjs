@@ -1,206 +1,63 @@
-/**
- * Regression test: crypto.randomUUID must never crash the app.
- *
- * crypto.randomUUID is ONLY available in secure contexts (HTTPS or localhost).
- * When pi-harness is served over plain HTTP on a LAN IP / remote host, or in
- * browsers without the API (Safari < 15.4), it is `undefined` — the WebSocket
- * `onopen` handler used to throw before sending `hello`, so the session never
- * attached (UI stuck, every feature dead), and opening a terminal crashed too.
- *
- * This test simulates that environment by deleting Crypto.prototype.randomUUID
- * before app code runs, then asserts:
- *   1. the connection still attaches (server snapshot arrives → hello was sent)
- *   2. opening a terminal still works (openTab's id generation)
- *   3. zero page errors mentioning randomUUID
- *
- * Runs on a dedicated port (8901). Usage: npm run build && node randomuuid-test.mjs
- */
-import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp, freePort } from "./lib/port-utils.mjs";
-import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
-import { execSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+// Insecure-context browsers still have getRandomValues. Exercise both client and PTY ids.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { testEnv } from "./lib/test-env.mjs";
-// fileURLToPath: URL.pathname 在 Windows 下是 /E:/... 形式，直接当 cwd 会失败
-const REPO_ROOT = fileURLToPath(new globalThis.URL("../", import.meta.url));
+import { tmpdir } from "node:os";
+import { chromium } from "playwright-core";
+import { CHROME_PATH } from "./lib/chrome.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
-const HEADLESS = CHROME_PATH;
-const PORT = 8901;
-const URL = `http://localhost:${PORT}`;
-const PROJ = REPO_ROOT;
-// Hermetic workdir: the test server runs in a fresh temp dir so the user's
-// real .pi/commands.json (in the project) is never loaded or modified.
-const workdir = mkdtempSync(join(tmpdir(), "piweb-uuid-"));
-
-let failures = 0;
-function check(name, ok, extra = "") {
-	console.log(`${ok ? "✓" : "✗"} ${name}${extra ? " — " + extra : ""}`);
-	if (!ok) failures++;
-}
-
-let server = null;
-async function startServer() {
-	server = spawn("node", ["dist/server/index.js"], {
-		cwd: PROJ,
-		env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: workdir },
-		stdio: "ignore",
-	});
-	for (let i = 0; i < 40; i++) {
-		await sleep(250);
-		try {
-			if (!(await portUp(PORT))) throw new Error("port not up");
-			return true;
-		} catch {
-			/* not up yet */
-		}
-	}
-	return false;
-}
-async function stopServer() {
-	if (server) {
-		try {
-			server.kill("SIGKILL");
-		} catch {
-			/* noop */
-		}
-		server = null;
-	}
-	for (let i = 0; i < 40; i++) {
-		await sleep(250);
-		try {
-			if (!(await portUp(PORT))) throw new Error("port not up");
-		} catch {
-			return; // free
-		}
-	}
-	console.error("⚠ port did not free — killing stragglers");
-	await freePort(PORT);
-}
-
-// Build first so web/dist is fresh.
+const root = await realpath(await mkdtemp(join(tmpdir(), "insecure-uuid-")));
+const cwd = join(root, "project");
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+let server, browser;
 try {
-	execSync("npm run build", { cwd: PROJ, stdio: "ignore" });
-} catch (err) {
-	console.error("build failed:", err.message);
-	process.exit(1);
-}
-await stopServer();
-if (!(await startServer())) {
-	console.error("server failed to start");
-	process.exit(1);
-}
-
-const browser = await chromium.launch({ executablePath: HEADLESS });
-const page = await browser.newPage();
-const pageErrors = [];
-page.on("pageerror", (e) => pageErrors.push(`pageerror: ${e.message}`));
-page.on("console", (m) => {
-	if (m.type() === "error") pageErrors.push(`console: ${m.text()}`);
-});
-
-// Simulate a non-secure context (plain HTTP on a LAN IP / old browser):
-// strip crypto.randomUUID BEFORE any app code runs.
-await page.addInitScript(() => {
-	try {
-		delete Crypto.prototype.randomUUID;
-	} catch {
-		/* noop */
-	}
-	try {
-		Object.defineProperty(Crypto.prototype, "randomUUID", {
-			value: undefined,
-			configurable: true,
+	await mkdir(cwd);
+	server = await startIsolatedHarness({ env: { ...profileEnv(join(root, "data")), PI_WEB_CWD: cwd } });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
+	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+	const sent = [], errors = [];
+	const bound = Promise.withResolvers();
+	page.on("pageerror", e => errors.push(e.message));
+	page.on("websocket", socket => {
+		socket.on("framesent", ({ payload }) => sent.push(JSON.parse(String(payload))));
+		socket.on("framereceived", ({ payload }) => {
+			const event = JSON.parse(String(payload));
+			if (event.type === "snapshot" && event.state.omp?.ready) bound.resolve(event.state);
 		});
-	} catch {
-		/* noop */
-	}
-});
-check(
-	"crypto.randomUUID actually removed",
-	await page
-		.goto(URL)
-		.then(() =>
-			page.evaluate(() => typeof crypto.randomUUID === "undefined"),
-		),
-);
-
-// ---- 1. connection must attach: hello sent, server snapshot arrives ----
-// "已连接" alone is NOT sufficient (status flips to "open" before the throw);
-// a server snapshot (footer cwd) proves the hello round-trip completed.
-const attached = await page
-	.waitForFunction(
-		() => {
-			const el = document.querySelector(".status-cwd");
-			return el && el.textContent.length > 0;
-		},
-		{ timeout: 15000 },
-	)
-	.then(() => true)
-	.catch(() => false);
-check("session attaches without crypto.randomUUID (hello + snapshot)", attached);
-
-// ---- 2. opening a terminal must not crash (openTab id generation) ----
-let tab = false;
-let termRan = false;
-try {
-	await page.click('.view-switch button:has-text("终端")');
-	await page.waitForSelector(".terminal-view", { timeout: 5000 });
-	await page.click(".term-commands .panel-new");
-	await page.fill("#cmd-name", "uuid-regression");
-	await page.fill("#cmd-command", "echo UUID_OK");
-	await page.fill("#cmd-cwd", "${pwd}");
-	await page.click(".cmd-form-actions .btn.primary");
-	await sleep(500);
-	// Target OUR command row specifically — with a hermetic workdir the list
-	// starts empty, but never assume "the first .cmd-run" is ours.
-	await page
-		.locator(".cmd-item", { hasText: "uuid-regression" })
-		.locator(".cmd-run")
-		.click();
-	tab = await page
-		.waitForSelector(".term-tab", { timeout: 8000 })
-		.then(() => true)
-		.catch(() => false);
-	if (tab) {
-		const deadline = Date.now() + 10000;
-		let termText = "";
-		while (Date.now() < deadline) {
-			termText = await page.textContent(".term-main").catch(() => "");
-			if (termText.includes("UUID_OK")) break;
-			await sleep(500);
-		}
-		termRan = termText.includes("UUID_OK");
-		if (!termRan)
-			console.log(`⚠ term-main dump: ${JSON.stringify(termText.slice(0, 300))}`);
-	}
-} catch (err) {
-	console.log(`⚠ terminal section aborted: ${err.message.split("\n")[0]}`);
+	});
+	await page.addInitScript(() => { delete Crypto.prototype.randomUUID; });
+	await page.goto("http://127.0.0.1:" + server.port);
+	await page.locator(".workspace-start-create").click();
+	assert.equal(await page.evaluate(() => typeof crypto.randomUUID), "undefined");
+	const clientId = sent.find(m => m.type === "hello").clientId;
+	assert.match(clientId, uuid);
+	await page.locator(".workspace-name-field input").fill("UUID test");
+	await page.locator(".workspace-name-actions button").last().click();
+	await page.locator(".lp-add-project").click();
+	await page.locator(".fpk-modal-foot input").fill(cwd);
+	await page.locator(".fpk-open-btn").click();
+	await page.locator(".project-item.active").waitFor();
+	await openWorkbenchView(page, "terminal");
+	await page.locator(".terminal-view").waitFor();
+	if (!await page.locator(".term-tab").count()) await page.locator(".term-new-row").click();
+	await page.locator(".term-xterm:not(.hidden) .xterm-helper-textarea").first().click();
+	// The echo of the typed command must not satisfy the output assertion.
+	await page.keyboard.type(`node -p "'UUID_' + 'FALLBACK_OK'"`);
+	await page.keyboard.press("Enter");
+	await page.waitForFunction(() => document.querySelector(".term-main")?.textContent.includes("UUID_FALLBACK_OK"));
+	const terminalId = sent.find(m => m.type === "terminal_create").terminalId;
+	assert.match(terminalId, uuid);
+	assert.notEqual(terminalId, clientId);
+	const snapshot = await Promise.race([bound.promise, new Promise((_, reject) =>
+		setTimeout(() => reject(Error("Did not receive a bound OMP session")), 30000).unref())]);
+	assert.equal(snapshot.cwd, cwd);
+	assert.deepEqual(errors, []);
+	console.log("PASS non-secure browser UUIDs, bound session and PTY output");
+} finally {
+	await browser?.close();
+	await server?.stop();
+	await rm(root, { recursive: true, force: true });
 }
-check("terminal tab opens without crypto.randomUUID", tab);
-check("terminal command ran", termRan);
-
-// ---- 3. zero randomUUID errors anywhere ----
-const uuidErrors = pageErrors.filter((e) => e.includes("randomUUID"));
-check(
-	"no randomUUID page errors",
-	uuidErrors.length === 0,
-	uuidErrors.slice(0, 3).join(" | "),
-);
-
-await browser.close();
-await stopServer();
-try {
-	rmSync(workdir, { recursive: true, force: true });
-} catch {
-	/* noop */
-}
-console.log(
-	failures === 0
-		? "\nALL randomUUID TESTS PASSED"
-		: `\n${failures} FAILURE(S)`,
-);
-process.exit(failures === 0 ? 0 : 1);

@@ -450,7 +450,9 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			if (snapshot !== token || current() !== wc) throw staleSnapshot("Page changed. Read or view the active tab again.");
 		};
 		async function run(action, data = a) {
-			const args = [action, data, token].map(value => JSON.stringify(value)).join(",");
+			// find is valid without a snapshot. An undefined argument would leave
+			// an empty slot between commas in the isolated-world call.
+			const args = [action, data, token ?? null].map(value => JSON.stringify(value)).join(",");
 			const response = await wc.executeJavaScriptInIsolatedWorld(1001, [{
 				code: `(() => { try { return { value: (${pageAction.toString()})(${args},${staleSnapshot.toString()}) }; }
 					catch (error) { return { error: String(error.message || error), stale: error.name === "StaleBrowserSnapshot" }; } })()`,

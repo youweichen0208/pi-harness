@@ -1,39 +1,39 @@
 import { describe, expect, test, it } from "vitest";
-import type { TaskProgress, UiMessage } from "../../server/protocol.js";
-import { outputPath, taskOutputs } from "../../web/src/task-outputs.js";
+import type { UiMessage } from "../../server/protocol.js";
+import { turnChanges } from "../../web/src/changes.js";
+import { outputPath } from "../../web/src/task-outputs.js";
 
 function fixture() {
-	const messages: UiMessage[] = [];
-	const task: TaskProgress = { id: "task", conversationId: "c", sourceMessageId: "u", title: "task", status: "running", startedAt: 1, completed: 0, steps: [] };
+	const messages: UiMessage[] = [{ id: "u", role: "user", content: [] }];
 	const add = (id: string, kind: string, path: string, error = false, completed = true) => {
 		messages.push({ id: `a-${id}`, role: "assistant", content: [{ type: "toolCall", id, name: kind, argumentsText: JSON.stringify({ path, oldText: "old", newText: "new\nline", content: "replacement" }) }] });
-		if (completed) messages.push({ id: `r-${id}`, role: "toolResult", toolCallId: id, isError: error, content: [] });
-		task.steps.push({ id, messageId: `a-${id}`, title: kind, status: "done", startedAt: 1, artifacts: [{ toolCallId: id, kind, path, label: path }] });
+		if (completed) messages.push({ id: `r-${id}`, role: "toolResult", toolCallId: id, toolName: kind, isError: error, content: [], details: kind === "edit" ? { diff: "-1 old\n+1 new\n+2 line" } : undefined });
 	};
-	return { task, messages, add };
+	return { messages, add };
 }
 
 test("empty and read-only tasks have no outputs", () => {
-	const { task, messages, add } = fixture();
-	expect(taskOutputs(null, messages, "/repo")).toEqual([]);
+	const { messages, add } = fixture();
+	expect(turnChanges(messages, "/repo")).toEqual([]);
 	add("read", "read", "file.ts"); add("bash", "bash", "file.ts");
-	expect(taskOutputs(task, messages, "/repo")).toEqual([]);
+	expect(turnChanges(messages, "/repo")).toEqual([]);
 });
 
 test("successful edits merge path aliases and count each tool ID once", () => {
-	const { task, messages, add } = fixture();
+	const { messages, add } = fixture();
+	add("outside-task", "write", "old.ts");
+	messages.push({ id: "new", role: "user", content: [] });
 	add("one", "edit", "/repo/src/a.ts"); add("two", "edit", "./src/other/../a.ts");
-	task.steps.push(task.steps[0]);
+	messages.push(...messages.slice(-2));
 	add("failed", "edit", "src/a.ts", true); add("pending", "write", "pending.ts", false, false);
-	add("outside-task", "write", "old.ts"); task.steps.pop();
-	expect(taskOutputs(task, messages, "/repo")).toEqual([{ path: "src/a.ts", added: 4, removed: 2, counted: true }]);
+	expect(turnChanges(messages, "/repo")).toMatchObject([{ path: "src/a.ts", added: 4, removed: 2, counted: true }]);
 });
 
 test("writes are outputs but content length and truncated diffs are not reliable change totals", () => {
-	const { task, messages, add } = fixture();
+	const { messages, add } = fixture();
 	add("write", "write", "a.ts"); add("edit", "edit", "b.ts");
 	messages.at(-1)!.details = { diff: "+1 new", diffTruncated: true };
-	expect(taskOutputs(task, messages, "/repo")).toEqual([
+	expect(turnChanges(messages, "/repo")).toMatchObject([
 		{ path: "a.ts", added: 0, removed: 0, counted: false },
 		{ path: "b.ts", added: 0, removed: 0, counted: false },
 	]);

@@ -51,13 +51,14 @@ try {
 	assert.match(await page.locator(".usage-popover").innerText(), /\$0\.0250/);
 	assert.match(await page.locator(".usage-popover").innerText(), /已计入/);
 	await page.keyboard.press("Escape"); await page.clock.fastForward(5100); assert.equal(await polls(), 2);
-	await page.locator(".dropdown").first().locator("button").first().click();
-	await page.locator(".model-cache-warming select").waitFor();
-	assert.match(await page.locator(".model-cache-warming").innerText(), /缓存预热/);
-	await page.locator(".model-cache-warming select").selectOption("idle");
-	assert.equal(await page.locator(".model-cache-warming select").inputValue(), "idle");
+	await page.locator(".chip-model").click();
+	await page.locator(".model-run-settings > summary").click();
+	await page.getByLabel("缓存预热 · 本次会话", { exact: true }).waitFor();
+	assert.match(await page.getByLabel("缓存预热 · 本次会话", { exact: true }).locator("..").innerText(), /缓存预热/);
+	await page.getByLabel("缓存预热 · 本次会话", { exact: true }).selectOption("idle");
+	assert.equal(await page.getByLabel("缓存预热 · 本次会话", { exact: true }).inputValue(), "idle");
 	assert.match(await page.locator(".model-cache-hint").innerText(), /额外费用/);
-	assert.deepEqual(await page.evaluate(() => window.sent.findLast(item => item.type === "set_cache_warming")), { type: "set_cache_warming", mode: "idle" });
+	assert.deepEqual(await page.evaluate(() => window.sent.findLast(item => item.type === "set_cache_warming")), { type: "set_cache_warming", conversationId: "normal", mode: "idle" });
 	await page.keyboard.press("Escape");
 	await page.getByText("English", { exact: true }).click();
 	await page.locator(".usage-trigger").click();
@@ -74,12 +75,13 @@ try {
 	const beforeUnmount = await polls(); await page.getByText("Unmount", { exact: true }).click();
 	await page.clock.fastForward(5100); assert.equal(await polls(), beforeUnmount);
 	await page.reload(); await page.setViewportSize({ width: 375, height: 800 });
-	await page.locator(".dropdown").first().locator("button").first().click();
-	const control = page.getByLabel("Cache warming · global", { exact: true }); await control.waitFor();
+	await page.locator(".chip-model").click();
+	await page.locator(".model-run-settings > summary").click();
+	const control = page.getByLabel("Cache warming · session", { exact: true }); await control.waitFor();
 	const box = await control.boundingBox(); assert(box && box.x >= 0 && box.x + box.width <= 375);
 	await page.clock.runFor(250);
 	mkdirSync("tests/scratch", { recursive: true });
 	await page.screenshot({ path: "tests/scratch/cache-warming-mobile.png", animations: "disabled" });
 	assert.deepEqual(errors, []);
-	console.log("PASS global picker, cost explanation, 5-second polling cleanup, conversation scoping and narrow viewport");
+	console.log("PASS session picker, cost explanation, 5-second polling cleanup, conversation scoping and narrow viewport");
 } finally { await browser?.close(); await new Promise(resolve => server.close(resolve)); rmSync(temp, { recursive: true, force: true }); }

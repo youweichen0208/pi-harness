@@ -17,7 +17,7 @@ await new Promise((r) => probe.listen(0, "127.0.0.1", r));
 const port = probe.address().port;
 await new Promise((r) => probe.close(r));
 assert(port >= 8900);
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: repo, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: join(base, "agent") }, stdio: ["ignore", "pipe", "pipe"] });
+const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: repo, PI_WEB_DATA_DIR: join(base, "data"), PI_WEB_OMP_HOME: join(base, "agent") }, stdio: ["ignore", "pipe", "pipe"] });
 let logs = ""; server.stdout.on("data", (d) => { logs += d; }); server.stderr.on("data", (d) => { logs += d; });
 let browser;
 try {
@@ -29,7 +29,7 @@ try {
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator(".setup-modal .modal-close").click();
+	await page.locator(".setup-modal .modal-head > button").click();
 	const waitBranch = (text) => page.waitForFunction((text) => document.querySelector(".status-branch-name")?.textContent === text, text);
 	await waitBranch("main");
 	assert(!(await page.locator("footer").innerText()).includes("$"));

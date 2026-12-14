@@ -1,3 +1,5 @@
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /**
  * The file column belongs to the workbench, not to the conversation: Terminal,
  * Git and Nodes keep it docked, and the top bar keeps its toggle. The column is
@@ -26,7 +28,7 @@ execFileSync('git', ['init', '-q'], { cwd });
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') }, stdio: 'ignore' });
 	for (let i = 0; i < 150 && !await portUp(port); i++) await sleep(100);
 	assert(await portUp(port), 'server starts');
 
@@ -41,14 +43,14 @@ try {
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
-				route.send(JSON.stringify({ ...message, state: { ...message.state, piConfigured: true, isStreaming: false, messages: [] } }));
+				route.send(JSON.stringify({ ...message, state: { ...message.state, omp: projectedOmp(message.state), isStreaming: false, messages: [] } }));
 				return;
 			}
 			if (message.type !== 'snapshot_delta') route.send(JSON.stringify(message));
 		});
 	});
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.view-switch').waitFor();
+	await page.locator('.unified-nav').waitFor();
 	await sleep(700);
 
 	const drawer = page.locator('.layout > .drawer-right');
@@ -64,8 +66,14 @@ try {
 	assert.equal(chat.expanded, 'true', 'top bar reports the file column as open');
 	assert(chat.width >= 200, `chat file column keeps a usable width (got ${chat.width})`);
 
-	for (const [label, name] of [['终端', 'terminal'], ['Git', 'git'], ['节点', 'nodes']]) {
-		await page.locator('.view-switch button', { hasText: label }).first().click();
+	for (const name of ['terminal', 'git', 'nodes']) {
+		const button = page.locator('[data-nav-id="' + name + '"]');
+		if (await button.isVisible()) await button.click();
+		else {
+			await page.locator('.unified-nav .dropdown .chip').click();
+			await page.locator('.dd-menu').getByText(await button.getAttribute('aria-label'), { exact: true }).click();
+		}
+		await page.locator('[data-nav-id="' + name + '"][aria-current="page"]').waitFor({ state: 'attached' });
 		await sleep(350);
 		const result = await state();
 		assert.equal(result.visible, true, `${name}: file column stays docked`);
@@ -84,7 +92,7 @@ try {
 	await sleep(250);
 	assert.equal(await drawer.isVisible(), true, 'terminal: toggle restores the file column');
 
-	await page.locator('.view-switch button', { hasText: '对话' }).first().click();
+	await page.locator('[data-nav-id="chat"]').click();
 	await sleep(300);
 	assert.equal(await drawer.isVisible(), true, 'conversation keeps the file column after the round trip');
 
@@ -105,7 +113,6 @@ try {
 	console.log('PASS file column and its toggle persist across terminal, git and nodes views');
 } finally {
 	await browser?.close().catch(() => {});
-	server?.kill('SIGTERM');
-	await sleep(300);
+	await stopFixtureServer(server);
 	rmSync(root, { recursive: true, force: true });
 }

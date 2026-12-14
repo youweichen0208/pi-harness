@@ -1,52 +1,43 @@
 import assert from "node:assert/strict";
-import { chromium } from "playwright-core";
-import { CHROME_PATH } from "./lib/chrome.mjs";
-import { playgroundFixture } from "./lib/playground-fixture.mjs";
+import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { expandWork } from "./lib/chat-actions.mjs";
+import { openTaskPanel } from "./lib/open-task-panel.mjs";
 
-const fixture = await playgroundFixture();
-let browser;
-try {
-	browser = await chromium.launch({ executablePath: CHROME_PATH });
-	const page = await browser.newPage();
+await withSnapshotBrowser([["web", 1440, "en"]], async ({ page, snapshot, sent }) => {
 	const messages = [{ id: "u", role: "user", content: [{ type: "text", text: "Work on the list" }] }];
-	let socket, base, live = null;
-	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, piConfigured: true, messages, streamingMessage: live, isStreaming: !!live } }));
-	const append = (id, taskId, completed) => {
-		const call = { id, role: "assistant", content: [{ type: "toolCall", id, name: "engineering_todo", argumentsText: JSON.stringify({ action: "update", taskId }) }] };
-		const items = Array.from({ length: 4 }, (_, i) => ({ id: String(i), title: id + "-" + i, status: i < completed ? "completed" : "pending" }));
-		messages.push(call, { id: id + "-r", role: "toolResult", toolName: "engineering_todo", toolCallId: id, content: [{ type: "text", text: JSON.stringify({ taskId, items }) }] });
-	};
-	append("first", "A", 1);
-	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
-		socket = route;
-		const upstream = route.connectToServer();
-		route.onMessage(w => upstream.send(w));
-		upstream.onMessage(w => {
-			const m = JSON.parse(String(w));
-			if (m.type === "snapshot" || m.type === "snapshot_delta") { base = { ...base, ...m.state }; send(); }
-			else route.send(w);
-		});
-	});
-	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	const rows = page.locator(".todo-tool-row"), button = rows.first().getByRole("button").first();
-	await button.waitFor();
-	assert.equal(await button.getAttribute("aria-expanded"), "false");
-	await button.evaluate(el => { window.firstTodoButton = el; });
-	await button.click();
-	live = { id: "second", role: "assistant", content: [{ type: "toolCall", id: "second", name: "engineering_todo", argumentsText: '{"action":"update","taskId":"A"}' }] };
-	send();
-	for (const [id, count] of [["second", 2], ["third", 3], ["fourth", 4]]) {
-		live = null; append(id, "A", count); send();
-		await rows.locator(".todo-progress").filter({ hasText: count + "/4" }).waitFor();
-		assert.equal(await rows.count(), 1);
-		assert(await button.evaluate(el => el === window.firstTodoButton));
-		assert.equal(await rows.locator(".task-outcomes li").count(), 4);
-		assert.match(await rows.locator(".task-outcomes").innerText(), new RegExp(id + "-0"));
+	const tasks = count => Array.from({ length: 4 }, (_, i) => ({ phase: "Audit", text: "Item " + i, status: i < count ? "completed" : "pending" }));
+	const block = n => ({ type: "toolCall", name: "todo", id: "todo-" + n, argumentsText: JSON.stringify({ op: "done", phase: "Audit" }) });
+	snapshot({ messages }, { todos: tasks(0) });
+	await openTaskPanel(page, "en");
+	const panel = page.locator(".activity-panel:visible [data-section=todos]");
+	const rows = panel.getByRole("listitem");
+	await rows.nth(3).waitFor();
+	for (let n = 1; n <= 4; n++) {
+		const call = block(n);
+		const assistant = { id: "call-" + n, role: "assistant", content: [call] };
+		snapshot({ messages, isStreaming: true, streamingMessage: assistant }, { todos: tasks(n - 1) });
+		const row = page.locator('[data-tool-call-id="' + call.id + '"]');
+		await row.waitFor({ state: "attached" });
+		assert.equal(await panel.locator("li[data-step=completed]").count(), n - 1);
+		messages.push(assistant, { id: "result-" + n, role: "toolResult", toolName: "todo", toolCallId: call.id, todos: tasks(n),
+			content: [{ type: "text", text: "Closed Item " + (n - 1) }] });
+		snapshot({ messages }, { todos: tasks(n) });
+		await panel.locator("li[data-step=completed]").getByText("Item " + (n - 1), { exact: true }).waitFor();
+		await page.locator(".execution-progress").filter({ hasText: n + "/4 steps" }).waitFor();
+		await expandWork(page);
+		assert.equal(await rows.count(), 4);
+		assert.equal(await row.count(), 1);
+		assert.equal(await row.getAttribute("data-tool-state"), "success");
 	}
-	append("other", "B", 1);
-	messages.push({ id: "next", role: "user", content: [{ type: "text", text: "Resume" }] });
-	append("resume", "B", 2); send();
-	await rows.nth(2).waitFor();
-	assert.equal(await rows.count(), 3);
-	console.log("PASS Todo progress updates in place and keeps request and list boundaries");
-} finally { await browser?.close(); await fixture.stop(); }
+	// Auto-clear affects current progress only. Older calls remain inspectable.
+	messages.push({ id: "next", role: "user", content: [{ type: "text", text: "Next phase" }] });
+	snapshot({ messages }, { todos: [] });
+	await panel.getByText("No tasks to show", { exact: true }).waitFor();
+	assert.equal(await rows.count(), 0);
+	await page.locator(".execution-progress").filter({ hasText: "4/4 steps" }).click();
+	assert.equal(await page.locator(".execution-checklist [data-step=completed]").count(), 4);
+	assert.equal(await page.locator(".execution-checklist .execution-open-tasks").count(), 0, "history never controls the current Todo list");
+	assert.equal(await page.locator('[data-tool-call-id^="todo-"]').count(), 4);
+	assert(!sent.some(m => m.type === "prompt" || m.type === "omp_set_todos"));
+});
+console.log("PASS streamed Todo calls, task progress, auto-clear and preserved transcript");

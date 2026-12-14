@@ -24,7 +24,7 @@ let server, browser;
 try {
 	assert.equal(await portUp(port), false);
 	server = spawn(process.execPath, ["dist/server/index.js"], {
-		env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: join(base, "agent") },
+		env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, "data"), PI_WEB_OMP_HOME: join(base, "agent") },
 		stdio: "ignore",
 	});
 	for (let i = 0; i < 100 && !(await portUp(port)); i++) await sleep(100);
@@ -32,7 +32,7 @@ try {
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator(".setup-modal .modal-close").click();
+	await page.locator(".setup-modal .modal-head > button").click();
 	await page.locator(".file-name", { hasText: "paste.md" }).click();
 	await page.locator(".fp-more").evaluate((node) => { node.open = true; });
 	await page.locator(".fp-more-actions").getByRole("button", { name: "编辑文件" }).click();

@@ -42,8 +42,8 @@ try {
 		const { chromium } = await import("playwright-core");
 		browser = await chromium.launch({ executablePath: CHROME_PATH || undefined });
 		const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+		page.setDefaultTimeout(12000);
 		await page.goto(`${fixture.base}/?token=${fixture.token}`);
-		await page.locator(".setup-modal .modal-close").click();
 		await page.getByRole("button", { name: "Playground", exact: true }).click();
 		await page.locator('.scratch-editor-cm .cm-content').waitFor();
 		assert.equal(await page.locator('.case-detail input[type="checkbox"], .method-expected').count(), 0);
@@ -51,8 +51,9 @@ try {
 		// One click is a merged Run: the script first, then the case batch, because the
 		// server allows a single Run per client.
 		const requests = [];
+		const runButton = page.getByRole("button", { name: "运行", exact: true });
 		page.on('request', r => { if (new URL(r.url()).pathname === '/api/playground/run' && r.method() === 'POST') requests.push(r.postDataJSON()); });
-		await page.locator('.scratch-head .primary').click();
+		await runButton.click();
 		await page.waitForFunction(() => document.querySelector('.scratch-output .lc-result-value pre')?.textContent === '3');
 		assert.equal(requests.length, 2, 'the merged Run sends the script and the case batch');
 		const caseRequest = requests.find(body => body.tests);
@@ -66,18 +67,17 @@ try {
 		assert.equal(await editor.innerText(), 'print("Python browser works")', "toggle comments off without losing code");
 		await editor.fill('print("Python browser works")\nprint("second line")');
 		await editor.press('ControlOrMeta+a');
-		await page.getByRole('button', { name: '注释', exact: true }).click();
+		await editor.press("ControlOrMeta+/");
 		assert.equal(await editor.innerText(), '# print("Python browser works")\n# print("second line")');
-		await page.getByRole('button', { name: '注释', exact: true }).click();
+		await editor.press("ControlOrMeta+/");
 		assert.equal(await editor.innerText(), 'print("Python browser works")\nprint("second line")');
 		await editor.press('ControlOrMeta+z');
 		assert((await editor.innerText()).startsWith('# '), "comment action is undoable");
-		await page.getByRole('button', { name: '注释', exact: true }).click();
-		await page.locator('.scratch-head .primary').click();
+		await editor.press("ControlOrMeta+/");
+		await runButton.click();
 		await page.locator('.playground-stream pre').filter({ hasText: 'Python browser works' }).last().waitFor();
 		await page.waitForFunction(() => document.querySelector('.scratch-page')?.dataset.saveState === 'saved');
 		await page.reload();
-		await page.locator(".setup-modal .modal-close").click();
 		await page.getByRole("button", { name: "Playground", exact: true }).click();
 		await page.waitForFunction(() => document.querySelector('.scratch-editor-cm .cm-content')?.textContent?.includes('Python browser works'));
 		assert.equal(await page.locator('.scratch-head select').count(), 0, 'run mode is no longer a choice');
@@ -105,11 +105,10 @@ try {
 		// Leaving the buffer with unsaved edits correctly asks first; this test only
 		// needs the Playground page again, so reload rather than dismiss the guard.
 		await page.reload();
-		await page.locator(".setup-modal .modal-close").click();
 		await page.getByRole("button", { name: "Playground", exact: true }).click();
 		await page.locator(".scratch-editor-cm .cm-content").waitFor();
 		await page.setViewportSize({ width: 390, height: 844 });
-		assert(await page.locator('.scratch-head .primary').isVisible());
+		assert(await runButton.isVisible());
 		await page.screenshot({ path: "/tmp/pi-python-playground-mobile.png" });
 		console.log("PASS Python browser: function cases, merged run, output, saved draft and mobile");
 	}

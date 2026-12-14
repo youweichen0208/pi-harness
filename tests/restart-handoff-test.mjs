@@ -1,89 +1,41 @@
-/**
- * Auto-restart handoff test (foreground path):
- *
- * 1. start instance A on PORT
- * 2. start instance B with PI_WEB_RESTART_CHILD=1 on the same PORT — it must
- *    WAIT (not crash with EADDRINUSE) until A releases the port
- * 3. kill A → B takes over and serves /api/health
- */
-import { portUp, freePort } from "./lib/port-utils.mjs";
-import { fileURLToPath } from "node:url";
-import { execSync, spawn } from "node:child_process";
-import { setTimeout as sleep } from "node:timers/promises";
+// The restart child must wait for its own predecessor, then serve the same port.
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { startIsolatedHarness, stopFixtureServer } from "./lib/isolated-server.mjs";
 import { testEnv } from "./lib/test-env.mjs";
-// fileURLToPath: URL.pathname 在 Windows 下是 /E:/... 形式，直接当 cwd 会失败
-const REPO_ROOT = fileURLToPath(new globalThis.URL("../", import.meta.url));
+import { profileEnv } from "./lib/omp-profile.mjs";
 
-const PORT = 18998;
-const PROJ = REPO_ROOT;
-
-let failures = 0;
-const check = (name, ok, extra = "") => {
-	console.log(`${ok ? "✓" : "✗"} ${name}${extra ? " — " + extra : ""}`);
-	if (!ok) failures++;
-};
-
+const root = await mkdtemp(join(tmpdir(), "handoff-"));
+const env = { PI_WEB_CWD: root, PI_WEB_HOST: "127.0.0.1", ...profileEnv(join(root, "data")) };
+let first, next;
 try {
-	execSync("npm run build", { cwd: PROJ, stdio: "ignore" });
-} catch {
-	console.error("build failed");
-	process.exit(1);
+	first = await startIsolatedHarness({ env });
+	const health = async () => {
+		try {
+			const response = await fetch("http://127.0.0.1:" + first.port + "/api/health", { signal: AbortSignal.timeout(1200) });
+			return response.ok ? (await response.json()).pid : undefined;
+		} catch { return undefined; }
+	};
+	assert.equal(await health(), first.child.pid);
+	next = spawn(process.execPath, ["dist/server/index.js"], {
+		env: testEnv({ ...env, PORT: String(first.port), PI_WEB_RESTART_CHILD: "1" }), stdio: "ignore",
+	});
+	await delay(2500);
+	assert.equal(next.exitCode, null);
+	assert.equal(next.signalCode, null);
+	assert.equal(await health(), first.child.pid);
+	await first.stop();
+	const deadline = Date.now() + 15000;
+	while (Date.now() < deadline && next.exitCode === null && await health() !== next.pid) await delay(150);
+	assert.equal(await health(), next.pid);
+	assert.equal(next.exitCode, null);
+	console.log("PASS restart waited for the old listener and the new PID answered health");
+} finally {
+	await stopFixtureServer(next);
+	await first?.stop();
+	await rm(root, { recursive: true, force: true, maxRetries: 10 });
 }
-await freePort(PORT);
-await sleep(400);
-
-const env = { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: PROJ };
-
-// Instance A: the old process.
-const a = spawn("node", ["dist/server/index.js"], {
-	cwd: PROJ,
-	env,
-	stdio: "ignore",
-});
-for (let i = 0; i < 40 && !(await portUp(PORT)); i++) await sleep(250);
-check("instance A up", await portUp(PORT));
-const health = await fetch(`http://localhost:${PORT}/api/health`).then((r) =>
-	r.json().catch(() => null),
-);
-check("A answers health", health?.ok === true);
-
-// Instance B: the auto-restart replacement. Must NOT crash — it waits.
-const b = spawn("node", ["dist/server/index.js"], {
-	cwd: PROJ,
-	env: { ...env, PI_WEB_RESTART_CHILD: "1" },
-	stdio: "ignore",
-});
-await sleep(2500);
-check(
-	"B did not crash while A holds the port",
-	b.exitCode === null,
-	`exitCode=${b.exitCode ?? "still running"}`,
-);
-
-// Kill A → B should take over the port.
-a.kill("SIGKILL");
-const t0 = Date.now();
-let bUp = false;
-while (Date.now() - t0 < 15000) {
-	try {
-		const r = await fetch(`http://localhost:${PORT}/api/health`);
-		const j = await r.json().catch(() => null);
-		if (j?.ok === true) {
-			bUp = true;
-			break;
-		}
-	} catch {
-		/* not up yet */
-	}
-	await sleep(300);
-}
-check("B took over the port after A exited", bUp);
-check("B still alive", b.exitCode === null, `exitCode=${b.exitCode}`);
-
-// Cleanup.
-try {
-	b.kill("SIGKILL");
-} catch {}
-await freePort(PORT);
-console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
-process.exit(failures === 0 ? 0 : 1);

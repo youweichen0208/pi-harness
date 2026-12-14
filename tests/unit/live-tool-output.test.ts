@@ -1,5 +1,49 @@
 import { describe, expect, it } from "vitest";
-import { latestOutputLine, mergeLiveToolOutput, outputSilenceSeconds, observeToolOutput, forgetOutputTimes } from "../../web/src/live-tool-output.js";
+import { currentToolActivity, latestOutputLine, mergeLiveToolOutput, outputSilenceSeconds, observeToolOutput, forgetOutputTimes } from "../../web/src/live-tool-output.js";
+
+describe("live tool evidence", () => {
+	const user = { id: "turn", role: "user", content: [] };
+	const call = { id: "first", role: "assistant", content: [{ type: "toolCall", id: "id", name: "bash" }] };
+	const result = { id: "result", role: "toolResult", toolCallId: "id", content: [] };
+	const state = { conversationId: "chat", sessionId: "session", messages: [user, call], isStreaming: true, streamingMessage: null };
+	const status = { conversationId: "chat", toolCallId: "id", toolName: "bash", running: false, durationMs: 1300, isError: true, exitCode: 9 };
+	const previous = { state, toolStatuses: new Map([["id", status]]), liveOutputs: new Map([["id", { text: "old", toolName: "bash" }]]) };
+	it("drops old events even if the next snapshot contains both the result and a new declaration", () => {
+		const next = { ...state, messages: [...state.messages, result, { ...call, id: "again" }] };
+		const cleared = currentToolActivity(previous, next);
+		expect(cleared.toolStatuses.size).toBe(0);
+		expect(cleared.liveOutputs.size).toBe(0);
+		const activeTools = [{ toolCallId: "id", toolName: "bash", startedAt: 5000 }];
+		const restored = currentToolActivity(previous, { ...next, activeTools });
+		expect(restored.toolStatuses.get("id")).toMatchObject({ running: true, startedAt: 5000 });
+		expect(restored.toolStatuses.get("id")).not.toHaveProperty("exitCode");
+		expect(previous.toolStatuses.get("id")).toBe(status);
+	});
+	it("matches a live declaration across commit and clears output on its matching result", () => {
+		const draft = { ...state, messages: [user], streamingMessage: { ...call, id: "draft" } };
+		const committed = currentToolActivity({ ...previous, state: draft }, state);
+		expect(committed.toolStatuses).toBe(previous.toolStatuses);
+		expect(committed.liveOutputs).toBe(previous.liveOutputs);
+		const settled = currentToolActivity(previous, { ...state, messages: [...state.messages, result], isStreaming: false });
+		expect(settled.toolStatuses.get("id")).toBe(status);
+		expect(settled.liveOutputs.size).toBe(0);
+	});
+	it("forgets the previous session, user turn, or replaced history branch", () => {
+		for (const next of [{ sessionId: "other" }, { messages: [{ ...user, id: "other" }, call] },
+			{ messages: [user, { ...call, id: "other" }] }]) {
+			const cleared = currentToolActivity(previous, { ...state, ...next });
+			expect(cleared.toolStatuses.size).toBe(0);
+			expect(cleared.liveOutputs.size).toBe(0);
+		}
+	});
+	it("keeps nested completions only while the same parent is pending", () => {
+		const nested = { ...status, toolCallId: "child", parentToolCallId: "id" };
+		const tree = { ...previous, toolStatuses: new Map([["child", nested]]) };
+		expect(currentToolActivity(tree, state).toolStatuses.get("child")).toBe(nested);
+		expect(currentToolActivity(tree, { ...state, messages: [...state.messages, result] }).toolStatuses.size).toBe(0);
+		expect(currentToolActivity(tree, { ...state, messages: [...state.messages, result, { ...call, id: "again" }] }).toolStatuses.size).toBe(0);
+	});
+});
 
 describe("mergeLiveToolOutput", () => {
 	it("appends deltas and replaces on snapshot updates", () => {

@@ -1,10 +1,9 @@
 import { useContext, useEffect, useRef, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
 import type { ServerMessage, UiMessage, UiSummaryFiles, UiSummaryReadRef } from "../types";
-import { useChatT } from "../i18n";
+import { useT } from "../i18n";
 import { displayReadPath } from "../read-presentation";
 import { ChatTransportContext } from "../workspace-context";
-import { FullChatTools } from "../chat-tool-state";
 import { randomUuid } from "../uuid";
 import { ToolCallBlock } from "./ToolCallBlock";
 
@@ -18,7 +17,7 @@ function SummaryPath({ path, onClick }: { path: string; onClick?: () => void }) 
 
 /** Resolve one historical Read result only when its summary row nears the viewport. */
 function SummaryReadItem({ path, readRef, conversationId }: { path: string; readRef?: UiSummaryReadRef; conversationId?: string }) {
-	const t = useChatT();
+	const t = useT();
 	const send = useContext(ChatTransportContext);
 	const item = useRef<HTMLLIElement>(null);
 	const [near, setNear] = useState(false);
@@ -59,7 +58,7 @@ function SummaryReadItem({ path, readRef, conversationId }: { path: string; read
 		return () => { active = false; clearTimeout(timer); window.removeEventListener("pi-tree-response", receive); };
 	}, [near, readRef, conversationId, result, failed, send, attempt]);
 	if (result && readRef) return <li ref={item} className="summary-files-read-item">
-		<FullChatTools.Provider value={true}><ToolCallBlock block={{ type: "toolCall", id: `summary-read-${readRef.entryId}`, name: "read", argumentsText: readRef.argumentsText ?? JSON.stringify({ path }) }} view={{ result, streaming: false }} wrap /></FullChatTools.Provider>
+		<ToolCallBlock block={{ type: "toolCall", id: `summary-read-${readRef.entryId}`, name: "read", argumentsText: readRef.argumentsText ?? JSON.stringify({ path }) }} view={{ result, streaming: false }} wrap />
 	</li>;
 	return <li ref={item} className="summary-files-read-item summary-files-read-pending" aria-busy={near && !failed && !!readRef || undefined}>
 		<SummaryPath path={path} onClick={failed && readRef ? () => { setFailed(false); setAttempt(value => value + 1); } : undefined} />
@@ -72,7 +71,7 @@ function SummaryReadItem({ path, readRef, conversationId }: { path: string; read
  * Paths stay in the snapshot; historical Read bodies are resolved on demand.
  */
 export function SummaryFilesCard({ files, conversationId }: { files: UiSummaryFiles; conversationId?: string }) {
-	const t = useChatT();
+	const t = useT();
 	const groups = [
 		{ kind: "modified", label: t("summaryFilesModified"), paths: files.modified },
 		{ kind: "read", label: t("summaryFilesRead"), paths: files.read },

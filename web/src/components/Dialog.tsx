@@ -27,6 +27,16 @@ export function Dialog({ dialog, send }: DialogProps) {
 		setInputValue(dialog.kind === "editor" ? String(dialog.args[0] ?? "") : "");
 		setSel(dialog.initialIndex ?? 0);
 		if (dialog.kind === "select") rootRef.current?.querySelector<HTMLButtonElement>(`[data-option-index="${dialog.initialIndex ?? 0}"]`)?.focus();
+		if (dialog.kind === "form" || dialog.kind === "ask") {
+			// The form and the prompt receipt can arrive in the same render.
+			// Let the form handle Escape while the submitted text is clearing,
+			// but leave a new, unsent draft focused.
+			const active = document.activeElement;
+			if (active === document.body || (active instanceof HTMLTextAreaElement && active.closest(".inputbar") &&
+				(!active.value || active.dataset.submitted === "true"))) {
+				rootRef.current?.querySelector<HTMLElement>("form :is(select, input, textarea, button):enabled")?.focus({ preventScroll: true });
+			}
+		}
 		const onKey = (e: KeyboardEvent) => {
 			if (e.defaultPrevented || (e.target instanceof Element && e.target.closest('[role="dialog"]') && !rootRef.current?.contains(e.target))) return;
 			if (e.key === "Escape") respond(null);
@@ -151,7 +161,7 @@ export function Dialog({ dialog, send }: DialogProps) {
 	);
 }
 
-/** The SDK owns question order, cancellation and timeouts; this form only collects answers. */
+/** OMP owns question order, cancellation and timeouts. This form only collects answers. */
 function AskQuestions({ questions, timed, respond }: { questions: UiAskQuestion[]; timed: boolean; respond(value: UiAskAnswer[] | null): void }) {
 	const t = useT();
 	const [answers, setAnswers] = useState<UiAskAnswer[]>(() => questions.map(question => ({ id: question.id, selectedOptions: [] })));

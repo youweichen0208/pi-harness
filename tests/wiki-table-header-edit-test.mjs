@@ -3,9 +3,11 @@
 // 6px band along the header's top edge — plus the structure menu. Previously the
 // single click selected the column and only a double-click could rename, so a
 // click on a column name looked dead (ADR 0007, eleventh item).
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -16,23 +18,20 @@ import { testEnv } from './lib/test-env.mjs';
 const port = 9394;
 assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-header-edit-'));
-mkdirSync(join(base, 'agent'));
+
 writeFileSync(join(base, 'note.md'), '# Header\n\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| a | b | c |\n');
-writeFileSync(join(base, 'agent/models.json'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:9', apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(base, 'agent/settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'unused' }));
-writeFileSync(join(base, 'agent/auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'unused' } }));
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
-	await page.locator('.setup-modal .modal-close').click({ timeout: 3000 }).catch(() => {});
+
 	await page.locator('.file-name', { hasText: 'note.md' }).click();
 	const dialog = page.locator('.wiki-document-dialog[open]');
 	await dialog.waitFor();
@@ -61,6 +60,7 @@ try {
 	assert(markdown.includes('列名称1'), `typing in a header cell edits the column name:\n${markdown}`);
 
 	// The header's top band still selects the whole column.
+	await dialog.locator('.fp-rich-document[contenteditable=true]').waitFor();
 	const box = await header.nth(1).boundingBox();
 	await page.mouse.click(box.x + box.width / 2, box.y + 2);
 	await sleep(300);
@@ -87,7 +87,6 @@ try {
 	console.log('PASS header editing: a header press takes the caret and edits the name, the top band still selects the column, the header keeps its own visual level');
 } finally {
 	await browser?.close();
-	server?.kill('SIGTERM');
-	await sleep(300);
-	try { rmSync(base, { recursive: true, force: true }); } catch {}
+	await stopFixtureServer(server);
+	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

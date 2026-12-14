@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
 
-const browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+const browser = await chromium.launch({ executablePath: CHROME_PATH });
 try {
 	const page = await browser.newPage();
 	const table = columns => `<table><thead><tr>${Array.from({ length: columns }, (_, i) => `<th>列 ${i + 1}</th>`).join('')}</tr></thead><tbody>${'<tr>' + '<td><br></td>'.repeat(columns) + '</tr>'}</tbody></table>`;

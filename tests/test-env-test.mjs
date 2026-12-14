@@ -1,7 +1,40 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
+
+test("temporary OMP profiles skip unrelated catalog discovery and keep the fixture's own providers", t => {
+	const root = mkdtempSync(join(tmpdir(), "omp-catalog-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const models = { providers: { anthropic: { baseUrl: "http://127.0.0.1:1" }, fixture: {} } };
+	const settings = home => JSON.parse(readFileSync(join(home, ".omp", "agent", "config.yml"), "utf8"));
+	const { PI_WEB_OMP_HOME: home } = profileEnv(root, { models, entries: ["chat", "wiki"] });
+	for (const dir of [home, join(root, "omp", "profiles", "wiki")]) {
+		const disabled = settings(dir).disabledProviders;
+		assert(Array.isArray(disabled));
+		assert(disabled.includes("openai") && disabled.includes("opencode-zen"));
+		assert(!disabled.includes("anthropic") && !disabled.includes("fixture"));
+	}
+	profileEnv(root, { models, settings: { disabledProviders: ["fixture"] } });
+	assert.deepEqual(settings(home).disabledProviders, ["fixture"]);
+});
+
+test("fresh test profiles disable desktop control and background browser access", t => {
+	const root = mkdtempSync(join(tmpdir(), "omp-permissions-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const data = join(root, "data");
+	const settings = join(data, "document-extensions.json");
+	profileEnv(data);
+	assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), { desktopDefaultEnabled: false, browserGlobalEnabled: false });
+	const saved = { desktopDefaultEnabled: false, browserGlobalEnabled: false, backgroundEnabled: false };
+	writeFileSync(settings, JSON.stringify(saved));
+	profileEnv(data);
+	assert.deepEqual(JSON.parse(readFileSync(settings, "utf8")), saved);
+});
 
 function check(source) {
 	execFileSync(process.execPath, ["--input-type=module", "-e", `

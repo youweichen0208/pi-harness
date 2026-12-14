@@ -14,7 +14,6 @@ try {
 	const errors = [];
 	page.on("pageerror", e => errors.push(e.message));
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.locator(".setup-modal .modal-close").click();
 	await page.getByRole("button", { name: "Playground", exact: true }).click();
 	const editor = page.locator('.scratch-editor-cm .cm-content');
 	await editor.waitFor();
@@ -104,7 +103,6 @@ try {
 	await page.evaluate(() => localStorage.setItem("pi-harness:lang", "en"));
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await page.reload();
-	await page.locator(".setup-modal .modal-close").click();
 	await page.getByRole("button", { name: "Playground", exact: true }).click();
 	await editor.waitFor();
 	await page.evaluate(() => { document.documentElement.setAttribute('data-appearance', 'dark'); window.dispatchEvent(new Event('pi-harness:theme-change')); });

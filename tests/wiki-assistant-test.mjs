@@ -1,9 +1,9 @@
-// Real SDK + local fake model; no external credentials or model calls.
+// Pinned OMP + local fake model; no external credentials or model calls.
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, unlinkSync, readdirSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -36,7 +36,7 @@ let server,browser,page,otherSocket,log='';
 const start=async()=>{server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:'',PI_WEB_HOST:'127.0.0.1',PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:data,PI_WEB_OMP_HOME:home},stdio:['ignore','pipe','pipe']});server.stdout.on('data',b=>log+=b);server.stderr.on('data',b=>log+=b);for(let i=0;i<150&&!await portUp(port);i++){assert.equal(server.exitCode,null,log);await new Promise(r=>setTimeout(r,100));}};
 const stop=async()=>{if(server?.exitCode===null){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}};
 try{
- await start();browser=await chromium.launch({executablePath:CHROME_PATH||chromium.executablePath()});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(12000);
+ await start();browser=await chromium.launch({executablePath:CHROME_PATH});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(12000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
  const url=`http://127.0.0.1:${port}/?${new URLSearchParams({'wiki-window':'1',cwd,doc:'note.md',client:'assistant-test'})}`;
  await page.goto(url);await page.locator('.wiki-prose .fp-rich-document').waitFor();
@@ -87,6 +87,9 @@ try{
  assert(!JSON.stringify(requests.at(-1)).includes('Python 示例默认应是可独立运行的完整代码块'));
  // Scope is expressed by the reference chip; the prompt carries the document snapshot.
  // Assert them separately — tool descriptions also contain "knowledge", so the whole request body over-matches.
+ const declared = () => requests.at(-1).tools.map(tool => tool.function.name.replace(/^_+/, '')).sort();
+ const wikiTools = ['wiki_list_documents','wiki_read','wiki_search','wiki_write'];
+ assert.deepEqual(declared(), [...wikiTools, 'source_list', 'source_read', 'source_search'].sort());
  const selectedUserMessage=JSON.stringify(requests.at(-1).messages.filter(message=>message.role==='user'));
  const selectedChips=await page.locator('.wiki-reference-chips').filter({hasText:'knowledge'}).count();
  assert(selectedChips===1,'the selected knowledge-library source stays visible as a reference chip');
@@ -95,6 +98,7 @@ try{
  await page.locator('.wiki-tree-row[title="other.md"]').click();
  await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('pi-wiki-view'))?.path==='other.md');
  await sendQuestion('Only this document',true);
+ assert.deepEqual(declared(), wikiTools, 'source tools expire on document switch');
  const secondMessages=JSON.stringify(requests.at(-1).messages),previousProject=JSON.stringify(knowledge).slice(1,-1);
  assert(!secondMessages.includes(previousProject),'previous project path must not enter another document chat');
  assert(!secondMessages.includes('Reference evidence'),'previous project content must not enter another document chat');
@@ -141,4 +145,4 @@ try{
  assert(existsSync(join(cwd,'note.md')),'deleting a Wiki conversation preserves its document');
  assert.deepEqual(errors,[]);
  console.log('PASS Wiki per-document chats, cleared project scope, native prompt scope, history isolation, drafts, restart, mobile, cross-window ownership and active history deletion');
-}catch(error){await page?.screenshot({path:'/tmp/pi-wiki-assistant-failure.png'}).catch(()=>{});console.error(log.slice(-7000));console.error(await page.locator('body').innerText());throw error;}finally{otherSocket?.terminate();await browser?.close();await stop();await new Promise(r=>mock.close(r));rmSync(base,{recursive:true,force:true});}
+}catch(error){await page?.screenshot({path:'/tmp/pi-wiki-assistant-failure.png'}).catch(()=>{});console.error(log.slice(-7000));console.error(await page.locator('body').innerText());throw error;}finally{otherSocket?.terminate();await browser?.close();await stop();await new Promise(r=>mock.close(r));rmSync(base, { recursive: true, force: true, maxRetries: 10 });}

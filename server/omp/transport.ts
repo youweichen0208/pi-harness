@@ -28,6 +28,7 @@ export class OmpTransport {
 	readonly generation: string = randomUUID();
 	private readonly child: ChildProcessWithoutNullStreams;
 	private readonly pending = new Map<string, { command: string; resolve: (frame: OmpFrame) => void; reject: (error: Error) => void; timer?: ReturnType<typeof setTimeout> }>();
+	private resumeIds = new Set<string>();
 	private promptResults = new Map<string, (frame: OmpFrame) => void>();
 	private decoder = new TextDecoder("utf-8", { fatal: true });
 	private frames = new OmpFrameDecoder();
@@ -73,12 +74,12 @@ export class OmpTransport {
 			// These native commands reply on completion, not admission. A summary
 			// can legitimately outlast the acknowledgement deadline; cancel/Stop
 			// or process exit still rejects/settles the outstanding request.
-			const completion = command === "compact" || command === "navigate_tree" || command === "handoff";
+			const completion = command === "bash" || command === "compact" || command === "navigate_tree" || command === "handoff";
 			const timer = completion ? undefined : setTimeout(() => {
 				this.pending.delete(id); this.promptResults.delete(id);
 				// Timeout is an unknown outcome, never permission to resend a prompt.
 				reject(new Error(`OMP ${command} acknowledgement timed out; execution outcome is unknown`));
-			}, this.options.requestTimeoutMs ?? (["login","dictation_start","dictation_stop"].includes(command) ? 600_000 : 30_000));
+			}, this.options.requestTimeoutMs ?? (["login", "dictation_start", "dictation_stop"].includes(command) ? 600_000 : ["predict_word", "live_start", "live_connect"].includes(command) ? 150_000 : 30_000));
 			this.pending.set(id, { command, resolve, reject, timer });
 			if ((command === "prompt" || command === "abort_and_prompt") && onPromptResult) this.promptResults.set(id, onPromptResult);
 			this.child.stdin.write(line, error => {
@@ -116,7 +117,20 @@ export class OmpTransport {
 						const detail = typeof frame.error === "string" ? frame.error.replace(/\s+/g, " ").trim().slice(0, 240) : "";
 						waiter.reject(new OmpCommandRejectedError(detail ? `OMP ${waiter.command} command rejected: ${detail}` : `OMP ${waiter.command} command rejected`));
 					}
-					else waiter.resolve(frame);
+					else {
+						// resume has no prompt_result. OMP can report failure on the
+						// same ID after admission. Keep only a bounded set of recent IDs.
+						if (waiter.command === "resume") {
+							if (this.resumeIds.size === 32) this.resumeIds.delete(this.resumeIds.values().next().value!);
+							this.resumeIds.add(frame.id);
+						}
+						waiter.resolve(frame);
+					}
+				} else if (frame.command === "resume" && frame.success === false && this.resumeIds.delete(frame.id)) {
+					try {
+						this.options.onEvent({ conversationId: this.options.conversationId, generation: this.generation, sequence: ++this.sequence,
+							frame: { type: "notice", source: "resume", level: "error", message: String(frame.error || "OMP continuation failed").slice(0, 2000) } });
+					} catch { this.fail(Error("OMP event consumer failed")); this.kill(); return; }
 				}
 				continue;
 			}

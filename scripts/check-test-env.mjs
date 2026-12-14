@@ -7,7 +7,7 @@
  * 是另一个应用），PI_WEB_WORKSPACES_FILE / PI_SESSION_FILE 指向开发者
  * 真实的工作区与会话。tests/lib/test-env.mjs 是唯一的环境基线。
  *
- * 三条规则，作用于引用了服务端入口（任意拼路径形态）的 tests/*.mjs：
+ * 三条规则，作用于引用了服务端入口（任意拼路径形态）或拉起 Electron 的 tests/*.mjs：
  *   1. 不得展开 ...process.env（改用 ...testEnv() 或 testEnv({...})）；
  *   2. 不得直传 env: process.env；
  *   3. 给 process.env.PI_* 赋值前必须先 scrubHostEnv()——testEnv() 只在
@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 // 服务端入口的全部引用形态：字面量路径、server/index.ts（dev）、join 式拼路径。
-const SPAWN = /dist\/server\/index\.js|server\/index\.ts|dist["']\s*,\s*["']server/;
+const SPAWN = /dist\/server\/index\.js|server\/index\.ts|dist["']\s*,\s*["']server|\belectron\s*\.\s*launch\s*\(/;
 const files = readdirSync(join(root, "tests")).filter(name => name.endsWith(".mjs"));
 
 let failed = false;

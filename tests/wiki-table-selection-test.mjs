@@ -1,6 +1,8 @@
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
-import { wikiToolbar } from "./lib/wiki-toolbar.mjs";
 // #99: selection toolbar heading levels must look different and retain their semantics.
+import { selectTableFrame } from "./lib/table-frame.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -17,20 +19,20 @@ const base = mkdtempSync(join(tmpdir(), 'wiki-heading-toolbar-'));
 writeFileSync(join(base, 'note.md'), '# Table selection\n\nBefore table\n\n| File | Purpose |\n| --- | --- |\n| [`architecture.md`](architecture.md) | Architecture purpose |\n| [`TASKS.md`](TASKS.md) | Task purpose |\n| `examples/*.json` | Final purpose |\n\nAfter table\n\n```sql\nSELECT * FROM accounts;\nSELECT * FROM scratch_accounts;\n```\n');
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
+
 	const popup = page.context().waitForEvent('page');
 	await openKnowledge(page, base, 'note.md');
 	page = await popup;
 
 	const editor = page.locator('.wiki-prose .fp-rich-document');
 	await editor.waitFor();
-	if (await page.locator(".setup-modal .modal-close").isVisible()) await page.locator(".setup-modal .modal-close").click();
+
 	const first = editor.locator('table a').first();
 	const last = editor.locator('table tbody tr').last().locator('td').last();
 	const start = await first.boundingBox(), end = await last.boundingBox();
@@ -53,13 +55,12 @@ try {
 	await page.keyboard.press('ControlOrMeta+a');
 	assert((await page.evaluate(() => getSelection().toString())).includes('After table'));
 	await editor.locator('td').last().click();
-	const tableBounds = await editor.locator('table').boundingBox();
-	await page.mouse.click(tableBounds.x + 1, tableBounds.y + tableBounds.height / 2);
+	await selectTableFrame(page, editor.locator('table'));
 	const viaButton = await page.evaluate(() => getSelection().toString());
 	assert(viaButton.includes('File') && viaButton.includes('Final purpose') && !viaButton.includes('After table'));
 	assert.equal(await page.locator('.fp-table-tools').count(), 0);
 	await page.waitForFunction(() => document.querySelector('table[data-table-selected]'));
-	assert(await editor.locator('table').evaluate(table => getComputedStyle(table.querySelector('th')).backgroundColor === getComputedStyle(table.querySelector('td')).backgroundColor), 'header and body share selection fill');
+	assert(await editor.locator('table').evaluate(table => getComputedStyle(table.querySelector('th:not([data-rich-gutter])')).backgroundColor === getComputedStyle(table.querySelector('td:not([data-rich-gutter])')).backgroundColor), 'header and body share selection fill');
 	await page.screenshot({ path: 'tests/scratch/wiki-table-selection.png' });
 	await editor.locator('pre > code').click();
 	await page.keyboard.press('ControlOrMeta+a');
@@ -102,7 +103,7 @@ try {
 	console.log('PASS linked table drag, scoped select-all, whole document select-all, toolbar and copy');
 } finally {
 	await browser?.close();
-	server?.kill('SIGTERM');
+	await stopFixtureServer(server);
 	if (server && server.exitCode === null) await new Promise(resolve => server.once('exit', resolve));
-	rmSync(base, { recursive: true, force: true });
+	rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

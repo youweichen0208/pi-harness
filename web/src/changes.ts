@@ -1,10 +1,13 @@
-import type { TaskProgress, UiMessage, UiToolCallBlock } from "../../server/protocol.js";
-import { editWriteChange, type ChangeLine } from "./edit-write-presentation.js";
-import { outputPath, taskOutputs } from "./task-outputs.js";
+import type { UiFileResult, UiMessage, UiToolDetails } from "../../server/protocol.js";
+import { isEmptyReply } from "./assistant-content.js";
+import { hasLineCounts, readUnifiedHunk, type ChangeLine } from "./edit-write-presentation.js";
+import { outputPath, startsTurn, turnEdits } from "./task-outputs.js";
 
 export interface ChangedFile {
 	path: string;
 	oldPath?: string;
+	op?: UiFileResult["op"];
+	firstChangedLine?: number;
 	added: number;
 	removed: number;
 	counted: boolean;
@@ -15,26 +18,36 @@ export interface ChangedFile {
 	toolIds?: string[];
 }
 
-/** Both summary and task panel count the same successful, deduplicated tools. */
-export function taskChanges(task: TaskProgress | null | undefined, messages: UiMessage[], cwd: string): ChangedFile[] {
-	const files = taskOutputs(task, messages, cwd).map(file => ({ ...file, lines: [] as ChangeLine[], toolIds: [] as string[], unlocated: false, truncated: false }));
-	const byPath = new Map(files.map(file => [file.path, file]));
-	const ids = new Set(task?.steps.flatMap(step => step.artifacts.map(item => item.toolCallId)) ?? []);
-	const results = new Map(messages.filter(message => message.role === "toolResult").map(message => [message.toolCallId, message]));
-	for (const message of messages) if (message.role === "assistant") for (const block of message.content) {
-		if (block.type !== "toolCall" || !ids.delete(String(block.id))) continue;
-		const call = block as UiToolCallBlock, result = results.get(call.id);
-		if (!result || result.isError) continue;
-		const change = editWriteChange(call, result, 3);
-		if (!change) continue;
-		const file = byPath.get(outputPath(change.path, cwd));
-		if (!file) continue;
-		file.lines.push(...change.hunks.flatMap(hunk => hunk.lines));
-		file.toolIds.push(call.id);
-		file.unlocated ||= !!change.fromArguments;
+/** The panel and transcript summaries share the same successful tool results. */
+export function turnChanges(messages: readonly UiMessage[], cwd: string): ChangedFile[] {
+	const files = new Map<string, ChangedFile & { toolIds: string[] }>();
+	for (const { id, change } of turnEdits(messages)) {
+		const path = outputPath(change.path, cwd);
+		const oldPath = change.sourcePath && outputPath(change.sourcePath, cwd);
+		let file = files.get(path);
+		if (!file && oldPath && files.has(oldPath)) {
+			file = files.get(oldPath)!;
+			files.delete(oldPath);
+			file.path = path;
+		}
+		if (!file) file = { path, added: 0, removed: 0, counted: true, lines: [], toolIds: [] };
+		files.set(path, file);
+		if (oldPath && oldPath !== path) file.oldPath ??= oldPath;
+		if (change.op && (change.op !== "update" || !file.op)) file.op = change.op;
+		file.firstChangedLine ??= change.firstChangedLine;
+		// An incomplete earlier or later edit also makes the file total unknown.
+		file.counted &&= hasLineCounts(change);
+		if (hasLineCounts(change)) {
+			file.added += change.added;
+			file.removed += change.removed;
+		}
+		// A raw write replaces a file, its input cannot serve as a diff.
+		if (change.kind !== "write") for (const hunk of change.hunks) for (const line of hunk.lines) file.lines.push(line);
+		if (file.toolIds.at(-1) !== id) file.toolIds.push(id);
+		file.unlocated ||= !!change.fromArguments && change.kind === "edit";
 		file.truncated ||= !!change.diffTruncated;
 	}
-	return files;
+	return [...files.values()];
 }
 
 function pathName(value: string, stripPrefix = true): string {
@@ -46,31 +59,40 @@ function pathName(value: string, stripPrefix = true): string {
 /** Parse Git patches without treating header-looking source lines as metadata. */
 export function parseUnifiedDiff(text: string): ChangedFile[] {
 	const files: ChangedFile[] = [];
-	let file: ChangedFile | undefined, oldLine = 0, newLine = 0, oldRemaining = 0, newRemaining = 0;
-	for (const raw of text.split("\n")) {
+	let file: ChangedFile | undefined;
+	const rows = text.split(/\r?\n/);
+	for (let index = 0; index < rows.length; index++) {
+		const raw = rows[index];
 		if (raw.startsWith("diff --git ")) {
 			file = { path: "", added: 0, removed: 0, counted: true, lines: [] };
-			files.push(file); oldRemaining = newRemaining = 0;
+			files.push(file);
 			const match = /^diff --git ("(?:[^"\\]|\\.)*"|a\/.*?) ("(?:[^"\\]|\\.)*"|b\/.*)$/.exec(raw);
 			if (match) { file.oldPath = pathName(match[1]); file.path = pathName(match[2]); }
 			continue;
 		}
 		if (!file) continue;
-		const hunk = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(raw);
-		if (hunk) { oldLine = +hunk[1]; oldRemaining = hunk[2] === undefined ? 1 : +hunk[2]; newLine = +hunk[3]; newRemaining = hunk[4] === undefined ? 1 : +hunk[4]; continue; }
-		if (oldRemaining || newRemaining) {
-			if (raw.startsWith("+")) { file.lines.push({ marker: "+", newLine: newLine++, text: raw.slice(1) }); newRemaining--; file.added++; }
-			else if (raw.startsWith("-")) { file.lines.push({ marker: "-", oldLine: oldLine++, text: raw.slice(1) }); oldRemaining--; file.removed++; }
-			else if (raw.startsWith(" ")) { file.lines.push({ marker: " ", oldLine: oldLine++, newLine: newLine++, text: raw.slice(1) }); oldRemaining--; newRemaining--; }
+		if (raw.startsWith("@@")) {
+			const hunk = readUnifiedHunk(rows, index);
+			if (!hunk) { file.truncated = true; continue; }
+			if (hunk.truncated) file.truncated = true;
+			for (const line of hunk.lines) {
+				file.lines.push(line);
+				if (line.marker === "+") file.added++;
+				if (line.marker === "-") file.removed++;
+			}
+			index = hunk.next - 1;
 			continue;
 		}
 		if (raw.startsWith("+++ ") && raw !== "+++ /dev/null") file.path = pathName(raw.slice(4));
 		else if (raw.startsWith("--- ") && raw !== "--- /dev/null") file.oldPath = pathName(raw.slice(4));
+		else if (raw.startsWith("deleted file mode ") || raw === "+++ /dev/null") file.op = "delete";
+		else if (raw.startsWith("new file mode ") || raw === "--- /dev/null") file.op = "create";
 		else if (raw.startsWith("rename from ")) file.oldPath = pathName(raw.slice(12), false);
-		else if (raw.startsWith("rename to ")) file.path = pathName(raw.slice(10), false);
+		else if (raw.startsWith("rename to ")) { file.path = pathName(raw.slice(10), false); file.op = "move"; }
 		else if (raw.startsWith("Binary files ") || raw === "GIT binary patch") file.binary = true;
 		else if (raw === "\\ Preview truncated") file.truncated = true;
 	}
+	for (const item of files) if (item.binary || item.truncated || !item.lines.length) item.counted = false;
 	return files.filter(file => file.path);
 }
 
@@ -119,27 +141,33 @@ export function foldDiff(lines: ChangeLine[]): VisibleDiff[] {
 	return rows;
 }
 
-/** Summaries belong to completed user turns; automatic reminders stay in the
- * original turn. Current task uses the server's artifact boundary verbatim. */
-export function turnChangeSummaries(messages: UiMessage[], current: TaskProgress | null | undefined, cwd: string, streaming: boolean): Map<string, ChangedFile[]> {
-	const summaries = new Map<string, ChangedFile[]>();
-	const starts = messages.flatMap((message, index) => message.role === "user" && message.origin !== "auto-reminder" && message.origin !== "auto-recovery" ? [index] : []);
-	for (let n = 0; n < starts.length; n++) {
-		if (streaming && n === starts.length - 1) continue;
-		const turn = messages.slice(starts[n], starts[n + 1] ?? messages.length);
-		const last = turn.findLast(message => message.role === "assistant");
-		if (!last) continue;
-		const task: TaskProgress = current?.sourceMessageId === turn[0].id ? current : {
-			id: turn[0].id, sourceMessageId: turn[0].id, conversationId: "", title: "", status: "done", startedAt: 0, completed: 0,
-			steps: turn.filter(message => message.role === "assistant").map(message => ({ id: message.id, messageId: message.id, title: "", status: "done", startedAt: 0, artifacts: message.content.flatMap(block => {
-				if (block.type !== "toolCall") return [];
-				const call = block as UiToolCallBlock;
-				const change = editWriteChange(call);
-				return change ? [{ toolCallId: call.id, kind: change.kind, path: change.path, label: change.path }] : [];
-			}) })),
-		};
-		const files = taskChanges(task, current === task ? messages : turn, cwd);
-		if (files.length) summaries.set(last.id, files);
+export interface ReviewTurn {
+	id: string;
+	anchor: string;
+	title: string;
+	files: ChangedFile[];
+	omitted: number;
+}
+
+/** Keep the current turn even before its first edit. Earlier summaries
+ * and the Review selector refer to the same immutable turn objects. */
+export function reviewTurns(messages: UiMessage[], cwd: string): ReviewTurn[] {
+	const starts = messages.flatMap((message, index) => startsTurn(message) ? [index] : []);
+	return starts.map((start, i) => {
+		const turn = messages.slice(start, starts[i + 1] ?? messages.length);
+		const user = turn[0];
+		const title = user.questionText ?? user.content.flatMap(b => b.type === "text" && typeof b.text === "string" ? [b.text] : []).join(" ");
+		const last = turn.findLast(m => m.role === "assistant" && !isEmptyReply(m));
+		const omitted = turn.reduce((sum, m) => sum + (m.role === "toolResult" ? (m.details as UiToolDetails | undefined)?.omitted ?? 0 : 0), 0);
+		return { id: user.id, anchor: last?.id ?? user.id, title: title.trim().replace(/\s+/g, " ").slice(0, 100), files: turnChanges(turn, cwd), omitted };
+	});
+}
+
+export function turnChangeSummaries(turns: readonly ReviewTurn[], streaming: boolean): Map<string, ReviewTurn> {
+	const summaries = new Map<string, ReviewTurn>();
+	for (const turn of turns) {
+		if (streaming && turn === turns.at(-1)) continue;
+		if (turn.files.length || turn.omitted) summaries.set(turn.anchor, turn);
 	}
 	return summaries;
 }

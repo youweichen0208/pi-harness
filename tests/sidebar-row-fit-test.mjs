@@ -6,33 +6,25 @@
 // The same rules also left the timestamp competing with the title for width.
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
+import { historyFixture } from "./lib/omp-history-fixture.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
-const REPO_ROOT = fileURLToPath(new globalThis.URL("../", import.meta.url));
 const root = mkdtempSync(join(tmpdir(), "pi-sidebar-"));
-const dataDir = join(root, "data");
 const cwd = join(root, "workspace");
-mkdirSync(dataDir);
 mkdirSync(cwd);
 writeFileSync(join(cwd, "a.txt"), "a");
 
-// Sessions are read from the agent directory in the SDK's own format, so this
-// test points at a project that already has history rather than fabricating it.
-// The sidebar can only be measured against real history: projects come from the
-// saved client state and sessions from the agent directory, both in formats this
-// test must not fabricate. Point PI_TEST_DATA_DIR / PI_TEST_AGENT_DIR at any
-// install to run it; without history the test reports a skip.
-const AGENT_DIR = process.env.PI_TEST_AGENT_DIR || join(homedir(), ".pi", "agent");
-const SESSION_CWD = process.env.PI_TEST_SESSION_CWD || REPO_ROOT;
-const REAL_STATE = process.env.PI_TEST_DATA_DIR || join(homedir(), ".pi-web");
-
-const harness = await startIsolatedHarness({ env: { PI_WEB_CWD: SESSION_CWD, PI_WEB_DATA_DIR: REAL_STATE, PI_CODING_AGENT_DIR: AGENT_DIR } });
+const fixture = historyFixture(root, "sidebar-fit", ["Long name ".repeat(12), "中文标题与分支说明", "Unbranched"].map(title => ({
+	cwd, title, messages: [{ role: "user", content: title, timestamp: Date.now() }],
+})));
+writeFileSync(join(fixture.PI_WEB_DATA_DIR, "project-workspaces.json"), JSON.stringify({
+	revision: 1, workspaces: [{ id: "fixture", name: "Workspace", paths: [cwd] }],
+}));
+const harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...fixture } });
 const failed = [];
 let browser;
 try {
@@ -40,14 +32,23 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
 	const errors = [];
 	page.on("pageerror", e => errors.push(e.message));
+	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "sidebar-fit"));
+	// Project existing branch metadata as well as ordinary OMP sessions.
+	await page.routeWebSocket("**/ws", route => {
+		const server = route.connectToServer();
+		route.onMessage(raw => server.send(raw));
+		server.onMessage(raw => {
+			const msg = JSON.parse(String(raw));
+			if (msg.type === "sessions" && msg.sessions.length >= 3) {
+				msg.sessions[0].branchPoints = 2;
+				msg.sessions[1].parentSessionPath = msg.sessions[0].path;
+			}
+			route.send(JSON.stringify(msg));
+		});
+	});
 	await page.goto(`http://127.0.0.1:${harness.port}`);
-	const setup = page.locator(".setup-modal .modal-close");
-	if (await setup.count()) await setup.click();
-	await page.locator(".panel-left").waitFor();
-	// The active project starts expanded; its sessions are what this measures.
-	await page.waitForTimeout(2500);
-	await page.waitForSelector(".session-item", { timeout: 15000 }).catch(() => {});
-
+	await page.locator(".panel-left .session-item").nth(2).waitFor({ timeout: 20000 });
+	await page.locator(".session-info small").nth(1).waitFor();
 	const geom = await page.evaluate(() => {
 		const panel = document.querySelector(".panel-left");
 		const rect = panel.getBoundingClientRect();
@@ -78,16 +79,8 @@ try {
 		return { panelWidth: +rect.width.toFixed(1), panelRight: +rect.right.toFixed(1), rows, projects, docScrollX: document.documentElement.scrollWidth > innerWidth };
 	});
 
-	if (!geom.rows.length) {
-		const dump = await page.evaluate(() => ({
-			url: location.href,
-			left: document.querySelector(".panel-left")?.innerText?.slice(0, 300),
-			setup: !!document.querySelector(".setup-modal"),
-			empty: document.querySelector(".panel-empty")?.textContent,
-		}));
-		console.log("DUMP", JSON.stringify(dump, null, 1));
-	}
-	assert(geom.rows.length > 0, "the fixture must render at least one session row");
+	assert.equal(geom.rows.length, 3);
+	assert.equal(geom.rows.filter(row => row.hasNote).length, 2);
 
 	for (const [index, row] of geom.rows.entries()) {
 		// The row must not clip its own content, and must not be taller than it needs.

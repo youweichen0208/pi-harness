@@ -35,24 +35,36 @@ try {
 	await fixture.api('scratch', { expectedVersion: (await (await fixture.api('scratch')).json()).updatedAt, content: broken, tests: { mode: 'program', selectedMethod: '', casesByMethod: {} } }, 'PUT');
 	browser = await chromium.launch({ executablePath: CHROME_PATH || undefined });
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+	page.setDefaultTimeout(12000);
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.locator('.setup-modal .modal-close').click();
 	await page.getByRole('button', { name: 'Playground', exact: true }).click();
 	const editor = page.locator('.scratch-editor-cm .cm-content');
 	await editor.waitFor();
 	const editorText = async () => (await editor.locator('.cm-line').allTextContents()).join('\n');
-	const button = page.getByRole('button', { name: '自动缩进', exact: true });
-	await button.click();
+	// Save runs whole-document indentation before formatting. Keep the second
+	// transform neutral so a local Black installation cannot change this fixture.
+	const indents = [];
+	page.on("request", request => {
+		if (new URL(request.url()).pathname === "/api/playground/indent") indents.push(request.postDataJSON());
+	});
+	await page.route("**/api/playground/format*", route => route.fulfill({ json: { code: route.request().postDataJSON().code } }));
+	const save = async () => {
+		const formatted = page.waitForResponse(response => new URL(response.url()).pathname === "/api/playground/format");
+		await editor.press("ControlOrMeta+s");
+		assert((await formatted).ok());
+		await page.waitForFunction(() => document.querySelector(".scratch-page")?.dataset.saveState === "saved");
+	};
+	await save();
 	await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('\n    b = 2'));
 	assert.equal(await editorText(), fixed);
 	await editor.press('ControlOrMeta+z');
 	assert.equal(await editorText(), broken, 'single undo restores exact source');
-	await button.click();
+	await save();
 	await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('\n    b = 2'));
 	await page.waitForFunction(() => document.querySelector('.scratch-page')?.dataset.saveState === 'saved');
 	assert.equal((await (await fixture.api('scratch')).json()).content, fixed);
 	await editor.fill(missingBody);
-	await button.click();
+	await save();
 	await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('    print("hello")'));
 	await editor.press('ControlOrMeta+z');
 	assert.equal(await editorText(), missingBody, 'missing-suite repair is undoable');
@@ -60,12 +72,13 @@ try {
 	await editor.press('ControlOrMeta+Home');
 	await editor.press('Shift+ArrowDown');
 	await editor.press('Shift+ArrowDown');
-	await button.click();
+	await save();
 	await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('    return 1'));
-	assert.equal(await editorText(), scoped.replace('  return 1', '    return 1'), 'browser selection limits indentation');
+	assert.equal(await editorText(), scoped.replaceAll("  return", "    return"), "the Save command repairs the full document even with a selection");
+	assert.deepEqual(indents.at(-1), { code: scoped });
 	await editor.fill('def broken(:');
-	await button.click();
+	await editor.press("ControlOrMeta+s");
 	await page.getByText('无法确定正确的缩进，请检查代码块结构后重试。原代码已保留。', { exact: true }).waitFor();
 	assert.equal(await editorText(), 'def broken(:');
-	console.log('PASS auto indent: screenshot repair, selection, normalization, strings, idempotence, no execution, invalid source, undo and save');
+	console.log('PASS auto indent: full-document save, API selection, normalization, strings, idempotence, no execution, invalid source, undo and save');
 } finally { await browser?.close(); await fixture.stop(); }

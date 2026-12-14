@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { FiCheck, FiChevronDown, FiCopy, FiGlobe, FiMousePointer } from "react-icons/fi";
 import { appendComposerText } from "../composer-text";
 import { copyText } from "../clipboard";
-import { useChatT } from "../i18n";
+import { useT } from "../i18n";
 import { ToolOutputDownload } from "./ToolOutputDownload";
 
 type ElementRow = { id: number; role: string; label: string };
@@ -39,19 +39,17 @@ function group(role: string) {
 	if (["input", "textarea", "select", "textbox", "combobox", "searchbox", "spinbutton"].includes(role)) return "snapInputs";
 }
 export function BrowserSnapshotCard({
-	id,
 	raw,
 	truncated,
 	downloadUrl,
 	conversationId,
 }: {
-	id: string;
 	raw: string;
 	truncated: boolean;
 	downloadUrl?: string;
 	conversationId?: string;
 }) {
-	const t = useChatT();
+	const t = useT();
 	const uid = useId();
 	const data = useMemo(() => parseSnapshot(raw), [raw]);
 	const [tab, setTab] = useState<(typeof tabs)[number]>("snapSummary");
@@ -107,7 +105,7 @@ export function BrowserSnapshotCard({
 		setNotice("");
 	};
 	return (
-		<section className="snapshot-card" data-tool-call-id={id}>
+		<section className="snapshot-card">
 			<button className="snap-head" aria-expanded={open} onClick={() => setOpen(!open)}>
 				<FiGlobe aria-hidden="true" />
 				<strong>{t("browserActionSnapshot")}</strong>

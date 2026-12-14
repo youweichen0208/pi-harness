@@ -1,32 +1,25 @@
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Current-document sync uses real filesystem versions, independently of the cached index.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { startIsolatedHarness } from './lib/isolated-server.mjs';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
-const port = 8996;
-assert.equal(await portUp(port), false);
-const base = mkdtempSync(join(tmpdir(), 'wiki-document-sync-')), cwd = join(base, 'work'), agent = join(base, 'agent');
-mkdirSync(cwd); mkdirSync(agent);
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ local: { type: "api_key", key: "unused" } }));
+const base = mkdtempSync(join(tmpdir(), 'wiki-document-sync-')), cwd = join(base, 'work');
+mkdirSync(cwd);
+
 writeFileSync(join(cwd, 'README.md'), '# Editing workbench\n\nA paragraph to select and edit.\n\n## Section\n\nAnother paragraph.\n');
 writeFileSync(join(cwd, 'linked.markdown'), '# Linked Markdown\n\nLinked text.\n');
 writeFileSync(join(cwd, 'other.md'), '# Other\n\nOther content.\n');
-writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { local: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:1', apiKey: 'unused', models: [{ id: 'unused', name: 'Local model', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: 'local', defaultModel: 'unused' }));
-const server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: agent }, stdio: ['ignore', 'pipe', 'pipe'] });
-let browser, page, failWrite = false, taskRunning = false;
-server.stdout.resume(); server.stderr.resume();
-const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let server, browser, page, failWrite = false, taskRunning = false;
 const disk = () => readFileSync(join(cwd, 'README.md'), 'utf8');
 try {
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, 'data')) } });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
 	const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -44,7 +37,7 @@ try {
 		await route.continue();
 	});
 	await page.clock.install();
-	await page.goto(`http://127.0.0.1:${port}`);
+	await page.goto(`http://127.0.0.1:${server.port}`);
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
 	const popup = page.waitForEvent("popup");
 	await openKnowledge(page, cwd, "README.md");
@@ -85,6 +78,6 @@ try {
 	console.log('PASS running-task document sync, subsequent save with latest version, and unsaved draft protection');
 } finally {
 	await page?.context().unrouteAll({ behavior: 'ignoreErrors' }); await browser?.close();
-	server.kill('SIGTERM'); await new Promise(r => server.once('exit', r));
-	rmSync(base, { recursive: true, force: true });
+	await server?.stop();
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

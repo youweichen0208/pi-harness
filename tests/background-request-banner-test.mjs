@@ -1,6 +1,7 @@
+import { profileEnv } from "./lib/omp-profile.mjs";
 // Issue #140: background extension requests must not overlap or overflow.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -8,14 +9,11 @@ import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "pi-background-banner-"));
-const cwd = join(root, "work"), agent = join(root, "agent");
-for (const path of [cwd, agent]) mkdirSync(path);
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "unused", models: [{ id: "fixture", contextWindow: 32000, maxTokens: 1024 }] } } }));
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "unused" } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture", retry: { enabled: false } }));
+const cwd = join(root, "work");
+for (const path of [cwd]) mkdirSync(path);
 let harness, browser;
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: agent } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, "data")) } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	const errors = [], outgoing = [];

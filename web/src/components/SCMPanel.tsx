@@ -31,7 +31,9 @@ import type { ScmOperationRequest, ScmOperationResult } from "../types";
 import { randomUuid } from "../uuid";
 import { useT } from "../i18n";
 import { parseUnifiedDiff } from "../changes";
-import { ChangeSummaryCard } from "./ChangeSummaryCard";
+import { ChangeCounts } from "./ChangeSummaryCard";
+import { ChangeDiff } from "./ChangeDiff";
+import { FileName } from "./ChatFile";
 
 /* ------------------------------------------------------------------ */
 /* data shapes                                                         */
@@ -534,7 +536,7 @@ export function ScmPanel({
 		const metadata = patchStart < 0 ? text : text.slice(0, patchStart).trim();
 		return <div className="scm-split-diff">
 			{metadata && <pre className="scm-diff-pre">{metadata}</pre>}
-			{files.length > 0 && <ChangeSummaryCard key={text} files={files} inlineDiff />}
+			{files.length > 0 && <ScmPatch key={text} files={files} />}
 		</div>;
 	};
 
@@ -890,4 +892,19 @@ export function ScmPanel({
 			</div>
 		</div>
 	);
+}
+
+/** A Git patch can be inspected without opening or changing Chat Review. */
+function ScmPatch({ files }: { files: ReturnType<typeof parseUnifiedDiff> }) {
+	const t = useT();
+	const [gaps, setGaps] = useState(new Set<string>());
+	const [all, setAll] = useState(false);
+	return <section className="change-summary change-summary-inline">
+		<header><strong>{t(files.length === 1 ? "changesSummaryOne" : "changesSummary", { n: files.length })}</strong><ChangeCounts files={files} /></header>
+		{(all ? files : files.slice(0, 6)).map(file => <details key={file.path} open>
+			<summary className="change-summary-file"><FileName file={file} /><ChangeCounts files={[file]} /></summary>
+			<ChangeDiff file={file} gaps={gaps} expandGap={id => setGaps(prev => new Set(prev).add(id))} />
+		</details>)}
+		{!all && files.length > 6 && <button type="button" className="changes-more" onClick={() => setAll(true)}>{t(files.length === 7 ? "oneMoreFile" : "changesMore", { n: files.length - 6 })}</button>}
+	</section>;
 }

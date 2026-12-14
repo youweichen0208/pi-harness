@@ -1,34 +1,27 @@
+import { workspaceFixture } from "./lib/workbench-navigation.mjs";
+import { disposeElectronFixture, electronWindow } from "./lib/electron-window.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Real Electron, local streaming model, isolated data. Run after npm run build.
 // Desktop-only regression: chat links must not navigate the Wiki renderer to /file.md.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
-import { portUp } from "./lib/port-utils.mjs";
+import { listenIsolated } from "./lib/isolated-server.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9297;
-assert.equal(await portUp(port), false, "local model port must be free");
-const base = mkdtempSync(join(tmpdir(), "wiki-chat-links-"));
-const cwd = join(base, "work"), home = join(base, "home"), data = join(base, "data");
-const second = join(base, "second"), empty = join(base, "empty");
-mkdirSync(second); mkdirSync(empty);
-writeFileSync(join(second, "README.md"), "# Second workspace\n\nOther folder content.\n");
+const base = realpathSync(mkdtempSync(join(tmpdir(), "wiki-assistant-window-")));
+const cwd = join(base, "work");
 mkdirSync(cwd);
 writeFileSync(join(cwd, "README.md"), "# Starting document\n\nOriginal content.\n");
 writeFileSync(join(cwd, "other.md"), "# Other document\n\nTarget content.\n");
-const models = JSON.stringify({ providers: { local: {
+const fixtureModels = port => ({ providers: { local: {
 	api: "openai-completions", baseUrl: `http://127.0.0.1:${port}`, apiKey: "unused",
-	models: [{ id: "unused", name: "Local fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+	models: [{ id: "unused", name: "Local fixture", reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
 } } });
-for (const agent of [join(home, ".omp", "agent"), join(data, "omp", "profiles", "wiki", ".omp", "agent")]) {
-	mkdirSync(agent, { recursive: true });
-	writeFileSync(join(agent, "models.yml"), models);
-}
 
 const replies = [];
 const copyCode = "SELECT 你好;\nSELECT 2;";
@@ -56,41 +49,41 @@ const mock = createServer(async (req, res) => {
 let app, wiki;
 const errors = [];
 async function verifyWindow() {
-	await new Promise((resolve, reject) => { mock.once("error", reject); mock.listen(port, "127.0.0.1", resolve); });
-	app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env: testEnv({
-		PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home,
-	}) });
+	const port = await listenIsolated(mock);
+	const env = workspaceFixture(join(base, "data"), [cwd], { entries: ["chat", "wiki"], models: fixtureModels(port) });
+	app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env: testEnv(env) });
 	// Record external opens instead of launching the user's real browser.
 	await app.evaluate(({ shell, BrowserWindow }) => {
 		globalThis.wikiLinkExternal = [];
 		shell.openExternal = async url => { globalThis.wikiLinkExternal.push(url); };
 		for (const window of BrowserWindow.getAllWindows()) window.setSize(1440, 1000);
 	});
-	let main;
-	for (let i = 0; i < 200; i++) {
-		main = app.windows().find(page => page.url().startsWith("http://127.0.0.1:"));
-		if (main) break;
-		await sleep(100);
-	}
-	assert(main, "main window ready");
-	main.setDefaultTimeout(10000);
+	const main = await electronWindow(app);
 	await main.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	await openKnowledge(main, cwd, "README.md");
-	for (let i = 0; i < 100; i++) {
-		wiki = app.windows().find(page => page.url().includes("wiki-window=1"));
-		if (wiki) break;
-		await sleep(100);
-	}
-	assert(wiki, "main-window Markdown opens a detached Wiki window");
-	wiki.setDefaultTimeout(10000);
+	wiki = await electronWindow(app, "wiki-window=1");
 	wiki.on("pageerror", error => errors.push(error.message));
 	const editor = wiki.locator(".wiki-prose .fp-rich-document");
 	await editor.waitFor();
 
-	if (process.argv.includes("--fullscreen")) await app.evaluate(async ({ BrowserWindow }) => {
-		const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes("wiki-window=1"));
-		await new Promise(resolve => { win.once("enter-full-screen", resolve); win.setFullScreen(true); });
-	});
+	if (process.argv.includes("--fullscreen")) {
+		const entered = await app.evaluate(async ({ BrowserWindow }) => {
+			const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().includes("wiki-window=1"));
+			win.show();
+			win.focus();
+			if (win.isFullScreen()) return true;
+			return new Promise(resolve => {
+				const done = () => { clearTimeout(timer); resolve(win.isFullScreen()); };
+				const timer = setTimeout(() => {
+					win.off("enter-full-screen", done);
+					resolve(false);
+				}, 15000);
+				win.once("enter-full-screen", done);
+				win.setFullScreen(true);
+			});
+		});
+		assert(entered, "Wiki did not enter native fullscreen");
+	}
 	await wiki.locator(".wiki-ask-toggle").click();
 	let floating;
 	for (let i = 0; i < 100; i++) {
@@ -116,7 +109,7 @@ async function verifyWindow() {
 	});
 	assert.deepEqual(afterCollapse, { assistantVisible: false, wikiVisible: true }, "collapse hides the assistant and keeps Wiki visible");
 	await editor.getByText("Original content.", { exact: true }).waitFor();
-	await wiki.screenshot({ path: "/tmp/pi-wiki-after-collapse.png" });
+	await wiki.screenshot({ path: join(base, "pi-wiki-after-collapse.png") });
 	await wiki.locator(".wiki-ask-toggle").click();
 	await floating.locator(".inputbar textarea").waitFor();
 	assert.equal(await floating.locator(".inputbar textarea").inputValue(), "Keep this draft across windows");
@@ -125,7 +118,7 @@ async function verifyWindow() {
 		win.setPosition(50, 80); win.setSize(520, 780);
 	});
 	assert.equal(await floating.evaluate(() => innerWidth), 520);
-	await floating.screenshot({ path: "/tmp/pi-native-assistant.png" });
+	await floating.screenshot({ path: join(base, "pi-native-assistant.png") });
 	await floating.locator(".wiki-assistant-header button").nth(0).click();
 	await wiki.locator(".wiki-assistant.is-docked").waitFor();
 	assert.equal(await wiki.locator(".inputbar textarea").inputValue(), "Keep this draft across windows");
@@ -152,18 +145,36 @@ async function verifyWindow() {
 	await floating.locator(".inputbar textarea").press("Enter");
 	for (let i = 0; i < 100 && replies.length === 0; i++) await sleep(100);
 	assert.equal(replies.length, 1, "detached composer sends through the existing Wiki session");
+	// Keep writes in this renderer by default. The native clipboard regression
+	// replaces the user's clipboard and needs an explicit --system-clipboard.
+	const isolated = !process.argv.includes("--system-clipboard") || process.argv.includes("--isolated-clipboard");
+	if (isolated) await floating.evaluate(() => {
+		navigator.clipboard.writeText = async text => { globalThis.copied = text; };
+		const execute = document.execCommand.bind(document);
+		document.execCommand = (name, ...args) => {
+			if (name !== "copy") return execute(name, ...args);
+			const input = document.activeElement;
+			if (!(input instanceof HTMLTextAreaElement)) return false;
+			globalThis.copied = input.value.slice(input.selectionStart, input.selectionEnd);
+			return true;
+		};
+	});
+	const resetClipboard = value => isolated ? floating.evaluate(text => { globalThis.copied = text; }, value)
+		: app.evaluate(({ clipboard }, text) => clipboard.writeText(text), value);
+	const copiedText = () => isolated ? floating.evaluate(() => globalThis.copied)
+		: app.evaluate(({ clipboard }) => clipboard.readText());
 	// Model Chromium refusing clipboard access from the unfocused portal owner.
 	await wiki.evaluate(() => { navigator.clipboard.writeText = async () => { throw new DOMException('Document is not focused.', 'NotAllowedError'); }; });
-	await app.evaluate(({ clipboard }) => clipboard.writeText('before-copy'));
+	await resetClipboard('before-copy');
 	await floating.bringToFront();
 	await floating.locator('.codeblock .copy-btn:visible').first().click();
 	await sleep(300);
-	assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), `${copyCode}\n`, 'detached assistant copies complete code to the system clipboard');
+	assert.equal(await copiedText(), `${copyCode}\n`, 'detached assistant copies complete code from the focused window');
 	await floating.evaluate(() => { navigator.clipboard.writeText = async () => { throw new DOMException('Clipboard unavailable', 'NotAllowedError'); }; });
-	await app.evaluate(({ clipboard }) => clipboard.writeText('before-fallback'));
+	await resetClipboard('before-fallback');
 	await floating.locator('.codeblock .copy-btn:visible').first().click();
 	await sleep(300);
-	assert.equal(await app.evaluate(({ clipboard }) => clipboard.readText()), `${copyCode}\n`, 'focused-window selection fallback copies the whole code');
+	assert.equal(await copiedText(), `${copyCode}\n`, 'focused-window selection fallback copies the whole code');
 	assert.equal(await floating.locator('.clipboard-copy-fallback').count(), 0, 'temporary selection target is removed');
 	await floating.evaluate(() => { globalThis.originalExecCommand = document.execCommand; document.execCommand = () => false; });
 	await floating.locator('.codeblock .copy-btn:visible').first().click();
@@ -179,10 +190,10 @@ async function verifyWindow() {
 	await floating.keyboard.press("Escape");
 	await floating.locator("dialog[open]").waitFor({ state: "detached" });
 
-	await app.evaluate(({ clipboard }) => clipboard.writeText('before-reply-copy'));
+	await resetClipboard('before-reply-copy');
 	await floating.locator('.reply-actions button').first().click();
 	await sleep(300);
-	assert((await app.evaluate(({ clipboard }) => clipboard.readText())).includes(copyCode), 'whole-reply copy also works in the detached window with clipboard fallback');
+	assert((await copiedText()).includes(copyCode), 'whole-reply copy also works in the detached window with clipboard fallback');
 
 	const nextContext = wiki.waitForResponse(response => response.url().includes("/api/wiki") && response.request().postDataJSON()?.action === "chat-context" && response.ok());
 	await floating.getByRole("link", { name: "Open document", exact: true }).click();
@@ -212,7 +223,10 @@ async function verifyWindow() {
 	console.log("PASS native assistant: independent window, resize, picker, dock, draft, close/reopen and guarded native close");
 }
 try { await verifyWindow(); } finally {
-	if (app) { await app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.destroy(); }).catch(() => {}); await app.close(); }
-	mock.closeAllConnections(); mock.close();
-	rmSync(base, { recursive: true, force: true });
+	mock.closeAllConnections();
+	try { await disposeElectronFixture(app); }
+	finally {
+		await new Promise(resolve => mock.close(resolve));
+		rmSync(base, { recursive: true, force: true, maxRetries: 15 });
+	}
 }

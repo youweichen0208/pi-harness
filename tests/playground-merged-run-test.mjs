@@ -26,8 +26,8 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1500, height: 1000 } });
 	const errors = [];
 	page.on("pageerror", e => errors.push(e.message));
+	page.setDefaultTimeout(10000);
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.locator(".setup-modal .modal-close").click();
 	await page.getByRole("button", { name: "Playground", exact: true }).click();
 	await page.locator(".scratch-editor-cm .cm-content").waitFor();
 
@@ -36,14 +36,22 @@ try {
 
 	assert.equal(await page.locator('.lc-case-tabs, .lc-case-add').count(), 0);
 	assert.equal(await page.getByLabel('a', {exact:true}).inputValue(), '1');
+	const run = page.getByRole("button", { name: "运行", exact: true });
 	const requested = [];
+	const expectReturn = async value => {
+		const actual = page.locator(".scratch-output details.lc-result-value");
+		await actual.locator("pre").filter({ hasText: new RegExp("^" + value + "$") }).waitFor({ state: "attached" });
+		if (!await actual.locator("pre").isVisible()) await actual.locator("summary").click();
+		assert.equal(await actual.locator("pre").innerText(), value);
+		assert.equal((await page.locator(".scratch-output .playground-stream pre").innerText()).trim(), "merged run");
+	};
 	page.on("request", r => { if (new URL(r.url()).pathname === "/api/playground/run") requested.push(r.postDataJSON()); });
 	await page.getByLabel('a', {exact:true}).fill('5');
 	await page.getByLabel('b', {exact:true}).fill('6');
-	await page.locator('.scratch-head .primary').click();
-	await page.waitForFunction(() => document.querySelector('.scratch-output .lc-result-value pre')?.textContent === '11');
+	await run.click();
+	await expectReturn("11");
 	assert.equal(requested.length, 2);
-	assert.deepEqual(requested.find(body => body.tests).tests.cases.map(c => c.id), ['c1']);
+	assert.deepEqual(requested.map(body => body.tests), [undefined, { methodId: "add(a,b)", cases: [testCase("c1", [5, 6])] }]);
 	assert.equal(await page.locator('.scratch-run-block, .scratch-run-summary').count(), 0);
 	assert.match(await page.locator('.scratch-output').innerText(), /运行完成/);
 	assert.match(await page.locator('.scratch-output').innerText(), /merged run/);
@@ -52,10 +60,11 @@ try {
 	assert.equal(await page.locator('.scratch-output').isVisible(), false, 'output is hidden on the parameters tab');
 	await page.locator('.scratch-test-pane').screenshot({path:'/tmp/playground-redesign-parameters.png'});
 	await page.getByLabel('a', {exact:true}).fill('bad json');
-	assert.equal(await page.locator('.scratch-head .primary').isDisabled(), true);
+	assert.equal(await run.isDisabled(), true);
 	await page.getByLabel('a', {exact:true}).fill('7');
-	await page.locator('.scratch-head .primary').click();
-	await page.waitForFunction(() => document.querySelector('.scratch-output .lc-result-value pre')?.textContent === '13');
+	await run.click();
+	await expectReturn("13");
+	assert.deepEqual(requested.slice(2).map(body => body.tests), [undefined, { methodId: "add(a,b)", cases: [testCase("c1", [7, 6])] }]);
 	assert.equal(await page.getByLabel('a', {exact:true}).isVisible(), false, 'parameters are hidden on the output tab');
 	await page.screenshot({path:'/tmp/playground-compact.png'});
 	await page.evaluate(() => { document.documentElement.dataset.theme='graphite'; document.documentElement.dataset.appearance='dark'; });
@@ -64,7 +73,7 @@ try {
 	await page.locator('.scratch-test-pane').scrollIntoViewIfNeeded();
 	await page.screenshot({path:'/tmp/playground-compact-narrow.png'});
 	await page.locator('.scratch-editor-cm .cm-content').fill('raise ValueError("compact error")');
-	await page.locator('.scratch-head .primary').click();
+	await run.click();
 	await page.waitForFunction(() => document.querySelector('.scratch-output .method-validation')?.textContent?.includes('compact error'));
 	await page.waitForFunction(() => document.querySelector('.scratch-output .lc-result-summary')?.textContent?.includes('运行失败'));
 	if (errors.length) failed.push(`page errors: ${errors.join("; ")}`);

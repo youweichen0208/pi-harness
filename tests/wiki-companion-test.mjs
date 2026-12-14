@@ -1,6 +1,9 @@
+import { testEnv } from "./lib/test-env.mjs";
 // Real packaged macOS applications; only a local fixture model and isolated data.
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { createServer } from "node:http";
-import { portUp } from "./lib/port-utils.mjs";
+import { listenIsolated } from "./lib/isolated-server.mjs";
+import { configureKnowledge } from "./lib/open-knowledge.mjs";
 import assert from "node:assert/strict";
 import { _electron as electron } from "playwright-core";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, realpathSync } from "node:fs";
@@ -11,11 +14,7 @@ const bundle = resolve(process.argv[2] || "release/wiki-dock-delivery/mac-arm64/
 const base = mkdtempSync(join(tmpdir(), "pi-companion-test-"));
 const cwd = join(base, "work"); mkdirSync(cwd);
 writeFileSync(join(cwd, "README.md"), "# Companion\n\nOriginal content.\n");
-const agent = join(base, "agent"); mkdirSync(agent);
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ local: { type: "api_key", key: "unused" } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "local", defaultModel: "unused" }));
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { local: { api: "openai-completions", baseUrl: "http://127.0.0.1:9349", apiKey: "unused", models: [{ id: "unused", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } }));
-const env = { ...process.env, PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: agent };
+
 let host, companion, hostProcess, companionProcess;
 const mock = createServer(async (req, res) => {
 	for await (const chunk of req) { /* Drain fixture prompt. */ }
@@ -32,16 +31,18 @@ async function pageFor(app, fragment) {
 	throw Error("Window did not load: " + fragment);
 }
 try {
-	assert.equal(await portUp(9349), false);
-	await new Promise((resolve, reject) => { mock.once("error", reject); mock.listen(9349, "127.0.0.1", resolve); });
+	const port = await listenIsolated(mock);
+	const models = { providers: { local: {
+		api: "openai-completions", baseUrl: "http://127.0.0.1:" + port, apiKey: "unused",
+		models: [{ id: "unused", reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+	} } };
+	const env = testEnv({ PI_WEB_CWD: cwd, PI_WEB_PKG_ROOT: join(bundle, "Contents/Resources/app"),
+		PI_WEB_OMP_CACHE_DIR: join(base, "cache"), ...profileEnv(join(base, "data"), { entries: ["chat", "wiki"], models }) });
 	host = await electron.launch({ executablePath: join(bundle, "Contents/MacOS/pi"), args: [`--user-data-dir=${join(base, "host-browser")}`], env });
 	hostProcess = host.process();
 	const main = await pageFor(host, "127.0.0.1");
 	await main.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
-	await main.evaluate(async cwd => {
-		await fetch("/api/knowledge-library", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "configure", cwd }) });
-		await fetch("/api/knowledge-library", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "remember", cwd, path: "README.md" }) });
-	}, cwd);
+	await configureKnowledge(main, cwd);
 	await main.evaluate(() => { localStorage.setItem("pi-harness:theme", "mist"); localStorage.setItem("pi-harness:bubble-color", "mint"); });
 	companion = await electron.launch({ executablePath: join(bundle, "Contents/Helpers/pi 知识库.app/Contents/MacOS/pi-wiki"), env });
 	companionProcess = companion.process();
@@ -111,6 +112,7 @@ try {
 	const reopenedEditor = reopened.locator(".wiki-prose .fp-rich-document");
 	await reopenedEditor.waitFor();
 	const restoredMemory = await reopened.evaluate(() => JSON.parse(sessionStorage.getItem("pi-wiki-view")));
+	assert(originalMemory?.sessionId, "document history must reference a session before quitting");
 	assert.equal(restoredMemory.sessionId, originalMemory.sessionId, "document history restores its native session");
 	assert.equal(await reopened.evaluate(() => localStorage.getItem("pi-harness:theme")), "sage");
 	await host.evaluate(async ({ app, dialog }, marker) => {
@@ -159,5 +161,5 @@ try {
 } finally {
 	for (const [app, child] of [[companion, companionProcess], [host, hostProcess]]) if (app && child?.exitCode === null) await Promise.race([app.close().catch(() => {}), sleep(5000).then(() => { if (child.exitCode === null) child.kill("SIGKILL"); })]);
 	await new Promise(resolve => mock.close(resolve));
-	rmSync(base, { recursive: true, force: true });
+	rmSync(base, { recursive: true, force: true, maxRetries: 15 });
 }

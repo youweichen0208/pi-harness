@@ -2,31 +2,27 @@
  * commands protocol over WebSocket (no browser needed).
  * Run:  npm run build:server && node terminal-smoke-test.mjs */
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { scrubHostEnv } from "./lib/test-env.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
+import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
 
 scrubHostEnv();
 
 const PORT = 20000 + Math.floor(Math.random() * 10000);
 const workdir = mkdtempSync(join(tmpdir(), "piweb-term-"));
 const workspaceId = realpathSync.native(workdir);
-// Only the executed child prints the marker. Neither the command banner nor
-// shell input echo contains it. Compare native paths inside the actual PTY.
-writeFileSync(join(workdir, "pty-probe.cjs"), `
-if (require("node:fs").realpathSync.native(".") !== ${JSON.stringify(workspaceId)}) throw Error("Unexpected terminal cwd " + process.cwd());
-console.log("PTY_OK:" + process.argv[2]);
-`);
-const probeCommand = marker => `node pty-probe.cjs ${marker}`;
+installPtyProbe(workdir);
 const dataDir = mkdtempSync(join(tmpdir(), "piweb-term-data-"));
 const agentDir = join(dataDir, "agent");
 process.env.PORT = String(PORT);
 process.env.PI_WEB_CWD = workdir;
-process.env.PI_WEB_DATA_DIR = dataDir;
-process.env.PI_CODING_AGENT_DIR = agentDir;
+Object.assign(process.env, profileEnv(dataDir, { settings: { tools: { commands: false } } }));
+process.env.PI_CODING_AGENT_DIR = agentDir; // Legacy profile must remain unread.
 
 // realpathSync: fnm multishell shim 路径可能失效；fileURLToPath: URL.pathname 在 Windows 下非法
 const NODE = realpathSync(process.execPath);
@@ -74,7 +70,7 @@ async function waitServer() {
 	for (let i = 0; i < 120; i++) {
 		try {
 			const r = await fetch(`http://localhost:${PORT}/api/health`);
-			if (r.ok) return;
+			if (r.ok && (await r.json()).pid === server.pid) return;
 		} catch {
 			/* not up yet */
 		}
@@ -90,7 +86,7 @@ let sessionsReply = null; // sessions list
 let snapshotReply = null;
 let terminalList = null; // latest terminal_list payload
 const notices = []; // notice texts from the server
-const probeRan = (id, marker) => (outputs.get(id) ?? "").includes(`PTY_OK:${marker}`);
+const probeRan = (id, marker) => (outputs.get(id) ?? "").includes(probeOutput(marker));
 const isLive = id => terminalList?.terminals.some(item => item.id === id && item.running);
 
 async function main() {
@@ -120,6 +116,7 @@ async function main() {
 		if (msg.type === "commands") commandsReply = msg;
 		if (msg.type === "sessions") sessionsReply = msg.sessions;
 		if (msg.type === "snapshot") snapshotReply = msg.state;
+		if (msg.type === "snapshot_delta" && snapshotReply?.rev === msg.baseRev) snapshotReply = msg.state;
 		if (msg.type === "notice") notices.push(msg.text);
 	});
 	const send = (m) => ws.send(JSON.stringify(m));
@@ -146,13 +143,14 @@ async function main() {
 		});
 	});
 	console.log("ready received");
-	await sleep(300);
-	check("agent has no WebUI terminal tools", !snapshotReply?.tools?.some(name => name.startsWith("terminal_")));
-	check("agent has no bundled todo", !snapshotReply?.tools?.includes("todo") && !snapshotReply?.tools?.includes("task_plan"));
+	check("OMP has bound the isolated model and read tool", await waitFor(() =>
+		snapshotReply?.omp?.ready && snapshotReply.model?.id === "unused" && snapshotReply.tools.includes("read"), 30000));
+	check("agent has no WebUI terminal tools", !snapshotReply.tools.some(name => name.startsWith("terminal_")));
+	check("native todo is available and legacy task_plan is absent", snapshotReply.tools.includes("todo") && !snapshotReply.tools.includes("task_plan"));
 
 	// -- commands: list (fresh dir -> empty), save, list again -----------------
 	send({ type: "list_commands" });
-	await sleep(400);
+	await waitFor(() => commandsReply !== null);
 	check(
 		"list_commands returns empty list",
 		commandsReply?.commands?.length === 0,
@@ -169,8 +167,7 @@ async function main() {
 			{ name: "pwd-test", command: "pwd", cwd: "${pwd}/sub" },
 		],
 	});
-	await sleep(400);
-	check("save_commands persisted", commandsReply?.commands?.length === 2);
+	check("save_commands persisted", await waitFor(() => commandsReply?.commands?.length === 2));
 	const { readFileSync, existsSync } = await import("node:fs");
 	check(
 		"commands.json written on disk",
@@ -191,36 +188,8 @@ async function main() {
 			onDisk.commands[0].name === "dev",
 	);
 
-	// -- folder attachment: a directory is accepted (not skipped as a non-file) --
-	// Full end-to-end (the <folder path> card in the transcript) requires a real
-	// model turn; here we verify the server takes the folder branch instead of
-	// the old "跳过非文件附件" skip path, and that no path error is emitted.
-	{
-		const { mkdirSync } = await import("node:fs");
-		mkdirSync(join(workdir, "subdir"), { recursive: true });
-		send({
-			type: "prompt",
-			text: "list this folder",
-			attachments: [{ path: "subdir", mode: "reference" }],
-		});
-		await sleep(1500);
-		check(
-			"folder not skipped as a non-file attachment",
-			!notices.some(
-				(t) => t.includes("跳过非文件附件") && t.includes("subdir"),
-			),
-		);
-		check(
-			"no attachment error for the folder",
-			!notices.some(
-				(t) => t.includes("附件") && t.includes("subdir") && t.includes("失败"),
-			),
-		);
-	}
-
-	// -- persisted sessions: shared pi session files appear in the list --------
-	// The CLI stores sessions in <agentDir>/sessions/--<cwd-sanitized>--; fabricate
-	// one there and verify OMP does not import it.
+	// Folder references are checked against the actual provider request in
+	// slash-commands-test. Keep the old Pi layout here as a negative fixture.
 	{
 		const { writeFileSync, mkdirSync } = await import("node:fs");
 		const safePath = `--${workdir.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
@@ -262,12 +231,13 @@ async function main() {
 				/* ignore */
 			}
 		});
+		sessionsReply = null;
 		send({ type: "list_sessions" });
-		await sleep(1000);
+		await waitFor(() => sessionsReply !== null);
 		check(
 			"old Pi history is isolated from OMP conversations",
 			Array.isArray(sessionsReply) && !sessionsReply.some(
-				(s) => s.path === tuiFile && s.firstMessage === "TUI 会话标题",
+				(s) => s.path === tuiFile || s.firstMessage === "TUI 会话标题",
 			),
 		);
 	}
@@ -466,8 +436,10 @@ async function main() {
 
 	send({ type: "terminal_input", terminalId: "nope", data: "x" });
 	send({ type: "terminal_resize", terminalId: "nope", cols: 10, rows: 10 });
-	await sleep(200);
-	check("server still alive after bogus messages", true);
+	commandsReply = null;
+	send({ type: "list_commands" });
+	check("server answers a fresh request after bogus messages", await waitFor(() =>
+		commandsReply?.commands?.length === 2 && commandsReply.commands[0].name === "dev"));
 	check("ConPTY cleanup has no uncaught AttachConsole error", !serverStderr.includes("AttachConsole failed"));
 
 	ws.close();
@@ -490,12 +462,13 @@ main().catch((err) => {
 // Ensure the spawned server dies even on early crashes.
 process.on("exit", () => {
 	try {
-		if (process.platform === "win32") {
+		const running = server.pid && server.exitCode === null && server.signalCode === null;
+		if (running && process.platform === "win32") {
 			// A lingering server holds ssh2's native cpu-features binding open and
 			// makes Electron's subsequent rebuild fail to unlink cpufeatures.node.
 			// taskkill waits for the complete child tree before this test returns.
 			spawnSync("taskkill", ["/PID", String(server.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 10000 });
-		} else {
+		} else if (running) {
 			process.kill(-server.pid, "SIGKILL");
 		}
 	} catch {

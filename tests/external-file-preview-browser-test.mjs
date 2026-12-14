@@ -1,3 +1,4 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /** #149: foreign workspace paths reach the shared viewer without file reads. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { startIsolatedHarness } from './lib/isolated-server.mjs';
 const root = mkdtempSync(join(tmpdir(), 'pi-external-preview-'));
 let server, browser;
 try {
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	for (const lang of ['zh', 'en']) {
 		for (const [cwd, path, outside, fullPath] of [
@@ -39,7 +40,7 @@ try {
 				});
 				upstream.onMessage(raw => {
 					const message = JSON.parse(String(raw));
-					if (message.type === 'snapshot') Object.assign(message.state, { cwd, piConfigured: true });
+					if (message.type === 'snapshot') Object.assign(message.state, { cwd, omp: projectedOmp(message.state) });
 					if (message.type !== 'snapshot_delta' && message.type !== 'files') route.send(JSON.stringify(message));
 				});
 			});
@@ -55,10 +56,11 @@ try {
 				assert.match(await viewer.innerText(), lang === 'zh' ? /文件在会话工作区之外，无法预览/ : /outside the session workspace/);
 				assert.equal(await viewer.getByRole('button', { name: lang === 'zh' ? '重新读取' : 'Reload', exact: true }).count(), 0);
 			} else {
-				await viewer.locator('.fp-markdown h1').waitFor();
+				await viewer.locator('.wiki-document-heading h1').waitFor();
 				assert.equal(reads.length, 1);
 				assert.equal(await viewer.locator('.fp-file-path').innerText(), 'projA / docs / CONTEXT.md');
-				for (const button of await viewer.locator('.fp-view-switch button').all()) assert(await button.isEnabled());
+				assert.equal(await viewer.locator('.fp-view-switch').count(), 0);
+				assert.equal(await viewer.locator('.wiki-document-heading h1').innerText(), 'Inside workspace');
 			}
 			await viewer.locator('.fp-reference').click();
 			await page.locator('.attach-chip.reference').waitFor();
@@ -67,4 +69,8 @@ try {
 			console.log(`PASS ${lang}: ${path} (${outside ? "blocked" : "previewable"}), reference available`);
 		}
 	}
-} finally { await browser?.close(); await server?.stop(); rmSync(root, { recursive: true, force: true }); }
+} finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+}

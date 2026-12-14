@@ -1,29 +1,6 @@
-/** Parse a read tool's path without exposing its JSON arguments in the UI. */
-export function readPath(argumentsText?: string): string | null {
-	if (!argumentsText) return null;
-	try {
-		const value: unknown = JSON.parse(argumentsText);
-		if (!value || typeof value !== "object" || !("path" in value)) return null;
-		return typeof value.path === "string" ? value.path : null;
-	} catch {
-		return null;
-	}
-}
-
 export function displayReadPath(path: string): string {
 	const home = path.match(/^\/(?:Users|home)\/[^/]+(?=\/|$)/)?.[0];
 	return home ? `~${path.slice(home.length)}` : path;
-}
-
-/** Keep short paths recognizable while fitting long paths into a tool row. */
-export function toolPathLabel(path: string, cwd = ""): string {
-	if (path.length <= 32) return path;
-	const normalized = path.replaceAll("\\", "/");
-	const root = cwd.replaceAll("\\", "/").replace(/\/$/, "");
-	const parts = normalized.split("/").filter(Boolean);
-	if (parts.length <= 2) return path;
-	const prefix = root && normalized.startsWith(root + "/") ? root.split("/").at(-1) : undefined;
-	return [prefix, "…", ...parts.slice(-2)].filter(Boolean).join("/");
 }
 
 /** Read results end with a bracketed hint from the tool ("[Showing lines 12-40

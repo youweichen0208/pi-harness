@@ -42,12 +42,16 @@ pi-harness server install
 pi-harness server status
 ```
 
-开发检查使用 `npm run typecheck`、`npm test`、`npm run build` 和 `npm run test:smoke`。独立二进制验收使用 `npm run test:omp-binary -- /absolute/path/to/omp`。服务启动、离线安装、平台要求和配置路径见 [部署指南](docs/deployment.md) 和 [OMP 运行时契约](docs/omp-runtime.md)。
+开发检查先运行 `npm run check:lockfile`、`npm run check:protocol`、`npm run check:testenv`、`npm run check:test-integrity`，再运行 `npm run typecheck`、`npm test`、`npm run build` 和 `npm run test:smoke`。独立二进制验收使用 `npm run test:omp-binary -- /absolute/path/to/omp`。
+
+`npm run check:omp-capabilities -- /path/to/rpc-wire.schema.json` 用锁定版本的 Schema 核对 [OMP RPC 校验表](tests/fixtures/omp-capabilities.md)。`npm run test:omp-advanced -- --suite=advanced --browser` 用本地模型夹具驱动发行物和浏览器。使用真实模型需单独授权。`npm run test:omp-stability` 离线验证双模型切换、断线恢复、并发、压缩、图片和长输入。`npm run test:omp-native` 离线验证自动压缩、模型回退、检查点与上下文切换、技能管理、结构化子代理交付、SSH 进度、隔离登录、补全和合成音频。
 
 ## English
 
 pi-harness is a web and desktop workbench for Oh My Pi. It connects the official OMP executable to a React application over RPC v2. OMP runs the agent, tools, models and native session tree. The workbench manages workspace ownership, file editing, terminals, Git, notes, Wiki and SSH access.
 
 Build from this checkout with Node.js 22.19+ using the commands above and open `http://127.0.0.1:8787`. Open **Settings → Configure an OMP model** to configure the selected profile. The ordinary chat profile defaults to `~/.omp/agent`. Wiki, SSH and Playground have their own profiles. The CLI downloads a verified target-specific binary on first use. Desktop and Docker builds include it for offline startup. Existing Pi transcripts and credentials stay in their original directories.
+
+Run `npm run test:omp-stability` with the local model fixtures to check switching, reconnection, concurrent tasks, compaction, images and long inputs. Run `npm run test:omp-native` for automatic compaction, fallback, checkpoints, context changes, managed skills, structured subagent results, SSH progress, isolated sign-in, completion and synthetic audio.
 
 [Official OMP repository](https://github.com/can1357/oh-my-pi) · [Runtime lock](runtime/omp-runtime.lock.json) · [License](LICENSE)

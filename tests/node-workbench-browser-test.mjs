@@ -1,3 +1,5 @@
+import { profileEnv } from "./lib/omp-profile.mjs";
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import ssh2 from "ssh2";
@@ -14,17 +16,11 @@ import { testEnv } from "./lib/test-env.mjs";
 const root = fileURLToPath(new URL("..", import.meta.url));
 mkdirSync(join(root, "tests/scratch"), { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), "pi-node-browser-"));
-const agentDir = join(dataDir, "agent");
-mkdirSync(agentDir);
-writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { fixture: {
-	api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "fixture",
-	models: [{ id: "fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
-} } }));
-writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture" }));
+
 const port = 8946, sshPort = 22946;
 const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
 const mock = await startMockSsh(root, sshPort, [ssh2.utils.parseKey(privateKey)]);
-const server = spawn(process.execPath, [join(root, "dist/server/index.js")], { cwd: root, env: { ...testEnv(), HOME: dataDir, USERPROFILE: dataDir, PORT: String(port), PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: root, PI_CODING_AGENT_DIR: join(dataDir, "agent") }, stdio: "ignore" });
+const server = spawn(process.execPath, [join(root, "dist/server/index.js")], { cwd: root, env: { ...testEnv(), HOME: dataDir, USERPROFILE: dataDir, PORT: String(port), PI_WEB_CWD: dataDir, ...profileEnv(dataDir, { entries: ["chat", "ssh"] }) }, stdio: "ignore" });
 let browser;
 try {
 	for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
@@ -33,7 +29,7 @@ try {
 	const prompts = [];
 	await page.routeWebSocket("**/ws", (socket) => {
 		const upstream = socket.connectToServer();
-		upstream.onMessage(raw => { const message = JSON.parse(String(raw)); if (message.type === "snapshot" || message.type === "snapshot_delta") message.state.piConfigured = true; socket.send(JSON.stringify(message)); });
+		upstream.onMessage(raw => socket.send(raw));
 		socket.onMessage((raw) => {
 			const message = JSON.parse(String(raw));
 			// Hold prompts locally: exercise latency and failures without spending model tokens.
@@ -198,5 +194,5 @@ try {
 	if (page) { await page.screenshot({ path: join(root, "tests/scratch/node-xshell7-failure.png") }); }
 	throw error;
 } finally {
-	await browser?.close(); server.kill(); mock.close(); rmSync(dataDir, { recursive: true, force: true });
+	await browser?.close(); await stopFixtureServer(server); mock.close(); rmSync(dataDir, { recursive: true, force: true });
 }

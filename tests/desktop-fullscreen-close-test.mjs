@@ -5,18 +5,22 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { testEnv } from './lib/test-env.mjs';
 if (process.platform !== 'darwin') { console.log('SKIP macOS native fullscreen'); process.exit(0); }
 const base = mkdtempSync(join(tmpdir(), 'pi-fullscreen-close-'));
 let app;
 try {
-	app = await electron.launch({ args: ['.', `--user-data-dir=${join(base, 'profile')}`], env: { ...testEnv(), PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') } });
+	app = await electron.launch({ args: ['.', `--user-data-dir=${join(base, 'profile')}`], env: testEnv({ PI_WEB_CWD: base, ...profileEnv(join(base, 'data')) }) });
 	let page;
 	for (let i = 0; i < 200; i++) { page = app.windows().find(p => p.url().startsWith('http://127.0.0.1:')); if (page) break; await sleep(100); }
 	assert(page, 'main window loaded');
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
 	await app.evaluate(async ({ BrowserWindow }) => {
 		const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('http://127.0.0.1:'));
+		win.webContents.closeDevTools();
+		win.show();
+		win.focus();
 		globalThis.closeTrace = [];
 		win.once('leave-full-screen', () => globalThis.closeTrace.push('leave'));
 		// AppKit itself emits hide while moving between Spaces; record the app's
@@ -25,7 +29,13 @@ try {
 			win.__originalHide = win.hide.bind(win);
 			win.hide = () => { globalThis.closeTrace.push(win.isFullScreen() ? 'hide-fullscreen' : 'hide'); win.__originalHide(); };
 		}
-		await new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('Native fullscreen entry timed out')), 10000); win.once('enter-full-screen', () => { clearTimeout(timer); resolve(); }); win.setFullScreen(true); });
+		await new Promise((resolve, reject) => {
+			const timer = setTimeout(() => reject(new Error("Native fullscreen entry timed out " + JSON.stringify({
+				visible: win.isVisible(), focused: win.isFocused(), fullscreenable: win.isFullScreenable(), fullscreen: win.isFullScreen(),
+			}))), 15000);
+			win.once("enter-full-screen", () => { clearTimeout(timer); resolve(); });
+			win.setFullScreen(true);
+		});
 		win.close();
 		win.close();
 	});
@@ -41,4 +51,4 @@ try {
 	await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('http://127.0.0.1:')); w.show(); });
 	assert(await page.locator('body').isVisible(), 'window can be reopened');
 	console.log('PASS macOS fullscreen close exits the Space before hiding and reopens');
-} finally { await app?.close(); rmSync(base, { recursive: true, force: true }); }
+} finally { await app?.close(); rmSync(base, { recursive: true, force: true, maxRetries: 15 }); }

@@ -11,19 +11,16 @@
  * 运行：先 npm run build:server，再 node tests/ssh-plugin-ui-test.mjs
  */
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
 import { startMockSsh, ensurePluginSsh2Dep } from "./lib/mock-ssh.mjs";
 import { chromium } from "playwright-core";
-import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 
-const PORT = 8965;
-const SSH_PORT = 22965;
-const URL = `http://localhost:${PORT}`;
 const REPO = realpathSync(new globalThis.URL("..", import.meta.url).pathname.replace(/^\/(?=[A-Za-z]:)/, ""));
 
 let failures = 0;
@@ -40,32 +37,34 @@ mkdirSync(plugDst, { recursive: true });
 cpSync(join(REPO, "dev/plugins/vscode-editor/manifest.json"), join(plugDst, "manifest.json"));
 cpSync(join(REPO, "dev/plugins/vscode-editor/index.mjs"), join(plugDst, "index.mjs"));
 cpSync(join(REPO, "dev/plugins/vscode-editor/client"), join(plugDst, "client"), { recursive: true });
-ensurePluginSsh2Dep(plugDst, join(REPO, "dev/plugins/vscode-editor"));
+ensurePluginSsh2Dep(plugDst);
+const workspace = join(dataDir, "workspace");
+mkdirSync(workspace);
 
-let server = null;
+let server, browser;
 let sshServer = null;
 try {
-	sshServer = await startMockSsh(plugDst, SSH_PORT);
+	sshServer = await startMockSsh(plugDst);
+	server = await startIsolatedHarness({ env: { ...profileEnv(dataDir), PI_WEB_CWD: workspace } });
 
-	server = spawn(process.execPath, ["dist/server/index.js"], {
-		cwd: REPO,
-		env: { ...testEnv(), PORT: String(PORT), PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: REPO },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	server.stderr.on("data", () => {});
-	for (let i = 0; i < 60 && !(await portUp(PORT)); i++) await sleep(250);
-	if (!(await portUp(PORT))) throw new Error("server did not start");
-
-	const browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
+	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 	const page = await browser.newPage();
-	page.on("pageerror", (e) => console.error("[pageerror]", e.message));
-	await page.goto(URL);
+	const pageErrors = [];
+	let shellOutput = "";
+	page.on("pageerror", e => pageErrors.push(e.message));
+	page.on("websocket", ws => ws.on("framereceived", ({ payload }) => {
+		const msg = JSON.parse(String(payload));
+		if (msg.type === "plugin_data" && msg.pluginId === "vscode-editor" && msg.payload?.event === "shell_data") {
+			shellOutput += Buffer.from(msg.payload.b64, "base64").toString("utf8");
+		}
+	}));
+	await page.goto(`http://127.0.0.1:${server.port}`);
 
 	// -- 1. 插件 tab 出现并切换 -------------------------------------------------
-	await page.waitForSelector("button.plugin-tab", { timeout: 20000 });
-	await page.locator("button.plugin-tab", { hasText: "编辑器" }).first().click();
+	await openWorkbenchView(page, "plugin:vscode-editor");
+	check("插件入口使用清单名称", await page.locator('[data-nav-id="plugin:vscode-editor"]').getAttribute("aria-label") === "编辑器");
 	await page.waitForSelector(".vsc", { timeout: 15000 });
-	check("插件视图挂载", true);
+	check("插件视图挂载", await page.locator(".vsc").isVisible());
 
 	// -- 2. SSH tab：新建主机弹层 ------------------------------------------------------
 	await page.locator('.vsc-stabs .stab[data-pane="ssh"]').click();
@@ -74,7 +73,7 @@ try {
 	const form = page.locator(".vsc-host-bg .vsc-modal");
 	await form.locator('input[name="h-name"]').fill("mock-host");
 	await form.locator('input[name="h-host"]').fill("127.0.0.1");
-	await form.locator('input[name="h-port"]').fill(String(SSH_PORT));
+	await form.locator('input[name="h-port"]').fill(String(sshServer.port));
 	await form.locator('input[name="h-user"]').fill("tester");
 	await form.locator('input[name="h-pass"]').fill("secret123");
 	await form.locator(".save-host").click();
@@ -85,23 +84,22 @@ try {
 	// -- 3. 点击主机连接 → 远端目录树展开 --------------------------------------------
 	await page.locator(".vsc-hrow").first().click();
 	await page.waitForSelector('.vsc-sshtree .vsc-row[data-scope^="c"]', { timeout: 25000 });
-	check("连接成功且远端目录树展开", true);
 	const names = await page.locator('.vsc-sshtree .vsc-row[data-scope^="c"] .nm').allInnerTexts();
 	check("远端目录列出 home 内容", names.some((n) => n.includes("a.txt")) && names.some((n) => n.includes("sub")), names.join(","));
 
 	// -- 4. 底部终端面板（SSH tab 的 🖥 入口） --------------------------------------------
 	await page.locator('.vsc-pane[data-pane="ssh"] .vsc-side-head button[data-act="new-term"]').click();
 	await page.waitForSelector(".vsc-termarea .xterm", { timeout: 15000 });
-	check("xterm 终端渲染", true);
+	check("xterm 终端渲染", await page.locator(".vsc-termarea .xterm").isVisible());
 	const tt = await page.locator(".vsc-ttab .tn").first().innerText();
 	check("终端标签显示主机名", tt.includes("mock-host"), tt);
 
-	// 敲一条命令进终端（输出渲染在 canvas 里不直接断言文本，只确保面板无异常）
+	// 终端使用 canvas 渲染，按连接实际回传的 shell_data 验证模拟远端收到了输入。
 	await page.locator(".vsc-termarea").click();
 	await page.keyboard.type("ui-smoke");
 	await page.keyboard.press("Enter");
-	await sleep(600);
-	check("终端输入无异常", true);
+	for (let i = 0; i < 100 && !shellOutput.includes("echo:ui-smoke"); i++) await sleep(50);
+	check("模拟远端按行回传终端输入", shellOutput.includes("welcome-to-mock") && shellOutput.includes("echo:ui-smoke"));
 
 	// -- 5. 打开远程文件编辑 ------------------------------------------------------------
 	await page.locator('.vsc-sshtree .vsc-row[data-scope^="c"]', { hasText: "a.txt" }).first().click();
@@ -133,20 +131,18 @@ try {
 	await page.locator('.vsc-stabs .stab[data-pane="ssh"]').click();
 	await page.locator(".vsc-hrow").first().hover();
 	await page.locator('.vsc-hrow button[data-hop="dis"]').click();
-	await page.waitForSelector(".vsc-empty:not(.vsc-hidden)", { timeout: 8000 }).catch(() => {});
-	const phVisible = await page.locator(".vsc-empty").isVisible().catch(() => false);
+	await page.waitForSelector(".vsc-empty:not(.vsc-hidden)", { timeout: 8000 });
+	const phVisible = await page.locator(".vsc-empty").isVisible();
 	check("断开后回到空视图", phVisible);
+	check("插件运行无页面错误", !pageErrors.length, pageErrors.join("\n"));
 
-	await browser.close();
 } catch (err) {
 	failures++;
 	console.error("test error:", err);
 } finally {
-	try {
-		sshServer?.close();
-		server?.kill("SIGTERM");
-	} catch {}
-	await sleep(400);
+	await browser?.close();
+	await server?.stop();
+	sshServer?.close();
 	rmSync(dataDir, { recursive: true, force: true });
 }
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

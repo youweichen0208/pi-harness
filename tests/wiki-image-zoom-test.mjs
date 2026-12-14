@@ -1,7 +1,10 @@
+import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Wiki document images open a full-screen zoom viewer, and wide screens keep the document and outline together. No model calls.
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -15,22 +18,19 @@ const base = mkdtempSync(join(tmpdir(), 'wiki-image-zoom-'));
 const original = '# 构建日志排查\n\n下面是昨晚的构建日志截图。\n\n![构建日志](shot.png)\n\n## 结论\n\n日志文字很小，需要放大查看。\n';
 writeFileSync(join(base, 'doc.md'), original);
 copyFileSync(join(import.meta.dirname, '../build/icon.png'), join(base, 'shot.png'));
-mkdirSync(join(base, 'agent'));
-writeFileSync(join(base, 'agent/models.json'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:9', apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(base, 'agent/settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'unused' }));
-writeFileSync(join(base, 'agent/auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'unused' } }));
+
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
 	const errors = []; page.on('pageerror', error => errors.push(error.message));
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
 	const popup = page.context().waitForEvent('page');
-	await page.locator('.file-name', { hasText: 'doc.md' }).click();
+	await openKnowledge(page, base, 'doc.md');
 	page = await popup;
 	page.setDefaultTimeout(10000);
 	page.on('pageerror', error => errors.push(error.message));
@@ -87,6 +87,6 @@ try {
 	assert.deepEqual(errors, []);
 } finally {
 	if (browser) await browser.close();
-	if (server) server.kill();
-	rmSync(base, { recursive: true, force: true });
+	await stopFixtureServer(server);
+	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

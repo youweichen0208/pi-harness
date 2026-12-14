@@ -22,7 +22,7 @@ import { renderWikiLinks, wikiMetadata } from "./wiki-document";
 
 import { wikiProperties } from "./wiki-properties";
 import { findToc, TOC_END, TOC_START, tocItems, updateToc } from "./markdown-toc";
-import { COLUMN_TARGET_ATTRIBUTE as COLUMN_TARGET, ROW_TARGET_ATTRIBUTE as ROW_TARGET } from "./table-geometry";
+import { CELL_TARGET_ATTRIBUTE as CELL_TARGET, COLUMN_TARGET_ATTRIBUTE as COLUMN_TARGET, ROW_TARGET_ATTRIBUTE as ROW_TARGET } from "./table-geometry";
 
 const codeHighlightPlugins: PluggableList = [[rehypeHighlight, { languages: { ...common, ...extraCodeLanguages } }]];
 
@@ -229,7 +229,7 @@ function disclosureMarkup(raw: string, wiki: boolean, definitions: string): stri
 	const body = raw.replace(/^\s*<details(?:\s[^>]*)?>/i, "").replace(/<\/details\s*>\s*$/i, "");
 	const summary = body.match(/^\s*<summary(?:\s[^>]*)?>([\s\S]*?)<\/summary>/i);
 	const rest = summary ? body.slice(summary[0].length) : body;
-	const title = summary ? summary[1] : "";
+	const title = summary ? cleanRichHtml(summary[1]) ?? renderToStaticMarkup(<>{summary[1]}</>) : "";
 	const rendered = renderToStaticMarkup(<ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkRichMath, remarkTextHighlight, controlledBlocks, controlledInline, preserveInlineHtml, remarkHighlightBlock]} rehypePlugins={wiki ? [preserveFenceMeta] : [preserveFenceMeta, ...codeHighlightPlugins]}>{(wiki ? renderWikiLinks(rest) : rest) + "\n\n" + definitions}</ReactMarkdown>);
 	// No attribute is written here: `bare` decides at save time whether the source keeps
 	// its hand-written `<details>` or the editor's own controlled format.
@@ -244,9 +244,6 @@ export function prepareRichDocument(source: string, wiki = false): RichDocument 
 	// body and the closer as separate sibling nodes, so per-node blocks would tear the
 	// construct apart and strand `</details>` in a source box of its own.
 	const seriesNodes = nodes.map(node => ({ type: node.type, start: node.position?.start.offset ?? 0, end: node.position?.end.offset ?? 0, value: node.type === "html" ? node.value : undefined }));
-	// Pair a hand-written <details> back into one slice: Markdown emits the opener, the
-	// body and the closer as separate sibling nodes, so per-node blocks would tear the
-	// construct apart and strand `</details>` in a source box of its own.
 	const spans = spansAreSafe(source, seriesNodes, disclosureSpans(source, seriesNodes));
 	const spanByStart = new Map([...spans.values()].map(span => [span.start, span]));
 	const definitions = nodes.filter((node) => node.type === "definition").map((node) => source.slice(node.position?.start.offset, node.position?.end.offset)).join("\n");
@@ -278,12 +275,15 @@ export function prepareRichDocument(source: string, wiki = false): RichDocument 
 			continue;
 		}
 		const raw = source.slice(start, stop);
-		const controlled = node.type === "html" ? controlledBlock(raw) : null;
+		// Saving an edited hand-written disclosure produces a single compact HTML node.
+		// It has no editor marker, but still uses the controlled HTML format on reload.
+		const bare = node.type === "html" && /^<details><summary>.*?<\/summary>.*<\/details>$/.test(raw);
+		const controlled = bare ? cleanRichHtml(raw) : node.type === "html" ? controlledBlock(raw) : null;
 		const protectedBlock = controlled === null && needsSource(node);
 		const hidden = properties.some(range => range.start === start && range.end === stop) || (!!metadata && firstHeading && node.type === "heading" && node.depth === 1 && metadata.readingBody !== metadata.body);
 		if (node.type === "heading" && node.depth === 1) firstHeading = false;
 		blocks.push({
-			raw, prefix: source.slice(end, start), protected: protectedBlock, hidden,
+			raw, prefix: source.slice(end, start), protected: protectedBlock, hidden, bare,
 			html: controlled ?? (protectedBlock ? "" : renderToStaticMarkup(<ReactMarkdown remarkPlugins={[remarkGfm, remarkMath, remarkRichMath, remarkTextHighlight, controlledBlocks, controlledInline, preserveInlineHtml, remarkHighlightBlock]} rehypePlugins={wiki ? [preserveFenceMeta] : [preserveFenceMeta, ...codeHighlightPlugins]}>{(wiki ? renderWikiLinks(raw) : raw) + "\n\n" + definitions}</ReactMarkdown>)),
 		});
 		end = stop;
@@ -372,14 +372,27 @@ export function mountRichDocument(root: HTMLElement, document: RichDocument, lab
 		wrapper.querySelectorAll<HTMLElement>("[data-rich-math]").forEach(paintMath);
 		root.append(wrapper);
 		sourceLine += block.raw.split("\n").length - 1;
-		block.html = wrapper.innerHTML;
+		block.html = richBlockBaseline(wrapper);
 	});
 	if (!document.blocks.length) root.innerHTML = "<p><br></p>";
+}
+
+/** Compare rendered content without transient controls, including both th and td gutters. */
+export function richBlockBaseline(block: HTMLElement): string {
+	if (!block.querySelector("[data-rich-ui], [data-rich-collapse], details")) return block.innerHTML;
+	const copy = block.cloneNode(true) as HTMLElement;
+	canonicalDisclosures(copy);
+	copy.querySelectorAll("[data-rich-ui]").forEach(node => node.remove());
+	return copy.innerHTML;
 }
 
 function serializeElement(node: Node, root: HTMLElement): string {
 	const holder = root.ownerDocument.createElement("div");
 	holder.append(node.cloneNode(true));
+	// The caret stops on either side of a table are not Markdown hard breaks.
+	holder.querySelectorAll("p.rich-table-boundary").forEach(paragraph => {
+		if (!paragraph.textContent && !paragraph.querySelector(":not(br)")) paragraph.remove();
+	});
 	// Chromium indent produces a sibling UL inside UL. Normalize only the serialization
 	// clone, keeping the native editing DOM/undo history intact.
 	holder.querySelectorAll("ul > ul, ul > ol, ol > ul, ol > ol").forEach(list => {
@@ -410,7 +423,13 @@ export function readRichDocument(root: HTMLElement, document: RichDocument): str
 	root.querySelectorAll("[data-rich-math]").forEach(element => { for (const attribute of ["tabindex", "role", "aria-label"]) element.removeAttribute(attribute); });
 	root.querySelectorAll("[data-table-selected]").forEach(table => table.removeAttribute("data-table-selected"));
 	// Table targeting is editor state: the highlight must never reach saved Markdown.
-	root.querySelectorAll(`[${ROW_TARGET}], [${COLUMN_TARGET}]`).forEach(node => { node.removeAttribute(ROW_TARGET); node.removeAttribute(COLUMN_TARGET); });
+	for (const attribute of [ROW_TARGET, COLUMN_TARGET, CELL_TARGET]) {
+		root.querySelectorAll(`[${attribute}]`).forEach(node => node.removeAttribute(attribute));
+	}
+	root.querySelectorAll("table.rich-table-empty").forEach(table => {
+		table.classList.remove("rich-table-empty");
+		if (!table.className) table.removeAttribute("class");
+	});
 	root.querySelectorAll<HTMLElement>("[data-rich-tail]").forEach(paragraph => {
 		if (!paragraph.textContent && !paragraph.querySelector("img,table,pre,hr,input")) paragraph.remove();
 		else paragraph.removeAttribute("data-rich-tail");
@@ -452,15 +471,7 @@ export function readRichDocument(root: HTMLElement, document: RichDocument): str
 		const block = document.blocks[index];
 		if (block && !seen.has(index)) {
 			seen.add(index);
-			let baseline = block.html;
-			if (baseline.includes("data-rich-collapse")) { const holder = root.ownerDocument.createElement("div"); holder.innerHTML = baseline; canonicalDisclosures(holder); holder.querySelectorAll("[data-rich-ui]").forEach(el => el.remove()); baseline = holder.innerHTML; }
-			// A disclosure is normalized the same way whether or not it carried the editor
-			// attribute; `block.bare` alone decides what the saved source looks like.
-			else if (baseline.includes("<details")) { const holder = root.ownerDocument.createElement("div"); holder.innerHTML = baseline; canonicalDisclosures(holder); holder.querySelectorAll("[data-rich-ui]").forEach(el => el.remove()); baseline = holder.innerHTML; }
-			// The row gutter is editor chrome: comparing it would make every table look
-			// edited on load and force a re-serialization that loses source alignment.
-			const withoutGutter = (html: string) => html.replace(/<td[^>]*\bdata-rich-gutter\b[^>]*>\s*(?:<br\s*\/?>)?\s*<\/td>/g, "");
-			const unchanged = child instanceof HTMLElement && child.tagName === "DIV" && withoutGutter(child.innerHTML) === withoutGutter(baseline);
+			const unchanged = child instanceof HTMLElement && child.tagName === "DIV" && child.innerHTML === block.html;
 			const text = unchanged || block.protected ? block.raw : block.bare ? stripEditorDisclosure(serializeElement(child, root)) : serializeElement(child, root);
 			parts.push((parts.length ? block.prefix || "\n\n" : block.prefix) + text);
 		} else if (child instanceof HTMLElement && child.hasAttribute("data-rich-toc")) {

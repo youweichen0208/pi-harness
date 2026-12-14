@@ -63,6 +63,18 @@ describe("applyMessageDelta", () => {
 		expect(ui.streamingMessage?.content).toEqual([preview(5), edit]);
 	});
 
+	it("addresses sibling calls by content position before OMP repairs provisional IDs", () => {
+		const first = { type: "toolCall", name: "bash", id: "shared", argumentsText: '{"command":"echo one"}' } as const;
+		const second = { ...first, argumentsText: '{"command":"echo two"}' };
+		const updated = { ...second, id: "shared_dup1" };
+		let ui = applyMessageDelta(makeUi(), delta({ assistantMessageEvent: { type: "toolcall_start", contentIndex: 0, toolCall: first } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "toolcall_start", contentIndex: 1, toolCall: second } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "toolcall_delta", contentIndex: 1, toolCall: second } }));
+		expect(ui.streamingMessage?.content).toEqual([first, second]);
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "toolcall_end", contentIndex: 1, toolCall: updated } }));
+		expect(ui.streamingMessage?.content).toEqual([first, updated]);
+	});
+
 	it("accumulates only explicitly public deltas and closes the addressed segment", () => {
 		let ui = makeUi();
 		for (const [deltaText, summaryDelta] of [["private", false], ["Public ", true], ["summary.", true]] as const) {

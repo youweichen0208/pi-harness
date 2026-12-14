@@ -1,4 +1,6 @@
-import { wikiToolbar } from "./lib/wiki-toolbar.mjs";
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { openKnowledge } from "./lib/open-knowledge.mjs";
 // #99: selection toolbar heading levels must look different and retain their semantics.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -16,20 +18,20 @@ const base = mkdtempSync(join(tmpdir(), 'wiki-heading-toolbar-'));
 writeFileSync(join(base, 'note.md'), '# Quote end\n\n> Last quoted paragraph\n');
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
+
 	const popup = page.context().waitForEvent('page');
-	await page.locator('.file-name', { hasText: 'note.md' }).click();
+	await openKnowledge(page, base, 'note.md');
 	page = await popup;
 
 	const editor = page.locator('.wiki-prose .fp-rich-document');
 	await editor.waitFor();
-	if (await page.locator(".setup-modal .modal-close").isVisible()) await page.locator(".setup-modal .modal-close").click();
+
 	const original = readFileSync(join(base, 'note.md'), 'utf8');
 	const tail = editor.locator(':scope > p[data-rich-tail]');
 	await tail.waitFor({ timeout: 1500 });
@@ -55,7 +57,7 @@ try {
 	console.log('PASS quote end caret, outside paragraph, save and reload');
 } finally {
 	await browser?.close();
-	server?.kill('SIGTERM');
+	await stopFixtureServer(server);
 	if (server && server.exitCode === null) await new Promise(resolve => server.once('exit', resolve));
-	rmSync(base, { recursive: true, force: true });
+	rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

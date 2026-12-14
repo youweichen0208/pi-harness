@@ -20,7 +20,6 @@ try {
 	const errors = [];
 	page.on("pageerror", e => errors.push(e.message));
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.locator(".setup-modal .modal-close").click();
 	await page.getByRole("button", { name: "Playground", exact: true }).click();
 	const gutter = page.locator(".scratch-editor-cm .cm-lineNumbers .cm-gutterElement:visible").filter({ hasText: /^\d+$/ });
 	await page.locator(".scratch-editor-cm .cm-line").first().waitFor();

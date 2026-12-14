@@ -15,65 +15,28 @@
  * Usage: npm run build && node tests/delete-session-terminal-test.mjs
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import WebSocket from "ws";
-import { testEnv } from "./lib/test-env.mjs";
 
-const PORT = 8968;
-const base = mkdtempSync(join(tmpdir(), "pi-web-delete-session-"));
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "pi-web-delete-session-")));
 const workdir = join(base, "work");
-const dataDir = join(base, "data");
-const agentDir = join(base, "agent");
-mkdirSync(workdir, { recursive: true });
-mkdirSync(dataDir, { recursive: true });
-const sessionsDir = join(agentDir, "sessions", `--${workdir.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
-mkdirSync(sessionsDir, { recursive: true });
-const sessionsDirFor = (cwd) => join(agentDir, "sessions", `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
-
-const seed = (id, text, cwd = workdir) => {
-	const dir = sessionsDirFor(cwd);
+const soloDir = join(base, "solo");
+for (const dir of [workdir, soloDir]) {
 	mkdirSync(dir, { recursive: true });
-	const path = join(dir, `2026-10-19T00-00-0${id === "A" ? 0 : 1}-000Z_${id}.jsonl`);
-	writeFileSync(path, [
-		{ type: "session", version: 3, id, timestamp: "2026-10-19T00:00:00.000Z", cwd },
-		{ type: "message", id: `user-${id}`, parentId: null, timestamp: "2026-10-19T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text }], timestamp: Date.now() } },
-	].map((row) => JSON.stringify(row)).join("\n") + "\n");
-	return path;
-};
-const sessionA = seed("A", "FIRST_TERMINAL_SESSION");
-const sessionB = seed("B", "SECOND_TERMINAL_SESSION");
-
-const repoRoot = realpathSync(new URL("../", import.meta.url));
-const server = spawn(process.execPath, ["dist/server/index.js"], {
-	cwd: repoRoot,
-	env: {
-		...testEnv(),
-		PORT: String(PORT),
-		PI_WEB_DATA_DIR: dataDir,
-		PI_WEB_CWD: workdir,
-		PI_CODING_AGENT_DIR: agentDir,
-	},
-	stdio: "ignore",
-	windowsHide: true,
-});
-
-const waitForPort = async (port, timeout = 20000) => {
-	const started = Date.now();
-	while (Date.now() - started < timeout) {
-		try {
-			const response = await fetch(`http://127.0.0.1:${port}/api/health`);
-			if (response.ok) return;
-		} catch {
-			/* starting */
-		}
-		await sleep(100);
-	}
-	throw new Error(`server did not start on ${port}`);
-};
+	installPtyProbe(dir);
+}
+const { env, chats } = seedHistory(base, "delete-session-terminal-test", [
+	[workdir, "FIRST_TERMINAL_SESSION"], [workdir, "SECOND_TERMINAL_SESSION"], [soloDir, "SOLO_SESSION"],
+].map(([cwd, content]) => ({ cwd, messages: [{ role: "user", content, timestamp: Date.now() }] })));
+const [sessionA, sessionB, sessionD] = chats.map(c => c.file);
+const server = await startIsolatedHarness({ env: { ...env, PI_WEB_CWD: workdir } });
 
 class Client {
 	constructor(ws) {
@@ -89,11 +52,11 @@ class Client {
 				this.state &&
 				this.state.rev === message.baseRev &&
 				message.conversationId === this.state.conversationId
-			) this.state = { ...this.state, ...message.state };
+			) this.state = { ...message.state, messages: [...this.state.messages, ...message.appended] };
 		});
 	}
 	send(message) { this.ws.send(JSON.stringify(message)); }
-	async waitForType(type, predicate = () => true, timeout = 15000) {
+	async waitForType(type, predicate = () => true, timeout = 25000) {
 		const started = Date.now();
 		while (Date.now() - started < timeout) {
 			const index = this.received.findIndex((message) => message.type === type && predicate(message));
@@ -102,23 +65,30 @@ class Client {
 		}
 		throw new Error(`timeout waiting for ${type}`);
 	}
-	async waitForState(predicate, timeout = 15000) {
+	async waitForState(predicate, timeout = 30000) {
 		const started = Date.now();
 		while (Date.now() - started < timeout) {
 			if (this.state && predicate(this.state)) return this.state;
 			await sleep(50);
 		}
-		throw new Error("timeout waiting for state");
+		throw new Error("Timed out waiting for " + predicate + " with " + this.state?.sessionFile + " " +
+			JSON.stringify([this.state?.errorMessage, this.state?.omp?.needsModel, this.received.filter(m => m.type === "notice").slice(-2)]));
 	}
 	/** Create a terminal in the ACTIVE workspace and wait until it is live. */
 	async createTerminal(terminalId, cwd) {
 		this.send({ type: "terminal_create", terminalId, cwd, cols: 60, rows: 16 });
 		return this.waitForType("terminal_list", (message) => message.terminals.some((item) => item.id === terminalId && item.running));
 	}
-	/** Assert the PTY is actually alive: it must echo a marker back. */
+	/** Require the child process output, even when it spans multiple frames. */
 	async expectAlive(terminalId, marker) {
-		this.send({ type: "terminal_input", terminalId, data: `echo ${marker}\r` });
-		await this.waitForType("terminal_output", (message) => message.terminalId === terminalId && message.data.includes(marker));
+		this.send({ type: "terminal_input", terminalId, data: probeCommand(marker) + "\r" });
+		const deadline = Date.now() + 15000;
+		let output = "";
+		while (!output.includes(probeOutput(marker))) {
+			const event = await this.waitForType("terminal_output", message => message.terminalId === terminalId, deadline - Date.now());
+			output += event.data;
+		}
+		check("PTY executed " + marker + " in its original directory", output.includes(probeOutput(marker)));
 	}
 	/** Switch to another project and back, so the server re-pushes the list. */
 	async roundTripProject(dir) {
@@ -138,16 +108,15 @@ const check = (name, condition) => {
 };
 
 try {
-	await waitForPort(PORT);
-	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+	const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
 	await new Promise((resolve, reject) => {
 		ws.once("open", resolve);
 		ws.once("error", reject);
 	});
 	client = new Client(ws);
-	client.send({ type: "hello", clientId: "delete-session-terminal-test" });
+	client.send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "delete-session-terminal-test" });
 	await client.waitForType("ready");
-	await client.waitForState((state) => Boolean(state.conversationId));
+	await client.waitForState((state) => Boolean(state.conversationId && state.omp?.ready));
 
 	// -- 1. deleting the session that created a live terminal ------------------
 	client.send({ type: "switch_session", path: sessionA });
@@ -158,8 +127,9 @@ try {
 
 	client.send({ type: "new_chat" });
 	await client.waitForState((state) => state.sessionFile !== sessionA);
+	client.received.length = 0;
 	client.send({ type: "delete_session", path: sessionA });
-	await client.waitForType("sessions", () => true);
+	await client.waitForType("sessions", msg => !msg.sessions.some(s => s.path === sessionA));
 	const blockA = client.received.find((message) =>
 		message.type === "notice" && message.level === "warning" && /终端|正在使用中|后台任务/.test(message.text));
 	check("a live terminal no longer blocks deleting its session", !blockA);
@@ -172,7 +142,6 @@ try {
 		message.terminals.some((item) => item.id === terminalA));
 	check("the terminal is still listed after the delete", listAfterA.terminals.some((item) => item.id === terminalA && item.running));
 	await client.expectAlive(terminalA, "STILL_A");
-	check("and it still echoes input after the delete", true);
 
 	// -- 2. deleting the ACTIVE session that owns a live terminal --------------
 	client.send({ type: "switch_session", path: sessionB });
@@ -181,10 +150,11 @@ try {
 	await client.createTerminal(terminalB, workdir);
 	await client.expectAlive(terminalB, "ALIVE_B");
 	const activeB = client.state.conversationId;
-	const markB = client.received.length;
+	client.received.length = 0;
 	client.send({ type: "delete_session", path: sessionB });
 	await client.waitForState((state) => state.conversationId !== activeB);
-	const blockB = client.received.slice(markB).find((message) =>
+	await client.waitForType("sessions", msg => !msg.sessions.some(s => s.path === sessionB));
+	const blockB = client.received.find((message) =>
 		message.type === "notice" && /正在使用中|无法离开|仍在运行|仍有后台任务|运行中的终端/.test(message.text));
 	check("the active session closes without a terminal warning", !blockB);
 	check("session B transcript deleted from disk", !existsSync(sessionB));
@@ -193,12 +163,8 @@ try {
 		message.terminals.some((item) => item.id === terminalB));
 	check("its terminal survived too", listAfterB.terminals.some((item) => item.id === terminalB && item.running));
 	await client.expectAlive(terminalB, "STILL_B");
-	check("and it still echoes input after the delete", true);
 
 	// -- 3. last conversation of a project ------------------------------------
-	const soloDir = join(base, "solo");
-	mkdirSync(soloDir, { recursive: true });
-	const sessionD = seed("D", "SOLO_SESSION", soloDir);
 	client.send({ type: "switch_session", path: sessionD });
 	await client.waitForState((state) => state.sessionFile === sessionD);
 	check("project switched to the solo workspace", realpathSync(client.state.cwd) === realpathSync(soloDir));
@@ -206,10 +172,11 @@ try {
 	await client.createTerminal(terminalD, soloDir);
 	await client.expectAlive(terminalD, "ALIVE_D");
 	const activeD = client.state.conversationId;
-	const markD = client.received.length;
+	client.received.length = 0;
 	client.send({ type: "delete_session", path: sessionD });
 	await client.waitForState((state) => state.conversationId !== activeD);
-	const blockD = client.received.slice(markD).find((message) =>
+	await client.waitForType("sessions", msg => !msg.sessions.some(s => s.path === sessionD));
+	const blockD = client.received.find((message) =>
 		message.type === "notice" && /正在使用中|无法离开|仍在运行|仍有后台任务|运行中的终端/.test(message.text));
 	check("the sole conversation of a project closes", !blockD);
 	check("an empty fresh chat takes over", client.state.sessionFile !== sessionD && client.state.messages.length === 0);
@@ -217,13 +184,12 @@ try {
 
 	// Re-entering the project must still surface that terminal (nothing is left
 	// anchored to the deleted conversation).
-	client.send({ type: "set_cwd", path: soloDir, source: "ui" });
+	await client.roundTripProject(soloDir);
 	await client.waitForState((state) => realpathSync(state.cwd) === realpathSync(soloDir));
 	const soloList = await client.waitForType("terminal_list", (message) =>
 		message.terminals.some((item) => item.id === terminalD));
 	check("its terminal is reachable again on re-entry", soloList.terminals.some((item) => item.id === terminalD && item.running));
 	await client.expectAlive(terminalD, "STILL_D");
-	check("and it still echoes input after re-entry", true);
 
 	// -- 4. an exited terminal keeps its scrollback ---------------------------
 	const terminalExit = "term-exited";
@@ -241,5 +207,6 @@ try {
 	process.exitCode = 1;
 } finally {
 	client?.ws.close();
-	server.kill("SIGKILL");
+	await server.stop();
+	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

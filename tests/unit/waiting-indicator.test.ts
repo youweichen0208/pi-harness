@@ -42,3 +42,13 @@ it("defers SSH commands and file reads to their live rows too", () => {
 	expect(conversationWait([user, command], empty)).toBeNull();
 	expect(conversationWait([user, { ...result, toolName: "remote_read" }], empty)).toEqual(thinking("r"));
 });
+
+it("lets live, summary-only and restricted thinking own their progress cue", () => {
+	const thought = (data: Record<string, unknown>): UiMessage => ({ id: "t", role: "assistant", content: [{ type: "thinking", thinking: "", ...data }] });
+	for (const data of [{}, { redacted: true }, { displaySummary: "Planning" }]) {
+		expect(conversationWait([user, thought(data)], empty, "t")).toBeNull();
+	}
+	expect(conversationWait([user, thought({ redacted: true })], empty)).toBeNull();
+	expect(conversationWait([user, thought({ displaySummary: "Planning" })], empty)).toBeNull();
+	expect(conversationWait([user, thought({ thinking: "internal", displaySummary: "" })], empty)).toEqual(thinking("t"));
+});

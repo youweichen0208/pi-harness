@@ -36,6 +36,170 @@ async function createFixture() {
 	};
 }
 
+it("pushes command metadata only from the active chat and keeps inactive updates for the next switch", async () => {
+	const fx = await createFixture();
+	const emit = vi.fn();
+	let active = false;
+	const chat = new OmpChat({ id: "chat", cwd: fx.cwd, owner: "owner", count: 0, created: 1, updated: 1 },
+		fx.dataDir, emit, () => {}, fx.wiki, () => active);
+	const update = (sequence: number, name: string) => chat["event"]({
+		conversationId: "chat", generation: "test", sequence,
+		frame: { type: "available_commands_update", commands: [{ name, source: "skill", aliases: ["alias"] }] },
+	}, () => {});
+	try {
+		update(1, "skill:inactive");
+		expect(chat.commands.map(command => command.name)).toEqual(["skill:inactive", "alias"]);
+		expect(emit).not.toHaveBeenCalled();
+		active = true;
+		update(2, "skill:active");
+		expect(emit).toHaveBeenCalledExactlyOnceWith({ type: "slash_commands", commands: chat.commands });
+		expect(chat.commands.map(command => command.name)).toEqual(["skill:active", "alias"]);
+	} finally {
+		await chat.close();
+		await fx.cleanup();
+	}
+});
+
+it("evicts only after the last detach and keeps queued input, live PTYs and disabled clients", async () => {
+	const fx = await createFixture();
+	const wb = new OmpWorkbench("idle-owner", fx.cwd, fx.store, () => false, fx.wiki);
+	const first = () => {}, second = () => {};
+	const runtime = wb as unknown as { active: OmpChat; terminalRegistry: { liveCount(): number } };
+	const terminal = vi.spyOn(runtime.terminalRegistry, "liveCount");
+	const clock = vi.spyOn(Date, "now").mockReturnValue(500);
+	try {
+		expect(wb.evictable(100_000, 1000)).toBe(false);
+		wb.attach(first);
+		wb.attach(second);
+		wb.detach(first);
+		expect(wb.evictable(100_000, 1000)).toBe(false);
+		clock.mockReturnValue(2000);
+		wb.detach(second);
+		expect(wb.evictable(2999, 1000)).toBe(false);
+		expect(wb.evictable(3000, 1000)).toBe(true);
+		expect(wb.evictable(100_000, 0)).toBe(false);
+		runtime.active.state.queue.followUp.push("held");
+		expect(wb.evictable(3000, 1000)).toBe(false);
+		runtime.active.state.queue.followUp.pop();
+		terminal.mockReturnValueOnce(1);
+		expect(wb.evictable(3000, 1000)).toBe(false);
+		runtime.active.state.isStreaming = true;
+		expect(wb.evictable(3000, 1000)).toBe(false);
+		runtime.active.state.isStreaming = false;
+		wb.attach(first);
+		expect(wb.evictable(100_000, 1000)).toBe(false);
+	} finally {
+		clock.mockRestore();
+		await wb.close();
+		await fx.cleanup();
+	}
+});
+
+it("waits for a retiring background process before reopening the same session", async () => {
+	const fx = await createFixture();
+	const wb = new OmpWorkbench("idle-return", fx.cwd, fx.store, () => false, fx.wiki);
+	const old = (wb as unknown as { active: OmpChat }).active;
+	const gate = deferred();
+	const closing = vi.spyOn(old, "close").mockReturnValue(gate.promise);
+	const opening = vi.spyOn(OmpChat.prototype, "open").mockResolvedValue();
+	try {
+		await wb.handle({ type: "set_cwd", path: fx.otherCwd, source: "ui" });
+		expect(wb.cwd).toBe(fx.otherCwd);
+		old.identity.updated = 0;
+		old.state.queue.steering.push("held");
+		await wb.reapIdle();
+		expect(closing).not.toHaveBeenCalled();
+		old.state.queue.steering.pop();
+		const drain = wb.reapIdle();
+		expect(closing).toHaveBeenCalledTimes(1);
+		opening.mockClear();
+		const restore = wb.handle({ type: "switch_conversation", id: old.identity.id });
+		await Promise.resolve();
+		expect(opening).not.toHaveBeenCalled();
+		expect(wb.cwd).toBe(fx.otherCwd);
+		gate.resolve();
+		await Promise.all([drain, restore]);
+		expect(opening).toHaveBeenCalledTimes(1);
+		expect(wb.conversationId).toBe(old.identity.id);
+		expect(wb.cwd).toBe(fx.cwd);
+	} finally {
+		gate.resolve();
+		await wb.close();
+		await fx.cleanup();
+	}
+});
+
+it("keeps both kinds of queued input at the workbench process limit", async () => {
+	const fx = await createFixture();
+	const wb = new OmpWorkbench("process-cap", fx.cwd, fx.store, () => false, fx.wiki);
+	const runtime = wb as unknown as { active: OmpChat };
+	const opened = vi.spyOn(OmpChat.prototype, "open").mockResolvedValue();
+	const closed = vi.spyOn(OmpChat.prototype, "close").mockResolvedValue();
+	const waiting: OmpChat[] = [];
+	try {
+		for (let i = 1; i <= 7; i++) {
+			const old = runtime.active;
+			old.state.queue[i % 2 ? "steering" : "followUp"].push("queued");
+			waiting.push(old);
+			const path = join(fx.root, "project-" + i);
+			await mkdir(path);
+			await wb.handle({ type: "set_cwd", path, source: "ui" });
+			expect(wb.cwd).toBe(path);
+		}
+		const current = wb.conversationId;
+		await wb.handle({ type: "set_cwd", path: fx.otherCwd, source: "ui" });
+		expect(wb.conversationId).toBe(current);
+		expect(closed).not.toHaveBeenCalled();
+		expect(opened).toHaveBeenCalledTimes(7);
+		waiting[1].state.queue.followUp.pop();
+		await wb.handle({ type: "set_cwd", path: fx.otherCwd, source: "ui" });
+		expect(wb.cwd).toBe(fx.otherCwd);
+		expect(closed.mock.contexts).toEqual([waiting[1]]);
+	} finally {
+		await wb.close();
+		await fx.cleanup();
+	}
+});
+
+it("releases the session even if pending export cleanup fails during eviction", async () => {
+	const fx = await createFixture();
+	const wb = new OmpWorkbench("idle-export", fx.cwd, fx.store, () => false, fx.wiki);
+	const close = vi.spyOn(OmpChat.prototype, "close").mockResolvedValue();
+	vi.spyOn(wb.downloads, "close").mockRejectedValueOnce(Error("export cleanup failed"));
+	try {
+		await expect(wb.close()).rejects.toThrow("export cleanup failed");
+		expect(close).toHaveBeenCalledTimes(1);
+	} finally {
+		await fx.cleanup();
+	}
+});
+
+it("reuses the initial blank during startup without blocking a project switch", async () => {
+	const fx = await createFixture();
+	const gate = deferred();
+	const start = vi.spyOn(OmpChat.prototype as unknown as { start(): Promise<void> }, "start").mockImplementation(() => gate.promise);
+	vi.spyOn(OmpChat.prototype, "close").mockResolvedValue();
+	const wb = new OmpWorkbench("initial-blank", fx.cwd, fx.store, () => false, fx.wiki);
+	const initial = wb.conversationId;
+	const init = wb.initialize();
+	const next = wb.handle({ type: "new_chat" });
+	try {
+		expect(wb.conversationId).toBe(initial);
+		expect(start).toHaveBeenCalledTimes(1);
+		await wb.handle({ type: "set_cwd", path: fx.otherCwd, source: "ui" });
+		expect(wb.cwd).toBe(fx.otherCwd);
+		expect(start).toHaveBeenCalledTimes(2);
+		gate.resolve();
+		await Promise.all([init, next]);
+		expect(wb.cwd).toBe(fx.otherCwd);
+	} finally {
+		gate.resolve();
+		await Promise.allSettled([init, next]);
+		await wb.close();
+		await fx.cleanup();
+	}
+});
+
 describe("OmpWorkbench Wiki lifecycle and concurrency contracts", () => {
 	it("distinguishes running from cold-start opening so Wiki writes are not blocked during boot", async () => {
 		const fx = await createFixture();

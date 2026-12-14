@@ -5,7 +5,7 @@ import { writeFileAtomic } from "./private-file.js";
 import { PromptReceipts } from "./prompt-receipts.js";
 import type { PlaygroundChatRequest, PlaygroundChatState, PlaygroundChatEvent, PlaygroundChatContext } from "./protocol.js";
 import { openManagedSession } from "./omp/managed-session.js";
-import { projectMessage, projectModel, projectThinkingStatus, type OmpModel } from "./omp/presentation.js";
+import { projectMessage, projectModel, projectThinkingStatus } from "./omp/presentation.js";
 import { listOmpModels, readOmpHistory } from "./omp/history.js";
 import { isRecord } from "./omp/framing.js";
 import { OmpModelRequiredError, type OmpFrame } from "./omp/transport.js";
@@ -19,17 +19,8 @@ export function playgroundPrompt(question: string, context: PlaygroundChatContex
 	if (["partial", "stale", "truncated"].some(key => typeof context[key as "partial"] !== "boolean")) throw new Error("Invalid output status");
 	return JSON.stringify({ question, playground: { ...context, codeVersion: playgroundCodeVersion(context.code) } });
 }
-/** Only the frozen result used to construct this exact user entry can establish completeness. */
-export function completePlaygroundRestatement(text: string, frozen?: PlaygroundChatContext): boolean {
-	if (!frozen?.runVersion || frozen.partial || frozen.truncated || frozen.stale) return false;
-	try {
-		const { question } = JSON.parse(text);
-		return typeof question === "string" && /^(?:原样复述本次运行的完整输出|只返回本次运行的完整输出|Repeat the complete run output verbatim|Return only the complete run output)[.。]?$/i.test(question.trim())
-			&& text === playgroundPrompt(question, frozen);
-	} catch { return false; }
-}
 type HistoryItem = { id: string; title: string; sessionFile?: string; persisted?: boolean };
-type Meta = { current: string; history: HistoryItem[]; model?: { provider: string; id: string }; thinking?: string; running: boolean; proposals: PlaygroundChatState["proposals"] };
+type Meta = { current: string; history: HistoryItem[]; running: boolean; proposals: PlaygroundChatState["proposals"] };
 const proposalTool = {
 	name: "propose_playground_code", label: "Propose Playground code", loadMode: "essential" as const,
 	description: "Propose complete replacement Python source for the user's review.",
@@ -47,7 +38,6 @@ export class PlaygroundChat {
 	private actions = Promise.resolve();
 	private initialized = false;
 	private frozen?: PlaygroundChatContext;
-	private models: OmpModel[] = [];
 	private timer?: ReturnType<typeof setTimeout>;
 	private state: PlaygroundChatState;
 
@@ -55,7 +45,12 @@ export class PlaygroundChat {
 		this.dir = join(dataDir, "omp", "playground-chat");
 		mkdirSync(this.dir, { recursive: true, mode: 0o700 });
 		this.receipts = new PromptReceipts(this.dir);
-		try { this.meta = JSON.parse(readFileSync(join(this.dir, "state.json"), "utf8")); }
+		try {
+			// Older indexes also contained a global model and effort. Never
+			// replay these across independent OMP conversations.
+			const { current, history, running, proposals } = JSON.parse(readFileSync(join(this.dir, "state.json"), "utf8"));
+			this.meta = { current, history, running, proposals };
+		}
 		catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 			const id = randomUUID();
@@ -113,7 +108,7 @@ export class PlaygroundChat {
 			this.historyItem().persisted = true;
 		}
 		if (frame.type === "thinking_level_changed") {
-			this.state.thinking = this.meta.thinking = String(frame.configured ?? frame.thinkingLevel ?? this.state.thinking);
+			this.state.thinking = String(frame.configured ?? frame.thinkingLevel ?? this.state.thinking);
 			this.state.thinkingStatus = projectThinkingStatus({ configuredThinkingLevel: frame.configured ?? frame.thinkingLevel, thinkingLevel: frame.resolved ?? frame.thinkingLevel });
 		}
 		if (frame.type === "session_settled") { this.finish(); return; }
@@ -133,24 +128,22 @@ export class PlaygroundChat {
 		if (!isRecord(data)) throw Error("Invalid OMP state");
 		const model = projectModel(data.model);
 		this.state.model = model && this.state.models.find(m => m.id === model.id && m.provider === model.provider);
-		this.meta.model = this.state.model;
-		this.state.thinking = this.meta.thinking = String(data.thinkingLevel ?? "off");
+		this.state.thinking = String(data.configuredThinkingLevel ?? data.thinkingLevel ?? "off");
 		this.state.thinkingStatus = projectThinkingStatus(data, model);
 	}
-	private async open(initial?: PlaygroundChatRequest["model"], thinking?: string) {
+	private async open() {
 		if (this.opening) return this.opening;
 		if (this.session) return;
-		this.opening = this.create(initial, thinking).catch(error => {
+		this.opening = this.create().catch(error => {
 			if (!(error instanceof OmpModelRequiredError)) throw error;
 			this.state.model = undefined;
 			this.state.models = [];
-			this.models = [];
 			this.state.error = undefined;
 			this.emit();
 		}).finally(() => { this.opening = undefined; });
 		return this.opening;
 	}
-	private async create(initial?: PlaygroundChatRequest["model"], thinking?: string) {
+	private async create() {
 		this.initialized = false;
 		const item = this.historyItem();
 		const sessionDir = join(this.dir, "sessions", item.id);
@@ -171,13 +164,7 @@ export class PlaygroundChat {
 		});
 		try {
 			item.sessionFile = typeof this.session.state.sessionFile === "string" ? this.session.state.sessionFile : undefined;
-			this.models = await listOmpModels(this.session.transport);
-			this.state.models = this.models.map(({ id, provider, name }) => ({ id, provider, name }));
-			const preferred = this.meta.model ?? initial;
-			if (preferred && this.models.some(m => m.provider === preferred.provider && m.id === preferred.id))
-				await this.command("set_model", { provider: preferred.provider, modelId: preferred.id });
-			const level = this.meta.thinking ?? thinking;
-			if (level) await this.command("set_thinking_level", { level });
+			this.state.models = (await listOmpModels(this.session.transport)).map(({ id, provider, name }) => ({ id, provider, name }));
 			await this.updateSelection();
 			this.state.id = item.id;
 			this.state.messages = await readOmpHistory(this.session.transport);
@@ -197,7 +184,7 @@ export class PlaygroundChat {
 	private async dispatch(client: string, req: PlaygroundChatRequest, reply: (event: PlaygroundChatEvent) => void) {
 		try {
 			if (req.action === "receipt") { reply({ type: "playground_chat_result", result: this.receipts.query(client, req.requestId) }); return; }
-			await this.open(req.model, req.thinking);
+			await this.open();
 			if (req.action === "open") { reply({ type: "playground_chat_state", state: this.state }); return; }
 			if (req.conversationId !== this.meta.current) throw Error("Conversation changed; reopen Playground chat");
 			if (req.action === "stop") { await this.command("abort"); return; }
@@ -207,10 +194,9 @@ export class PlaygroundChat {
 				let sent = false;
 				try {
 					if (this.state.running) throw Error("Stop the current task first");
-					const model = this.models.find(m => m.provider === this.state.model?.provider && m.id === this.state.model.id);
-					if (!model) throw Error("pgChatModelUnavailable");
+					if (!this.state.model) throw Error("pgChatModelUnavailable");
 					const prompt = playgroundPrompt(req.text!, req.context!);
-					if (model.contextWindow && Buffer.byteLength(prompt) + Buffer.byteLength(JSON.stringify(this.state.messages)) > model.contextWindow - Math.min(model.maxTokens ?? 0, Math.floor(model.contextWindow / 4))) throw Error("Context may exceed the model window; shorten the question/code or start a new conversation");
+					// The frozen source has a byte limit. OMP owns token accounting and compaction.
 					this.frozen = structuredClone(req.context!);
 					this.state.running = this.meta.running = true;
 					this.state.error = undefined; this.state.interrupted = false;
@@ -231,7 +217,7 @@ export class PlaygroundChat {
 			}
 			if (this.state.running) throw Error("Stop the current task first");
 			if (req.action === "model") {
-				if (!this.models.some(m => m.id === req.model?.id && m.provider === req.model.provider)) throw Error("pgChatModelUnavailable");
+				if (!this.state.models.some(m => m.id === req.model?.id && m.provider === req.model.provider)) throw Error("pgChatModelUnavailable");
 				await this.command("set_model", { provider: req.model!.provider, modelId: req.model!.id });
 				await this.updateSelection();
 			} else if (req.action === "thinking") {

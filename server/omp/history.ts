@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { nativeEntryMessage } from "./native-messages.js";
+import { nativeBranch, nativeEntryMessage } from "./native-messages.js";
 import { isRecord } from "./framing.js";
 import { projectMessage, projectModel } from "./presentation.js";
 import type { OmpTransport } from "./transport.js";
@@ -18,17 +18,12 @@ function messageKey(m: Record<string, unknown>) {
 /** Only a matching message on the selected branch can become a frozen attachment reference. */
 async function branchEntries(transport: OmpTransport) {
 	const { data } = await transport.request("get_entries");
-	if (!isRecord(data) || !Array.isArray(data.entries)) throw Error("Invalid OMP session tree");
-	const byId = new Map(data.entries.filter(isRecord).map(e => [e.id, e]));
-	const ids = new Map<string,string | undefined>(), visited = new Set<string>();
-	let leaf = data.leafId;
-	while (typeof leaf === "string") {
-		const e = byId.get(leaf);
-		if (!e || visited.has(leaf)) throw Error("Invalid OMP branch");
-		visited.add(leaf);
+	const ids = new Map<string, string | undefined>();
+	for (const e of nativeBranch(data)) {
 		const m = nativeEntryMessage(e);
-		if (isRecord(m)) { const key = messageKey(m); ids.set(key, ids.has(key) ? undefined : leaf); }
-		leaf = e.parentId;
+		if (!isRecord(m) || typeof e.id !== "string") continue;
+		const key = messageKey(m);
+		ids.set(key, ids.has(key) ? undefined : e.id);
 	}
 	return ids;
 }

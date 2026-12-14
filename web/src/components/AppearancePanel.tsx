@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { APPEARANCE_EVENT, BUBBLE_COLORS, getBubbleColor, setBubbleColor, THEMES, getAppearanceState, lightThemeOf, setAppearanceState, type AppearanceState, type Theme } from "../appearance";
 import { useT } from "../i18n";
 
-const BUBBLE_LABELS = { lavender: "bubbleLavender", blue: "bubbleBlue", mint: "bubbleMint", rose: "bubbleRose", gray: "bubbleGray" } as const;
+const BUBBLE_LABELS = { paper: "bubblePaper", lavender: "bubbleLavender", blue: "bubbleBlue", mint: "bubbleMint", rose: "bubbleRose", gray: "bubbleGray" } as const;
 
 const LABELS = {
 	warm: ["1a", "themeWarm", "themeWarmNote"],

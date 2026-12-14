@@ -1,5 +1,8 @@
+import { openTool } from "./lib/chat-actions.mjs";
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 import { historyFixture } from "./lib/omp-history-fixture.mjs";
-/** 35a: real browser + isolated Git repository, deterministic SDK transcript. */
+/** 35a: real browser + isolated Git repository, deterministic OMP transcript. */
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -31,7 +34,7 @@ const messages = [
 	{ id:'edit-result',role:'toolResult',toolCallId:'edit1',details:{diff:'-6 const value5 = "old";\n+6 const value5 = "new";',firstChangedLine:6},content:[] },
 	{ id:'answer',role:'assistant',timestamp:Date.now(),content:[{type:'text',text:'Updated the configuration in app.ts.'}] },
 ];
-let server, browser, snapshot, socket, upstreamSocket, forceNotRepo = false, regenerated, logWire = false;
+let server, browser, snapshot, socket, upstreamSocket, forceNotRepo = false, regenerated;
 try {
 	const fixture = historyFixture(root, "changes-ui", [{ cwd, messages: [{ role: "user", content: messages[0].content, timestamp: Date.now() }] }]);
 	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_CWD:cwd,...fixture},stdio:['ignore','pipe','pipe']});
@@ -40,37 +43,50 @@ try {
 	browser=await chromium.launch({executablePath:CHROME_PATH});
 	const page=await browser.newPage({viewport:{width:1440,height:1000}}); page.setDefaultTimeout(10000);
 	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "changes-ui"));
+	const ready = Promise.withResolvers();
 	const errors=[]; page.on('pageerror',error=>errors.push(error.message));
 	await page.routeWebSocket('**/ws',route=>{
 		socket = route; const upstream=route.connectToServer(); upstreamSocket = upstream; route.onMessage(wire=>{ const message = JSON.parse(String(wire)); if (message.type === 'edit_message') { regenerated = message; return; } upstream.send(wire); });
 		upstream.onMessage(wire=>{
 			const msg=JSON.parse(String(wire));
-			if(msg.type==='snapshot') Object.assign(msg.state,{messages,isStreaming:false,taskProgress:{id:'task',conversationId:msg.state.conversationId,sourceMessageId:'user',title:'Update',status:'done',startedAt:1,completed:1,steps:[{id:'step',messageId:'edit',title:'Edit',status:'done',startedAt:1,artifacts:[{toolCallId:'edit1',kind:'edit',path:'app.ts',label:'app.ts'}]}]}});
+			if (msg.type === 'snapshot' && msg.state.omp?.ready) ready.resolve();
+			if (msg.type === 'snapshot' && msg.state.errorMessage) ready.reject(Error(msg.state.errorMessage));
+			if(msg.type==='snapshot') Object.assign(msg.state,{messages,isStreaming:false,omp: projectedOmp(msg.state, { todos: [{ phase: 'Update', text: 'Edit', status: 'completed' }] })});
 			if (msg.type === 'snapshot') snapshot = structuredClone(msg);
 			if (forceNotRepo && msg.type === 'scm_data' && msg.kind === 'status') Object.assign(msg, { notRepo: true, files: [], branches: [] });
-			if (logWire) console.log('WIRE', msg.type, msg.type==='snapshot' ? JSON.stringify({msgs: msg.state.messages.length, streaming: msg.state.isStreaming, conv: msg.state.conversationId, rev: msg.state.rev, file: msg.state.sessionFile}) : msg.type==='snapshot_delta' ? JSON.stringify({conv: msg.conversationId, baseRev: msg.baseRev}) : '');
+
 			if(msg.type!=='snapshot_delta') route.send(JSON.stringify(msg));
 		});
 	});
 	await page.goto(`http://localhost:${port}`);
-	await page.locator('.change-summary:not(.change-summary-inline)').waitFor();
-	assert.equal(await page.locator('.change-summary:not(.change-summary-inline)').count() > 0, true);
-	// Settled edits retain an inline diff; the turn summary opens the separate panel.
-	assert.equal(await page.locator('.change-card.done').count(), 1, 'a settled edit stays visible');
-	assert.equal(await page.locator('.change-card.done .change-card-body').count(), 1, 'a settled edit shows its diff');
-	assert.equal(await page.locator('.bash-group.historical-step').count(),1);
-	assert.equal(await page.locator('.bash-group-head').count(), 0);
-	const singleHead = page.locator('.process-group.single-command > .process-group-head.single-head');
-	// 单条命令默认收起（2026-11）：展开后才出现组头与命令行。
-	assert.equal(await page.locator('.process-group.single-command > .process-group-rows').evaluate(el => el.hidden), true, 'a settled single command starts collapsed');
-	await page.locator('.process-group.single-command > .process-group-head').click();
-	await singleHead.waitFor();
-	assert.equal(await singleHead.count(), 1, 'a single successful command keeps a quiet label row');
-	assert.equal(await singleHead.locator('.process-group-chevron').count(), 1, 'single and multi-command headers share the same toggle');
-	assert.equal(await singleHead.getAttribute('aria-expanded'), 'true');
-	assert.equal(await page.locator('.command-turn-summary').count(), 0);
-	await page.locator('.bash-row').waitFor({state:'visible'});
-	assert.match(await page.locator('.bash-row').textContent(), /git status/);
+	await Promise.race([ready.promise, new Promise((_, reject) => setTimeout(() => reject(Error('OMP history unavailable')), 30000).unref())]);
+	await page.locator('.change-summary').waitFor();
+	assert.equal(await page.locator('.change-summary').count(), 1);
+	const summary = page.locator('.change-summary-toggle');
+	assert.match(await summary.innerText(), /\+1\s*−1/);
+	await summary.click();
+	assert.equal(await page.locator('.change-summary-file').count(), 0);
+	await summary.click();
+	// One finished group contains the command and the applied diff. Expose
+	// each independently and keep the per-turn Review link in reach.
+	const group = page.locator('.execution-head > .execution-summary');
+	assert.equal(await group.getAttribute('aria-expanded'), 'false');
+	assert.match(await group.innerText(), /Ran commands, edited files/);
+	assert.equal(await page.locator('.execution-tool').count(), 0);
+	const edit = await openTool(page, 'edit1');
+	assert.equal(await group.getAttribute('aria-expanded'), 'true');
+	assert.equal(await page.locator('.execution-tool').count(), 2);
+	assert.equal(await edit.locator('.execution-file .changes-line').count(), 2);
+	assert.equal(await edit.locator('.execution-file .changes-line.add .changes-line-number').innerText(), '6');
+	const command = page.locator('.execution-tool[data-tool-name=bash]');
+	assert.equal(await command.locator('.execution-disclosure').getAttribute('aria-expanded'), 'false');
+	assert.match(await command.locator('.execution-command').innerText(), /git status/);
+	await command.locator('.execution-disclosure').click();
+	assert.match(await command.locator('.execution-details').innerText(), /app.ts/);
+	await group.click();
+	assert.equal(await page.locator('.execution-tool').count(), 0);
+	await group.click();
+	assert.equal(await edit.locator('.execution-file .changes-line').count(), 2, 'manual expansion survives group collapse');
 	// Reference redesign: both appearances and compact layouts keep real content reachable.
 	mkdirSync('tests/scratch', { recursive: true });
 	await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -78,7 +94,7 @@ try {
 		await page.evaluate(value => document.documentElement.dataset.appearance = value, appearance);
 		for (const width of [1440, 1000, 390]) {
 			await page.setViewportSize({ width, height: 1000 });
-			assert(await page.locator('.change-summary:not(.change-summary-inline) .change-summary-file').isVisible());
+			assert(await page.locator('.change-summary .change-summary-file').isVisible());
 			assert(await page.locator('.inputbox textarea').isVisible());
 			assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal page overflow');
 			await sleep(350);
@@ -95,14 +111,21 @@ try {
 	}
 	await page.evaluate(() => { document.documentElement.dataset.theme = 'warm'; document.documentElement.dataset.appearance = 'light'; });
 	await page.setViewportSize({ width: 1440, height: 1000 });
-	await page.locator('.change-summary:not(.change-summary-inline) .change-summary-file').click();
+	await page.locator('.change-summary .change-summary-file').click();
 	await page.locator('.changes-panel .changes-line.add .hljs-string', { hasText: 'new' }).first().waitFor();
 	assert.equal(await page.locator('.changes-panel .changes-line mark').count(), 0, 'issue #181 uses full-line syntax color without word-level marks');
 	assert.match(await page.locator('.changes-panel .changes-line.add code').first().textContent(), /const value5 = "new";/);
-	assert.equal(await page.locator('.change-summary:not(.change-summary-inline) .change-summary-file.selected').count(),1);
+	assert.equal(await page.locator('.change-summary .change-summary-file.selected').count(),1);
 	await page.locator('.app.left-collapsed').waitFor();
-	let box=await page.locator('.changes-panel').boundingBox(); assert.equal(box.x,656); assert.equal(box.width,784);
-	await page.locator('.changes-panel').getByRole('button',{name:'文件列表',exact:true}).click();
+	let box = await page.locator('.changes-panel').boundingBox();
+	const chat = await page.locator('.main .messages:visible').boundingBox();
+	assert(Math.abs(box.x - chat.x - chat.width) < 2 && box.width >= 650, 'Review docks beside the chat');
+	assert.equal(Math.round(box.x + box.width), 1440);
+	const list = page.locator('.changes-panel').getByRole('button', {name:'文件列表', exact:true});
+	assert.equal(await list.getAttribute('aria-pressed'), 'true');
+	await list.click();
+	assert.equal(await page.locator('.changes-files').count(), 0);
+	await list.click();
 	assert.equal(await page.locator('.changes-files .selected').count(),1);
 	await page.getByRole('button',{name:'整个分支',exact:true}).click();
 	await page.locator('.changes-panel .changes-gap').first().waitFor();
@@ -115,10 +138,14 @@ try {
 	const afterNext = await page.locator('.changes-diffs').evaluate(el=>el.scrollTop); assert(afterNext > 0);
 	await page.keyboard.press('k'); assert((await page.locator('.changes-diffs').evaluate(el=>el.scrollTop)) < afterNext);
 	await page.getByRole('button',{name:'未提交',exact:true}).click();
-	await page.locator('.changes-file-head code',{hasText:'untracked.txt'}).waitFor();
+	await page.locator('.changes-file-head .chat-file-name',{hasText:'untracked.txt'}).waitFor();
 	await page.getByRole('button',{name:'在改动里搜索',exact:true}).click();
 	await page.getByRole('textbox',{name:'在改动里搜索',exact:true}).fill('missing-query');
 	assert.equal(await page.locator('.changes-file').count(),0);
+	await page.getByRole('button',{name:'在改动里搜索',exact:true}).click();
+	assert.equal(await page.locator('.changes-file').count(),1, 'closing the search toolbar also removes its filter');
+	await page.getByRole('button',{name:'在改动里搜索',exact:true}).click();
+	await page.getByRole('textbox',{name:'在改动里搜索',exact:true}).fill('missing-query');
 	await page.keyboard.press('Escape');
 	await page.keyboard.press('Escape');
 	assert(await page.locator('.inputbox textarea').evaluate(el => el === document.activeElement));
@@ -126,16 +153,17 @@ try {
 	await page.locator('.changes-panel .changes-line.add .hljs-string', { hasText: 'new' }).first().waitFor();
 	assert.equal(await page.locator('.changes-panel .changes-line mark').count(), 0, 'issue #181 uses full-line syntax color without word-level marks');
 	assert.match(await page.locator('.changes-panel .changes-line.add code').first().textContent(), /const value5 = "new";/);
-	await page.screenshot({path:'/tmp/pi-changes-35a-wide.png'});
-	await page.setViewportSize({width:1100,height:850});
-	box=await page.locator('.changes-panel').boundingBox(); assert.equal(box.width,720); assert.equal(box.x,380);
-	await page.screenshot({path:'/tmp/pi-changes-35a-drawer.png'});
+	await page.screenshot({path:join(root, 'wide.png')});
+	await page.setViewportSize({width:820,height:850});
+	box=await page.locator('.changes-panel').boundingBox();
+	assert.equal(box.width,700); assert.equal(Math.round(box.x+box.width),820);
+	await page.screenshot({path:join(root, 'drawer.png')});
 	await page.setViewportSize({width:1440,height:1000});
 	await page.keyboard.press('Meta+d'); await page.locator('.changes-panel').waitFor({state:'detached'});
 	await page.locator('.app.left-collapsed').waitFor({state:'detached'});
 	await page.keyboard.press('Meta+d'); await page.locator('.changes-panel').waitFor();
 	await page.evaluate(()=>document.documentElement.dataset.appearance='dark');
-	await page.screenshot({path:'/tmp/pi-changes-35a-dark.png'});
+	await page.screenshot({path:join(root, 'dark.png')});
 	const regenerate = page.locator('.reply-actions').filter({has: page.getByRole('button',{name:'重新生成',exact:true})});
 	await regenerate.getByRole('button',{name:'重新生成',exact:true}).click();
 	for (let n=0;n<20&&!regenerated;n++) await sleep(25);
@@ -149,23 +177,77 @@ try {
 	// Running changes append immediately and large files start collapsed.
 	snapshot.state.isStreaming = true;
 	const content = Array.from({length:401},(_,n)=>`line ${n}`).join('\n');
-	snapshot.state.messages.push({id:'new-write',role:'assistant',content:[{type:'toolCall',id:'write2',name:'write',argumentsText:JSON.stringify({path:'large.txt',content})}]},{id:'write-result',role:'toolResult',toolCallId:'write2',content:[]});
-	snapshot.state.taskProgress.steps[0].artifacts.push({toolCallId:'write2',kind:'write',path:'large.txt',label:'large.txt'});
+	const diff = content.split('\n').map((line,i) => '+'+(i+1)+' '+line).join('\n');
+	snapshot.state.messages.push(
+		{id:'new-write',role:'assistant',content:[{type:'toolCall',id:'write2',name:'write',argumentsText:JSON.stringify({path:'large.txt',content})}]},
+		{id:'write-result',role:'toolResult',toolCallId:'write2',details:{diff,op:'create'},content:[]},
+		{id:'raw-write',role:'assistant',content:[{type:'toolCall',id:'raw',name:'write',argumentsText:JSON.stringify({path:'raw.txt',content})}]},
+		{id:'raw-result',role:'toolResult',toolCallId:'raw',content:[]},
+		{id:'clipped',role:'assistant',content:[{type:'toolCall',id:'clipped',name:'edit',argumentsText:'{}'}]},
+		{id:'clipped-result',role:'toolResult',toolCallId:'clipped',details:{path:'constructor',diff:'@@ -1,2 +1,2 @@\n-old\n+new'},content:[]});
 	snapshot.state.rev++; socket.send(JSON.stringify(snapshot));
-	await page.locator('.changes-file-head code',{hasText:'large.txt'}).waitFor();
+	await page.locator('.changes-file-head .chat-file-name',{hasText:'large.txt'}).waitFor();
 	assert.equal(await page.locator('[data-change-file="large.txt"] .changes-line').count(),0);
 	await page.locator('[data-change-file="large.txt"] .changes-gap').click();
 	assert.equal(await page.locator('[data-change-file="large.txt"] .changes-line').count(),401);
-	assert.equal(await page.locator('.change-summary:not(.change-summary-inline)').count(),0, 'turn summary stays hidden while streaming; inline tool diffs remain available');
+	assert.equal(await page.locator('.change-summary').count(),0, 'turn summary stays hidden while streaming; inline tool diffs remain available');
+	const raw = page.locator('[data-change-file="raw.txt"]');
+	await raw.locator('.changes-meta').waitFor();
+	assert.equal(await raw.locator('.change-counts, .changes-line').count(), 0, 'input is not a diff');
+	const clipped = page.locator('[data-change-file="constructor"]');
+	await clipped.locator('.changes-meta', {hasText:'差异已截断'}).waitFor();
+	assert.equal(await clipped.locator('.changes-line').count(), 2, 'a truncated patch still shows its visible lines');
+	assert.equal(await clipped.locator('.change-counts').count(), 0);
+	assert.equal(await page.locator('.changes-files > header .change-counts').count(), 0, 'incomplete file totals stay hidden');
+	snapshot.state.isStreaming = false;
+	snapshot.state.messages.push(
+		{id:'second', role:'user', content:[{type:'text',text:'Rename an asset'}]},
+		{id:'rename', role:'assistant', content:[{type:'toolCall',id:'move1',name:'edit',argumentsText:'{}'}]},
+		{id:'moved', role:'toolResult', toolCallId:'move1', details:{perFileResults:[{path:'after.txt',sourcePath:'an-asset-before.txt',op:'move',diff:'-1 old\n+1 new'}]}, content:[]});
+	snapshot.state.rev++; socket.send(JSON.stringify(snapshot));
+	await page.locator('.change-summary[data-turn-id=second]').waitFor();
+	assert.equal(await page.locator('.change-summary').count(), 2, 'one summary per edited reply, including grouped tool calls');
+	await page.keyboard.press('Meta+d');
+	await page.locator('.changes-panel').waitFor({state:'detached'});
+	await page.setViewportSize({width:320,height:850});
+	const addedFile = page.locator('.change-summary-file').filter({hasText:'large.txt'});
+	await addedFile.waitFor();
+	assert(await addedFile.evaluate(el => {
+		const right = el.querySelector('.change-counts').getBoundingClientRect().right;
+		return el.getBoundingClientRect().right - right < 14;
+	}), 'created file counts stay aligned when the status label is hidden');
+	await page.locator('.change-summary[data-turn-id=second] .change-review').click();
+	await page.locator('[data-change-file="after.txt"]').waitFor();
+	assert.match(await page.locator('.changes-file-head .chat-file-name').innerText(), /before\.txt.*after\.txt/s);
+	assert(await page.locator('.changes-file-head').evaluate(el => {
+		const name = el.querySelector('.chat-file-name').getBoundingClientRect();
+		const arrow = el.querySelector('button > svg:last-child').getBoundingClientRect();
+		return arrow.top < name.bottom && arrow.right <= el.getBoundingClientRect().right && el.scrollWidth <= el.clientWidth + 1;
+	}), 'a rename, stats and chevron share one row on a 320px screen');
+	await page.waitForFunction(() => document.activeElement?.closest('.changes-panel') !== null);
+	await page.keyboard.press('ControlOrMeta+f');
+	await page.locator('.changes-search input').fill('after');
+	await page.keyboard.press('Escape');
+	await page.locator('.changes-search').waitFor({state:'detached'});
+	assert(await page.locator('.changes-panel').isVisible());
+	await page.keyboard.press('Escape');
+	await page.locator('.changes-panel').waitFor({state:'detached'});
+	const opener = page.locator('.change-summary[data-turn-id=second] .change-review');
+	assert(await opener.evaluate(el => el === document.activeElement), 'dismissed drawer restores focus to the Review button');
+	await opener.click();
+	await page.locator('.changes-panel').waitFor();
+	await page.setViewportSize({width:1440,height:1000});
+	assert.equal(await page.locator('.changes-turn select').inputValue(), 'second');
+	await page.locator('.changes-turn select').selectOption('user');
+	await page.locator('[data-change-file="app.ts"]').waitFor();
+	assert.equal(await page.locator('[data-change-file="after.txt"]').count(), 0, 'history cannot mix turns');
 	// Preferences are isolated per conversation and restored when returning.
 	// The resumed seeded transcript makes this chat non-blank, so new_chat
 	// opens a fresh conversation instead of reusing this one in place.
 	const original = snapshot.state.conversationId;
 	upstreamSocket.send(JSON.stringify({type:'new_chat'}));
-	await sleep(1500);
-	console.log('DEBUG3', JSON.stringify({nodeConv: snapshot.state.conversationId, original, panel: await page.locator('.changes-panel').count(), keys: await page.evaluate(() => Object.keys(sessionStorage).filter(k => k.startsWith('pi-harness:changes:')))}));
 	await page.waitForFunction(id => JSON.parse(sessionStorage.getItem(`pi-harness:changes:${id}`)).open, original);
-	await page.locator('.changes-panel').waitFor({state:'detached'});
+	await page.locator('.changes-panel').waitFor({ state:'detached', timeout: 25000 });
 	assert.notEqual(snapshot.state.conversationId, original);
 	upstreamSocket.send(JSON.stringify({type:'switch_conversation',id:original}));
 	await page.locator('.changes-panel').waitFor();
@@ -177,16 +259,16 @@ try {
 	assert.equal(Math.round(controls.x + controls.width), page.viewportSize().width);
 	const close = page.locator('.changes-toolbar > button').last();
 	const closeBox = await close.boundingBox();
-	assert(closeBox.x + closeBox.width <= controls.x, 'changes close button clears caption buttons');
+	assert(closeBox.y >= controls.y + controls.height || closeBox.x + closeBox.width <= controls.x, 'changes close button clears caption buttons');
 	await close.click({trial:true});
-	await page.screenshot({path:'/tmp/pi-changes-35a-windows.png'});
+	await page.screenshot({path:join(root, 'windows.png')});
 	// Non-Git workspaces retain tool changes and hide Git scope controls.
 	forceNotRepo = true; await page.reload(); await page.locator('.changes-panel').waitFor();
 	await page.locator('.changes-scopes').waitFor({state:'detached'});
-	assert.equal(await page.locator('.changes-file-head code',{hasText:'app.ts'}).count(),1);
+	assert.equal(await page.locator('.changes-file-head .chat-file-name',{hasText:'app.ts'}).count(),1);
 	assert.deepEqual(errors,[]); console.log('35a changes panel browser checks passed');
 } finally {
-	await browser?.close(); server?.kill('SIGTERM');
-	if(server) await new Promise(resolve=>{server.once('exit',resolve);setTimeout(resolve,4000).unref();});
-	rmSync(root,{recursive:true,force:true});
+	await browser?.close();
+	await stopFixtureServer(server);
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 }

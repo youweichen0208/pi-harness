@@ -1,5 +1,9 @@
 export async function contrastRatios(page, selector, pseudo = null, foregroundProperty = "color") {
-	return page.locator(selector).evaluateAll((elements, { pseudo, foregroundProperty }) => {
+	// Read CSS from the same render that supplied these nodes. A startup
+	// snapshot can replace the transcript between locator lookup and evaluation.
+	return page.evaluate(({ selector, pseudo, foregroundProperty }) => {
+		const elements = [...document.querySelectorAll(selector)];
+		if (!elements.length) throw Error("Missing contrast target: " + selector);
 		const context = document.createElement("canvas").getContext("2d");
 		const parse = value => {
 			context.clearRect(0, 0, 1, 1);
@@ -27,5 +31,5 @@ export async function contrastRatios(page, selector, pseudo = null, foregroundPr
 			const surface = luminance(parse(background));
 			return { text: element.textContent?.trim() ?? "", foreground: foregroundColor, background, ratio: (Math.max(foreground, surface) + 0.05) / (Math.min(foreground, surface) + 0.05) };
 		});
-	}, { pseudo, foregroundProperty });
+	}, { selector, pseudo, foregroundProperty });
 }

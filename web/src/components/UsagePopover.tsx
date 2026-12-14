@@ -66,7 +66,7 @@ export function UsagePopover({ stats, conversationId, tokensPerSecond, usageLimi
 				{usageLimit.stage === "wrap_up" && <div className="usage-head"><span>{t("ompUsageExtraUsage")}</span><span>{t(usageLimit.extraUsage ? "ompEnabled" : "ompDisabled")}</span></div>}
 				{usageLimit.resetsAtSec !== undefined && <div className="usage-head"><span>{t("ompUsageResetsAt")}</span><time dateTime={new Date(usageLimit.resetsAtSec * 1000).toISOString()}>{new Date(usageLimit.resetsAtSec * 1000).toLocaleTimeString()}</time></div>}
 			</section>}
-			{warming && <section className="usage-warming" aria-label={t("cacheWarmingGlobal")}>
+			{warming && <section className="usage-warming" aria-label={t("cacheWarmingSession")}>
 				<div className="usage-head"><strong>{t("cacheWarmingLabel")}</strong><span>{t(warming.state === "refreshing" ? "cacheWarmingRefreshing" : warming.state === "scheduled" ? "cacheWarmingScheduled" : "cacheWarmingInactive")}</span></div>
 				<div className="usage-head"><span>{t("usageWarmingMode")}</span><span>{t(warming.mode === "off" ? "cacheWarmingOff" : warming.mode === "idle" ? "cacheWarmingIdle" : "cacheWarmingStreaming")}</span></div>
 				{warming.nextWarmAt !== undefined && <div className="usage-head"><span>{t("cacheWarmingNext")}</span><time dateTime={new Date(warming.nextWarmAt).toISOString()}>{new Date(warming.nextWarmAt).toLocaleTimeString()}</time></div>}

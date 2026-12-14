@@ -1,3 +1,5 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { captureClipboard } from "./lib/chat-actions.mjs";
 /** Real message rendering, no model calls: actions stay aligned with the reply and retain their size during feedback. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -19,14 +21,14 @@ const messages = [
 ];
 let harness, browser;
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	await page.routeWebSocket('**/ws', route => {
 		const upstream = route.connectToServer(); route.onMessage(wire => upstream.send(wire));
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
-			if (message.type === 'snapshot') Object.assign(message.state, { piConfigured: true, messages, isStreaming: false, streamingMessage: null });
+			if (message.type === 'snapshot') Object.assign(message.state, { omp: projectedOmp(message.state), messages, isStreaming: false, streamingMessage: null });
 			if (message.type !== 'snapshot_delta') route.send(JSON.stringify(message));
 		});
 	});
@@ -36,9 +38,9 @@ try {
 		const box = id => document.querySelector(`.msg[data-msg-id="${id}"]`).getBoundingClientRect();
 		return { beforeCommand: box('command').top - box('before').bottom, afterCommand: box('after').top - box('command').bottom, prose: box('final').top - box('after').bottom, finalY: box('final').y };
 	});
-	const reply = page.locator('[data-lazy-id="before"] .reply-actions');
+	assert.equal(await page.locator('.reply-actions').count(), 1, 'one footer for the entire turn');
+	const reply = page.locator('[data-lazy-id="final"] .reply-actions');
 	const button = reply.locator('button').first();
-	await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
 	for (const width of [1920, 1280, 375]) {
 		await page.setViewportSize({width, height: 900});
 		await page.evaluate(async () => {
@@ -46,21 +48,23 @@ try {
 			await Promise.all(document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).map(a => a.finished.catch(() => {})));
 		});
 		const bounds = await reply.boundingBox();
-		const prose = await page.locator('.msg[data-msg-id="before"] .msg-text .md').boundingBox();
+		const prose = await page.locator('.msg[data-msg-id="final"] .msg-text .md').boundingBox();
 		const composer = await page.locator('.chat-composer').boundingBox();
-		assert(Math.abs(bounds.x - prose.x) <= 1, JSON.stringify({width,bounds,prose}));
+		const icon = await button.locator('svg').first().boundingBox();
+		assert(Math.abs(icon.x - prose.x) <= 2, JSON.stringify({width,bounds,prose,icon}));
 		assert(composer.width <= 840);
 		assert(Math.abs(composer.x - prose.x) <= 1 && Math.abs(composer.width - prose.width) <= 1, JSON.stringify({width,composer,prose}));
 		assert.equal(await reply.evaluate(el => getComputedStyle(el).opacity), '1');
-		assert.equal(Math.round(bounds.y - prose.y - prose.height), 12);
+		assert.equal(Math.round(bounds.y - prose.y - prose.height), 9);
 		const initial = await measure();
 		await button.focus();
 		assert.deepEqual(await measure(), initial);
 		const box = await button.boundingBox();
 		assert.equal(box.height, 28);
 		assert.equal(box.width, 28);
+		const copied = await captureClipboard(page);
 		await button.press('Enter');
-		assert.equal(await page.evaluate(() => navigator.clipboard.readText()), messages[1].content[0].text);
+		assert.equal(await copied(), messages.at(-1).content[0].text);
 		assert.deepEqual(await button.boundingBox(), box);
 	}
 	for (const theme of ['light', 'dark']) {

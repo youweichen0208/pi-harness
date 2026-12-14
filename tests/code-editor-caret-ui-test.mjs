@@ -22,13 +22,13 @@ writeFileSync(join(cwd, "caret.html"), lines.join("\n"));
 let server, browser;
 try {
 	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(cwd, "data"), PI_CODING_AGENT_DIR: join(cwd, "agent") }, stdio: "ignore" });
+	server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(cwd, "data"), PI_WEB_OMP_HOME: join(cwd, "agent") }, stdio: "ignore" });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
 	assert(await portUp(port));
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 	await page.goto(`http://localhost:${port}`);
-	const setupClose = page.locator(".setup-modal .modal-close");
+	const setupClose = page.locator(".setup-modal .modal-head > button");
 	await setupClose.waitFor();
 	await setupClose.click();
 	await page.locator(".file-name", { hasText: "caret.html" }).click();

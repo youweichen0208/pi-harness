@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { FiChevronDown } from "react-icons/fi";
 
 interface DropdownProps {
+	disabled?: boolean;
 	keyboardNavigation?: boolean;
 	/** The clickable trigger (chip/button). */
 	trigger: ReactNode;
@@ -28,6 +29,7 @@ interface DropdownProps {
 
 /** Click-outside-aware dropdown menu. */
 export function Dropdown({
+	disabled,
 	trigger,
 	open,
 	onOpenChange,
@@ -81,6 +83,7 @@ export function Dropdown({
 		>
 			<button
 				type="button"
+				disabled={disabled}
 				className={`chip${triggerClassName ? ` ${triggerClassName}` : ""}`}
 				title={triggerTitle}
 				onClick={() => onOpenChange(!open)}

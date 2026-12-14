@@ -29,7 +29,7 @@ writeFileSync(join(agent, "models.yml"), JSON.stringify({ providers: { fixture: 
 writeFileSync(join(agent, "config.yml"), "retry:\n  enabled: false\n");
 
 const question = { id: "u-quota", role: "user", content: [{ type: "text", text: "可以帮我全部提交到 github 吗" }], timestamp: 1 };
-// Shape the SDK stores for each failed native retry: an assistant message with
+// Each failed native retry can produce an assistant message with
 // no content blocks and the provider text in `errorMessage`.
 const quotaError = index => ({
 	id: `a-quota-${index}`,
@@ -78,7 +78,7 @@ try {
 	assert(live?.omp?.ready, "OMP became ready");
 	mkdirSync("tests/scratch", { recursive: true });
 
-	// Real end-to-end: ask, let the real SDK hit the 429, keep the reason visible.
+	// Ask through OMP and keep the local provider's 429 reason visible.
 	await input.fill("可以帮我全部提交到 github 吗");
 	await input.press("Enter");
 	const failure = page.locator(".msg-provider-error");
@@ -127,5 +127,6 @@ try {
 } finally {
 	await browser?.close(); await harness?.stop();
 	await new Promise(resolve => upstreamMock.close(resolve));
-	rmSync(root, { recursive: true, force: true });
+	// Windows can briefly keep OMP's extracted native module locked after exit.
+	rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }

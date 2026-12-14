@@ -1,3 +1,5 @@
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, existsSync, realpathSync } from "node:fs";
@@ -7,7 +9,7 @@ import { createServer } from "node:net";
 import WebSocket from "ws";
 import { testEnv } from "./lib/test-env.mjs";
 
-const base = mkdtempSync(join(tmpdir(), "pi-workspace-groups-"));
+const base = realpathSync(mkdtempSync(join(tmpdir(), "pi-workspace-groups-")));
 const projects = ["project-a", "project-b"].map((name) => join(base, name));
 for (const path of projects) mkdirSync(path);
 const probe = createServer();
@@ -15,7 +17,7 @@ await new Promise((r) => probe.listen(0, "127.0.0.1", r));
 const port = probe.address().port;
 await new Promise((r) => probe.close(r));
 assert(port >= 8900);
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: projects[0], PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: join(base, "agent"), PI_WEB_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
+const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: projects[0], ...profileEnv(join(base, "data")), PI_WEB_TOKEN: "" }, stdio: ["ignore", "pipe", "pipe"] });
 let logs = "";
 server.stdout.on("data", (data) => { logs += data; });
 server.stderr.on("data", (data) => { logs += data; });
@@ -45,14 +47,11 @@ try {
 	if (process.argv.includes("--browser")) {
 		const { chromium } = await import("playwright-core");
 		const { CHROME_PATH } = await import("./lib/chrome.mjs");
-		assert(CHROME_PATH, "Chrome unavailable");
 		browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 		const first = await browser.newPage();
 		await first.addInitScript(() => localStorage.setItem("pi-harness:project-workspace", "deleted-workspace"));
 		await first.goto(`http://127.0.0.1:${port}`);
 		await first.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
-		await first.locator(".setup-modal .modal-close").waitFor({ timeout: 2500 }).catch(() => {});
-		if (await first.locator(".setup-modal .modal-close").isVisible()) await first.locator(".setup-modal .modal-close").click();
 		await first.getByRole("button", { name: "新建 Workspace", exact: true }).first().click();
 		await first.getByRole("dialog", { name: "新建 Workspace" }).getByRole("textbox").waitFor();
 		await first.getByRole("button", { name: "取消", exact: true }).click();
@@ -81,14 +80,13 @@ try {
 	assert.deepEqual(disk.workspaces[0].paths, [projects[1]]);
 	console.log("PASS workspace protocol: shared catalog, conflict recovery, persisted membership, unchanged cwd");
 	if (process.argv.includes("--browser")) {
-		// Exercise the full-width 240px navigation before the compact/mobile cases below.
+		// Exercise the full-width 232px navigation before the compact/mobile cases below.
 		const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
+		page.setDefaultTimeout(10000);
 		const outgoing = [];
 		page.on("websocket", (socket) => socket.on("framesent", ({ payload }) => outgoing.push(JSON.parse(String(payload)))));
 		await page.goto(`http://127.0.0.1:${port}`);
 		await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
-		await page.locator(".setup-modal .modal-close").waitFor({ timeout: 2500 }).catch(() => {});
-		if (await page.locator(".setup-modal .modal-close").isVisible()) await page.locator(".setup-modal .modal-close").click();
 		const current = () => page.evaluate(() => document.querySelector(".compact-workspace-trigger > span")?.textContent ?? "");
 		const currentIs = (name) => page.waitForFunction((name) => document.querySelector(".compact-workspace-trigger > span")?.textContent === name, name);
 		await currentIs("Work");
@@ -106,13 +104,13 @@ try {
 		assert.equal(await page.locator(".workspace-list-row").count(), 1);
 		await page.keyboard.press("Escape");
 		assert.equal(await page.locator(".workspace-picker").count(), 0);
-		assert.equal(await page.locator(".drawer-left").evaluate(el => el.getBoundingClientRect().width), 240);
+		assert.equal(await page.locator(".drawer-left").evaluate(el => el.getBoundingClientRect().width), 232);
 		await page.locator(".project-panel-toggle").click();
 		await page.evaluate(() => document.activeElement?.blur());
 		await page.mouse.move(800, 400);
 		assert.equal(await page.locator(".drawer-left").evaluate(el => el.getBoundingClientRect().width), 56);
 		await page.mouse.move(24, 100);
-		assert.equal(await page.locator(".global-navigation").evaluate(el => el.getBoundingClientRect().width), 240);
+		assert.equal(await page.locator(".global-navigation").evaluate(el => el.getBoundingClientRect().width), 232);
 		assert.equal(await page.locator(".drawer-left").evaluate(el => el.getBoundingClientRect().width), 56);
 		await page.mouse.move(800, 400);
 		await page.locator(".project-panel-toggle").click();
@@ -121,34 +119,33 @@ try {
 		assert.equal(await page.locator(`.project-item[title="${projects[0]}"]`).count(), 0);
 		assert.equal(switches(), before);
 		const newChatCount = outgoing.filter((m) => m.type === "new_chat").length;
-		await page.locator(".global-new-chat").click();
-		await page.locator(".empty-state .welcome-paper").waitFor();
+		await page.keyboard.press("Control+n");
+		await page.locator(".inputbox textarea").waitFor();
 		assert.equal(outgoing.filter((m) => m.type === "new_chat").length, newChatCount + 1);
 		assert.equal(switches(), before, "new chat does not switch cwd when the current project is outside the selected Workspace");
 		assert.equal(await current(), "Work");
 		await page.reload();
 		await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
-		await page.locator(".setup-modal .modal-close").waitFor({ timeout: 2500 }).catch(() => {});
-		if (await page.locator(".setup-modal .modal-close").isVisible()) await page.locator(".setup-modal .modal-close").click();
 		await page.locator(`.project-item[title="${projects[1]}"]`).waitFor();
 		assert.equal(await current(), "Work");
-		await page.locator(".workspace-project-search").fill("missing");
-		assert.equal(await page.locator(".project-item").count(), 0);
-		await page.locator(".workspace-project-search").fill("");
+
 		await page.locator(".compact-workspace-trigger").click();
 		await page.locator(".workspace-list-row").hover();
 		await page.locator(".workspace-list-row .lp-menu-trigger").click();
 		await page.getByRole("menuitem", { name: "重命名", exact: true }).click();
+
+		await page.locator(".workspace-name-dialog").waitFor();
 		await page.getByRole("dialog").getByRole("textbox").fill("Engineering");
 		a.send({ type: "project_workspace_action", requestId: "remote-rename", revision: 2, action: { kind: "rename", id, name: "Remote name" } });
 		await currentIs("Remote name");
 		assert.equal(await page.getByRole("dialog").getByRole("textbox").inputValue(), "Engineering");
 		await page.getByRole("dialog").getByRole("button", { name: "重命名", exact: true }).click();
 		await currentIs("Engineering");
+		await page.locator(".workspace-name-dialog").waitFor({state:"detached"});
 		await page.locator(`.project-item[title="${projects[1]}"]`).click();
 		await page.locator(`.project-item.active[title="${projects[1]}"]`).waitFor();
 		assert.equal(switches(), before + 1);
-		await page.locator(`.lp-menu-zone[data-menu-key="proj:${projects[1]}"] .lp-menu-trigger`).click();
+		await page.locator(`.project-item.active[title="${projects[1]}"]`).click({ button: "right" });
 		assert.equal(await page.getByRole("menuitem", {name:"新对话", exact:true}).count(), 1);
 		await page.keyboard.press("Escape");
 		await page.screenshot({ path: join(tmpdir(), "pi-workspace-library.png") });
@@ -160,7 +157,7 @@ try {
 		await page.locator(".workspace-list-row").waitFor({ state: "detached" });
 
 		assert(existsSync(projects[1]));
-		assert.equal(await page.locator(".project-item, .session-item, .sidebar-new").count(), 0, "deleting the last workspace does not expose recent projects");
+		assert.equal(await page.locator(".project-item, .session-item, .panel-projects").count(), 0, "deleting the last workspace does not expose recent projects");
 		// Manage a group on a narrow viewport without closing the drawer.
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.keyboard.press("Escape");
@@ -172,7 +169,7 @@ try {
 		assert.equal(await page.locator(".drawer-left.open").count(), 1);
 		assert.equal(await page.locator(".project-item").count(), 0, "new workspaces start empty");
 		await page.locator(".lp-add-project").click();
-		await page.waitForFunction(path => document.querySelector(".fpk-path")?.textContent === path, projects[1]);
+		await page.waitForFunction(path => document.querySelector(".fpk-path")?.title === path, projects[1]);
 		assert.equal(outgoing.filter(m => m.type === "browse_dirs").at(-1).path, projects[1], "add project starts in the current project, not the system drive");
 		await page.locator(".fpk-modal-foot input").fill(join(base, "missing"));
 		await page.locator(".fpk-open-btn").click();
@@ -183,7 +180,7 @@ try {
 		assert.equal(await page.locator(".drawer-left.open").count(), 1);
 		assert.equal(switches(), before + 1);
 		const mobileNewChatCount = outgoing.filter((m) => m.type === "new_chat").length;
-		await page.locator(".global-new-chat").click();
+		await page.keyboard.press("Control+n");
 		await page.waitForFunction(() => document.querySelector(".drawer-left")?.inert);
 		assert.equal(outgoing.filter((m) => m.type === "new_chat").length, mobileNewChatCount + 1);
 		assert.equal(switches(), before + 1);
@@ -191,7 +188,7 @@ try {
 		await page.screenshot({ path: join(tmpdir(), "pi-53-workspaces-mobile.png") });
 		await page.setViewportSize({ width: 1400, height: 900 });
 		assert.equal(await page.locator(".design-workspace.left-collapsed").count(), 0, "chat starts with the global navigation expanded");
-		await page.getByRole("tab", { name: "终端", exact: true }).click();
+		await openWorkbenchView(page, "terminal");
 		await page.locator(".term-workspace-section").waitFor();
 		await page.locator(".design-workspace.left-collapsed").waitFor();
 		assert.equal(await page.locator(".design-workspace > .drawer-left").evaluate(element => Math.round(element.getBoundingClientRect().width)), 56);
@@ -219,6 +216,8 @@ try {
 		await page.locator(".fpk-modal-foot input").fill(projects[1]);
 		await page.locator(".fpk-open-btn").click();
 		await page.locator(`.term-project-row.active[title="${projects[1]}"]`).waitFor();
+		const firstTerminalId = outgoing.find(m => m.type === "terminal_create" && m.cwd === projects[0])?.terminalId;
+		assert(firstTerminalId);
 		await tabsFor(projects[0]).waitFor({ state: "detached" });
 		await tabsFor(projects[1]).first().waitFor();
 		assert.equal(await page.locator(".term-tab").count(), 1, "only this project's terminal is shown");
@@ -228,6 +227,7 @@ try {
 		assert.equal(outgoing.filter(m => m.type === "terminal_create").at(-1)?.cwd, projects[1]);
 		await page.locator(`.term-project-row[title="${projects[0]}"]`).click();
 		await tabsFor(projects[0]).waitFor();
+		assert.deepEqual([...new Set(outgoing.filter(m => m.type === "terminal_create" && m.cwd === projects[0]).map(m => m.terminalId))], [firstTerminalId], "restores the original project tab");
 		assert.equal(await tabsFor(projects[1]).count(), 0);
 		await page.locator('.term-xterm:not(.hidden) .xterm-helper-textarea').pressSequentially("pwd");
 		await page.keyboard.press("Enter");
@@ -239,9 +239,9 @@ try {
 		await page.keyboard.press("Enter");
 		await page.waitForFunction(path => document.querySelector('.term-xterm:not(.hidden)')?.textContent.includes(path), realpathSync(projects[1]));
 		await page.screenshot({ path: join(tmpdir(), "pi-terminal-workspace.png") });
-		await page.getByRole("tab", { name: "对话", exact: true }).click();
+		await openWorkbenchView(page, "chat");
 		await page.locator(".design-workspace:not(.left-collapsed)").waitFor();
-		await page.getByRole("tab", { name: "终端", exact: true }).click();
+		await openWorkbenchView(page, "terminal");
 		await page.locator(".design-workspace.left-collapsed").waitFor();
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.locator(".term-side-toggle").click();

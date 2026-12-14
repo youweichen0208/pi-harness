@@ -12,37 +12,19 @@
  *   READDIR/OPEN/READ/WRITE/CLOSE/MKDIR/REMOVE/RMDIR/RENAME
  */
 import { join } from "node:path";
-import { cpSync, existsSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+import { cpSync } from "node:fs";
 import { gzipSync } from "node:zlib";
+import { listenIsolated } from "./isolated-server.mjs";
 
 const SFTP = { READ: 1, WRITE: 2, APPEND: 4, CREAT: 8, TRUNC: 16, EXCL: 32 };
 
 /** ssh2 运行时依赖子集（离线拷贝用；cpu-features/nan 可选，缺省走纯 JS） */
 const SSH2_PKGS = ["ssh2", "asn1", "bcrypt-pbkdf", "safer-buffer", "tweetnacl"];
 
-/**
- * 给临时插件目录准备 ssh2 依赖：
- * 1. 离线优先——从本地构建目录（dev/plugins/vscode-editor/node_modules）拷贝；
- * 2. 本地没有（如 CI）→ 回退 npm install（需要网络）。
- */
-export function ensurePluginSsh2Dep(plugDst, devPlugDir) {
+// Stage the dependencies pinned by the repository lockfile, including in CI.
+export function ensurePluginSsh2Dep(plugDst) {
 	for (const pkg of SSH2_PKGS) {
-		const src = join(devPlugDir, "node_modules", pkg);
-		if (existsSync(src)) {
-			cpSync(src, join(plugDst, "node_modules", pkg), { recursive: true });
-		}
-	}
-	if (!existsSync(join(plugDst, "node_modules", "ssh2", "package.json"))) {
-		console.log("[mock-ssh] 本地无 ssh2 依赖，回退 npm install…");
-		execFileSync(
-			"npm",
-			["install", "--prefix", plugDst, "ssh2@latest", "--no-audit", "--no-fund"],
-			{ stdio: "inherit", timeout: 180_000, shell: process.platform === "win32" },
-		);
-	}
-	if (!existsSync(join(plugDst, "node_modules", "ssh2", "package.json"))) {
-		throw new Error("ssh2 依赖准备失败（拷贝与 npm install 均未成功）");
+		cpSync(join(import.meta.dirname, "../../node_modules", pkg), join(plugDst, "node_modules", pkg), { recursive: true });
 	}
 }
 
@@ -99,11 +81,11 @@ function tarFileEntry(name, content) {
  * @param {number} port 监听端口
  * @returns {Promise<{close(): void}>}
  */
-export async function startMockSsh(pluginDir, port, publicKeys = []) {
+export async function startMockSsh(pluginDir, port, publicKeys = [], onExec) {
 	const { createRequire } = await import("node:module");
-	const { generateKeyPairSync } = await import("node:crypto");
+	const { generateKeyPairSync, createHash } = await import("node:crypto");
 	const req = createRequire(join(pluginDir, "package.json"));
-	const { Server } = req("ssh2");
+	const { Server, utils } = req("ssh2");
 	// RSA PKCS#1 PEM（ed25519 只能导出 PKCS#8，ssh2 的 parseKey 不认）
 	const HOST_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
 		.privateKey.export({ type: "pkcs1", format: "pem" });
@@ -280,6 +262,7 @@ export async function startMockSsh(pluginDir, port, publicKeys = []) {
 						session.once("exec", (accept2, reject2, info) => {
 							const stream = accept2();
 							const cmd = info.command ?? "";
+							if (onExec) return onExec(cmd, stream);
 							// 模拟远端 tar -czf -（编辑器插件「下载文件夹到电脑」用）：内存文件系统 → ustar → gzip
 							const tarM = cmd.match(/^cd '(.*)' && tar -czf - '(.*)'$/);
 							if (tarM) {
@@ -314,12 +297,16 @@ export async function startMockSsh(pluginDir, port, publicKeys = []) {
 					});
 				});
 			});
-			srv.on("error", reject);
-			srv.listen(port, "127.0.0.1", () => resolve({
+			const ready = bound => resolve({
+				port: bound,
+				fingerprint: "SHA256:" + createHash("sha256").update(utils.parseKey(HOST_KEY).getPublicSSH()).digest("hex"),
 				close() {
 					try { srv.close(); } catch {}
 				},
-			}));
+			});
+			if (port === undefined) return void listenIsolated(srv).then(ready, reject);
+			srv.on("error", reject);
+			srv.listen(port, "127.0.0.1", () => ready(port));
 		} catch (err) {
 			reject(err);
 		}

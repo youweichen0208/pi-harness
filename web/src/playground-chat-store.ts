@@ -41,7 +41,7 @@ export function playgroundChatEvent(event: PlaygroundChatEvent) {
 		publish({ pending: undefined, ...(event.result.ok ? {} : { error: view.error ?? "pgChatUnconfirmed" }) });
 	}
 }
-export function openPlaygroundChat(model?: PlaygroundChatRequest["model"], thinking?: string) { opened = true; playgroundChatRequest("open", { model, thinking }); if (pending) playgroundChatRequest("receipt", { requestId: pending.id }); }
+export function openPlaygroundChat() { opened = true; playgroundChatRequest("open"); if (pending) playgroundChatRequest("receipt", { requestId: pending.id }); }
 export function editPlaygroundQuestion(draft: string) { sessionStorage.setItem(KEY, draft); publish({ draft }); }
 export function sendPlaygroundQuestion(context: PlaygroundChatRequest["context"]) {
 	if (!view.connected || view.pending || !view.state || view.state.running || !view.state.model || !view.state.models.some(m => m.provider === view.state!.model!.provider && m.id === view.state!.model!.id) || !view.draft.trim()) return;

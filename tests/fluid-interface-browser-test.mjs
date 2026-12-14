@@ -1,28 +1,25 @@
+import { profileEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {CHROME_PATH} from './lib/chrome.mjs';
-import {portUp} from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 import { contrastRatios } from "./lib/contrast.mjs";
-const port=9248, root=mkdtempSync(join(tmpdir(),'pi-fluid-'));
+const root=mkdtempSync(join(tmpdir(),'pi-fluid-'));
 const cwd=join(root,'pi-harness');mkdirSync(cwd);writeFileSync(join(cwd,'README.md'),'# Project\n');
 let server,browser;
 try {
-	assert.equal(await portUp(port),false);
-	server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:join(root,'data'),PI_CODING_AGENT_DIR:join(root,'agent')},stdio:'ignore'});
-	for(let i=0;i<100&&!await portUp(port);i++)await sleep(150);
-	assert(await portUp(port));
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, "data")) } });
+	const port = server.port;
 	browser=await chromium.launch({executablePath:CHROME_PATH});
 	mkdirSync('tests/scratch',{recursive:true});
 	const page=await browser.newPage({viewport:{width:1440,height:960},hasTouch:true});
 	const errors=[];page.on('pageerror',e=>errors.push(String(e)));
 	await page.goto(`http://localhost:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
+	page.setDefaultTimeout(9000);
 	await page.getByRole('button',{name:'新建 Workspace',exact:true}).first().click();
 	const workspaceDialog=page.getByRole('dialog',{name:'新建 Workspace',exact:true});
 	await workspaceDialog.getByRole('textbox').fill('Engineering');
@@ -33,12 +30,14 @@ try {
 	await page.locator('.fpk-open-btn').click();
 	await page.locator('.fpk-modal').waitFor({state:'detached'});
 	await page.locator('.project-item.active').waitFor();
+	await page.locator('.compact-workspace-trigger').click();
 	for(const theme of ['warm','mist','sage','oat','graphite']) {
 		await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.dataset.appearance=value==='graphite'?'dark':'light';},theme);
-		const results=await contrastRatios(page,'.workspace-project-search','::placeholder');
+		const results=await contrastRatios(page,'.workspace-picker input','::placeholder');
 		assert.equal(results.length,1);
 		assert(results[0].ratio>=4.5,`${theme} search placeholder: ${JSON.stringify(results[0])}`);
 	}
+	await page.keyboard.press('Escape');
 	await page.evaluate(()=>{document.documentElement.dataset.theme='warm';document.documentElement.dataset.appearance='light';});
 	const resize=page.locator('.resize-left');
 	const before=await page.locator('.panel-left').evaluate(el=>el.getBoundingClientRect().width);
@@ -52,8 +51,10 @@ try {
 	await page.evaluate(()=>document.documentElement.dataset.appearance='light');
 	await page.setViewportSize({width:390,height:844});
 	assert(await page.evaluate(()=>matchMedia('(pointer: coarse)').matches));
+	await page.waitForFunction(()=>document.querySelector('.drawer-left').inert);
+
 	for(const button of await page.locator('.topbar button:visible').all()) {
-		const box=await button.boundingBox();assert(box.width>=44&&box.height>=44,`touch target too small: ${await button.getAttribute('title')} ${JSON.stringify(box)}`);
+		const box=await button.boundingBox();assert(box.width>=44&&box.height>=44,`touch target too small: ${await button.evaluate(el=>el.title||el.textContent)} ${JSON.stringify(box)}`);
 	}
 	assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
 	const toggle=page.locator('.topbar .brand .panel-toggle');
@@ -62,7 +63,7 @@ try {
 	await toggle.click();
 	await page.waitForFunction(()=>Math.abs(document.querySelector('.drawer-left').getBoundingClientRect().x)<1);
 	assert.equal(await drawer.evaluate(el=>el.inert),false);
-	for(const button of [drawer.locator('.fluid-drawer-close'),drawer.locator('.global-new-chat')]) {
+	for(const button of [drawer.locator('.fluid-drawer-close'),drawer.locator('.compact-workspace-trigger')]) {
 		const box=await button.boundingBox();assert(box.width>=44&&box.height>=44,JSON.stringify(box));
 	}
 	assert(await drawer.locator('.fluid-drawer-close').evaluate(el=>el===document.activeElement));
@@ -102,9 +103,7 @@ try {
 	assert.equal(await drawer.evaluate(el=>getComputedStyle(el).backdropFilter),'none');
 	await drawer.locator('.fluid-drawer-close').click();
 	await page.waitForFunction(()=>document.querySelector('.drawer-left').inert);
-	await toggle.click();
-	await page.locator('.topbar-more .chip').click();
-	await page.getByRole('button',{name:'文件列表',exact:true}).click();
+	await page.locator('.workspace-files-toggle').click();
 	const files=page.locator('.drawer-right.open');
 	await files.waitFor();
 	assert(await files.locator('.fluid-drawer-grip > span:first-child').isVisible());
@@ -121,7 +120,7 @@ try {
 		const desktop=await browser.newPage({viewport:{width:1100,height:850}});
 		await desktop.addInitScript(platform=>{window.electronAPI={platform,windowAction(){},onWindowState(){return()=>{};}};},platform);
 		await desktop.goto(`http://localhost:${port}`);
-		await desktop.locator('.setup-modal .modal-close').click();
+		await desktop.locator('.topbar').waitFor();
 		const controls=desktop.locator('.desktop-window-controls');
 		if(platform==='win32') {
 			const c=await controls.boundingBox(), a=await desktop.locator('.topbar-actions').boundingBox();
@@ -132,4 +131,8 @@ try {
 		await desktop.close();
 	}
 	console.log('PASS fluid interface: Web light/dark, keyboard resize, pointer tracking, momentum, interruption, focus restoration, reduced motion, contrast and desktop shells');
-} finally { await browser?.close();server?.kill('SIGTERM');await sleep(300);rmSync(root,{recursive:true,force:true}); }
+} finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+}

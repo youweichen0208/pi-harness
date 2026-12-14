@@ -123,6 +123,18 @@ export function SessionTreeWorkbench({ state, connected, send }: { state: UiStat
 		request({ type: "tree_abort_summary", conversationId: current.conversationId, reqId: randomUuid() });
 	};
 	const disabled = !connected || waiting || state?.tree?.busy || state?.tree?.verifying || state?.tree?.externallyModified;
+	useEffect(() => {
+		const branch = (event: Event) => {
+			const current = stateRef.current;
+			const { conversationId, entryId } = (event as CustomEvent<{ conversationId: string; entryId: string }>).detail;
+			if (!current || current.conversationId !== conversationId || !entryId || disabled || current.isStreaming || current.wiki) return;
+			setWaiting(true);
+			setError("");
+			request({ type: "session_fork", conversationId, reqId: randomUuid(), entryId, position: "at" });
+		};
+		window.addEventListener("pi-tree-branch", branch);
+		return () => window.removeEventListener("pi-tree-branch", branch);
+	}, [disabled, request]);
 	const context = () => ({ conversationId: state?.conversationId ?? "", reqId: randomUuid() });
 	return <>
 		{open && <aside className="session-tree-panel" aria-label={t("treeTitle")}>

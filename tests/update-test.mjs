@@ -1,148 +1,52 @@
-/* Self-update E2E: the corner chip shows the running version, opening the
- * dropdown triggers a registry check and displays current/latest + status.
- * (The update itself runs in a visible terminal tab — not exercised here;
- * it would really run npm i -g.)
- * Run: npm run build && node update-test.mjs */
-import { CHROME_PATH } from "./lib/chrome.mjs";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync } from "node:fs";
+// The footer shows the running package. Check both registry outcomes through
+// the production WebSocket, without contacting npm or installing an update.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
-import { chromium } from "playwright-core";
-import { scrubHostEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { openBrowser } from "./lib/omp-browser.mjs";
 
-scrubHostEnv();
+const { version: current } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+const latest = (Number(current.split(".")[0]) + 1) + ".0.0";
+const latestPublishedAt = "2026-01-02T03:04:05.000Z";
+const registry = `const original = globalThis.fetch;
+let checks = 0;
+globalThis.fetch = (input, options) => {
+	if (String(input) !== "https://registry.npmjs.org/@youweichen%2fpi-harness") return original(input, options);
+	if (++checks > 1) return Promise.resolve(new Response(null, { status: 503 }));
+	return Promise.resolve(Response.json(${JSON.stringify({ "dist-tags": { latest }, time: { [latest]: latestPublishedAt } })}));
+};`;
 
-const PORT = 30000 + Math.floor(Math.random() * 10000);
-const base = mkdtempSync(join(tmpdir(), "piweb-update-"));
-mkdirSync(join(base, "work"), { recursive: true });
-process.env.PORT = String(PORT);
-process.env.PI_WEB_CWD = join(base, "work");
-process.env.PI_WEB_DATA_DIR = join(base, "data");
-
-const repoRoot = new URL("..", import.meta.url).pathname;
-const server = spawn(
-	process.execPath,
-	[join(repoRoot, "dist", "server", "index.js")],
-	{ stdio: ["ignore", "pipe", "pipe"], detached: true },
-);
-process.on("exit", () => {
-	try {
-		process.kill(-server.pid, "SIGKILL");
-	} catch {
-		/* gone */
-	}
-});
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let passed = 0;
-const check = (name, cond) => {
-	if (cond) {
-		passed++;
-		console.log(`  ✓ ${name}`);
-	} else {
-		console.log(`  ✗ FAIL: ${name}`);
-		process.exitCode = 1;
-	}
-};
-
-async function waitServer() {
-	for (let i = 0; i < 100; i++) {
-		try {
-			const r = await fetch(`http://localhost:${PORT}/`);
-			if (r.ok) return;
-		} catch {
-			/* not up yet */
-		}
-		await sleep(200);
-	}
-	throw new Error("server did not start");
+const root = await mkdtemp(join(tmpdir(), "pi-update-"));
+let harness, browser;
+try {
+	const cwd = join(root, "work");
+	await mkdir(cwd);
+	harness = await startIsolatedHarness({
+		env: { PI_WEB_CWD: cwd, PI_WEB_OMP_HOME: join(root, "home"), PI_WEB_DATA_DIR: join(root, "data") },
+		args: ["--import", "data:text/javascript," + encodeURIComponent(registry), "dist/server/index.js"],
+	});
+	browser = await openBrowser("http://127.0.0.1:" + harness.port);
+	const { page, wire } = browser;
+	const version = page.locator(".statusbar .status-version");
+	const result = after => wire.wait(() => wire.events.slice(after).find(m => m.type === "update_status"), "update status");
+	assert.deepEqual(await result(0), { type: "update_status", current, latest, latestPublishedAt, upToDate: false });
+	await version.waitFor();
+	assert.equal(await version.textContent(), "v" + current);
+	assert.equal(await version.getAttribute("title"), "pi-harness v" + current);
+	const before = wire.events.length;
+	await page.reload();
+	const failed = await result(before);
+	assert.equal(failed.current, current);
+	assert.equal(failed.latest, null);
+	assert.equal(failed.upToDate, false);
+	assert.match(failed.error, /HTTP 503/);
+	assert.equal(await version.textContent(), "v" + current);
+	assert.equal(wire.sent.filter(m => m.type === "check_update").length, 2);
+	console.log("PASS package version and update check on first connection and registry error on reload");
+} finally {
+	await browser?.close();
+	await harness?.stop();
+	await rm(root, { recursive: true, force: true });
 }
-
-async function main() {
-	await waitServer();
-	let pkgVersion = "0.0.0";
-	try {
-		pkgVersion = JSON.parse(
-			readFileSync(join(repoRoot, "package.json"), "utf8"),
-		).version;
-	} catch {
-		// keep the fallback — the chip assertion below will simply fail loudly
-	}
-	console.log(`package.json version: ${pkgVersion}`);
-
-	const browser = await chromium.launch({
-		executablePath:
-			CHROME_PATH,
-	});
-	const page = await browser.newPage({
-		viewport: { width: 1400, height: 900 },
-	});
-	const consoleErrors = [];
-	page.on("console", (m) => {
-		if (m.type() === "error") consoleErrors.push(m.text());
-	});
-	page.on("pageerror", (e) => consoleErrors.push(String(e)));
-
-	await page.goto(`http://localhost:${PORT}/`);
-	await page.waitForSelector(".topbar", { timeout: 60000 });
-
-	// -- corner chip shows the running version -------------------------------
-	await page.waitForFunction(
-		(v) =>
-			[...document.querySelectorAll(".topbar-actions .chip")].some((el) =>
-				el.textContent.includes(`v${v}`),
-			),
-		pkgVersion,
-		{ timeout: 20000 },
-	);
-	const chip = page.locator(".topbar-actions .dropdown", {
-		hasText: "v" + pkgVersion,
-	});
-	check("corner update chip shows v" + pkgVersion, (await chip.count()) > 0);
-
-	// -- open dropdown → registry check completes ----------------------------
-	await chip.locator("button.chip").click();
-	await page.waitForSelector(".dd-update", { timeout: 5000 });
-	await page.waitForFunction(
-		() => {
-			const rows = [...document.querySelectorAll(".dd-row")];
-			const latest = rows.find((r) =>
-				r.textContent.includes("最新版本"),
-			)?.textContent;
-			return latest && !latest.includes("检查中");
-		},
-		{ timeout: 20000 },
-	);
-	const rows = await page.locator(".dd-row").allTextContents();
-	const currentRow = rows.find((r) => r.includes("当前版本")) ?? "";
-	const latestRow = rows.find((r) => r.includes("最新版本")) ?? "";
-	check(
-		`current version row shows v${pkgVersion}`,
-		currentRow.includes(`v${pkgVersion}`),
-	);
-	check(
-		"latest version row resolved (version or error)",
-		/v\d+\.\d+\.\d+/.test(latestRow) || latestRow.includes("失败"),
-	);
-	const note = await page
-		.locator(".dd-note")
-		.first()
-		.textContent()
-		.catch(() => "");
-	check(
-		"status note shown (up-to-date / new version / error)",
-		note.includes("最新") || note.includes("失败") || note.includes("版本"),
-	);
-	check("no page errors", consoleErrors.length === 0);
-
-	await browser.close();
-	console.log(`\n${passed} checks passed`);
-	process.exit(process.exitCode ?? 0);
-}
-
-main().catch((e) => {
-	console.error("❌", e.message);
-	process.exit(1);
-});

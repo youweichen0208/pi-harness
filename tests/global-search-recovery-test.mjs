@@ -1,3 +1,4 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /** Isolated browser regression for global-search request ownership; no model calls. */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -12,7 +13,7 @@ const root = mkdtempSync(join(tmpdir(), "pi-global-search-recovery-"));
 let server, browser, socket;
 const requests = [], errors = [], reads = [];
 try {
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: join(root, "agent") } });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "agent") } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage();
 	page.setDefaultTimeout(10000);
@@ -27,7 +28,7 @@ try {
 		});
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
-			if (message.type === "snapshot") message.state.piConfigured = true;
+			if (message.type === "snapshot") message.state.omp = projectedOmp(message.state);
 			route.send(JSON.stringify(message));
 		});
 	});

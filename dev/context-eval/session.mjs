@@ -224,6 +224,23 @@ function questionPrompt(question, corpus, pdfMappings) {
 	].filter(Boolean).join("\n\n");
 }
 
+/** A late OMP log write can race removal of the temporary home. Cleanup must
+ * still close the relay and preserve the original timeout or model error. */
+export async function closeQuestion({ session, relay, directory }, failure) {
+	const errors = [];
+	for (const release of [
+		() => session?.transport.close(),
+		() => relay?.close(),
+		() => directory && rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+	]) {
+		try { await release(); } catch (error) { errors.push(error); }
+	}
+	if (!errors.length) return;
+	const cleanupError = new AggregateError(errors, "Evaluation cleanup failed");
+	if (!failure) throw cleanupError;
+	failure.cleanupError = cleanupError;
+}
+
 /** Isolated, read-only OMP run. Memory is sampled runner RSS, never the model/context service RSS. */
 export async function runQuestion(config, { arm, question, corpus, signal }) {
 	if (!["baseline", "openviking"].includes(arm)) throw new Error("Unknown evaluation arm");
@@ -242,6 +259,7 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 	const timeout = setTimeout(() => controller.abort(new Error("Evaluation question timed out")), config.timeoutMs ?? 120000);
 	let peakRss = process.memoryUsage().rss;
 	const memoryTimer = setInterval(() => { peakRss = Math.max(peakRss, process.memoryUsage().rss); }, 25);
+	let failure;
 	let directory;
 	let relay;
 	let session;
@@ -329,14 +347,12 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 		if (!parsed || typeof parsed.answer !== "string" || typeof parsed.insufficientEvidence !== "boolean" || !Array.isArray(parsed.evidence)) throw new Error("Model answer does not match the evaluation response schema");
 		return result;
 	} catch (error) {
-		const failure = error instanceof Error ? error : new Error("Evaluation interrupted");
+		failure = error instanceof Error ? error : new Error("Evaluation interrupted");
 		failure.result = resultSnapshot();
 		throw failure;
 	} finally {
 		clearTimeout(timeout); clearInterval(memoryTimer); signal?.removeEventListener("abort", abort);
 		controller.abort();
-		await session?.transport.close();
-		await relay?.close();
-		if (directory) await rm(directory, { recursive: true, force: true });
+		await closeQuestion({ session, relay, directory }, failure);
 	}
 }

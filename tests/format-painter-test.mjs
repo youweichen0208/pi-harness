@@ -1,26 +1,24 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:net';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { testEnv } from "./lib/test-env.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 
 // Format painter in the Notes editor: both hosts share RichMarkdownEditor, so the
 // behaviour proven here is the behaviour Wiki gets. The rules under test are the
 // documented rules: replacement, multi-block type copying and plain-text reset.
 const root = mkdtempSync(join(tmpdir(), 'format-painter-'));
-const probe = createServer(); await new Promise(r => probe.listen(0, '127.0.0.1', r)); const port = probe.address().port; await new Promise(r => probe.close(r)); assert(port >= 8900);
-const base = `http://127.0.0.1:${port}`, token = 'format-painter-test';
-let server, browser;
+const token = "format-painter-test";
+let server, browser, base;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const api = (path, method = 'GET', body) => fetch(`${base}${path}?token=${token}`, { method, headers: { 'Content-Type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
 async function until(fn) { for (let i = 0; i < 100; i++) { if (await fn()) return; await sleep(100); } throw Error('Condition timeout'); }
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: token, PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: ['ignore', 'pipe', 'pipe'] });
-	await until(async () => { try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; } });
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: token, PI_WEB_CWD: root, ...profileEnv(join(root, "data")) } });
+	base = `http://127.0.0.1:${server.port}`;
 
 	const note = (await (await api('/api/notes', 'POST', { title: 'Painter', body: '## Source heading\n\nPlain target one\n\nPlain target two\n', pinned: false })).json()).note;
 	const read = async () => (await (await api(`/api/notes/${note.id}`)).json()).note;
@@ -28,7 +26,7 @@ try {
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	const errors = []; page.on('pageerror', e => errors.push(e.message));
-	await page.goto(`${base}/?token=${token}`); await page.locator('.setup-modal .modal-close').click();
+	await page.goto(`${base}/?token=${token}`);
 	await page.getByRole('button', { name: '小记', exact: true }).click(); await page.locator('.note-list-item').first().click();
 	const editor = page.locator('.notes-editor .fp-rich-document');
 	await editor.waitFor();
@@ -110,7 +108,6 @@ try {
 	assert.equal(await painter.getAttribute('aria-pressed'), 'true', 'double click keeps painter armed after applying');
 	await page.keyboard.press('Escape');
 	await page.reload();
-	await page.locator(".setup-modal .modal-close").click();
 	await page.getByRole('button', { name: '小记', exact: true }).click(); await page.locator('.note-list-item').first().click();
 	await editor.waitFor();
 	assert.equal(await editor.locator('h2,strong,b').count(), 0, 'plain formatting survives reopening');
@@ -148,12 +145,13 @@ try {
 	if (await moreButton.getAttribute('aria-expanded') === 'false') await moreButton.click();
 	await until(async () => await tools.getByRole('button', { name: '格式刷', exact: true }).count() === 1);
 	// Put the caret in the empty block so the enablement check has something to judge.
-	await editor.locator('.rich-block > p, p').first().evaluate(el => {
-		el.closest('[contenteditable]')?.focus();
-		const range = document.createRange(); range.selectNodeContents(el); range.collapse(true);
+	await editor.evaluate(el => {
+		const block = el.querySelector('p') ?? el;
+		el.focus();
+		const range = document.createRange(); range.selectNodeContents(block); range.collapse(true);
 		getSelection().removeAllRanges(); getSelection().addRange(range);
-	}).catch(() => {});
-	await sleep(300);
+	});
+	assert(await editor.evaluate(el => el.contains(getSelection().anchorNode) && getSelection().isCollapsed));
 	const emptyPainter = tools.getByRole('button', { name: '格式刷', exact: true });
 	await until(async () => await emptyPainter.isDisabled());
 	assert.equal(await emptyPainter.isDisabled(), true, 'nothing to copy disables the painter');
@@ -162,4 +160,8 @@ try {
 	assert.deepEqual(errors, []);
 	mkdirSync('tests/scratch', { recursive: true }); await page.screenshot({ path: 'tests/scratch/format-painter-notes.png', fullPage: true });
 	console.log('PASS format painter: arm/disarm, Escape, bidirectional types, replace-not-merge, multi-block types, plain reset and reopen, clear, disabled reason');
-} finally { await browser?.close(); if (server?.exitCode === null) { server.kill('SIGTERM'); await Promise.race([new Promise(r => server.once('exit', r)), sleep(5000)]); if (server.exitCode === null) server.kill('SIGKILL'); } rmSync(root, { recursive: true, force: true }); }
+} finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true });
+}

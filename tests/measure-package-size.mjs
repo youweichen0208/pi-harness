@@ -1,8 +1,10 @@
 /** Measure build/package footprint; run after benchmarks to avoid disk contention. */
 import { execFileSync, spawnSync } from 'node:child_process';
-import { lstatSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, lstatSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
+import lock from '../runtime/omp-runtime.lock.json' with { type: 'json' };
+
 const visited = new Set();
 function size(path) {
 	if (visited.has(path) || !existsSync(path)) return 0;
@@ -24,7 +26,9 @@ const topProductionDirectories = paths.filter(path => /^(@[^/]+\/)?[^/]+$/.test(
 const app = 'release/mac-arm64/pi.app';
 const version = JSON.parse(readFileSync('package.json')).version;
 const installers = [`release/pi-${version}-mac-arm64.dmg`, `release/pi-${version}-mac-arm64.zip`].filter(existsSync).map(path => ({ path, bytes: lstatSync(path).size, sha256: createHash('sha256').update(readFileSync(path)).digest('hex') }));
-const output = { version, sdk: '1.0.4', node: process.version, timestamp: new Date().toISOString(), definition: 'logical file bytes, symlink bytes counted once by path; production dependency paths from npm ls --omit=dev --all, no fresh global install', npm: { compressedBytes: pack.size, unpackedBytes: pack.unpackedSize, fileCount: pack.entryCount }, productionDependencyBytes, dependencyTreeExitCode: dependencyTree.status, dependencyTreeDiagnostic: dependencyTree.stderr, webBuildBytes: measure('web/dist'), serverBuildBytes: measure('dist/server'), localMacApplicationBytes: existsSync(app) ? measure(app) : null, localMacAllocatedBytes: existsSync(app) ? Number(execFileSync('du', ['-sk', app], { encoding: 'utf8' }).trim().split(/\s+/)[0]) * 1024 : null, localMacAppProductionDependencyBytes: existsSync(app) ? measure(join(app, 'Contents/Resources/app/node_modules')) : null, installers };
+const output = { version, ompVersion: lock.version, node: process.version, timestamp: new Date().toISOString(), definition: 'logical file bytes, symlink bytes counted once by path; production dependency paths from npm ls --omit=dev --all, no fresh global install', npm: { compressedBytes: pack.size, unpackedBytes: pack.unpackedSize, fileCount: pack.entryCount }, productionDependencyBytes, dependencyTreeExitCode: dependencyTree.status, dependencyTreeDiagnostic: dependencyTree.stderr, webBuildBytes: measure('web/dist'), serverBuildBytes: measure('dist/server'), localMacApplicationBytes: existsSync(app) ? measure(app) : null, localMacAllocatedBytes: existsSync(app) ? Number(execFileSync('du', ['-sk', app], { encoding: 'utf8' }).trim().split(/\s+/)[0]) * 1024 : null, localMacAppProductionDependencyBytes: existsSync(app) ? measure(join(app, 'Contents/Resources/app/node_modules')) : null, installers };
 output.topProductionDirectories = topProductionDirectories;
-writeFileSync('docs/review-data/package-size.json', JSON.stringify(output, null, 2) + '\n');
+const outputDir = 'tests/scratch/review-data';
+mkdirSync(outputDir, { recursive: true });
+writeFileSync(join(outputDir, 'package-size.json'), JSON.stringify(output, null, 2) + '\n');
 console.log(JSON.stringify(output, null, 2));

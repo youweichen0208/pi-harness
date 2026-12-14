@@ -1,74 +1,82 @@
-/** Browser acceptance for the inline /reload result and stable composer. */
+/** Native plugin discovery and compatibility rendering for persisted SDK notices. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { chromium } from "playwright-core";
-import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
-import { testEnv } from "./lib/test-env.mjs";
+import { randomUUID } from "node:crypto";
+import { offlineCase } from "./lib/omp-suite.mjs";
+import { nonce, read } from "./lib/omp-case-utils.mjs";
 
-const PORT = 8999;
-const temp = mkdtempSync(join(tmpdir(), "piweb-reload-ui-"));
-const cwd = join(temp, "work");
-mkdirSync(cwd);
-let server;
-let browser;
-try {
-	assert(CHROME_PATH, "Chrome is required for the browser test");
-	assert.equal(await portUp(PORT), false);
-	server = spawn(process.execPath, ["dist/server/index.js"], {
-		env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(temp, "data"), PI_CODING_AGENT_DIR: join(temp, "agent") },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	let stderr = "";
-	server.stderr.on("data", (data) => { stderr += data; });
-	for (let i = 0; i < 80 && !(await portUp(PORT)); i++) await sleep(250);
-	assert(await portUp(PORT), stderr);
-	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
-	const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
-	await page.goto(`http://127.0.0.1:${PORT}`);
-	const setupClose = page.locator(".setup-modal .modal-close");
-	if (await setupClose.isVisible()) await setupClose.click();
-	const input = page.locator(".inputbox textarea");
-	await input.waitFor();
-	await page.waitForFunction(() => !document.querySelector(".inputbox textarea")?.disabled);
-	assert.equal(await page.locator(".composer-hint").count(), 0);
-	await input.focus();
-	assert.equal(await page.locator(".composer-hint").count(), 0);
+await offlineCase("reload-ui", async c => {
+	const stamp = nonce();
+	c.reply = body => JSON.stringify(body.messages).includes(stamp) ? stamp : read("skill://reload-probe");
+	const wire = await c.start({ lang: "zh" });
+	const { page } = c.browser;
+	const input = page.locator(".inputbar textarea");
+	const skill = page.locator(".slash-name", { hasText: "/skill:reload-probe" });
+	const hasSkill = commands => commands.some(command => command.source === "skill" && command.name === "skill:reload-probe");
+	const initial = await wire.wait(() => wire.events.findLast(e => e.type === "slash_commands")?.commands, "initial command inventory");
+	assert(initial.some(command => command.name === "reload-plugins" && command.source === "builtin"));
+	assert(!hasSkill(initial));
 	await input.fill("draft");
 	assert.equal(await page.locator(".composer-hint").count(), 0);
-	await input.fill("/reload ");
-	await input.press("Enter");
-	await page.locator(".reload-event-line", { hasText: "已重新加载" }).waitFor({ timeout: 20000 });
-	assert.match(await page.locator(".reload-event-line").textContent(), /扩展 \d+ · 技能 \d+ · 提示模板 \d+ · \d+\.\ds/);
-	assert.equal(await page.locator(".reload-command code").textContent(), "/reload");
-	assert.match(await page.locator(".reload-event").first().getAttribute("title"), /技能：/);
-	assert.equal(await page.locator(".notices .notice").count(), 0);
-	const extensionsDir = join(temp, "agent", "extensions");
-	mkdirSync(extensionsDir, { recursive: true });
-	writeFileSync(join(extensionsDir, "broken.ts"), "export default function broken( {\n");
-	await input.fill("/reload ");
-	await input.press("Enter");
-	const failed = page.locator(".reload-event.failed").last();
-	await failed.waitFor({ timeout: 20000 });
-	assert.match(await failed.locator(".reload-event-line").textContent(), /加载出错/);
-	if (await setupClose.isVisible()) await setupClose.click();
-	await failed.locator(".reload-errors summary").click();
-	assert.match(await failed.locator(".reload-errors").textContent(), /broken\.ts/);
+
+	async function reload(added) {
+		const before = wire.events.length, sent = wire.sent.length, requests = c.requests.length;
+		await input.fill("/reload-plugins ");
+		await input.press("Enter");
+		const prompt = await wire.wait(() => wire.sent.slice(sent).find(m => m.type === "prompt"), "reload from the composer");
+		assert.equal(prompt.text, "/reload-plugins");
+		const receipt = await wire.wait(() => wire.events.slice(before).find(e => e.type === "prompt_result" && e.requestId === prompt.requestId && e.receipt !== "processing"), "reload command receipt");
+		assert(receipt.ok && receipt.commandExecuted && receipt.attachmentsConsumed === false);
+		const notice = await wire.wait(() => wire.events.slice(before).find(e => e.type === "notice" && e.conversationId === wire.id && /Reloaded plugin skills/i.test(e.text)), "native plugin reload result");
+		assert.match(notice.text, /restart omp/i);
+		await page.getByText(notice.text, { exact: true }).first().waitFor();
+		await wire.wait(() => wire.events.slice(before).some(e => e.type === "slash_commands" && hasSkill(e.commands) === added), "updated command inventory without refresh", 5000);
+		assert(!wire.sent.slice(sent).some(m => m.type === "get_commands"), "the update must arrive without a manual request");
+		assert.equal(c.requests.length, requests, "native plugin reload is a local command");
+		assert.equal(await input.inputValue(), "");
+		await input.fill("/reload-pr");
+		if (added) await skill.waitFor();
+		else assert.equal(await skill.count(), 0);
+	}
+
+	const directory = join(c.profile, "skills", "reload-probe");
+	await mkdir(directory, { recursive: true });
+	await writeFile(join(directory, "SKILL.md"), `---
+name: reload-probe
+description: Temporary reload probe
+---
+Reply with exactly ${stamp}.`);
+	await reload(true);
+	const answer = await wire.turn("/skill:reload-probe Verify the instruction.", { browser: c.browser });
+	assert.equal(answer.trim(), stamp);
+	assert(c.requests.some(request => JSON.stringify(request.messages).includes(stamp)));
+	await page.locator(".msg-assistant .msg-text", { hasText: stamp }).waitFor();
+	await rm(directory, { recursive: true });
+	await reload(false);
+	c.evidence.push("native reload notice, browser autocomplete add and remove, refreshed skill execution");
+
+	// Stored legacy events remain readable. The current OMP command emits a notice.
+	const prior = { type: "reload_status", phase: "done", conversationId: wire.id, timestamp: Date.now(),
+		extensions: 1, skills: 2, prompts: 0, durationMs: 1700,
+		resources: { extensions: ["demo"], skills: ["a", "b"], prompts: [] } };
+	await page.evaluate(events => sessionStorage.setItem("pi-harness:reload-events", JSON.stringify(events)), [
+		{ ...prior, requestId: randomUUID() },
+		{ ...prior, requestId: randomUUID(), errors: [{ path: "broken.ts", message: "Invalid extension" }] },
+		{ ...prior, requestId: randomUUID(), conversationId: randomUUID() },
+	]);
 	await page.reload();
-	await page.locator(".reload-event.failed").waitFor({ timeout: 20000 });
-	assert.match(await page.locator(".reload-event.failed .reload-errors").textContent(), /broken\.ts/);
-	if (await setupClose.isVisible()) await setupClose.click();
-	await page.screenshot({ path: join(temp, "reload-desktop.png") });
+	const done = page.locator(".reload-event:not(.failed)");
+	await done.waitFor();
+	assert.equal(await page.locator(".reload-event").count(), 2);
+	assert.equal(await done.locator(".reload-command code").textContent(), "/reload");
+	assert.match(await done.locator(".reload-event-line").textContent(), /已重新加载.*扩展 1 · 技能 2 · 提示模板 0 · 1\.7s/);
+	assert.match(await done.getAttribute("title"), /技能：a, b/);
+	const failed = page.locator(".reload-event.failed");
+	assert.match(await failed.locator(".reload-event-line").textContent(), /加载出错/);
+	await failed.locator(".reload-errors summary").click();
+	assert.match(await failed.locator(".reload-errors").innerText(), /broken\.ts[\s\S]*Invalid extension/);
 	await page.setViewportSize({ width: 390, height: 780 });
-	await page.waitForTimeout(350);
-	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), "mobile overflow");
-	await page.screenshot({ path: join(temp, "reload-mobile.png") });
-	console.log(`PASS inline reload, composer hint, mobile layout; screenshots: ${temp}`);
-} finally {
-	await browser?.close();
-	server?.kill("SIGTERM");
-}
+	await page.waitForFunction(() => innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth + 1);
+	c.evidence.push("session-scoped legacy reload summaries, failure details and mobile width");
+}, { browser: true });

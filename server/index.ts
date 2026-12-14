@@ -1,6 +1,7 @@
 import { ompVersion } from "#omp-runtime";
 import { OmpWorkbench } from "./omp/workbench.js";
 import { ClientStateStore } from "./client-state.js";
+import { clientIdleMsFromEnv } from "./client-eviction.js";
 import { configureRemoteConnections } from "./remote-context.js";
 import { installRemoteRoutes } from "./remote-routes.js";
 import { scmOperation } from "./scm-operation.js";
@@ -221,12 +222,12 @@ app.post("/api/markdown-image", (req, res) => {
  */
 app.get(["/api/tool-output", "/api/tool-output-list"], async (req, res) => {
 	if (!originAllowed(req)) { res.sendStatus(403); return; }
-	const { clientId, conversationId, toolCallId, outputId } = req.query;
-	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof toolCallId !== "string") { res.sendStatus(400); return; }
+	const { clientId, conversationId, toolCallId, resultId, outputId } = req.query;
+	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof toolCallId !== "string" || resultId !== undefined && typeof resultId !== "string") { res.sendStatus(400); return; }
 	const client = workspaceClient(clientId);
 	if (!client || client.conversationId !== conversationId) { res.sendStatus(403); return; }
 	try {
-		const output = await client.toolOutput(conversationId, toolCallId);
+		const output = await client.toolOutput(conversationId, toolCallId, resultId);
 		if (client.conversationId !== conversationId) { res.sendStatus(409); return; }
 		res.setHeader("Cache-Control", "no-store");
 		if (req.path.endsWith("-list")) res.json([{ id: "text", name: "tool-output.txt", default: true }]);
@@ -490,14 +491,26 @@ const service = {
 };
 
 const ompClients = new Map<string, OmpWorkbench>();
+// An evicted workbench owns its sessions until the old RPC processes exit.
+// Only reconnects for the same client need to wait for that shutdown.
+const closingClients = new Map<string, Promise<void>>();
+let shuttingDown = false;
 const ompPreferences = new ClientStateStore(join(DATA_DIR, "client-state.json"));
+const clientIdleMs = clientIdleMsFromEnv(process.env.PI_WEB_CLIENT_IDLE_MINUTES);
 const ompReaper = setInterval(() => {
-	for (const client of ompClients.values()) void client.reapIdle().catch(() => {});
-	for (const [id, client] of ompClients) if (client.evictable) {
+	const now = Date.now();
+	for (const [id, client] of ompClients) {
+		if (!client.evictable(now, clientIdleMs)) {
+			void client.reapIdle().catch(() => {});
+			continue;
+		}
 		ompClients.delete(id);
-		void client.close().catch(error => console.error("OMP client shutdown failed:", error.message));
+		const closing = client.close()
+			.catch(error => console.error("OMP client shutdown failed:", error.message))
+			.finally(() => closingClients.delete(id));
+		closingClients.set(id, closing);
 	}
-}, 60_000);
+}, clientIdleMs > 0 ? Math.min(60_000, Math.max(1000, clientIdleMs)) : 60_000);
 ompReaper.unref();
 const workspaceClient = (id: string) => ompClients.get(id);
 
@@ -746,7 +759,7 @@ wss.on("connection", (ws) => {
 
 			}
 		const omp = ompClients.get(clientId);
-		if (omp) void omp.handle(msg);
+		if (omp) void omp.handle(msg, send);
 		else pending.push(msg);
 	};
 
@@ -770,6 +783,9 @@ wss.on("connection", (ws) => {
 			if (clientId && clientId !== cid) { ws.close(4400, "client identity changed"); return; }
 			clientId = cid;
 			const attach = async () => {
+				const closing = closingClients.get(cid);
+				if (closing) await closing;
+				if (closed || shuttingDown || ws.readyState !== WebSocket.OPEN) return;
 				let client = ompClients.get(cid);
 				if (!client) {
 					if (service.quiesceInfo().quiesced) throw new QuiesceRejectedError("service paused");
@@ -792,7 +808,7 @@ wss.on("connection", (ws) => {
 			};
 			void attach()
 				.then((cs) => {
-					if (closed) return;
+					if (!cs || closed) return;
 					detachNodes?.();
 					detachNodes = nodeWorkbench.attach(cid, send);
 					send({
@@ -907,12 +923,12 @@ scheduleUploadCleanup();
 // CLI uses, so `pi-harness server status|quiesce|unquiesce` just works.
 const stopControl = startControlServer({ service, dataDir: DATA_DIR, port: PORT });
 
-let shuttingDown = false;
 async function shutdown(): Promise<void> {
 	if (shuttingDown) return;
 	shuttingDown = true;
 	console.log("\nshutting down…");
 	clearInterval(heartbeatTimer);
+	clearInterval(ompReaper);
 	stopControl();
 	await closeNotebooks();
 	await playgroundChat.close();
@@ -932,8 +948,7 @@ async function shutdown(): Promise<void> {
 		}
 	}
 
-	clearInterval(ompReaper);
-	await Promise.allSettled([...ompClients.values()].map(client => client.close()));
+	await Promise.allSettled([...closingClients.values(), ...[...ompClients.values()].map(client => client.close())]);
 	wss.close();
 	httpServer.close();
 	process.exit(0);

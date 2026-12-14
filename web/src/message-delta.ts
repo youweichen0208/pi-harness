@@ -51,13 +51,22 @@ export function applyMessageDelta<S extends MessageDeltaUiState>(
 	const tokens =
 		msg.usage !== null ? { ...prevTokens, ...msg.usage } : prevTokens;
 	const stats = tokens === prevTokens ? ui.stats : { ...ui.stats, tokens };
-	const call = ame.toolCall ?? ame.commandCall;
+	if (ame.finalBlock && ame.contentIndex !== undefined) {
+		const previous = ui.streamingMessage?.id === msg.messageId ? ui.streamingMessage : undefined;
+		const content = [...previous?.content ?? []];
+		const final = ame.finalBlock;
+		content[Math.min(ame.contentIndex, content.length)] = final.type === "thinking" ? { ...final, ended: true } : final;
+		return { ...ui, stats, streamingMessage: { ...previous, id: msg.messageId, role: "assistant", content } };
+	}
+	const call = ame.toolCall;
 	if (call) {
 		const previous = ui.streamingMessage?.id === msg.messageId ? ui.streamingMessage : undefined;
 		const content = [...previous?.content ?? []];
-		const index = content.findIndex(block => block.type === "toolCall" && "id" in block && block.id === call.id);
-		if (index < 0) content.push(call);
-		else content[index] = call;
+		// A provider may reuse a provisional ID for two blocks. OMP
+		// disambiguates them at dispatch. Until then the mapped slot wins.
+		const index = ame.contentIndex ?? content.findIndex(block => block.type === "toolCall" && "id" in block && block.id === call.id);
+		if (content[index]?.type === "toolCall") content[index] = call;
+		else content.splice(ame.contentIndex ?? content.length, 0, call);
 		return { ...ui, stats, streamingMessage: { ...previous, id: msg.messageId, role: "assistant", content } };
 	}
 	if (ame.type === "thinking_end" && ame.contentIndex !== undefined && ui.streamingMessage?.id === msg.messageId) {

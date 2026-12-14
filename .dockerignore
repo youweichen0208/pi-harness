@@ -24,7 +24,6 @@ Claude outputs/
 # Docker build only needs package files, server/, web/, and tsconfig.server.json
 tests/
 dev/
-docs/
 electron/
 build/
 deploy/

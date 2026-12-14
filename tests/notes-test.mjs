@@ -1,27 +1,19 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
-import { testEnv } from "./lib/test-env.mjs";
 const root = mkdtempSync(join(tmpdir(), "pi-notes-api-"));
-const probe = createServer();
-await new Promise(resolve => probe.listen(0, "127.0.0.1", resolve));
-const port = probe.address().port;
-await new Promise(resolve => probe.close(resolve));
-assert(port >= 8900);
-const base = `http://127.0.0.1:${port}`;
 const token = "notes-test-only";
-let server, browser, logs = "";
+let server, browser, base;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function start() {
-	server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: token, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: join(root, "agent"), PI_WEB_CWD: root }, stdio: ["ignore", "pipe", "pipe"] });
-	server.stdout.on("data", data => { logs += data; }); server.stderr.on("data", data => { logs += data; });
-	for (let i = 0; i < 150; i++) { try { if ((await fetch(`${base}/api/health`)).ok) return; } catch {} if (server.exitCode !== null) break; await sleep(100); }
-	throw new Error(logs);
+	server = await startIsolatedHarness({ env: {
+		PI_WEB_TOKEN: token, PI_WEB_CWD: root, ...profileEnv(join(root, "data")),
+	} });
+	base = "http://127.0.0.1:" + server.port;
 }
-async function stop() { if (server?.exitCode === null) { server.kill("SIGTERM"); await Promise.race([new Promise(resolve => server.once("exit", resolve)), sleep(5000)]); if (server.exitCode === null) { server.kill("SIGKILL"); await new Promise(resolve => server.once("exit", resolve)); } } }
 async function api(path = "", method = "GET", body, headers = {}) { return fetch(`${base}/api/notes${path}${path.includes("?") ? "&" : "?"}token=${token}`, { method, headers: { "Content-Type": "application/json", ...headers }, body: body ? JSON.stringify(body) : undefined }); }
 async function until(test) { for (let i = 0; i < 100; i++) { if (await test()) return; await sleep(100); } throw new Error("Condition timeout"); }
 async function sourceEditor(page) {
@@ -40,7 +32,7 @@ try {
 	const responses = await Promise.all([api(`/${note.id}`, "PUT", update), api(`/${note.id}`, "PUT", update)]);
 	assert.deepEqual(responses.map(r => r.status).sort(), [200, 409]);
 	assert.equal((await api(`/${note.id}`, "DELETE", { version: 1 })).status, 409);
-	await stop(); await start();
+	await server.stop(); await start();
 	assert.equal((await (await api(`/${note.id}`)).json()).note.body, "retained");
 	assert.equal((await api(`/${note.id}`, "DELETE", { version: 2 })).status, 200);
 	console.log("PASS notes API: auth, origin, validation, search, concurrent conflict, restart and deletion");
@@ -53,7 +45,6 @@ try {
 		const outgoing = [];
 		page.on("websocket", socket => socket.on("framesent", ({ payload }) => outgoing.push(JSON.parse(String(payload)))));
 		await page.goto(`${base}/?token=${token}`);
-		await page.locator(".setup-modal .modal-close").click();
 		const chatInput = page.locator(".inputbox textarea");
 		await chatInput.fill("chat draft survives notes");
 		await page.getByRole("button", { name: "小记", exact: true }).click();
@@ -74,7 +65,6 @@ try {
 		const saved = (await (await api()).json()).notes[0];
 		const second = await context.newPage();
 		await second.goto(`${base}/?token=${token}`);
-		await second.locator(".setup-modal .modal-close").click();
 		await second.getByRole("button", { name: "小记", exact: true }).click();
 		await second.locator(".note-list-item").first().click();
 		await second.getByLabel("小记标题", { exact: true }).fill("Remote winner");
@@ -109,17 +99,18 @@ try {
 		await page.getByLabel("搜索标题与正文", { exact: true }).fill("not present");
 		await page.getByText("没有找到匹配的小记", { exact: true }).waitFor();
 		await page.getByLabel("搜索标题与正文", { exact: true }).fill("");
-		assert.equal(await page.locator(".global-navigation").evaluate(el => Math.round(el.getBoundingClientRect().width)), 240);
+		assert.equal(await page.locator(".global-navigation").evaluate(el => Math.round(el.getBoundingClientRect().width)), 232);
 		assert.equal(await page.locator(".global-navigation .workspace-directory").count(), 1);
-		await page.getByRole("button", { name: "展开或收起目录" }).click();
+		await page.locator(".project-panel-toggle").click();
 		await page.evaluate(() => document.activeElement?.blur());
 		await page.mouse.move(800, 400);
-		assert.equal(await page.locator(".workspace-directory").isVisible(), false);
-		await page.getByRole("button", { name: "展开或收起目录" }).click();
-		assert.equal(await page.locator(".workspace-directory").isVisible(), true);
+		await page.locator(".workspace-directory").waitFor({ state: "hidden" });
+		assert.equal(await page.locator(".drawer-left").evaluate(el => el.getBoundingClientRect().width), 56);
+		await page.locator(".project-panel-toggle").click();
+		await page.locator(".workspace-directory").waitFor();
 		await page.screenshot({ path: join(tmpdir(), "pi-notes-desktop.png") });
 		await page.evaluate(() => { localStorage.setItem("pi-harness:theme", "graphite"); window.dispatchEvent(new StorageEvent("storage", { key: "pi-harness:theme" })); });
-		assert.equal(await page.locator("html").getAttribute("data-appearance"), "dark");
+		await page.locator('html[data-appearance="dark"]').waitFor({ state: "attached" });
 		await page.screenshot({ path: join(tmpdir(), "pi-notes-dark.png") });
 		page.once("dialog", dialog => dialog.accept());
 		await page.getByRole("button", { name: "删除小记", exact: true }).click();
@@ -128,9 +119,10 @@ try {
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.locator(".project-panel-toggle").click();
 		await page.waitForFunction(() => Math.abs(document.querySelector(".drawer-left.open")?.getBoundingClientRect().x ?? -1000) < 1);
+		assert.equal(await page.locator(".drawer-left.open").evaluate(el => el.getBoundingClientRect().width), 240);
 		await page.screenshot({ path: join(tmpdir(), "pi-notes-mobile.png") });
 		assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
 		assert.equal(outgoing.filter(message => ["prompt", "new_chat", "set_cwd"].includes(message.type)).length, 0, "notes never create agent work or change cwd");
 		console.log("PASS notes browser: autosave, task checkbox, pins, chat draft, conflict copy, offline retry, leave protection, search and responsive layout");
 	}
-} finally { await browser?.close(); await stop(); rmSync(root, { recursive: true, force: true }); }
+} finally { await browser?.close(); await server?.stop(); rmSync(root, { recursive: true, force: true, maxRetries: 10 }); }

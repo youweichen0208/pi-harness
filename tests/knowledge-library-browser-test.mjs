@@ -1,22 +1,17 @@
 /** Main-chat document dialogs and configured knowledge-library windows, zero external tokens. */
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
+import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9396;
-assert.equal(await portUp(port), false, "isolated port must be free");
-assert.equal(await portUp(port + 1), false);
 const base = realpathSync(mkdtempSync(join(tmpdir(), "doc-evidence-")));
-const cwd = join(base, "workspace"), agent = join(base, "agent");
-mkdirSync(agent); mkdirSync(join(cwd, "knowledge/evidence/source"), { recursive: true });
+const cwd = join(base, "workspace");
+mkdirSync(join(cwd, "knowledge/evidence/source"), { recursive: true });
 writeFileSync(join(cwd, "README.md"), "# Knowledge entry\n\nSelected exact passage.\n\n[Other](./other.md)\n\n" + Array.from({length: 80}, (_, i) => `Paragraph ${i}.\n\n`).join(""));
 writeFileSync(join(cwd, "knowledge/manifest.json"), JSON.stringify({ kind: "pi-harness-knowledge", version: 1, evidenceDirectory: "evidence" }));
 const rawPath = join(cwd, "knowledge/evidence/source/original.md"), raw = "# Archived evidence\n\n原始文件内容应保持不变。\n";
@@ -32,23 +27,23 @@ const mock = createServer(async (req, res) => {
 	for (const [delta, finish_reason] of [[{role: "assistant", content: Array.from({length: 50}, (_, i) => `Reply paragraph ${i}.\n\n`).join("")}, null], [{}, "stop"]]) res.write(`data: ${JSON.stringify({id: "local", object: "chat.completion.chunk", choices: [{index: 0, delta, finish_reason}]})}\n\n`);
 	res.end("data: [DONE]\n\n");
 });
-await new Promise(r => mock.listen(port + 1, "127.0.0.1", r));
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${port + 1}`, apiKey: "unused", models: [{ id: "unused", name: "Unused local model", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "unused" }));
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "unused" } }));
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: agent }, stdio: ["ignore", "pipe", "pipe"] });
-
-let log = "", browser;
-server.stdout.on("data", data => { log += data; }); server.stderr.on("data", data => { log += data; });
+let server, browser;
 try {
-	for (let i = 0; i < 150 && !await portUp(port); i++) { assert.equal(server.exitCode, null, log); await new Promise(r => setTimeout(r, 100)); }
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	const port = await listenIsolated(mock);
+	const models = { providers: { fixture: {
+		api: "openai-completions", baseUrl: `http://127.0.0.1:${port}`, apiKey: "unused",
+		models: [{ id: "unused", name: "Unused local model", reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+	} } };
+	server = await startIsolatedHarness({ env: {
+		PI_WEB_CWD: cwd, ...profileEnv(join(base, "data"), { entries: ["chat", "wiki"], models }),
+	} });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
 	const errors = [], sent = [];
 	page.on("pageerror", e => errors.push(e.message));
 	page.on("websocket", ws => ws.on("framesent", ({ payload }) => sent.push(JSON.parse(String(payload)))));
-	await page.goto(`http://127.0.0.1:${port}`);
+	await page.goto(`http://127.0.0.1:${server.port}`);
 	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	await page.locator(".inputbar textarea").fill("keep my draft");
 	await page.locator(".file-name", { hasText: "README.md" }).first().click();
@@ -60,9 +55,9 @@ try {
 	assert.equal(await dialog.locator(".inputbar").count(), 1);
 	await editor.evaluate(el => { el.focus(); const range = document.createRange(); range.selectNodeContents(el); range.collapse(false); const selection = getSelection(); selection.removeAllRanges(); selection.addRange(range); });
 	await page.keyboard.type(" Auto saved text.");
-	await page.waitForFunction(() => document.querySelector(".fp-save-state.saved"), { }, { timeout: 1500 }).catch(() => {});
 	for (let i=0;i<80 && !readFileSync(join(cwd,"README.md"),"utf8").includes("Auto saved text.");i++) await new Promise(r=>setTimeout(r,100));
 	assert(readFileSync(join(cwd,"README.md"),"utf8").includes("Auto saved text."), "idle edits save to disk");
+	await dialog.locator(".fp-header-status", { hasText: "已保存" }).waitFor();
 	await dialog.locator(".inputbar textarea").fill("update the current document");
 	await dialog.locator(".inputbar textarea").press("Enter");
 	for(let i=0;i<80&&!sent.some(m=>m.type==="prompt");i++) await new Promise(r=>setTimeout(r,100));
@@ -112,6 +107,18 @@ try {
 	const again=page.waitForEvent("popup");await page.getByRole("button",{name:"知识库",exact:true}).click();const restored=await again;
 	await restored.locator(".wiki-prose .fp-rich-document").waitFor();
 	assert.equal(new URL(restored.url()).searchParams.get("doc"),"README.md");
+	// A failed switch must not clear the last confirmed document binding.
+	const before = restored.url();
+	await restored.getByRole("button", { name: "更换知识库文件夹", exact: true }).click();
+	const invalid = restored.getByRole("dialog", { name: "更换知识库文件夹", exact: true });
+	await invalid.locator("input").fill(join(base, "nonexistent-library"));
+	await invalid.getByRole("button", { name: "更换知识库文件夹", exact: true }).click();
+	await invalid.getByRole("alert").waitFor();
+	await invalid.getByTitle("取消", { exact: true }).click();
+	await invalid.waitFor({ state: "detached" });
+	assert.equal(restored.url(), before);
+	await restored.locator(".wiki-prose .fp-rich-document", { hasText: "Auto saved text." }).waitFor({ timeout: 6000 });
+	assert.equal(JSON.parse(readFileSync(join(base, "data/knowledge-library.json"), "utf8")).path, "README.md");
 	const second = join(base, "second-library"); mkdirSync(second); writeFileSync(join(second,"B.md"),"# Library B\n");
 	await restored.getByRole("button",{name:"更换知识库文件夹",exact:true}).click();
 	const change=restored.getByRole("dialog",{name:"更换知识库文件夹"});await change.locator("input").fill(second);
@@ -126,5 +133,16 @@ try {
 	assert.equal(sent.filter(m=>m.type==="set_cwd").length,0,"library never changes main workspace");
 	assert.deepEqual(errors,[]);
 	console.log("knowledge-library-browser: PASS");
-} catch(error) { console.error(log.slice(-6000)); throw error; }
-finally { releaseReply(); await browser?.close(); server.kill("SIGTERM"); await Promise.race([once(server,"exit"),new Promise(r=>setTimeout(r,5000))]); if(server.exitCode===null)server.kill("SIGKILL"); mock.closeAllConnections?.(); await new Promise(r=>mock.close(r)); rmSync(base,{recursive:true,force:true}); }
+} catch (error) {
+	if (server) console.error(server.logs.slice(-6000));
+	throw error;
+} finally {
+	releaseReply();
+	try { await browser?.close(); }
+	finally {
+		await server?.stop();
+		mock.closeAllConnections();
+		if (mock.listening) await new Promise(r => mock.close(r));
+		rmSync(base, { recursive: true, force: true });
+	}
+}

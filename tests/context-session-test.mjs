@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, rm, symlink, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { runQuestion } from "../dev/context-eval/session.mjs";
+import { closeQuestion, runQuestion } from "../dev/context-eval/session.mjs";
 import { snapshotSources } from "../dev/context-eval/corpus.mjs";
 
 const finalAnswer = JSON.stringify({ answer: "The retry limit is three.", insufficientEvidence: false, evidence: [{ sourceId: "demo", path: "note.md", lineStart: 1, lineEnd: 1, quote: "Retry limit: 3." }] });
@@ -107,6 +107,23 @@ test("allowlisted internal symlinks are materialized as verified file copies", a
 		assert.equal(result.toolCalls[0].isError, false);
 		assert.match(model.requests[1].messages.find(message => message.role === "tool").content, /Retry limit: 3/);
 	} finally { await model.close(); await source.close(); }
+});
+
+test("cleanup attempts every release and preserves the original evaluation failure", async t => {
+	const directory = await mkdtemp(join(tmpdir(), "context-release-test-"));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	await writeFile(join(directory, "marker"), "temporary");
+	const timeout = new Error("Evaluation question timed out");
+	const cleanupError = new Error("transport close");
+	const session = { transport: { async close() { throw cleanupError; } } };
+	let closed = false;
+	const relay = { async close() { closed = true; } };
+	await closeQuestion({ session, relay, directory }, timeout);
+	assert.equal(timeout.message, "Evaluation question timed out");
+	assert.deepEqual(timeout.cleanupError.errors, [cleanupError]);
+	assert(closed);
+	await assert.rejects(realpath(directory), { code: "ENOENT" });
+	await assert.rejects(closeQuestion({ session }), { name: "AggregateError" });
 });
 
 test("invalid JSON, timeouts, and non-loopback model endpoints fail the sample", async () => {

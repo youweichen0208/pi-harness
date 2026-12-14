@@ -1,3 +1,5 @@
+import { profileEnv } from "./lib/omp-profile.mjs";
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 /* Source-control (Git) panel E2E test.
  * Boots the compiled server against a throwaway git repo and drives the real
  * browser UI: status list, per-file diff, commit through the terminal bridge,
@@ -22,7 +24,7 @@ const workdir = mkdtempSync(join(tmpdir(), "piweb-scm-"));
 const repo = join(workdir, "repo");
 const dataDir = join(workdir, "data");
 process.env.PI_WEB_CWD = repo; // the workspace the panel inspects
-process.env.PI_WEB_DATA_DIR = dataDir;
+Object.assign(process.env, profileEnv(dataDir));
 const CHROME = CHROME_PATH;
 
 // ---- set up a throwaway git repo with a modification + an untracked file ----
@@ -141,15 +143,11 @@ async function main() {
 	await page.waitForSelector(".topbar", { timeout: 20000 });
 	await sleep(800);
 
-	// Dismiss the pi-setup modal if it shows (fresh env may not have agent config).
-	const skipBtn = page.locator("button:has-text('跳过'), button:has-text('Skip')").first();
-	if (await skipBtn.isVisible().catch(() => false)) {
-		await skipBtn.click();
-		await sleep(300);
-	}
+	await page.locator(".unified-nav").waitFor();
+	page.setDefaultTimeout(8500);
 
 	// -- open the Git view ----------------------------------------------------
-	await page.click('.view-switch button:has-text("Git")');
+	await openWorkbenchView(page, "git");
 	await page.waitForSelector(".scm-view", { timeout: 5000 });
 	console.log("git view opened");
 
@@ -189,8 +187,8 @@ async function main() {
 		20000,
 		"file diff",
 	);
-	check("diff shows added line", diffText.includes("+line three"));
-	const addLines = await page.locator(".scm-diff-line.add").count();
+	check("diff shows added line", diffText.includes("line three") && await page.locator('.scm-diff-body .changes-line.add code').filter({ hasText: 'line three' }).count() === 1);
+	const addLines = await page.locator(".scm-diff-body .changes-line.add").count();
 	check("diff renders + lines", addLines >= 1);
 	check("diff header shows file name", await page.locator(".scm-diff-header").textContent().then((s) => s?.includes("hello.txt")));
 
@@ -209,7 +207,7 @@ async function main() {
 	// -- commit through the terminal bridge -----------------------------------
 	await page.locator(".scm-commit-input").fill("my first commit");
 	await page.click('.scm-header button.btn.primary');
-	await page.waitForSelector('.view-switch button[aria-selected="true"]:has-text("终端")', {
+	await page.waitForSelector('.unified-nav [data-nav-id=terminal][aria-current="page"]', {
 		timeout: 5000,
 	});
 	check("view auto-switched to terminal", true);
@@ -231,7 +229,7 @@ async function main() {
 	check("commit tab shows the command", !!tabTitle);
 
 	// -- back to git view: auto-refresh → clean tree --------------------------
-	await page.click('.view-switch button:has-text("Git")');
+	await openWorkbenchView(page, "git");
 	await waitFor(
 		async () => (await page.locator(".scm-empty").allTextContents()).some((s) => s.includes("干净") || s.includes("clean")),
 		25000,
@@ -259,10 +257,10 @@ async function main() {
 
 	// Successful switching stays in SCM and reports completion.
 	await page.waitForSelector('.scm-operation[role="status"]', { timeout: 8000 });
-	check("branch switch stays in SCM", await page.locator('.view-switch button[aria-selected="true"]:has-text("Git")').isVisible());
+	check("branch switch stays in SCM", await page.locator('.unified-nav [data-nav-id=git][aria-current="page"]').isVisible());
 
 	// switch back and verify the panel shows the new branch
-	await page.click('.view-switch button:has-text("Git")');
+	await openWorkbenchView(page, "git");
 	await page.click(".scm-title-row .panel-refresh");
 	await waitFor(
 		async () => (await page.locator(".scm-branch-current").textContent())?.includes("feature-x"),

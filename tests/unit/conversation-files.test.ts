@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import type { UiMessage } from "../../server/protocol.js";
 import { conversationFileEntries, conversationFiles, mentionedHiddenDirs } from "../../web/src/conversation-files.js";
-import { hasNumberedPipelineOutput, hasSearchSourceNumbers, searchSourceNumberParts, numberedOutputLine, selectVisibleOutputLines, displayBashCommand, isLikelyErrorLine, isSearchCommand, searchOutputKind } from "../../web/src/bash-presentation.js";
+import { hasNumberedPipelineOutput, hasSearchSourceNumbers, searchSourceNumberParts, numberedOutputLine, selectVisibleOutputLines, displayBashCommand, isLikelyErrorLine, searchOutputKind } from "../../web/src/bash-presentation.js";
 import { existingConversationFiles } from "../../server/files-service.js";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,18 +28,18 @@ test("write targets are classified as writes and keep their directory", () => {
 });
 
 test("grep source lines replace generated output line numbers", () => {
-	expect(numberedOutputLine("15:  匹配内容", 0, true)).toEqual({ number: "15", text: "匹配内容" });
-	expect(numberedOutputLine("spec.md:27:  another match", 1, true)).toEqual({ number: "27", text: "spec.md: another match" });
+	expect(numberedOutputLine("15:  匹配内容", 0, true)).toEqual({ prefix: "", number: "15", text: "  匹配内容" });
+	expect(numberedOutputLine("spec.md:27:  another match", 1, true)).toEqual({ prefix: "spec.md:", number: "27", text: "  another match" });
 	expect(numberedOutputLine("ordinary output", 2)).toEqual({ number: "3", text: "ordinary output" });
 	expect(numberedOutputLine("12:34: started", 0)).toEqual({ number: "1", text: "12:34: started" });
 	expect(numberedOutputLine("2026-09-27", 0, true)).toEqual({ number: "1", text: "2026-09-27" });
 	expect(numberedOutputLine("---", 2, true)).toEqual({ number: "3", text: "---" });
-	expect(numberedOutputLine("docs/ARCHITECTURE.md:212: matched", 3, true)).toEqual({ number: "212", text: "docs/ARCHITECTURE.md: matched" });
+	expect(numberedOutputLine("docs/ARCHITECTURE.md:212: matched", 3, true)).toEqual({ prefix: "docs/ARCHITECTURE.md:", number: "212", text: " matched" });
 	expect(numberedOutputLine("2026-09-27", 0, "mixed")).toEqual({ number: "1", text: "2026-09-27" });
-	expect(numberedOutputLine("docs/ARCHITECTURE.md:212: matched", 3, "mixed")).toEqual({ number: "212", text: "docs/ARCHITECTURE.md: matched" });
+	expect(numberedOutputLine("docs/ARCHITECTURE.md:212: matched", 3, "mixed")).toEqual({ prefix: "docs/ARCHITECTURE.md:", number: "212", text: " matched" });
 	expect(numberedOutputLine("331:      ordinary code", 0, false)).toEqual({ number: "1", text: "331:      ordinary code" });
-	expect(isSearchCommand(JSON.stringify({ command: "date +%F; grep -rn pattern docs" }))).toBe(true);
-	expect(isSearchCommand(JSON.stringify({ command: "grep pattern docs" }))).toBe(false);
+	expect(searchOutputKind(JSON.stringify({ command: "date +%F; grep -rn pattern docs" }))).toBe("mixed");
+	expect(searchOutputKind(JSON.stringify({ command: "grep pattern docs" }))).toBe("none");
 	expect(searchOutputKind(JSON.stringify({ command: "date +%F; grep -rn pattern docs" }))).toBe("mixed");
 });
 
@@ -102,6 +102,8 @@ test("source-number accents only apply to explicit numbered searches", () => {
 test("numbered pipeline filters are recognized without changing ordinary numeric logs", () => {
 	expect(hasNumberedPipelineOutput('cd /tmp && npm test 2>&1 | rg -n "Test Files|Tests |check:design" | head -3')).toBe(true);
 	expect(hasNumberedPipelineOutput('npm test | grep -n passed')).toBe(true);
+	expect(searchOutputKind(JSON.stringify({ command: "npm test | grep -n passed" }))).toBe("none");
+	expect(searchOutputKind(JSON.stringify({ command: "cd /src && rg -n foo src | head -20" }))).toBe("standalone");
 	expect(hasNumberedPipelineOutput('npm test | rg passed')).toBe(false);
 	expect(hasNumberedPipelineOutput('echo "foo | rg -n bar"')).toBe(false);
 	expect(hasNumberedPipelineOutput('npm test | rg -n passed; echo 3:plain')).toBe(false);

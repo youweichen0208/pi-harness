@@ -1,3 +1,6 @@
+import { workspaceFixture } from "./lib/workbench-navigation.mjs";
+import { electronWindow } from "./lib/electron-window.mjs";
+import { testEnv } from "./lib/test-env.mjs";
 /** Real Electron relaunch and navigation, with only OS browser launching stubbed. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
@@ -8,19 +11,12 @@ import { _electron as electron } from 'playwright-core';
 const root = mkdtempSync(join(tmpdir(), 'pi-desktop-state-'));
 const initial = join(root, 'initial'), project = join(root, 'new-project'), other = join(root, 'other-project');
 mkdirSync(initial); mkdirSync(project); mkdirSync(other);
+const env = testEnv(workspaceFixture(join(root, "data"), [initial]));
 let app;
 async function launch() {
-	app = await electron.launch({ args: ['.', `--user-data-dir=${join(root, 'profile')}`], env: { ...process.env, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_CWD: initial, PI_CODING_AGENT_DIR: join(root, 'agent') } });
-	let page;
-	for (let i = 0; i < 200; i++) {
-		page = app.windows().find(w => w.url().startsWith('http://127.0.0.1:'));
-		if (page) break;
-		await sleep(100);
-	}
-	assert(page); page.setDefaultTimeout(10000);
-	// The links fixture starts with an empty Workspace and only needs the app shell.
-	await page.locator(process.argv.includes('--links') ? '.topbar-actions' : '.project-item.active').waitFor();
-	if (await page.locator('.setup-modal').count()) await page.locator('.setup-modal .modal-close').click();
+	app = await electron.launch({ args: ['.', `--user-data-dir=${join(root, 'profile')}`], env });
+	const page = await electronWindow(app);
+	await page.locator('.project-item.active').waitFor();
 	return page;
 }
 try {
@@ -46,10 +42,12 @@ try {
 		}
 		console.log('PASS desktop external links use system browser');
 	} else {
-for (const path of [other, project]) {
+		for (const path of [other, project]) {
 			await page.locator('.lp-add-project').click();
 			await page.locator('.fpk-modal-foot input').fill(path);
 			await page.locator('.fpk-open-btn').click();
+			await page.locator('.fpk-modal').waitFor({ state: 'detached' });
+			await page.locator('.project-item', { hasText: path === other ? 'other-project' : 'new-project' }).click();
 			await page.locator('.project-item.active').filter({ hasText: path === other ? 'other-project' : 'new-project' }).waitFor();
 		}
 		const id = await page.evaluate(() => sessionStorage.getItem('pi-web-client-id'));
@@ -65,4 +63,4 @@ for (const path of [other, project]) {
 		assert.equal(await page.evaluate(() => sessionStorage.getItem('pi-web-client-id')), id);
 		console.log('PASS desktop restores project list and active folder after relaunch and reload');
 	}
-} finally { await app?.close(); rmSync(root, { recursive: true, force: true }); }
+} finally { await app?.close(); rmSync(root, { recursive: true, force: true, maxRetries: 5 }); }

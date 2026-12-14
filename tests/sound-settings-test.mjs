@@ -1,180 +1,38 @@
-/* Sound settings UI test: boots the compiled server, opens the built UI, and
- * exercises the sound notification configuration dropdown:
- *
- *   1. the dropdown opens with master + per-event toggles + volume
- *   2. toggling an event and changing volume persists to localStorage
- *   3. a reload restores the persisted settings
- *   4. "试听" plays a cue without throwing (no page errors)
- *
- * No model calls needed — this is pure UI + persistence.
- * Run:  npm run build && node sound-settings-test.mjs */
-import { CHROME_PATH } from "./lib/chrome.mjs";
-import { spawn } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { chromium } from "playwright-core";
-import { scrubHostEnv } from "./lib/test-env.mjs";
+import assert from "node:assert/strict";
+import { offlineCase } from "./lib/omp-suite.mjs";
 
-scrubHostEnv();
-
-const PORT = 30000 + Math.floor(Math.random() * 10000);
-const workdir = mkdtempSync(join(tmpdir(), "piweb-snd-"));
-process.env.PORT = String(PORT);
-process.env.PI_WEB_CWD = workdir;
-
-const server = spawn(
-	process.execPath,
-	[join(new URL("..", import.meta.url).pathname, "dist", "server", "index.js")],
-	{
-		cwd: new URL("..", import.meta.url).pathname,
-		stdio: ["ignore", "pipe", "pipe"],
-		detached: true,
-	},
-);
-server.on("error", (e) => console.error("[srv spawn error]", e));
-server.stderr.on("data", (d) => process.stdout.write(`[srv!] ${d}`));
-process.on("exit", () => {
-	try {
-		process.kill(-server.pid, "SIGKILL");
-	} catch {
-		/* gone */
-	}
-});
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let passed = 0;
-const check = (name, cond) => {
-	if (cond) {
-		passed++;
-		console.log(`  ✓ ${name}`);
-	} else {
-		console.log(`  ✗ FAIL: ${name}`);
-		process.exitCode = 1;
-	}
-};
-
-async function waitServer() {
-	for (let i = 0; i < 120; i++) {
-		try {
-			const r = await fetch(`http://localhost:${PORT}/api/health`);
-			if (r.ok) return;
-		} catch {
-			/* not up yet */
-		}
-		await sleep(250);
-	}
-	throw new Error("server did not start");
-}
-
-async function openSoundMenu(page) {
-	await page.locator(".topbar-actions .chip", { hasText: "声音" }).click();
-	await page.waitForSelector(".sound-menu", {
-		state: "visible",
-		timeout: 5000,
-	});
-}
-
-async function main() {
-	await waitServer();
-	const browser = await chromium.launch({
-		executablePath:
-			CHROME_PATH,
-	});
-	const page = await browser.newPage({
-		viewport: { width: 1400, height: 900 },
-	});
-	const consoleErrors = [];
-	page.on("console", (m) => {
-		if (m.type() === "error") consoleErrors.push(m.text());
-	});
-	page.on("pageerror", (e) => consoleErrors.push(String(e)));
-
-	await page.goto(`http://localhost:${PORT}/`);
-	await page.waitForSelector(".boot-wait", { state: "hidden", timeout: 60000 });
-	await page.waitForSelector(".topbar", { timeout: 5000 });
-	console.log("app booted");
-
-	// -- dropdown structure ---------------------------------------------------
-	await openSoundMenu(page);
-	const rows = await page.locator(".sound-row").count();
-	check("sound panel shows master + 4 event rows", rows === 5);
-	check(
-		"event rows labelled",
-		(await page.locator(".sound-menu").textContent())?.includes("问卷弹出") &&
-			(await page.locator(".sound-menu").textContent())?.includes("回复结束") &&
-			(await page.locator(".sound-menu").textContent())?.includes("出错"),
-	);
-	check(
-		"volume slider present",
-		(await page.locator(".sound-volume input[type=range]").count()) === 1,
-	);
-	check(
-		"default volume is 100",
-		(await page.locator(".sound-vol-num").textContent())?.includes("100"),
-	);
-
-	// -- master switch gates the rows ----------------------------------------
-	const startRow = page.locator(".sound-row", { hasText: "回复开始" });
-	const startCheckbox = startRow.locator('input[type="checkbox"]');
-	check("start cue default off", (await startCheckbox.isChecked()) === false);
-	await page.locator(".sound-master input[type=checkbox]").uncheck();
-	check(
-		"rows disabled when master off",
-		(await startCheckbox.isDisabled()) === true &&
-			(await page.locator(".sound-preview").first().isDisabled()) === true,
-	);
-	await page.locator(".sound-master input[type=checkbox]").check();
-
-	// -- toggle an event + set volume ----------------------------------------
-	await startCheckbox.check();
-	check("start cue enabled", await startCheckbox.isChecked());
-
-	const range = page.locator(".sound-volume input[type=range]");
-	await range.evaluate((el) => {
-		const setter = Object.getOwnPropertyDescriptor(
-			window.HTMLInputElement.prototype,
-			"value",
-		).set;
-		setter.call(el, "30");
-		el.dispatchEvent(new Event("input", { bubbles: true }));
-	});
-	await sleep(200);
-	check(
-		"volume label updates",
-		(await page.locator(".sound-vol-num").textContent())?.includes("30"),
-	);
-
-	// -- 试听 must not throw --------------------------------------------------
-	await startRow.locator(".sound-preview").click();
-	await sleep(300);
-	check("preview plays without errors", consoleErrors.length === 0);
-
-	// -- persistence across reload -------------------------------------------
+await offlineCase("sound-settings", async c => {
+	await c.start({ lang: "zh" });
+	const { page } = c.browser;
+	const errors = [];
+	page.on("pageerror", error => errors.push(error.message));
+	const open = async () => {
+		await page.locator(".topbar-more .chip").click();
+		await page.locator(".sound-menu-summary").click();
+		await page.locator(".sound-master").waitFor();
+	};
+	await open();
+	const menu = page.locator(".sound-menu");
+	assert.equal(await menu.locator(".sound-row").count(), 5);
+	for (const name of ["问卷弹出", "回复结束", "回复开始", "出错"]) assert((await menu.innerText()).includes(name));
+	const master = menu.locator(".sound-master input");
+	const start = menu.locator(".sound-row", { hasText: "回复开始" });
+	const toggle = start.locator('input[type="checkbox"]');
+	const volume = menu.locator(".sound-volume input[type=range]");
+	assert.equal(await toggle.isChecked(), false);
+	assert.equal(await volume.inputValue(), "100");
+	await master.uncheck();
+	assert(await toggle.isDisabled());
+	assert(await start.locator(".sound-preview").isDisabled());
+	await master.check();
+	await toggle.check();
+	await volume.fill("30");
+	assert.match(await menu.locator(".sound-vol-num").innerText(), /30/);
+	await start.locator(".sound-preview").click();
 	await page.reload();
-	await page.waitForSelector(".topbar", { timeout: 15000 });
-	await openSoundMenu(page);
-	check(
-		"start cue persisted after reload",
-		await page
-			.locator(".sound-row", { hasText: "回复开始" })
-			.locator('input[type="checkbox"]')
-			.isChecked(),
-	);
-	check(
-		"volume persisted after reload",
-		(await page.locator(".sound-vol-num").textContent())?.includes("30"),
-	);
-
-	if (consoleErrors.length > 0) {
-		console.log("console errors:", consoleErrors.slice(0, 5));
-	}
-	console.log(`\n${passed} checks passed`);
-	await browser.close();
-	process.exit(process.exitCode ?? 0);
-}
-
-main().catch((err) => {
-	console.error("test crashed:", err);
-	process.exit(1);
-});
+	await open();
+	assert(await toggle.isChecked());
+	assert.equal(await volume.inputValue(), "30");
+	assert.deepEqual(errors, []);
+	c.evidence.push("four sound events, master gating, preview and persisted volume");
+}, { browser: true, noRequests: true });

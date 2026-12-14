@@ -2,11 +2,11 @@ import { playgroundChatEvent, playgroundChatConnection } from "./playground-chat
 import { useT } from "./i18n";
 import { emitTreeResponse, queueTreeDraft } from "./tree-events";
 import { discardExtensionEditor, queueExtensionEditor } from "./extension-editor";
-import type { UiMessage } from "./types";
-import { observeToolOutput, forgetOutputTimes, type LiveToolOutput } from "./live-tool-output";
+import { currentToolActivity, observeToolOutput, forgetOutputTimes, type LiveToolOutput } from "./live-tool-output";
 import { useCallback, useEffect, useReducer, useRef, useState, useMemo } from "react";
 import { ProjectCache } from "./project-cache";
-import { desktopAPI } from "./desktop";
+import { getClientId } from "./client-id";
+import { downloadSessionExport } from "./download";
 import { randomUuid } from "./uuid";
 import { withToken } from "./auth-token";
 import type {
@@ -35,7 +35,7 @@ import { applyMessageDelta, type MessageDeltaMsg } from "./message-delta";
 import { emitPluginData } from "./plugin-loader";
 import { appendNotice, type Notice } from "./notices";
 import { PROTOCOL_VERSION } from "./protocol-version";
-import { isWikiWindow, wikiWindowClient, wikiWindowParams } from "./wiki-window";
+import { isWikiWindow, wikiWindowParams } from "./wiki-window";
 
 /** Window event carrying each search_content_result batch to the code-search dialog. */
 export const SEARCH_CONTENT_EVENT = "pi:search-content";
@@ -43,6 +43,7 @@ export const SEARCH_CONTENT_EVENT = "pi:search-content";
 export type ConnStatus = "connecting" | "open" | "closed";
 
 export type { Notice } from "./notices";
+export { getClientId };
 
 export type ReloadStatus = Extract<ServerMessage, { type: "reload_status" }>;
 
@@ -72,12 +73,8 @@ export interface ChatState {
 	state: UiState | null;
 	/** Live tool output accumulated from tool_delta messages, keyed by toolCallId. */
 	liveOutputs: Map<string, LiveToolOutput>;
-	/**
-	 * Tools that FINISHED executing (tool_status from tool_execution_end), keyed
-	 * by toolCallId. Lets the card show "done · waiting for the model" even
-	 * while the session is still streaming. Cleared once the toolResult message
-	 * lands in the snapshot (it carries the authoritative result).
-	 */
+	/** Running and finished events of the current turn. Native results
+	 * supersede transient state while measured durations remain useful. */
 	toolStatuses: Map<string, ToolStatus>;
 	notices: Notice[];
 	serverVersion?: string;
@@ -333,52 +330,6 @@ function makeTerminalBridge() {
 	};
 }
 
-function pruneLiveOutputs(
-	live: Map<string, LiveToolOutput>,
-	state: UiState,
-): Map<string, LiveToolOutput> {
-	const original = live;
-	live = new Map(live);
-	const completed = new Set<string>();
-	for (const m of state.messages) {
-		if (m.role === "toolResult" && m.toolCallId) completed.add(m.toolCallId);
-		// bashExecution transcript messages supersede live bash deltas
-		if (m.role === "bashExecution") completed.add(`bash-${m.id}`);
-	}
-	let changed = false;
-	for (const id of live.keys()) {
-		if (completed.has(id)) {
-			live.delete(id);
-			changed = true;
-		}
-	}
-	return changed ? live : original;
-}
-
-/** Retain measured bash durations while their results remain in the transcript.
- * Drop other tool_status entries once the authoritative toolResult message lands.
- *  Builds the landed-id Set once (O(messages)) instead of scanning all
- *  messages per status entry (was O(statuses × messages) every snapshot). */
-function pruneToolStatuses(
-	statuses: Map<string, ToolStatus>,
-	state: UiState,
-): Map<string, ToolStatus> {
-	if (statuses.size === 0) return statuses;
-	const landed = new Set<string>();
-	for (const m of state.messages) {
-		if (m.role === "toolResult" && m.toolCallId) landed.add(m.toolCallId);
-	}
-	const present = new Set(state.messages.flatMap((message) => message.content.flatMap((block) => block.type === "toolCall" && typeof block.id === "string" ? [block.id] : [])));
-	for (const block of state.streamingMessage?.content ?? []) if (block.type === "toolCall" && typeof block.id === "string") present.add(block.id);
-	const kept = new Map([...statuses].filter(([id, status]) => {
-		if (status.conversationId !== state.conversationId) return false;
-		if (status.parentToolCallId && landed.has(status.parentToolCallId)) return false;
-		if (status.toolName === "bash" && status.durationMs !== undefined) return present.has(id);
-		return !landed.has(id);
-	}));
-	return kept.size === statuses.size ? statuses : kept;
-}
-
 function reducer(state: ChatState, action: Action): ChatState {
 	switch (action.type) {
 		case "status":
@@ -416,8 +367,7 @@ function reducer(state: ChatState, action: Action): ChatState {
 				...(state.state?.workspaceId !== action.state.workspaceId ? { terminals: [] } : {}),
 				...(state.state?.cwd !== action.state.cwd ? { sessions: [], files: null, conversationFilesChecked: null, fileContent: null, scmData: null, scmPanelResults: {}, scmDiffData: null } : {}),
 				activeConversationId: action.state.conversationId,
-				liveOutputs: pruneLiveOutputs(state.state?.conversationId === action.state.conversationId ? state.liveOutputs : forgetOutputTimes(state.liveOutputs), action.state),
-				toolStatuses: pruneToolStatuses(state.toolStatuses, action.state),
+				...currentToolActivity(state, action.state),
 				// A full resync always reflects reality as of now — whatever we
 				// were optimistically echoing is either already in here or gone
 				// (conversation switched away from under it).
@@ -445,8 +395,7 @@ function reducer(state: ChatState, action: Action): ChatState {
 				ready: true,
 				state: merged,
 				activeConversationId: merged.conversationId,
-				liveOutputs: pruneLiveOutputs(state.state?.conversationId === merged.conversationId ? state.liveOutputs : forgetOutputTimes(state.liveOutputs), merged),
-				toolStatuses: pruneToolStatuses(state.toolStatuses, merged),
+				...currentToolActivity(state, merged),
 				// Only clear once real messages actually landed — a delta that
 				// merely updates existing fields (e.g. isStreaming flipping)
 				// shouldn't drop the echo before the user's message has a real
@@ -467,7 +416,17 @@ function reducer(state: ChatState, action: Action): ChatState {
 			// a late delta for another conversation must not clobber this view.
 			if (!ui || ui.conversationId !== action.msg.conversationId) return state;
 			// applyMessageDelta is pure/immutable (StrictMode double-invokes reducers).
-			return { ...state, state: applyMessageDelta(ui, action.msg) };
+			const next = applyMessageDelta(ui, action.msg);
+			const id = action.msg.assistantMessageEvent.toolCall?.id;
+			// Only a new declaration can supersede an existing call. Do not
+			// rescan the turn on every token of text or tool arguments.
+			if (id && (state.toolStatuses.has(id) || state.liveOutputs.has(id)) &&
+				(ui.streamingMessage?.id !== action.msg.messageId ||
+					!ui.streamingMessage.content.some(block => block.type === "toolCall" && block.id === id))) {
+				// The last checkpoint's activeTools may predate recent start/end events.
+				return { ...state, state: next, ...currentToolActivity(state, { ...next, activeTools: undefined }) };
+			}
+			return { ...state, state: next };
 		}
 		case "tool_status":
 			if (action.status.conversationId && state.state?.conversationId !== action.status.conversationId) return state;
@@ -475,7 +434,7 @@ function reducer(state: ChatState, action: Action): ChatState {
 				...state,
 				toolStatuses: new Map(state.toolStatuses).set(
 					action.status.toolCallId,
-					{ ...state.toolStatuses.get(action.status.toolCallId), ...action.status },
+					action.status.running ? action.status : { ...state.toolStatuses.get(action.status.toolCallId), ...action.status },
 				),
 			};
 		case "notice":
@@ -595,44 +554,6 @@ function reducer(state: ChatState, action: Action): ChatState {
 		default:
 			return state;
 	}
-}
-
-const CLIENT_ID_KEY = "pi-web-client-id";
-let cachedClientId: string | null = null;
-
-/**
- * 浏览器客户端标识每标签页独立；桌面单窗口使用主进程持久化的 ID。
- *
- * 曾用 localStorage：同源所有标签页共享同一 clientId，后端把它们挂到同一个
- * ClientSession 上互为镜像——B 标签页切换对话会同步切走 A 页、甚至把 A 页
- * 正在输出的 agent 强制中断且状态持久化（issue #10）。改为 sessionStorage 后
- * 新开标签页即新客户端；刷新本页仍保留同一 id，client-state（最近项目等）不丢。
- */
-export function getClientId(): string {
-	if (cachedClientId) return cachedClientId;
-	// Wiki 独立窗口必须是独立客户端，且不能读 sessionStorage：桌面版 preload 注入
-	// 的 clientId 全 app 固定，浏览器 window.open 又会克隆 opener 的 sessionStorage
-	// （issue #10）——两者都会让 Wiki 窗口镜像主窗口的 ClientSession。窗口级身份
-	// 只认 URL 的 client 参数；缺失时退化为本次页面生命周期的一次性 id。
-	if (isWikiWindow) {
-		cachedClientId = wikiWindowClient() ?? randomUuid();
-		return cachedClientId;
-	}
-	let id: string | null = desktopAPI?.clientId ?? null;
-	try {
-		// Mirror the desktop identity for existing integrations; browser tabs stay isolated.
-		if (id) sessionStorage.setItem(CLIENT_ID_KEY, id);
-		id = id ?? sessionStorage.getItem(CLIENT_ID_KEY);
-		if (!id) {
-			id = randomUuid();
-			sessionStorage.setItem(CLIENT_ID_KEY, id);
-		}
-	} catch {
-		// storage 不可用（隐私模式等）：退化为页面生命周期内的一次性 id
-		id = id ?? randomUuid();
-	}
-	cachedClientId = id;
-	return id;
 }
 
 /** Resolve the WebSocket URL: same host when served by the backend, or the Vite proxy in dev. */
@@ -858,7 +779,7 @@ export function useChat() {
 			switch (msg.type) {
 				case "playground_chat_state": case "playground_chat_result": case "playground_chat_error":
 					playgroundChatEvent(msg); break;
-				case "omp_activity_open": case "omp_subagent_transcript": case "omp_prediction_result": case "omp_audio_event": case "logout_accounts": case "omp_model_picker_result":
+				case "omp_activity_open": case "omp_btw_history": case "omp_subagent_transcript": case "omp_last_assistant_result": case "omp_prediction_result": case "omp_audio_event": case "logout_accounts": case "omp_model_picker_result":
 					window.dispatchEvent(new CustomEvent(msg.type, { detail: msg })); break;
 				case "omp_tui_output": window.dispatchEvent(new CustomEvent("omp-tui-output", { detail: msg })); break;
 				case "node_event":
@@ -958,9 +879,9 @@ export function useChat() {
 					break;
 				}
 				case "session_export":
-					void import("./download").then(({ downloadSessionExport }) => downloadSessionExport(msg)).then(result => {
-						if (!result.ok && !result.cancelled) pushNotice("error", `下载会话导出失败：${result.error}`);
-					}).catch(error => pushNotice("error", `下载会话导出失败：${error instanceof Error ? error.message : String(error)}`));
+					void downloadSessionExport(msg).then(result => {
+						if (!result.ok && !result.cancelled) pushNotice("error", translate.current("downloadFailed", { error: result.error }));
+					}).catch(error => pushNotice("error", translate.current("downloadFailed", { error: error instanceof Error ? error.message : String(error) })));
 					break;
 				case "notice": {
 					if ((!msg.conversationId || msg.conversationId === authoritative.current.activeConversationId) && /MCP|mcp/i.test(msg.text)) window.dispatchEvent(new CustomEvent("pi-mcp-notice", { detail: msg.text }));

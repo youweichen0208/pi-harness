@@ -38,7 +38,7 @@ function lastCloseEnd(s: string): number {
 	return end;
 }
 
-import { maskMarkdownCode } from "../../server/tool-text.js";
+import { maskMarkdownCode } from "./tool-text.js";
 export { maskMarkdownCode };
 
 // Only a trailing closing sequence with an explicit DSML marker qualifies.
@@ -47,6 +47,7 @@ const DSML_TAIL_RE = /(?:\s*<\/(?:[｜|]DSML[｜|])?(?:parameter|invoke|tool_cal
 const THINK_TAG_RE = /<\/?(?:ant)?think(?:ing)?>/gi;
 
 export function splitLeakedThinking(text: string): LeakedThinkingSplit | null {
+	if (!text.includes("</")) return null;
 	let masked = maskMarkdownCode(text);
 	const dsml = masked.match(DSML_TAIL_RE);
 	const hasDsmlTail = !!dsml && /[｜|]DSML[｜|]/i.test(dsml[0]);

@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { testEnv } from "./lib/test-env.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 
 const PORT = 8967;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -27,9 +28,6 @@ const repoRoot = join(import.meta.dirname, "..");
 let proc = null;
 const dataDir = mkdtempSync(join(tmpdir(), "pi-web-vsc-plugin-"));
 const workspace = join(dataDir, "workspace");
-const agentDir = join(dataDir, "agent");
-mkdirSync(agentDir);
-writeFileSync(join(agentDir, "settings.json"), "{}");
 if (await portUp(PORT)) throw new Error(`Port ${PORT} occupied; refusing to touch its owner`);
 
 function fail(msg) {
@@ -95,8 +93,7 @@ try {
 		env: {
 			...testEnv(),
 			PORT: String(PORT),
-			PI_WEB_DATA_DIR: dataDir,
-			PI_CODING_AGENT_DIR: agentDir,
+			...profileEnv(dataDir),
 			PI_WEB_TOKEN: "",
 			PI_WEB_HOST: "127.0.0.1",
 			PI_WEB_CWD: workspace,

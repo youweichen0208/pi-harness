@@ -1,9 +1,9 @@
-/** Real SDK, isolated workspace and local model: Wiki mode contracts (ADR-0003 独立窗口). */
+/** Locked OMP, isolated workspace and local model: Wiki mode contracts (ADR-0003 独立窗口). */
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -37,6 +37,7 @@ const modelsYml = JSON.stringify({ providers: { fixture: { api: "openai-completi
 for (const dir of [join(home, ".omp", "agent"), join(data, "omp", "profiles", "wiki", ".omp", "agent")]) {
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(dir, "models.yml"), modelsYml);
+	writeFileSync(join(dir, "config.yml"), JSON.stringify({ modelRoles: { default: "fixture/unused" } }));
 }
 const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home }, stdio: ["ignore", "pipe", "pipe"] });
 let log = "", browser;
@@ -49,7 +50,7 @@ try {
 	}
 	const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
 	assert.equal(health.pid, server.pid);
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	for (const platform of ["win32", "linux"]) {
 		const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
 		page.on("pageerror", e => console.error("PAGEERROR", platform, e.message));
@@ -76,7 +77,7 @@ try {
 		assert.deepEqual(await page.evaluate(() => window.windowActions), Array(3).fill(["minimize", "toggle-maximize", "close"]).flat());
 		await page.close();
 	}
-	// #114: while the SDK is starting, never render ordinary chat.
+	// #114: while OMP is starting, never render ordinary chat.
 	{
 		const page = await browser.newPage();
 		const helloGate = Promise.withResolvers();
@@ -92,29 +93,27 @@ try {
 		await page.locator(".wiki-prose .fp-rich-document").waitFor();
 		await page.close();
 	}
-	for (const [model, stalled] of [["glm-5.3", false], ["fixture/alternate", false], ["missing/model", false], ["fixture/alternate", true]]) {
-		console.log("Checking carry", model);
+	for (const model of ["glm-5.3", "fixture/alternate", "missing/model"]) {
+		console.log("Checking ignored legacy URL parameter", model);
 		const page = await browser.newPage();
 		let firstId, latest, modelRequests = 0;
 		await page.routeWebSocket("**/ws", route => {
 			const upstream = route.connectToServer();
 			route.onMessage(wire => {
-				if (JSON.parse(String(wire)).type === "set_model") { modelRequests++; if (stalled) return; }
+				if (["set_model", "set_thinking"].includes(JSON.parse(String(wire)).type)) modelRequests++;
 				upstream.send(wire);
 			});
 			upstream.onMessage(wire => { const message = JSON.parse(String(wire)); if (message.type === "snapshot" || message.type === "snapshot_delta") { latest = message.state; firstId ??= latest?.conversationId; } route.send(wire); });
 		});
-		const params = new URLSearchParams({ "wiki-window": "1", cwd, doc: "README.md", client: `carry-${model.replaceAll("/", "-")}-${stalled}`, model, thinking: "off" });
+		const params = new URLSearchParams({ "wiki-window": "1", cwd, doc: "README.md", client: `carry-${model.replaceAll("/", "-")}`, model, thinking: "off" });
 		await page.goto(`http://127.0.0.1:${port}/?${params}`);
 		try { await page.locator(".wiki-prose .fp-rich-document").waitFor({ timeout: 20000 }); } catch (error) { console.log((await page.locator("body").innerText()).slice(0, 2500)); throw error; }
-		if (model === "fixture/alternate" && !stalled) {
-			for (let i = 0; i < 100 && latest?.model?.id !== "alternate"; i++) await new Promise(r => setTimeout(r, 100));
-		}
+		for (let i = 0; i < 100 && !latest?.omp?.ready; i++) await new Promise(r => setTimeout(r, 100));
 		assert.equal(await page.locator(".topbar").count(), 0, "Wiki must not remain in ordinary chat");
 		assert.equal(latest.wiki, true);
 		assert.equal(latest.conversationId, firstId, "initial Wiki reuses its first runtime");
-		assert(modelRequests <= 1, "inheritance must not retry indefinitely");
-		if (model === "fixture/alternate" && !stalled) assert.equal(latest.model.id, "alternate");
+		assert.equal(modelRequests, 0, "Wiki bootstrap must not override the OMP profile");
+		assert.equal(latest.model.id, "unused");
 		await page.close();
 	}
 	console.log("PASS Wiki bootstrap with legacy, qualified and unavailable models");
@@ -123,5 +122,5 @@ try {
 	await browser?.close();
 	await new Promise(r => mock.close(r));
 	if (server.exitCode === null && server.signalCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; }
-	rmSync(base, { recursive: true, force: true });
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

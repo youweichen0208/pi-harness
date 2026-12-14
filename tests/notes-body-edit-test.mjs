@@ -1,6 +1,7 @@
+import { profileEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createServer } from 'node:net';
@@ -15,14 +16,14 @@ const sleep = ms => new Promise(r => setTimeout(r,ms));
 const api = (path, method = 'GET', body) => fetch(`${base}${path}?token=${token}`,{method,headers:{'Content-Type':'application/json'},body:body === undefined ? undefined : JSON.stringify(body)});
 async function until(fn) { for(let i=0;i<100;i++) { if(await fn()) return; await sleep(100); } throw Error('Condition timeout'); }
 try {
-	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:token,PI_WEB_CWD:root,PI_WEB_DATA_DIR:join(root,'data'),PI_CODING_AGENT_DIR:join(root,'agent')},stdio:['ignore','pipe','pipe']});
+	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:token,PI_WEB_CWD:root,...profileEnv(join(root,'data'))},stdio:['ignore','pipe','pipe']});
 	server.stdout.on('data',d=>log+=d); server.stderr.on('data',d=>log+=d);
 	await until(async()=>{ try{return (await fetch(`${base}/api/health`)).ok;}catch{return false;} });
 	let note = (await (await api('/api/notes','POST',{title:'Shared editor',body:'Hello mixed 中文\n\n- First\n- Second\n\n> [!TIP]\n> Green\n\n> [!WARNING]\n> Yellow\n',pinned:false})).json()).note;
 	const read = async()=> (await (await api(`/api/notes/${note.id}`)).json()).note;
 	browser=await chromium.launch({executablePath:CHROME_PATH,headless:true});
 	const page=await browser.newPage({viewport:{width:1440,height:1000}}); const errors=[]; page.on('pageerror',e=>errors.push(e.message));
-	await page.goto(`${base}/?token=${token}`); await page.locator('.setup-modal .modal-close').click();
+	await page.goto(`${base}/?token=${token}`);
 	await page.getByRole('button',{name:'小记',exact:true}).click(); await page.locator('.note-list-item').first().click();
 	const editor=page.locator('.notes-editor .fp-rich-document');
 	await editor.waitFor();
@@ -33,10 +34,11 @@ try {
 	// Click the blank body below a short note, as a user does to continue writing.
 	const body = await page.locator('.notes-editor .fp-markdown').boundingBox();
 	await page.mouse.click(body.x + body.width / 2, body.y + body.height - 45);
+	assert(await editor.evaluate(el=>el===document.activeElement), 'click below note text focuses the editor');
 	await page.keyboard.type(' blank-area-edit');
 	await until(async()=> (await read()).body.includes('blank-area-edit'));
 
-	await page.reload(); await page.locator('.setup-modal .modal-close').click();
+	await page.reload();
 	await page.getByRole('button',{name:'小记',exact:true}).click(); await page.locator('.note-list-item').first().click();
 	assert((await editor.innerText()).includes('blank-area-edit'), 'editing survives reload');
 	await page.getByRole('button', {name:'新建小记',exact:true}).click();

@@ -1,13 +1,13 @@
 /** Code highlighting and rich Markdown edits through the real browser/Electron and filesystem. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { chromium, _electron as electron } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { disposeElectronFixture, electronWindow } from "./lib/electron-window.mjs";
+import { workspaceFixture } from "./lib/workbench-navigation.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 const base = mkdtempSync(join(tmpdir(), "pi-rendered-edit-"));
 const workspace = join(base, "workspace");
@@ -15,44 +15,43 @@ mkdirSync(workspace);
 const original = '---\ntitle: Keep this metadata\n---\n\n# Heading\n\nUntouched  **spacing** and [reference][ref].\n\n- [ ] task\n\n- **bold item**\n\n| Name | Value |\n| :--- | ---: |\n| A | 10 |\n\n```js\nconst value = 1;\n```\n\n<!-- keep this comment -->\n\n[ref]: https://example.com "Title"\n';
 writeFileSync(join(workspace, "note.md"), original);
 writeFileSync(join(workspace, "expand.md"), "| One | Two |\n| :--- | ---: |\n| A | B |\n");
+const untouched = "Before\n\n|  ID  | Status  |\n| :---- | ----: |\n|  |     |\n";
+writeFileSync(join(workspace, "untouched.md"), untouched);
 const placeholderTable = "| 主题 | 要点 |\n| --- | --- |\n| 插件 | <dataDir>/plugins/<id>/ |\n| 说明 | 第一行<br>第二行 |\n";
 const detailsOriginal = "第一组输出为 [32,64]；第二组内维度 128 与 64 不匹配。\n\n<details>\n<summary>展开</summary>\n\n第一组输出为 [32,64]；第二组内维度 128 与 64 不匹配。\n</details>\n\n## 二、自动微分到底做了什么\n\n考虑标量模型：\n";
-writeFileSync(join(workspace, "details.md"), detailsOriginal);writeFileSync(join(workspace, "placeholders.md"), placeholderTable);
-const tree = "pi-harness/\n├── server/                  # 后端（Node ESM，编译到 dist/server/）\n│   ├── index.ts             # 入口：express 静态 + /ws 端点、消息分发、心跳、优雅停机\n│   └── protocol.ts          # wire 协议\n└── web/\n";
+writeFileSync(join(workspace, "details.md"), detailsOriginal);
+writeFileSync(join(workspace, "placeholders.md"), placeholderTable);
+const tree = "pi-harness/\n├── server/                  # 后端（Node ESM，编译到 dist/server/）\n│   ├── index.ts             # 入口：express 静态 + /ws 端点、消息分发、心跳、优雅停机\n│   └── protocol.ts          # wire 协议\n└── web/\n    └── " + "nested-directory/".repeat(12) + "index.ts\n";
 writeFileSync(join(workspace, "tree.md"), "# Directory\n\n```\n" + tree + "```\n");
 writeFileSync(join(workspace, "empty.md"), "```python\n\n```\n");
 writeFileSync(join(workspace, "code.yaml"), "# comment\nname: original\n" + Array.from({ length: 100 }, (_, i) => `key${i}: value${i}`).join("\n"));
-const env = { ...testEnv(), PI_WEB_CWD: workspace, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: join(base, "agent") };
+const env = workspaceFixture(join(base, "data"), [workspace]);
 let browser, app, server;
 try {
 	let page;
 	if (process.argv.includes("--electron")) {
-		app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env });
-		for (let i = 0; i < 200; i++) {
-			page = app.windows().find((window) => window.url().startsWith("http://127.0.0.1:"));
-			if (page) break;
-			await sleep(100);
-		}
-		assert(page);
-		page.on("dialog", () => {});
+		app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env: testEnv(env) });
+		page = await electronWindow(app);
 	} else {
-		assert.equal(await portUp(8994), false);
-		server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...env, PORT: "8994" }, stdio: "ignore" });
-		for (let i = 0; i < 100 && !(await portUp(8994)); i++) await sleep(100);
-		assert(await portUp(8994));
+		server = await startIsolatedHarness({ env });
 		browser = await chromium.launch({ executablePath: CHROME_PATH });
 		page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-		await page.goto("http://127.0.0.1:8994");
+		await page.goto(`http://127.0.0.1:${server.port}`);
 	}
-	const editRich = async () => {
-		await page.waitForFunction(() => !!document.querySelector(".fp-markdown, .fp-editor"));
-		await page.locator(".fp-more").evaluate((node) => { node.open = true; });
-		await page.locator(".fp-more-actions").getByRole("button", { name: "编辑文件" }).click();
-		await page.locator(".fp-rich-document").waitFor();
+	page.setDefaultTimeout(9000);
+	const dialog = page.locator(".wiki-document-dialog[open]");
+	const rich = dialog.locator(".wiki-prose .fp-rich-document");
+	const openRich = async path => {
+		await page.locator(`[data-tree-node="${path}"]`).click();
+		await rich.waitFor();
+		assert.equal(await dialog.locator(".fp-view-switch").count(), 0);
+	};
+	const closeRich = async () => {
+		await dialog.locator(".wiki-modal-header > button").last().click();
+		await dialog.waitFor({ state: "detached" });
 	};
 	const errors = [];
 	page.on("pageerror", (error) => errors.push(error.message));
-	await page.locator(".setup-modal .modal-close").click();
 	await page.locator(".file-name", { hasText: "code.yaml" }).click();
 	const code = page.locator(".fp-editor");
 	await code.waitFor();
@@ -61,7 +60,7 @@ try {
 	await code.evaluate((node) => { node.scrollTop = 500; node.dispatchEvent(new Event("scroll")); });
 	assert.equal(await code.evaluate((node) => node.scrollTop), await page.locator(".fp-code-paint").evaluate((node) => node.scrollTop));
 	await code.fill("# changed\nname: highlighted\ncount: 42\n");
-	await page.screenshot({ path: "/tmp/pi-rendered-code.png" });
+	await page.screenshot({ path: join(base, "pi-rendered-code.png") });
 	await page.locator(".fp-code-ink .hljs-number", { hasText: "42" }).waitFor();
 	await code.press("End");
 	await code.press("Tab");
@@ -69,21 +68,22 @@ try {
 	await code.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
 	assert(!(await code.inputValue()).endsWith("\t"));
 	const save = async () => {
-		await page.locator(".fp-header-save").click();
+		await page.keyboard.press("ControlOrMeta+s");
 		await page.waitForFunction(() => document.querySelector(".fp-header-status")?.textContent?.includes("已保存"));
 	};
 	await save();
 	assert.equal(readFileSync(join(workspace, "code.yaml"), "utf8"), "# changed\nname: highlighted\ncount: 42\n");
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "note.md" }).click();
-	await editRich();
-	const rich = page.locator(".fp-rich-document");
-	await rich.waitFor();
+	await page.keyboard.press("Escape");
+	await page.locator("dialog.code-workspace").waitFor({ state: "detached" });
+	await openRich("note.md");
 	assert.equal(await rich.getAttribute("contenteditable"), "true");
+	const preserved = rich.locator(".rich-source-block", { hasText: "keep this comment" });
+	assert.equal(await preserved.getAttribute("contenteditable"), "false");
+	assert.equal(await preserved.locator("small").textContent(), "原文保留，只读");
 	assert.equal(readFileSync(join(workspace, "note.md"), "utf8"), original);
 	await rich.dispatchEvent("input");
 	assert((await page.locator(".fp-header-status").textContent()).includes("已保存"));
-	await page.screenshot({ path: "/tmp/pi-rendered-markdown.png" });
+	await page.screenshot({ path: join(base, "pi-rendered-markdown.png") });
 	const replaceText = async (locator, value) => {
 		await locator.evaluate((node) => {
 			const range = document.createRange(); range.selectNodeContents(node);
@@ -92,7 +92,7 @@ try {
 		await page.keyboard.insertText(value);
 	};
 	await replaceText(rich.locator("h1"), "Edited heading 中文");
-	await replaceText(rich.locator("td").last(), "20 | units");
+	await replaceText(rich.locator("td:not([data-rich-gutter])").last(), "20 | units");
 	await replaceText(rich.locator("li strong"), "edited item");
 	await rich.locator('input[type="checkbox"]').check();
 	await replaceText(rich.locator("pre code"), "const value = 2;\n");
@@ -102,24 +102,19 @@ try {
 	assert(saved.includes('Untouched  **spacing** and [reference][ref].'), saved);
 	assert(/\[x\]\s+task/.test(saved), saved);
 	assert(saved.includes("| :-- | --: |"), saved);
-	assert(saved.includes("**edited item**"), saved);
+	assert(saved.includes("**edited item**\n\n| Name | Value |"), saved);
 	assert(saved.includes("20 \\| units"), saved);
 	assert(saved.includes("```js\nconst value = 2;\n```"), saved);
 	assert(saved.includes('<!-- keep this comment -->\n\n[ref]: https://example.com "Title"\n'), saved);
-	// The same draft moves between source and rich views, with no save required.
-	await replaceText(rich.locator("h1"), "Unsaved visual edit");
-	await page.getByRole("button", { name: "源码", exact: true }).click();
-	assert((await code.inputValue()).includes("# Unsaved visual edit"));
-	await code.fill((await code.inputValue()).replace("# Unsaved visual edit", "# Source edit"));
-	await editRich();
-	await rich.locator("h1", { hasText: "Source edit" }).waitFor();
+	// The single-document dialog edits Markdown directly and persists to the original file.
+	await closeRich();
+	await openRich("note.md");
+	assert.equal(await rich.locator("h1").textContent(), "Edited heading 中文");
 	// Native undo edits content without remounting the document.
 	await replaceText(rich.locator("h1"), "Undo this");
 	await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
-	await rich.locator("h1", { hasText: "Source edit" }).waitFor();
-	// No document header/formatting toolbar; slash commands use the current selection.
-	assert.equal(await page.locator(".fp-rich-toolbar").isVisible(), true);
-	await page.locator(".fp-more").evaluate((node) => { node.open = false; });
+	await rich.locator("h1", { hasText: "Edited heading 中文" }).waitFor();
+	assert(await dialog.locator(".fp-format-bar .wiki-unified-toolbar").isVisible());
 	const endParagraph = async () => {
 		await rich.evaluate((node) => {
 			node.focus();
@@ -133,8 +128,10 @@ try {
 	await page.getByRole("listbox", { name: "插入元素" }).waitFor({ timeout: 2000 });
 	await page.locator(".fp-rich-editor .fp-markdown").dispatchEvent("scroll");
 	await page.getByRole("listbox", { name: "插入元素" }).waitFor({ timeout: 2000 });
+	const activeOption = page.getByRole("listbox").getByRole("option", { selected: true });
+	const originalOption = await activeOption.getAttribute("aria-label");
 	await page.keyboard.press("ArrowDown");
-	assert.equal(await page.getByRole("listbox").getByRole("option", { selected: true }).textContent(), "正文");
+	assert.notEqual(await activeOption.getAttribute("aria-label"), originalOption);
 	await page.keyboard.type("code");
 	await page.getByRole("option", { name: "代码块", exact: true }).waitFor({ timeout: 2000 });
 	await page.keyboard.press("Enter");
@@ -144,18 +141,19 @@ try {
 	await page.keyboard.press("Backspace");
 	const insertedCode = rich.locator("pre", { has: page.locator("code", { hasText: "console.log(42)" }) });
 	await insertedCode.waitFor();
-	await insertedCode.getByRole("combobox", { name: "代码语言" }).selectOption("javascript");
-	await insertedCode.locator("code.language-javascript .hljs-number").waitFor({ timeout: 3000 });
-	await insertedCode.getByRole("combobox").selectOption("python");
 	assert.equal(await insertedCode.locator("code").textContent(), "console.log(42)");
-	await insertedCode.getByRole("combobox").selectOption("");
-	assert.equal(await insertedCode.locator("code").getAttribute("class"), "hljs language-plaintext");
-	await insertedCode.getByRole("combobox").selectOption("javascript");
+	const highlighted = rich.locator("pre > code.language-js");
+	await highlighted.scrollIntoViewIfNeeded();
+	await page.waitForFunction(() => [...(CSS.highlights.get("rich-code-number") ?? [])].some(range =>
+		range.startContainer.parentElement.closest("code.language-js") && range.toString() === "2"));
 	await endParagraph();
 	await page.keyboard.type("/table");
 	await page.getByRole("option", { name: "插入表格", exact: true }).click();
+	await dialog.locator(".wiki-table-picker").waitFor();
+	await page.keyboard.press("Enter");
+	await rich.locator("table.rich-table-empty th:not([data-rich-gutter])").first().dblclick();
 	assert.equal(await rich.locator("table").count(), 2);
-	await page.keyboard.insertText("New ");
+	await page.keyboard.insertText("New 列 1");
 	await endParagraph();
 	await page.keyboard.type("/heading");
 	await page.keyboard.press("Escape");
@@ -165,7 +163,7 @@ try {
 	await page.keyboard.press("Escape");
 	await save();
 	const inserted = readFileSync(join(workspace, "note.md"), "utf8");
-	assert(inserted.includes("```javascript\nconsole.log(42)\n```"), inserted);
+	assert(inserted.includes("```\nconsole.log(42)\n```"), inserted);
 	assert(!inserted.includes("代码语言") && !inserted.includes("<select"), inserted);
 	assert(inserted.includes("| New 列 1 |"), inserted);
 	assert(!inserted.includes("/code") && !inserted.includes("/table"), inserted);
@@ -175,24 +173,21 @@ try {
 	await page.locator(".fp-header-status", { hasText: "保存失败" }).waitFor();
 	assert.equal(await rich.locator("h1").textContent(), "Source edit after save");
 	assert.equal(readFileSync(join(workspace, "note.md"), "utf8"), "external edit");
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.getByRole("button", { name: "放弃修改", exact: true }).click();
-	await page.locator(".file-name", { hasText: "empty.md" }).click();
-	await editRich();
-	await rich.getByRole("combobox", { name: "代码语言" }).selectOption("sql");
+	await dialog.locator(".wiki-modal-header > button").last().click();
+	await dialog.getByRole("button", { name: "放弃修改", exact: true }).click();
+	await dialog.waitFor({ state: "detached" });
+	await openRich("empty.md");
+	await rich.locator("pre > code.language-python").waitFor();
+	await rich.dispatchEvent("input");
+	assert.equal(readFileSync(join(workspace, "empty.md"), "utf8"), "```python\n\n```\n");
+	await closeRich();
+	await openRich("empty.md");
+	await rich.locator("pre > code.language-python").click();
+	await page.keyboard.insertText("print(1)");
 	await save();
-	assert(readFileSync(join(workspace, "empty.md"), "utf8").includes("```sql\n\n```"));
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "empty.md" }).click();
-	await editRich();
-	assert.equal(await rich.getByRole("combobox", { name: "代码语言" }).inputValue(), "sql");
-	await rich.locator("pre code").click();
-	await page.keyboard.insertText("SELECT 1;");
-	await save();
-	assert(readFileSync(join(workspace, "empty.md"), "utf8").includes("SELECT 1;"));
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "tree.md" }).click();
-	await editRich();
+	assert(readFileSync(join(workspace, "empty.md"), "utf8").includes("```python\nprint(1)\n```"));
+	await closeRich();
+	await openRich("tree.md");
 	const treeCode = rich.locator("pre > code");
 	await treeCode.waitFor();
 	const treeLayout = await treeCode.evaluate((node) => ({
@@ -208,25 +203,31 @@ try {
 	assert.equal(await treeCode.textContent(), tree);
 	await rich.dispatchEvent("input");
 	assert((await page.locator(".fp-header-status").textContent()).includes("已保存"));
-	await page.screenshot({ path: "/tmp/pi-directory-tree.png" });
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "placeholders.md" }).click();
-	await editRich();
-	await rich.locator("table").waitFor({ timeout: 2000 });
-	assert.equal(await rich.locator(".rich-source-block").count(), 0);
-	assert((await rich.locator("td").nth(1).textContent()).includes("<dataDir>/plugins/<id>/"));
-	assert.equal(await rich.locator("td").last().locator("br").count(), 1);
+	await page.screenshot({ path: join(base, "pi-directory-tree.png") });
+	await closeRich();
+	await openRich("untouched.md");
+	await rich.locator("table.rich-table-empty th.wiki-table-status").waitFor();
 	await rich.dispatchEvent("input");
 	assert((await page.locator(".fp-header-status").textContent()).includes("已保存"));
-	await replaceText(rich.locator("td").first(), "编辑插件");
+	await replaceText(rich.locator("p", { hasText: "Before" }), "After");
+	await save();
+	await closeRich();
+	assert.equal(readFileSync(join(workspace, "untouched.md"), "utf8"), untouched.replace("Before", "After"));
+	await openRich("placeholders.md");
+	await rich.locator("table").waitFor({ timeout: 2000 });
+	assert.equal(await rich.locator(".rich-source-block").count(), 0);
+	assert((await rich.locator("td:not([data-rich-gutter])").nth(1).textContent()).includes("<dataDir>/plugins/<id>/"));
+	assert.equal(await rich.locator("td:not([data-rich-gutter])").last().locator("br").count(), 1);
+	await rich.dispatchEvent("input");
+	assert((await page.locator(".fp-header-status").textContent()).includes("已保存"));
+	await replaceText(rich.locator("td:not([data-rich-gutter])").first(), "编辑插件");
 	await save();
 	const savedTable = readFileSync(join(workspace, "placeholders.md"), "utf8");
 	assert(savedTable.includes("<dataDir>/plugins/<id>/"), savedTable);
 	assert(savedTable.includes("第一行<br>第二行"), savedTable);
 	assert(!savedTable.includes("data-rich-inline"), savedTable);
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "details.md" }).click();
-	await editRich();
+	await closeRich();
+	await openRich("details.md");
 	const disclosure = rich.locator("div[data-rich-collapse]");
 	await disclosure.first().waitFor();
 	// The reported bug: a hand-written disclosure was cut into opener/body/closer, so
@@ -236,9 +237,8 @@ try {
 	assert.equal(await rich.locator("[data-rich-summary]").textContent(), "展开");
 	assert((await rich.locator("[data-rich-collapse-body] p").textContent()).includes("128 与 64 不匹配"));
 	// Reopening must fold again, not fall back to a source box.
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "details.md" }).click();
-	await editRich();
+	await closeRich();
+	await openRich("details.md");
 	await rich.locator("div[data-rich-collapse]").first().waitFor();
 	assert.equal(await rich.locator("div[data-rich-collapse]").count(), 1);
 	assert.equal(await rich.locator(".rich-source-block").count(), 0);
@@ -249,19 +249,24 @@ try {
 	assert(savedDetails.includes("改写后的正文。"), savedDetails);
 	assert(!savedDetails.includes("data-rich-collapse"), savedDetails);
 	assert(savedDetails.includes("</details>"), savedDetails);
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "details.md" }).click();
-	await editRich();
-	await rich.locator("details").first().waitFor();
-	assert.equal(await rich.locator("details").count(), 1);
-	assert((await rich.locator("details p").textContent()).includes("改写后的正文。"));
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "placeholders.md" }).click();
-	await editRich();
+	await closeRich();
+	await openRich("details.md");
+	await disclosure.first().waitFor();
+	assert.equal(await disclosure.count(), 1);
+	assert.equal(await rich.locator(".rich-source-block").count(), 0);
+	const reopenedBody = disclosure.locator("[data-rich-collapse-body] p");
+	assert.equal(await reopenedBody.textContent(), "改写后的正文。");
+	await rich.dispatchEvent("input");
+	assert((await page.locator(".fp-header-status").textContent()).includes("已保存"));
+	await replaceText(reopenedBody, "再次编辑正文。");
+	await save();
+	assert.equal(readFileSync(join(workspace, "details.md"), "utf8"), savedDetails.replace("改写后的正文。", "再次编辑正文。"));
+	await closeRich();
+	await openRich("placeholders.md");
 	await rich.locator("table").waitFor();
-	assert.equal(await rich.locator("td").first().textContent(), "编辑插件");
+	assert.equal(await rich.locator("td:not([data-rich-gutter])").first().textContent(), "编辑插件");
 	const pasteScreenshot = async () => {
-		await rich.locator("td").first().evaluate((node) => {
+		await rich.locator("td:not([data-rich-gutter])").first().evaluate((node) => {
 			const editor = node.closest("[contenteditable=true]"); editor.focus();
 			const range = document.createRange(); range.selectNodeContents(node); range.collapse(false);
 			const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
@@ -282,9 +287,8 @@ try {
 	assert(imagePath, imageMarkdown);
 	assert(readFileSync(join(workspace, imagePath)).length > 0);
 	assert(!imageMarkdown.includes("clientId=") && !imageMarkdown.includes("/api/file"), imageMarkdown);
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "placeholders.md" }).click();
-	await editRich();
+	await closeRich();
+	await openRich("placeholders.md");
 	await page.waitForFunction(() => document.querySelector(".fp-rich-document img")?.naturalWidth > 0);
 	await rich.dispatchEvent("input");
 	assert((await page.locator(".fp-header-status").textContent()).includes("已保存"));
@@ -297,36 +301,42 @@ try {
 	assert.equal(wrongWorkspace.status(), 409);
 	const badOrigin = await page.request.post(new URL("/api/markdown-image", page.url()).href, { data: imageRequest, headers: { origin: "https://untrusted.invalid" } });
 	assert.equal(badOrigin.status(), 403);
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "expand.md" }).click();
-	await editRich();
-	await rich.locator("td").first().click();
-	const tableTools = page.getByRole("toolbar", { name: "表格操作" });
-	await tableTools.getByRole("button", { name: "下方加行" }).click();
+	await closeRich();
+	await openRich("expand.md");
+	const tableAction = async (cell, action) => {
+		await cell.click({ button: "right" });
+		const menu = dialog.locator(".fp-table-menu");
+		await menu.getByRole("menuitem", { name: new RegExp("^" + action) }).click();
+		await menu.waitFor({ state: "detached" });
+	};
+	const cells = rich.locator("td:not([data-rich-gutter])");
+	await tableAction(cells.first(), "向下插入");
 	assert.equal(await rich.locator("tr").count(), 3);
-	await tableTools.getByRole("button", { name: "右侧加列" }).click();
-	assert.equal(await rich.locator("th").count(), 3);
+	await tableAction(cells.first(), "向右插入");
+	assert.equal(await rich.locator("th:not([data-rich-gutter])").count(), 3);
 	await save();
-	await page.getByRole("button", { name: "返回文件列表", exact: true }).click();
-	await page.locator(".file-name", { hasText: "expand.md" }).click();
-	await editRich();
+	await closeRich();
+	await openRich("expand.md");
 	await rich.locator("table").waitFor();
 	assert.equal(await rich.locator("tr").count(), 3);
-	assert.equal(await rich.locator("th").count(), 3);
-	await rich.locator("td").last().click();
-	await tableTools.getByRole("button", { name: "删除所选行" }).click();
+	assert.equal(await rich.locator("th:not([data-rich-gutter])").count(), 3);
+	await tableAction(cells.last(), "删除所选行");
 	assert.equal(await rich.locator("tr").count(), 2);
-	await rich.locator("td").nth(1).click();
-	await tableTools.getByRole("button", { name: "删除所选列" }).click();
-	assert.equal(await rich.locator("th").count(), 2);
-	await rich.locator("td").last().click();
+	await tableAction(cells.nth(1), "删除所选列");
+	assert.equal(await rich.locator("th:not([data-rich-gutter])").count(), 2);
+	await rich.locator("td:not([data-rich-gutter])").last().click();
 	await page.keyboard.press("Tab");
 	assert.equal(await rich.locator("tr").count(), 3);
+	const rowCells = rich.locator("tbody tr:last-child td:not([data-rich-gutter])");
+	const hasCaret = cell => cell.evaluate(node => node.contains(window.getSelection()?.anchorNode));
+	assert(await hasCaret(rowCells.first()), "Tab at the end of a table must land in the new row's first content cell");
 	await page.keyboard.insertText("new row");
 	await page.keyboard.press("Tab");
+	assert(await hasCaret(rowCells.last()));
 	await page.keyboard.insertText("last cell");
 	await page.keyboard.press("Shift+Tab");
-	assert.equal(await page.evaluate(() => (() => { const node = window.getSelection()?.anchorNode; return (node instanceof Element ? node : node?.parentElement)?.closest("td")?.textContent; })()), "new row");
+	assert(await hasCaret(rowCells.first()));
+	assert.deepEqual(await rowCells.allTextContents(), ["new row", "last cell"]);
 	await save();
 	assert(readFileSync(join(workspace, "expand.md"), "utf8").includes("| new row | last cell |"));
 	assert(readFileSync(join(workspace, "expand.md"), "utf8").includes("| :-- | --: |"));
@@ -335,11 +345,7 @@ try {
 	console.log("PASS rendered editing: code colors/lines/undo, rich Markdown, slash menu, code language/highlighting/empty fence/reopen, table rows/columns/Tab/save/reopen, inline HTML tables, pasted images/disk/reopen/failure/workspace/origin, preserved source, conflict protection");
 } finally {
 	await browser?.close();
-	if (app) {
-		await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; }).catch(() => {});
-		await app.close();
-	}
-	if (server?.pid && server.exitCode === null && server.signalCode === null) {
-		server.kill("SIGTERM"); await new Promise((resolve) => server.once("exit", resolve));
-	}
+	await disposeElectronFixture(app);
+	await server?.stop();
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

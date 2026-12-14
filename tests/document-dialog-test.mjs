@@ -1,9 +1,10 @@
 // Single-document dialog and the knowledge library share one reading canvas:
 // DocumentReading supplies the header, meta chips, rich/source switch and body,
 // while the dialog passes no `ask` and reopens itself on internal links.
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -18,23 +19,19 @@ const doc = '# 单文件文档\n\n正文段落，应该可以直接编辑。\n\n
 const target = '# 目标文档\n\n被双链打开的文件。\n';
 writeFileSync(join(base, 'note.md'), doc);
 writeFileSync(join(base, 'target.md'), target);
-mkdirSync(join(base, 'agent'));
-writeFileSync(join(base, 'agent/models.json'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:9', apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(base, 'agent/settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'unused' }));
-writeFileSync(join(base, 'agent/auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'unused' } }));
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(15000);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
-	await page.locator('.setup-modal .modal-close').click({ timeout: 3000 }).catch(() => {});
+
 
 	// Open the Markdown file through the public file tree, like a user would.
 	await page.locator('.file-name', { hasText: 'note.md' }).click();

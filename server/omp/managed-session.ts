@@ -1,9 +1,11 @@
 import "../patch-node-pty.js";
 import { spawn as spawnPty, type IPty } from "node-pty";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { existsSync } from "node:fs";
 import { ensureOmp, ompVersion } from "#omp-runtime";
 import { mkdir } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
 import { acquireSessionOwnership } from "./ownership.js";
 import { openOmpSession, type SessionBinding } from "./session.js";
@@ -17,9 +19,32 @@ export interface ManagedSessionOptions extends SessionBinding {
 	entry: EntryType;
 	owner: string;
 	workspace?: string;
+	onProfile?: (directory: string) => void;
 	systemPrompt?: string;
 	onEvent: Parameters<typeof openOmpSession>[0]["onEvent"];
 	onExit: (error: Error) => void;
+}
+
+const nativeProfileKeys = ["OMP_PROFILE", "PI_PROFILE", "PI_CONFIG_DIR", "PI_CODING_AGENT_DIR"] as const;
+
+function profileHome(dataDir: string, entry: EntryType) {
+	return entry === "chat" ? process.env.PI_WEB_OMP_HOME || homedir() : join(dataDir, "omp", "profiles", entry);
+}
+
+/** A custom native profile is unresolved until OMP itself reports its path. */
+export function initialOmpProfile(dataDir: string, entry: EntryType): string {
+	if (entry === "chat" && !process.env.PI_WEB_OMP_HOME && nativeProfileKeys.some(key => process.env[key] !== undefined)) return "";
+	return join(profileHome(dataDir, entry), ".omp", "agent");
+}
+
+async function resolveProfile(executable: string, cwd: string, env: NodeJS.ProcessEnv): Promise<string> {
+	// Keep profile precedence, normalization and validation in the locked CLI.
+	try {
+		const { stdout } = await promisify(execFile)(executable, ["config", "path"], { cwd, env, timeout: 30_000, windowsHide: true });
+		const dir = stdout.replace(/\r?\n$/, "");
+		if (isAbsolute(dir) && !/[\r\n\0]/.test(dir)) return dir;
+	} catch { /* Do not surface arbitrary config diagnostics or fall back to another profile. */ }
+	throw Error("OMP could not resolve the configured profile");
 }
 
 /** Native ordinary profile, separate agent directory and home for each restricted trust domain. */
@@ -32,20 +57,27 @@ export async function openManagedSession(options: ManagedSessionOptions) {
 	let session: Awaited<ReturnType<typeof openOmpSession>> | undefined;
 	try {
 		const restricted = entry !== "chat";
-		const home = restricted ? join(dataDir, "omp", "profiles", entry) : process.env.PI_WEB_OMP_HOME || homedir();
-		const agentDir = join(home, ".omp", "agent");
+		const home = profileHome(dataDir, entry);
+		const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home };
+		for (const key of ["PATH", "Path", "SystemRoot", "ComSpec", "PATHEXT", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP"])
+			if (process.env[key]) env[key] = process.env[key];
+		if (!restricted && !process.env.PI_WEB_OMP_HOME) {
+			for (const key of [...nativeProfileKeys, "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"])
+				if (process.env[key] !== undefined) env[key] = process.env[key];
+		}
+		const executable = await ensureOmp(process.env.PI_WEB_OMP_CACHE_DIR || join(dataDir, "omp", "runtime"));
+		await mkdir(cwd, { recursive: true, mode: 0o700 });
+		const agentDir = initialOmpProfile(dataDir, entry) || await resolveProfile(executable, cwd, env);
+		if (restricted || process.env.PI_WEB_OMP_HOME) env.PI_CODING_AGENT_DIR = agentDir;
+		options.onProfile?.(agentDir);
 		registry = new OmpSessionRegistry(join(dataDir, "omp"));
 		registry.bind({ id, workspace: options.workspace ?? cwd, owner: options.owner, entry, sessionDir: options.sessionDir, profile: agentDir, version: ompVersion });
 		bound = true;
-		const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home, PI_CODING_AGENT_DIR: agentDir };
-		for (const key of ["PATH", "Path", "SystemRoot", "ComSpec", "PATHEXT", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP"])
-			if (process.env[key]) env[key] = process.env[key];
-		await Promise.all([cwd, agentDir, options.sessionDir].map(path => mkdir(path, { recursive: true, mode: 0o700 })));
-		const executable = await ensureOmp(process.env.PI_WEB_OMP_CACHE_DIR || join(dataDir, "omp", "runtime"));
+		await Promise.all([agentDir, options.sessionDir].map(path => mkdir(path, { recursive: true, mode: 0o700 })));
 		const args = ["--mode", "rpc-ui", "--session-dir", options.sessionDir];
 		if (restricted) args.push("--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files");
 		if (options.systemPrompt) args.push("--system-prompt", options.systemPrompt);
-		const startRpc = (resume: boolean) => openOmpSession({ executable, args, env, cwd, conversationId: id, beforeBind: ownership.bind, onEvent: options.onEvent, onExit: error => { interrupted = true; options.onExit(error); } }, { ...options, resume });
+		const startRpc = (resume: boolean) => openOmpSession({ executable, args, env, cwd, conversationId: id, beforeBind: ownership.bind, onEvent: options.onEvent, onExit: error => { interrupted = true; options.onExit(error); } }, { ...options, resume, optionalHostTools: !restricted });
 		session = await startRpc(options.resume);
 		if (restricted) {
 			const allowed = new Set(options.tools.map(t => t.name));

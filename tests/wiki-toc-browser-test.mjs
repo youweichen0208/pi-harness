@@ -1,4 +1,6 @@
+import { wikiInsert } from "./lib/wiki-toolbar.mjs";
 /** Maintained table of contents in the Wiki editor: insert, live regeneration, removal and byte preservation. No model calls. */
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -13,8 +15,8 @@ import { testEnv } from "./lib/test-env.mjs";
 const port = 9272;
 assert.equal(await portUp(port), false, "isolated port must be free");
 const base = realpathSync(mkdtempSync(join(tmpdir(), "wiki-toc-")));
-const cwd = join(base, "workspace"), agent = join(base, "agent");
-mkdirSync(agent); mkdirSync(cwd);
+const cwd = join(base, "workspace");
+mkdirSync(cwd);
 const filler = Array.from({ length: 30 }, (_, i) => `Paragraph ${i}.\n\n`).join("");
 // Odd but valid formatting that a whole-document re-serialization would normalize.
 const body = `Intro with *stars*  and   spaces.\n\n## Setup\n\n${filler}## Usage\n\n${filler}### Details\n\n* star bullet\n`;
@@ -24,10 +26,8 @@ writeFileSync(docPath, original);
 const stale = "# Stale\n\n<!-- toc -->\n- [Old](#old)\n<!-- /toc -->\n\n## Fresh heading\n\nText.\n";
 const stalePath = join(cwd, "stale.md");
 writeFileSync(stalePath, stale);
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "unused", models: [{ id: "unused", name: "Unused local model", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "unused" }));
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "unused" } }));
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: agent }, stdio: ["ignore", "pipe", "pipe"] });
+
+const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, "data")) }, stdio: ["ignore", "pipe", "pipe"] });
 let log = "", browser;
 server.stdout.on("data", data => { log += data; }); server.stderr.on("data", data => { log += data; });
 const wait = async (check, label) => {
@@ -40,7 +40,7 @@ try {
 		assert.equal(server.exitCode, null, log);
 		await new Promise(resolve => setTimeout(resolve, 100));
 	}
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(15000);
 	const errors = []; page.on("pageerror", error => errors.push(error.message));
@@ -49,7 +49,7 @@ try {
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	const editor = page.locator(".wiki-prose .fp-rich-document"), toc = editor.locator(".rich-toc");
-	const open = async name => { await page.locator(".file-name", { hasText: name }).first().evaluate(el => el.click()); await editor.waitFor(); };
+	const open = async name => { await page.locator(".file-name", { hasText: name }).first().click(); await editor.waitFor(); };
 	const close = async () => { await page.locator(".wiki-modal-header > button").last().click(); await page.locator(".wiki-document-dialog").waitFor({ state: "detached" }); };
 	const caretIn = text => editor.locator("p", { hasText: text }).first().evaluate(el => { el.closest("[contenteditable]").focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
 
@@ -63,13 +63,13 @@ try {
 	// Toolbar insert: one block below the title, generated from the headings.
 	await open("guide.md");
 	await caretIn("Intro with");
-	await page.getByRole("button", { name: "插入目录", exact: true }).click();
+	await wikiInsert(page, "插入目录");
 	const expected = "<!-- toc -->\n- [Setup](#setup)\n- [Usage](#usage)\n  - [Details](#details)\n<!-- /toc -->";
 	await wait(() => readFileSync(docPath, "utf8").includes(expected), "inserted toc saved");
 	assert.equal(readFileSync(docPath, "utf8"), `# Guide\n\n${expected}\n\n${body}`, "only the block is added");
 	assert.deepEqual(await toc.locator("li").allTextContents(), ["Setup", "Usage", "Details"]);
 	// A second insert does not duplicate the block.
-	await page.getByRole("button", { name: "插入目录", exact: true }).click();
+	await wikiInsert(page, "插入目录");
 	assert.equal(await toc.count(), 1);
 
 	// Editing a heading regenerates the block in the display and in the file.
@@ -80,7 +80,11 @@ try {
 
 	// Links jump to the matching heading inside the editor.
 	await toc.locator("a", { hasText: "Usage Notes" }).click();
-	await wait(() => editor.locator("h2", { hasText: "Usage Notes" }).evaluate(el => { const top = el.getBoundingClientRect().top, box = el.closest(".wiki-scroll").getBoundingClientRect(); return top >= box.top && top < box.top + 200; }), "jump to heading");
+	await wait(() => editor.locator("h2", { hasText: "Usage Notes" }).evaluate(el => { const top = el.getBoundingClientRect().top;
+		let scroll = el.parentElement;
+		while (scroll && !/(auto|scroll)/.test(getComputedStyle(scroll).overflowY)) scroll = scroll.parentElement;
+		const box = scroll?.getBoundingClientRect();
+		return box && scroll.scrollTop > 0 && top >= box.top - 1 && top < box.top + 200; }), "jump to heading");
 
 	// Removing the block restores every other byte that was not edited.
 	await toc.getByRole("button", { name: "移除目录", exact: true }).click();
@@ -100,5 +104,5 @@ try {
 finally {
 	await browser?.close();
 	if (server.exitCode === null && server.signalCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; }
-	rmSync(base, { recursive: true, force: true });
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

@@ -1,38 +1,41 @@
+import { openWorkbenchView, seedWorkspaceCatalog } from "./lib/workbench-navigation.mjs";
+import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, realpathSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 
 // macOS uses an isolated zsh startup file so a missing prompt is deterministic.
 if (process.platform !== 'darwin') { console.log('SKIP macOS terminal startup fixture'); process.exit(0); }
-const port = 8998;
+const fresh = process.argv.includes('--fresh');
+const owner = "terminal-startup-ui";
 const root = realpathSync(mkdtempSync(join(tmpdir(), 'pi-terminal-startup-')));
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
+	const cwd = join(root, "project");
+	mkdirSync(cwd);
+	installPtyProbe(cwd);
 	writeFileSync(join(root, '.zshrc'), "PS1='PI_TERMINAL_READY> '\n");
-	const sessions = join(root, 'agent', 'sessions', `--${root.replace(/^[/\\]/, '').replace(/[/\\:]/g, '-')}--`);
-	mkdirSync(sessions, { recursive: true });
-	for (const id of ['A', 'B']) writeFileSync(join(sessions, `2026-09-28T00-00-00-000Z_${id}.jsonl`), [
-		{ type: 'session', version: 3, id, timestamp: '2026-09-28T00:00:00.000Z', cwd: root },
-		{ type: 'message', id: `user-${id}`, parentId: null, timestamp: '2026-09-28T00:00:01.000Z', message: { role: 'user', content: [{ type: 'text', text: `TERMINAL_HISTORY_${id}` }], timestamp: Date.now() } },
-	].map(row => JSON.stringify(row)).join('\n') + '\n');
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent'), SHELL: '/bin/zsh', ZDOTDIR: root }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	assert(await portUp(port));
+	const { env, chats } = seedHistory(root, owner, (fresh ? [] : ["A", "B"]).map(key => ({
+		cwd, title: "TERMINAL_HISTORY_" + key,
+		messages: [{ role: "user", content: "TERMINAL_HISTORY_" + key, timestamp: Date.now() }],
+	})), cwd);
+	seedWorkspaceCatalog(env.PI_WEB_DATA_DIR, [cwd]);
+	server = await startIsolatedHarness({ env: { ...env, PI_WEB_CWD: cwd, SHELL: "/bin/zsh", ZDOTDIR: root } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+	page.setDefaultTimeout(16000);
+	await page.addInitScript(id => sessionStorage.setItem("pi-web-client-id", id), owner);
 	const errors = [];
 	page.on('pageerror', error => errors.push(error.message));
 	const events = [];
 	const creates = [];
-	let activeConversationId;
+	let activeConversationId, workspaceId;
 	let socket;
 	await page.routeWebSocket('**/ws', route => {
 		socket = route;
@@ -41,72 +44,79 @@ try {
 			const message = JSON.parse(wire.toString());
 			if (message.terminalId === "wide-replay-fixture") {
 				if (message.type === "terminal_replay") route.send(JSON.stringify({
-					type: "terminal_output", conversationId: activeConversationId, terminalId: message.terminalId,
+					type: "terminal_output", workspaceId, terminalId: message.terminalId,
 					reset: true, data: "\x1b[2J\x1b[1;100HREPLAY_POSITION",
 				}));
 				return;
 			}
-			if (message.type.startsWith('terminal_')) events.push(`${message.type}:${message.conversationId}`);
+			if (message.type.startsWith('terminal_')) events.push(`${message.type}:${message.workspaceId}`);
 			if (message.type === 'terminal_create') creates.push(message);
 			upstream.send(wire);
 		});
 		upstream.onMessage(wire => {
 			const message = JSON.parse(wire.toString());
-			if (message.type === 'snapshot' || message.type === 'snapshot_delta') message.state.piConfigured = true;
+			if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
+				activeConversationId = message.state.conversationId;
+				workspaceId = message.state.workspaceId;
+			}
 			if (message.type === 'terminal_output') events.push(`output:${message.data.length}`);
-			if (message.type === 'conversations') { activeConversationId = message.activeId; events.push(`active:${message.activeId}`); }
+			if (message.type === 'conversations') events.push(`active:${message.activeId}`);
 			route.send(JSON.stringify(message));
 		});
 	});
 	if (process.argv.includes('--missing-chunk')) await page.route('**/assets/TerminalPanel-*.js', route => route.fulfill({status:404,body:'Missing previous build asset'}));
-	await page.goto(`http://127.0.0.1:${port}`);
+	await page.goto(`http://127.0.0.1:${server.port}`);
 	await page.locator('.conn-dot.ok').first().waitFor({state:'attached'});
-	if (!process.argv.includes('--fresh')) await page.locator('.session-item.active').waitFor();
-	if (!process.argv.includes('--fresh')) {
-		const previousConversationId = activeConversationId;
-		const target = (await page.locator('.session-item.active').textContent()).includes('TERMINAL_HISTORY_B') ? 'A' : 'B';
-		await page.locator('.session-item', { hasText: `TERMINAL_HISTORY_${target}` }).click();
-		await page.locator('.msg-user', { hasText: `TERMINAL_HISTORY_${target}` }).waitFor();
-		assert.notEqual(activeConversationId, previousConversationId, 'switch conversations within the same project before opening a terminal');
+	await page.locator('.project-item.active').waitFor();
+	if (!fresh) {
+		await page.locator('.session-item.active', { hasText: chats[0].title }).waitFor();
+		assert.equal(activeConversationId, chats[0].id);
+		await page.locator('.session-item', { hasText: chats[1].title }).click();
+		await page.locator('.msg-user', { hasText: chats[1].title }).waitFor();
+		assert.equal(activeConversationId, chats[1].id);
 	}
+	assert.equal(workspaceId, cwd, "the workspace is the canonical project directory");
 	if (process.argv.includes('--missing-chunk')) await page.locator('.inputbox textarea').fill('Keep this unsent draft');
-	await page.getByRole('tab', { name: '终端', exact: true }).click();
+	await openWorkbenchView(page, "terminal");
 	if (process.argv.includes('--missing-chunk')) {
 		await page.locator('.terminal-load-error').waitFor({timeout:5000});
-		assert(await page.getByRole('tab',{name:'终端',exact:true}).isVisible(), 'application shell survives a missing terminal chunk');
+		assert(await page.locator('[data-nav-id=terminal]').isVisible(), 'application shell survives a missing terminal chunk');
 		await page.getByRole('button',{name:'返回对话',exact:true}).click();
 		assert.equal(await page.locator('.inputbox textarea').inputValue(), 'Keep this unsent draft');
-		await page.getByRole('tab',{name:'终端',exact:true}).click();
+		await openWorkbenchView(page, "terminal");
 		await page.unroute('**/assets/TerminalPanel-*.js');
 		await page.getByRole('button',{name:'刷新页面',exact:true}).click();
 		await page.locator('.conn-dot.ok').first().waitFor({state:'attached'});
-		await page.getByRole('tab',{name:'终端',exact:true}).click();
+		await openWorkbenchView(page, "terminal");
 		console.log('PASS missing terminal chunk preserves shell/draft and offers recovery');
 	}
+	await page.locator(".terminal-view").waitFor();
+	if (!await page.locator(".term-tab").count()) await page.locator(".term-new-row").click();
 	await page.locator('.term-xterm:not(.hidden) .xterm').waitFor({ timeout: 5000 }).catch(error => { throw new Error(`Terminal view failed to mount: ${errors.join('; ') || error.message}`); });
 	assert.deepEqual(errors, [], 'opening Terminal must not crash the application');
 	try {
 		await page.waitForFunction(() => document.querySelector('.term-xterm:not(.hidden)')?.textContent.includes('PI_TERMINAL_READY'), undefined, { timeout: 5000 });
 	} catch {
 		console.log('Terminal events:', events.join(', '));
-		await page.screenshot({ path: '/private/tmp/pi-terminal-startup.png' });
+		await page.screenshot({ path: join(root, 'pi-terminal-startup.png') });
 		throw new Error('Terminal remains blank: no startup prompt rendered');
 	}
-	assert.equal(creates.at(-1)?.conversationId, activeConversationId, 'new shell belongs to the selected conversation');
-	console.log('PASS selected conversation terminal shows shell prompt');
+	assert.equal(creates.at(-1)?.workspaceId, cwd, 'new shell belongs to the selected project');
+	assert.equal(creates.at(-1).cwd, cwd);
+	console.log('PASS selected project terminal shows shell prompt');
 	const previousSocket = socket;
 	socket.close();
 	for (let i = 0; i < 60 && socket === previousSocket; i++) await sleep(100);
 	assert.notEqual(socket, previousSocket, 'websocket reconnected');
 	await page.waitForFunction(() => document.querySelector('.term-xterm:not(.hidden)')?.textContent.includes('PI_TERMINAL_READY'), undefined, { timeout: 5000 });
-	await page.locator('.term-xterm:not(.hidden) .xterm-helper-textarea').pressSequentially("printf 'RESTORED_%s\\n' TERMINAL");
+	await page.locator('.term-xterm:not(.hidden) .xterm-helper-textarea').pressSequentially(probeCommand('RESTORED_TERMINAL'));
 	await page.keyboard.press('Enter');
-	await page.waitForFunction(() => document.querySelector('.term-xterm:not(.hidden)')?.textContent.includes('RESTORED_TERMINAL'), undefined, { timeout: 5000 });
+	await page.waitForFunction(text => document.querySelector('.term-xterm:not(.hidden)')?.textContent.includes(text), probeOutput('RESTORED_TERMINAL'), { timeout: 5000 });
 	console.log('PASS terminal receives output after reconnect');
 	const current = creates.at(-1);
-	socket.send(JSON.stringify({ type: "terminal_list", conversationId: activeConversationId, terminals: [
-		{ id: current.terminalId, title: "Current", cwd: root, cols: current.cols, rows: current.rows, running: true, exitCode: null },
-		{ id: "wide-replay-fixture", title: "Wide replay", cwd: root, cols: 120, rows: 40, running: true, exitCode: null },
+	socket.send(JSON.stringify({ type: "terminal_list", workspaceId, terminals: [
+		{ id: current.terminalId, title: "Current", cwd, cols: current.cols, rows: current.rows, running: true, exitCode: null },
+		{ id: "wide-replay-fixture", title: "Wide replay", cwd, cols: 120, rows: 40, running: true, exitCode: null },
 	] }));
 	await page.waitForFunction(() => [...document.querySelectorAll(".term-xterm.hidden .xterm-rows > div")].some(row => row.textContent.includes("REPLAY_POSITION")));
 	const replay = await page.locator(".term-xterm.hidden .xterm-rows").evaluate(element => ({
@@ -119,6 +129,6 @@ try {
 
 } finally {
 	await browser?.close();
-	if (server?.exitCode === null) { const stopped = new Promise(resolve => server.once('exit', resolve)); server.kill('SIGTERM'); await stopped; }
-	rmSync(root, { recursive: true, force: true });
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

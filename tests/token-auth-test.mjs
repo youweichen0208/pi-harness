@@ -34,7 +34,7 @@ const server = spawn(NODE, ["dist/server/index.js"], {
 		PORT: String(PORT),
 		PI_WEB_DATA_DIR: dataDir,
 		PI_WEB_CWD: workdir,
-		PI_CODING_AGENT_DIR: agentDir,
+		PI_WEB_OMP_HOME: agentDir,
 		PI_WEB_TOKEN: TOKEN,
 	},
 	stdio: ["ignore", "pipe", "pipe"],

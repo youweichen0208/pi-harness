@@ -47,7 +47,6 @@ files:
   - "!extensions/**"
   - "!tests/**"
   - "!scripts/**"
-  - "!docs/**"
   - "!web/src/**"
   - "!web/public/**"
   - "!.github/**"

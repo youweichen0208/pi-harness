@@ -1,7 +1,6 @@
 // Locked OMP and local mock provider: frozen editor drafts, queue delivery and history reask.
 import assert from "node:assert/strict";
 import { portUp } from "./lib/port-utils.mjs";
-import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,10 +84,6 @@ const mock = createServer(async (req, res) => {
 });
 await new Promise((resolve) => mock.listen(MOCK_PORT, "127.0.0.1", resolve));
 
-writeFileSync(
-	join(agentDir, "auth.json"),
-	JSON.stringify({ main: { type: "api_key", key: "switch-session-test" } }),
-);
 writeFileSync(
 	join(agentDir, "models.yml"),
 	JSON.stringify({
@@ -232,12 +227,12 @@ try {
 	assert(JSON.stringify(requests[3]).includes("DRAFT_FOLLOWUP"));
 	await client.waitForMessage((m) => m.role === "user" && m.content.some(b => b.text?.includes("DRAFT_FOLLOWUP")));
 	await client.waitForState((s) => !s.isStreaming);
-	const originalQuestion = client.messages.find((m) => m.role === "user" && m.content.some((b) => b.text?.startsWith("normal\n")));
-	assert(originalQuestion);
+	const originalQuestion = await client.waitForMessage(m => m.role === "user" && m.entryId && m.content.some(b => b.text?.startsWith("normal\n")));
 	const originalText = originalQuestion.content.filter(b => b.type === "text").map(b => b.text).join("\n");
 	assert(originalText.includes("DRAFT_NORMAL"));
 	assert.equal(originalQuestion.questionText, "normal");
-	assert.equal(originalQuestion.userAttachments.length, 2);
+	assert.equal(originalQuestion.userAttachments?.length, 2);
+	assert.deepEqual(originalQuestion.userAttachments.map(a => a.nativeRef), [0, 1].map(index => ({ entryId: originalQuestion.entryId, index })));
 	assert.equal(originalQuestion.userAttachments[1].preview, markdown);
 	rmSync(join(workdir, "guide.md"));
 	rmSync(join(workdir, "note.txt"));
@@ -322,7 +317,7 @@ try {
 			assert.equal(await page.locator(".msg-editor-img.file-chip").count(), 2);
 		} finally { await browser.close(); }
 	}
-	console.log("PASS actual SDK/model protocol: ordinary, steer, followUp receive frozen editor snapshots and source; history/reask preserved; disk unchanged");
+	console.log("PASS OMP provider protocol: ordinary, steer, followUp receive frozen editor snapshots and source; history/reask preserved; disk unchanged");
 } finally {
 	client?.ws.close();
 	server.kill("SIGTERM");

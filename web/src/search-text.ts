@@ -1,21 +1,14 @@
-/**
- * 会话内搜索 —— 纯函数索引与命中计数（无 React 依赖，可单测）。
- *
- * 每条消息折叠成一段可搜索文本（text / thinking / toolCall 名称+参数 /
- * bash 命令+输出），命中按「消息 × 出现次数」展开为扁平 hit 列表，
- * 供搜索栏计数与 prev/next 导航。toolResult 消息不进索引：
- * 它在 UI 里渲染为 null（内容并入对应 toolCall 卡片），没有可跳转的 DOM 节点。
- */
+import { matchToolResults } from "./tool-results.js";
+import { thinkingText } from "./assistant-content.js";
+import { KNOWLEDGE_TOOLS } from "./chat-transcript.js";
 
-/**
- * 结构化类型镜像（同 message-delta.ts / skill-block.ts 模式）：
- * 本文件被 tsconfig.tests.json（NodeNext 解析）单测，同时被 Vite 打包，
- * 必须零依赖 —— 不能 import ./types（其内部无扩展名引用 protocol.ts）。
- */
 interface SearchTextBlock {
+	id?: unknown;
 	type: string;
 	text?: unknown;
 	thinking?: unknown;
+	redacted?: unknown;
+	displaySummary?: unknown;
 	name?: unknown;
 	argumentsText?: unknown;
 	command?: unknown;
@@ -25,13 +18,15 @@ interface SearchTextBlock {
 export interface SearchMessage {
 	id: string;
 	role: string;
+	toolCallId?: string;
+	toolName?: string;
 	content: SearchTextBlock[];
 	errorMessage?: string;
 }
 
 /** Extract the searchable text of one message. */
 export function messageSearchText(m: SearchMessage): string {
-	// toolResult 单独渲染为空（内容由 toolCall 卡片展示）——跳转目标不存在。
+	// 单独的 toolResult 没有跳转目标，由 buildSearchHits 关联工具调用。
 	if (m.role === "toolResult") return "";
 	const parts: string[] = [];
 	for (const b of m.content) {
@@ -42,15 +37,16 @@ export function messageSearchText(m: SearchMessage): string {
 }
 
 function collectBlock(b: SearchTextBlock, out: string[]) {
-	if (typeof b.text === "string") {
+	if (b.type !== "thinking" && typeof b.text === "string") {
 		out.push(b.text);
 		return;
 	}
 	switch (b.type) {
 		case "thinking":
-			if (typeof b.thinking === "string") out.push(b.thinking);
+			if (thinkingText(b)) out.push(thinkingText(b));
 			break;
 		case "toolCall": {
+			if (typeof b.name === "string" && KNOWLEDGE_TOOLS.has(b.name)) return;
 			if (typeof b.name === "string") out.push(b.name);
 			if (typeof b.argumentsText === "string") out.push(b.argumentsText);
 			break;
@@ -94,8 +90,15 @@ export function buildSearchHits(
 	const q = query.trim().toLowerCase();
 	if (!q) return [];
 	const hits: SearchHit[] = [];
+	// Only results with a rendered, inspectable call can be jump targets.
+	const rendered = new Set<SearchMessage>();
+	for (const { call, result } of matchToolResults(messages).values()) {
+		if (!KNOWLEDGE_TOOLS.has(call.name)) rendered.add(result);
+	}
 	for (const m of messages) {
-		const text = messageSearchText(m);
+		const text = rendered.has(m)
+			? m.content.map(b => b.type === "text" && typeof b.text === "string" ? b.text : "").join("")
+			: messageSearchText(m);
 		if (!text) continue;
 		const c = countOccurrences(text, q);
 		for (let i = 0; i < c; i++) hits.push({ messageId: m.id, occurrence: i });

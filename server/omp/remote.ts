@@ -85,9 +85,28 @@ export class OmpRemote {
 				(args.timeout !== undefined && (typeof args.timeout !== "number" || !Number.isFinite(args.timeout) || args.timeout < 1 || args.timeout > 7200))) throw Error("Invalid or unauthorized SSH tool request");
 			const lease = await acquireRemoteExecution(this.principal);
 			if (!commandPolicy(args.command).readOnly && !await this.confirm(args.command, controller.signal)) throw Error("Remote command denied");
-			const job = await startRemoteExecution(lease, typeof args.cwd === "string" ? args.cwd : lease.cwd, args.command, typeof args.timeout === "number" ? args.timeout : 7200, () => {}, controller.signal);
-			const result = await job.finished;
-			return { isError: result.state !== "done" || !!result.exitCode, text: JSON.stringify(result) };
+			// The SSH channel supplies a rolling snapshot. Send only the latest
+			// one to OMP, which owns the tool call ID and UI progress events.
+			let output = "", timer: NodeJS.Timeout | undefined;
+			const update = (snapshot: string) => {
+				if (controller.signal.aborted) return;
+				output = snapshot;
+				timer ??= setTimeout(() => {
+					timer = undefined;
+					if (controller.signal.aborted) return;
+					try {
+						lease.assertCurrent();
+						reply({ type: "host_tool_update", id, partialResult: { content: [{ type: "text", text: output.slice(-64000) }] } });
+					} catch { /* Connection or grant expired. Never replay a partial result. */ }
+				}, 100).unref();
+			};
+			try {
+				const job = await startRemoteExecution(lease, typeof args.cwd === "string" ? args.cwd : lease.cwd, args.command, typeof args.timeout === "number" ? args.timeout : 7200, update, controller.signal);
+				const result = await job.finished;
+				return { isError: result.state !== "done" || !!result.exitCode, text: JSON.stringify(result) };
+			} finally {
+				clearTimeout(timer);
+			}
 		};
 		void run().catch(error => ({ isError: true, text: (error as Error).message })).then(value => {
 			if (!controller.signal.aborted) reply({ type: "host_tool_result", id, isError: value.isError, result: "native" in value ? value.native : { content: [{ type: "text", text: value.text }] } });

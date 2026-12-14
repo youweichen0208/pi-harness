@@ -1,4 +1,3 @@
-import { FullChatTools } from "./chat-tool-state";
 import { LoadingIndicator } from "./components/LoadingIndicator";
 import { CodeWorkspace } from "./components/CodeWorkspace";
 import { langFromPath } from "./hljs-lite";
@@ -9,12 +8,13 @@ import { FluidDrawer } from "./components/FluidDrawer";
 import { UiIcon } from "./components/UiIcon";
 import { isMissingWorkingDirectoryNotice } from "./notices";
 import { ChangesProvider } from "./changes-context";
-import { taskChanges } from "./changes";
+import { reviewTurns } from "./changes";
 import { ChangesPanel } from "./components/ChangesPanel";
 import { randomUuid } from "./uuid";
 import { PROJECT_WORKSPACE_SELECTION_EVENT } from "./project-workspaces";
 import { SessionTreeWorkbench } from "./components/SessionTreeWorkbench";
-import { OmpActivity } from "./components/OmpActivity";
+import { openActivity, type ActivityTarget } from "./activity-links";
+import { activityStatus } from "./activity-labels";
 import { LinkedText } from "./components/LinkedText";
 import { WikiWorkbench } from "./components/WikiWorkbench";
 import { useWikiWindowSession } from "./use-wiki-window-session";
@@ -25,7 +25,7 @@ import { WikiDocumentModal } from "./components/WikiDocumentModal";
 import { useWikiPanelWidth } from "./components/WikiResizeHandle";
 import { wikiRequest } from "./wiki-api";
 import { isWikiDocumentPath } from "./wiki-document";
-import { isKnowledgeLibraryWindow, openKnowledgeLibrary, isWikiWindow, PREFERRED_CHAT_MODEL_KEY, wikiWindowClient, wikiWindowParams } from "./wiki-window";
+import { isKnowledgeLibraryWindow, openKnowledgeLibrary, isWikiWindow, wikiWindowClient, wikiWindowParams } from "./wiki-window";
 import type { ChatReferenceRequest } from "./chat-reference";
 
 import { ChatTransportContext, WorkspacePathContext } from "./workspace-context";
@@ -85,7 +85,6 @@ import type {
 	ClientMessage,
 	CommandDef,
 	PromptAttachment,
-	UiMessage,
 } from "./types";
 import { useT } from "./i18n";
 import { FiAlertCircle, FiAlertTriangle, FiInfo, FiX } from "react-icons/fi";
@@ -198,7 +197,6 @@ function NoticeToast({
 }
 /** Stable empty messages array — keeps the memoized ChatInput prop comparison
  *  cheap before the first snapshot arrives. */
-const EMPTY_MESSAGES: UiMessage[] = [];
 
 function isInlineFile(item: PendingAttachment) {
 	return item.mode === "inline" && !!item.path && !item.isDir && !item.nativeRef && !item.fileData && !item.imageData && !item.uploadPath;
@@ -247,7 +245,11 @@ function ResizeHandle({
 	useEffect(() => () => cleanup.current(), []);
 	function dimensions(handle: HTMLDivElement) {
 		const current = side === "editor" || side === "browser" ? handle.nextElementSibling?.getBoundingClientRect().width ?? width : width;
-		if (side === "editor") return { current, maximum: Math.max(PANEL_MIN, current + (handle.previousElementSibling?.getBoundingClientRect().width ?? 0) - 180) };
+		if (side === "editor") {
+			// Other (hidden) workbench views can sit between chat and the handle.
+			const chat = handle.parentElement?.querySelector(":scope > .view-pane.preview-open:not(.hidden) .main");
+			return { current, maximum: Math.max(PANEL_MIN, current + (chat?.getBoundingClientRect().width ?? 0) - 180) };
+		}
 		if (side === "browser") return { current, maximum: Math.floor((handle.parentElement?.clientWidth ?? window.innerWidth) * 0.85) };
 		return { current, maximum: PANEL_MAX };
 	}
@@ -427,7 +429,7 @@ export function App() {
 	// refreshed on focus/online/reconnect rather than derived from local state.
 	const playground = usePlayground(chat.status === "open");
 	const sendToPi = useCallback((text: string) => appendComposerText(chat.activeConversationId, text), [chat.activeConversationId]);
-	const playgroundHost = useMemo(() => ({ status: playground.status, model: conversationState?.model ?? undefined, thinking: conversationState?.thinkingLevel, thinkingWrap: chat.settings?.thinkingWrap ?? false, conversationId: chat.activeConversationId, sendToPi }), [playground.status, conversationState?.model, conversationState?.thinkingLevel, chat.settings?.thinkingWrap, chat.activeConversationId, sendToPi]);
+	const playgroundHost = useMemo(() => ({ status: playground.status, thinkingWrap: chat.settings?.thinkingWrap ?? false, conversationId: chat.activeConversationId, sendToPi }), [playground.status, chat.settings?.thinkingWrap, chat.activeConversationId, sendToPi]);
 	const [view, setView] = useState<ViewName>(isWikiWindow ? "wiki" : "chat");
 	const browserOpen = !!browserOwner && browserOwner === activeBrowserOwner && view === "chat" && !switching && chat.ready;
 	const [wikiFileRequest, setWikiFileRequest] = useState<{cwd:string;conversationId:string;path:string;token:string} | null>(null);
@@ -708,8 +710,8 @@ export function App() {
 	};
 	const enterWikiMode = useCallback(() => {
 		if (view === "wiki") return;
-		openKnowledgeLibrary({ model: chat.state?.model ? `${chat.state.model.provider}/${chat.state.model.id}` : null, thinking: chat.state?.thinkingLevel ?? null });
-	}, [view, chat.state?.model?.provider, chat.state?.model?.id, chat.state?.thinkingLevel]);
+		openKnowledgeLibrary();
+	}, [view]);
 	useEffect(() => {
 		if (!wikiFileRequest || wikiFileRequest.conversationId !== chat.activeConversationId || wikiFileRequest.cwd !== chat.state?.cwd || !chat.state.sessionId) return;
 		library.session.documentOpened({ client: wikiWindowClient(), cwd: wikiFileRequest.cwd, conversationId: wikiFileRequest.conversationId, sessionId: chat.state.sessionId, path: wikiFileRequest.path, anchor: wikiNormalAnchor.current });
@@ -721,11 +723,14 @@ export function App() {
 		setWikiChatOpen(true);
 	}, []);
 	useEffect(() => {
+		// 切换目录时 useChat 暂时展示缓存或 pending 会话。等目录回执和
+		// 正式快照到齐再清理绑定，选错目录时仍能恢复原文档。
+		if (switching) return;
 		setChatReference(null);
 		// 进入 Wiki 会改变 activeConversationId：只要新会话就是这个临时 Wiki 会话就保留；
 		// 退出（切回锚点）时自然清理。
 		setWikiFileRequest(current => current && current.conversationId === chat.activeConversationId ? current : null);
-	}, [chat.state?.cwd, chat.activeConversationId]);
+	}, [switching, chat.state?.cwd, chat.activeConversationId]);
 	const saveWikiBeforePrompt = useCallback(async () => {
 		const request = wikiFileRequest;
 		if (!request) return true;
@@ -784,7 +789,7 @@ export function App() {
 		// Explicit top-bar navigation wins over temporary panel restoration.
 		changesLeftRestore.current = null;
 	}, []);
-	const changedFiles = useMemo(() => taskChanges(conversationState?.taskProgress, conversationState?.messages ?? [], conversationState?.cwd ?? ""), [conversationState?.taskProgress, conversationState?.messages, conversationState?.cwd]);
+	const turns = useMemo(() => reviewTurns(conversationState?.messages ?? [], conversationState?.cwd ?? ""), [conversationState?.messages, conversationState?.cwd]);
 	const [browserWidth, setBrowserWidth] = useState(() => readPanelWidth("browser"));
 	const [leftWidth, setLeftWidth] = useState(() => readPanelWidth("left"));
 	const [rightWidth, setRightWidth] = useState(() => readPanelWidth("right"));
@@ -821,7 +826,7 @@ export function App() {
 		const mq = window.matchMedia("(max-width: 900px)");
 		const onChange = (e: MediaQueryListEvent) => {
 			setIsNarrow(e.matches);
-			setDrawer(null);
+			setDrawer(current => current === "left" ? null : current);
 		};
 		mq.addEventListener("change", onChange);
 		return () => mq.removeEventListener("change", onChange);
@@ -848,9 +853,43 @@ export function App() {
 	// Nodes keep the file tree docked instead of the editor split.
 	const inlinePreviewHere = inlinePreview && view === "chat";
 	const filesOverlay = !inlinePreviewHere && filesOverlayForChat;
+	const [activityTarget, setActivityTarget] = useState<ActivityTarget>();
+	const activityId = conversationState?.conversationId;
+	const activeTask = activityTarget?.conversationId === chat.activeConversationId ? activityTarget : undefined;
+	const selectRightTab = useCallback((tab: "files" | "task") => {
+		setActivityTarget(tab === "task" && activityId ? { conversationId: activityId } : undefined);
+	}, [activityId]);
+	const wasOverlay = useRef(filesOverlayForChat);
+	useLayoutEffect(() => {
+		if (wasOverlay.current === filesOverlayForChat) return;
+		wasOverlay.current = filesOverlayForChat;
+		// Keep an active task open across the dock/drawer breakpoint, including
+		// a side-question draft or an expanded agent record.
+		const keepTask = activityTarget && activityTarget.conversationId === activityId
+			&& view === "chat" && !filesCollapsed && !inlinePreviewHere && !changesOpen && !browserOpen;
+		setDrawer(current => filesOverlayForChat && keepTask ? "right" : current === "right" ? null : current);
+	}, [filesOverlayForChat, activityTarget, activityId, view, filesCollapsed, inlinePreviewHere, changesOpen, browserOpen]);
 	useEffect(() => {
-		setDrawer(current => current === "right" ? null : current);
-	}, [filesOverlayForChat]);
+		setActivityTarget(undefined);
+	}, [activityId]);
+	useEffect(() => {
+		if (switching || !activityId || conversationState?.wiki || isWikiWindow || view === "wiki") return;
+		const showActivity = (event: Event) => {
+			const target = (event as CustomEvent<ActivityTarget>).detail;
+			if (target?.conversationId && target.conversationId !== activityId) return;
+			const show = () => {
+				setBrowserOwner(undefined);
+				setPreviewFile(null);
+				setFilesCollapsed(false);
+				setDrawer(filesOverlayForChat ? "right" : null);
+				setActivityTarget({ conversationId: activityId, section: target?.section ?? "session", agentId: target?.agentId, jobId: target?.jobId });
+			};
+			if (fileGuard.current) fileGuard.current(show);
+			else show();
+		};
+		window.addEventListener("omp_activity_open", showActivity);
+		return () => window.removeEventListener("omp_activity_open", showActivity);
+	}, [activityId, switching, conversationState?.wiki, filesOverlayForChat, isWikiWindow, view]);
 	const attach = useCallback((
 		path: string,
 		name: string,
@@ -875,10 +914,16 @@ export function App() {
 		if (switching || !chat.state?.cwd) return;
 		const cwd = chat.state.cwd;
 		const open = () => {
+			setBrowserOwner(undefined);
 			if (/\.(md|markdown)$/i.test(path)) {
 				// Wiki 内部切文档；普通模式使用单文件弹窗和原聊天。
 				if (view === "wiki") void openWikiDocument(path);
-				else { setView("chat"); setWikiChatOpen(true); setPreviewFile({ path, name, cwd }); }
+				else {
+					setView("chat");
+					// In the overlay layout an open chat covers the document itself.
+					setWikiChatOpen(!window.matchMedia("(max-width: 900px)").matches);
+					setPreviewFile({ path, name, cwd });
+				}
 			} else {
 				// The inline editor lives in the conversation layout, so a file opened
 				// from Terminal/Git/Nodes brings the conversation back.
@@ -920,6 +965,9 @@ export function App() {
 			const path = detail.path.replaceAll("\\", "/");
 			const relative = path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path;
 			if (relative.startsWith("/") || /^[A-Za-z]:\//.test(relative) || relative.split("/").includes("..")) return;
+			// Wiki owns its document sessions and read-only media previews. Its
+			// navigation coordinator also handles interrupts and unsaved edits.
+			if (view === "wiki") { void openWikiDocument(relative); return; }
 			openPreview(relative, relative.split("/").at(-1) ?? relative);
 			const line = detail.line;
 			if (!Number.isInteger(line) || !line || line < 1) return;
@@ -948,7 +996,7 @@ export function App() {
 		};
 		window.addEventListener("pi-harness:open-tool-file", onToolFile);
 		return () => window.removeEventListener("pi-harness:open-tool-file", onToolFile);
-	}, [openPreview, chat.state?.cwd]);
+	}, [openPreview, openWikiDocument, view, chat.state?.cwd]);
 	// Setup modal: one-time prompt when the pi agent config is missing.
 	const [setupDismissed, setSetupDismissed] = useState(false);
 	// Custom model config panel (model dropdown → 管理模型).
@@ -1281,19 +1329,16 @@ export function App() {
 						conversationId: conversationState.conversationId,
 						runSettings: conversationState.runSettings,
 						thinkingStatus: conversationState.thinkingStatus,
+						thinkingLevel: conversationState.thinkingLevel,
+						availableThinkingLevels: conversationState.availableThinkingLevels,
 						routedModel: conversationState?.routedModel,
 						wiki: conversationState.wiki,
 				  }
 				: null,
 		// Deps are the STABLE inner refs (server reuses them across snapshots),
 		// so the object identity survives token deltas and ChatInput's memo holds.
-		[model, conversationState?.wiki, conversationState?.thinkingStatus?.mode, conversationState?.thinkingStatus?.level, conversationState?.routedModel, conversationState?.conversationId, conversationState?.runSettings?.autoCompaction, conversationState?.runSettings?.autoRetry, conversationState?.runSettings?.cacheWarming, conversationState?.runSettings?.fastMode, conversationState?.runSettings?.slowModeSupported, conversationState?.runSettings?.slowMode, conversationState?.runSettings?.steeringMode, conversationState?.runSettings?.followUpMode, conversationState?.runSettings?.interruptMode],
+		[model, conversationState?.wiki, conversationState?.thinkingLevel, conversationState?.availableThinkingLevels, conversationState?.thinkingStatus?.mode, conversationState?.thinkingStatus?.level, conversationState?.routedModel, conversationState?.conversationId, conversationState?.runSettings?.autoCompaction, conversationState?.runSettings?.autoRetry, conversationState?.runSettings?.cacheWarming, conversationState?.runSettings?.fastMode, conversationState?.runSettings?.slowModeSupported, conversationState?.runSettings?.slowMode, conversationState?.runSettings?.steeringMode, conversationState?.runSettings?.followUpMode, conversationState?.runSettings?.interruptMode],
 	);
-	useEffect(() => {
-		if (isWikiWindow || !model || chat.modelsLoading || !chat.models.some(item => item.id === `${model.provider}/${model.id}`)) return;
-		try { localStorage.setItem(PREFERRED_CHAT_MODEL_KEY, `${model.provider}/${model.id}`); } catch { /* Model choice remains in the session. */ }
-	}, [model, chat.models, chat.modelsLoading]);
-
 	// Terminals belong to the workspace, so a history switch inside one project
 	// must not create a second default shell — the list simply stays.
 	const terminalWorkspaceId = conversationState?.workspaceId;
@@ -1379,7 +1424,7 @@ export function App() {
 		// drop attaches. The plain preventDefault used to merely stop the browser
 		// navigating away; children with their own handlers (input bar / edit
 		// composer) call stopPropagation and keep priority.
-		<ChangesProvider conversationId={conversationState?.conversationId ?? ""} files={changedFiles} active={view === "chat"} onOpenChange={onChangesOpen}><PlaygroundProvider value={playgroundHost}><div
+		<ChangesProvider activityTarget={activityTarget} conversationId={conversationState?.conversationId ?? ""} turns={turns} active={view === "chat"} onOpenChange={onChangesOpen}><PlaygroundProvider value={playgroundHost}><div
 			className={`app design-workspace dual-navigation ${notesOpen || scratchOpen ? "notes-open" : ""} ${view === "wiki" ? "wiki-mode" : ""} ${changesOpen && view === "chat" ? "changes-open" : ""} ${leftCollapsed ? "left-collapsed" : ""} ${inlinePreview && view === "chat" ? "document-open" : ""}`}
 			style={{ "--left-w": `${visibleLeftWidth}px`, "--right-w": `${visibleRightWidth}px` } as CSSProperties}
 			onDragOver={(e) => {
@@ -1452,9 +1497,19 @@ export function App() {
 					onNavigate={target => { if (target === "knowledge") { enterWikiMode(); return; } setContentMode(target); setView("chat"); setLeftCollapsed(false); setDrawer(null); }}
 					onBrowser={window.electronAPI?.browser && activeBrowserOwner ? () => {
 						setContentMode("workspace");
-						setDrawer(null);
-						if (browserOpen) setBrowserOwner(undefined);
-						else { setBrowserOwner(activeBrowserOwner); if (view !== "chat") setView("chat"); }
+						if (browserOpen) { setDrawer(null); setBrowserOwner(undefined); return; }
+						// The browser replaces the file column, including a draft hidden
+						// while another view is active. Reveal it for the leave dialog.
+						setView("chat");
+						const open = () => {
+							setDrawer(null);
+							if (inlinePreview) closePreview();
+							setBrowserOwner(activeBrowserOwner);
+						};
+						if (inlinePreview && fileGuard.current) {
+							setDrawer("right");
+							fileGuard.current(open);
+						} else open();
 					} : undefined}
 					leftCollapsed={leftCollapsed}
 					hideSettingsFallback={navigationLocked && !isMobile}
@@ -1535,43 +1590,55 @@ export function App() {
 					<div className={`view-pane ${inlinePreview ? "preview-open" : ""} ${view === "chat" ? "" : "hidden"}`}>
 						<ChatDock target={wikiFileRequest || documentPreview ? wikiChatHost : null}>
 							{conversationState ? (
-								<WorkspacePathContext.Provider value={conversationState.cwd}><ChatTransportContext.Provider value={send}><FullChatTools.Provider value={chat.settings?.toolsWrap ?? false}><MessageList
-									active={!notesOpen && !scratchOpen && (view === "chat" || view === "wiki")}
-									connected={chat.ready}
-									key={conversationState.conversationId}
-									state={conversationState}
-									liveOutputs={chat.liveOutputs}
-									toolStatuses={chat.toolStatuses}
-									onEdit={onEditMessage}
-									onStop={() => send({ type: "abort" })}
-									thinkingWrap={chat.settings?.thinkingWrap ?? false}
-								toolsWrap={chat.settings?.toolsWrap ?? false}
-								pendingEcho={chat.pendingEcho}
-								reloadEvents={chat.reloadEvents}
-								/></FullChatTools.Provider></ChatTransportContext.Provider></WorkspacePathContext.Provider>
+								<WorkspacePathContext.Provider value={conversationState.cwd}>
+									<ChatTransportContext.Provider value={send}>
+										<MessageList
+											active={!notesOpen && !scratchOpen && (view === "chat" || view === "wiki")}
+											connected={chat.ready}
+											key={conversationState.conversationId}
+											state={conversationState}
+											liveOutputs={chat.liveOutputs}
+											toolStatuses={chat.toolStatuses}
+											onEdit={onEditMessage}
+											onStop={() => send({ type: "abort" })}
+											thinkingWrap={chat.settings?.thinkingWrap ?? false}
+											toolsWrap={chat.settings?.toolsWrap ?? false}
+											pendingEcho={chat.pendingEcho}
+											reloadEvents={chat.reloadEvents}
+										/>
+									</ChatTransportContext.Provider>
+								</WorkspacePathContext.Provider>
 							) : (
 								<div className="boot-wait">
 									<LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} />
 								</div>
 							)}
 
-							{/* 扩展问卷：非模态内联面板，插在输入框上方，对话内容保持可见 */}
-							{chat.dialog && <Dialog dialog={chat.dialog} send={send} />}
 							{view !== "wiki" && chat.notices.length > 0 && <div className="notices">
 								{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
 							</div>}
 							{view === "chat" && conversationState && !conversationState.wiki && conversationState.omp?.activity?.goal && <div className="omp-goal-banner" role="status">
-								<span className="omp-goal-badge">{t("ompGoal")} · {conversationState.omp.activity.goal.status}</span>
+								<button type="button" className="omp-goal-badge" onClick={() => openActivity(conversationState.conversationId, "goal")}>{t("ompGoal")} · {activityStatus(t, conversationState.omp.activity.goal.status)}</button>
 								<span className="omp-goal-text">{conversationState.omp.activity.goal.objective}</span>
 								<button type="button" className="queue-item-action" disabled={!chat.ready} onClick={() => send({ type: "omp_goal", conversationId: conversationState.conversationId, op: conversationState.omp!.activity!.goal!.status === "active" ? "pause" : "resume" })}>{t(conversationState.omp.activity.goal.status === "active" ? "ompGoalPause" : "ompGoalResume")}</button>
 								<button type="button" className="queue-item-action" disabled={!chat.ready} onClick={() => send({ type: "omp_goal", conversationId: conversationState.conversationId, op: "drop" })}>{t("ompGoalDrop")}</button>
 							</div>}
+							{/* 扩展问卷：非模态内联面板，插在输入框上方，对话内容保持可见 */}
+							{chat.dialog && <Dialog dialog={chat.dialog} send={send} />}
 							<ChatInput
+								continueShortcuts={conversationState?.omp?.continueShortcuts?.join("")}
+								bashRunning={conversationState?.omp?.bashRunning}
+								ompReady={!!conversationState?.omp?.ready && !conversationState.omp.tui && !switching}
 								desktopAudio={conversationState?.omp?.desktopAudio}
 								webRtcAudio={conversationState?.omp?.webRtcAudio}
 								tokensPerSecond={conversationState?.omp?.tokensPerSecond}
 								usageLimit={conversationState?.omp?.usageLimit}
-								remoteNode={view === "chat" && !wikiFileRequest && chat.state?.sessionId && chat.activeConversationId ? { revision: chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp, onOpenWorkbench: () => setView("nodes") } : undefined}
+								remoteNode={view === "chat" && !switching && !wikiFileRequest && !chat.state?.wiki
+									&& chat.state?.omp?.ready && !chat.state.omp.tui && chat.state.conversationId === chat.activeConversationId
+									&& conversationState?.sessionId === chat.state.sessionId ? {
+										revision: chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp,
+										onOpenWorkbench: () => setView("nodes"),
+									} : undefined}
 								key={wikiFileRequest ? chat.state?.sessionId : "main"}
 								wikiReferences={wikiFileRequest ? [] : undefined}
 								wikiProject={wikiFileRequest ? wikiProject : null}
@@ -1596,7 +1663,6 @@ export function App() {
 								send={send}
 								ready={chat.ready && !!conversationState && (!wikiFileRequest?.path || wikiMediaPreview || (wikiCurrentFile?.id === wikiFileRequest.token && wikiContextSession === chat.state?.sessionId))}
 								streaming={!!conversationState?.isStreaming}
-										messages={conversationState?.messages ?? EMPTY_MESSAGES}
 								slashCommands={chat.slashCommands}
 								modelState={modelState}
 								models={chat.models}
@@ -1675,7 +1741,7 @@ export function App() {
 						{!isMobile && !filesOverlay && (!filesCollapsed || inlinePreviewHere) && (
 							<ResizeHandle side={inlinePreviewHere ? "editor" : "right"} width={inlinePreviewHere ? 480 : visibleRightWidth} onResize={inlinePreviewHere ? resizeEditor : resizeRight} onReset={inlinePreviewHere ? () => { setEditorShare(0.45); localStorage.setItem("pi-harness:editor-share", "0.45"); } : undefined} />
 						)}
-						<FluidDrawer side="right" onOpen={() => setDrawer("right")} open={drawer === "right"} overlay={filesOverlay} label={t("workspaceFiles")} onClose={() => setDrawer(null)}
+						<FluidDrawer side="right" onOpen={() => setDrawer("right")} open={drawer === "right"} overlay={filesOverlay} label={t(activeTask ? "rightPanelTask" : "workspaceFiles")} onClose={() => setDrawer(null)}
 							className={`panel-drawer drawer-right ${inlinePreviewHere ? "preview-open" : ""} ${filesCollapsed && !inlinePreviewHere ? "files-collapsed" : ""} ${drawer === "right" ? "open" : ""}`}
 						>
 							<div className="file-list-host" hidden={inlinePreviewHere}>
@@ -1692,7 +1758,12 @@ export function App() {
 									widgets={chat.widgets}
 									messages={conversationState?.messages ?? []}
 									streamingMessage={conversationState?.streamingMessage ?? null}
-									activity={conversationState?.omp?.activity}
+									activityState={conversationState}
+									activityTarget={activeTask}
+									onTabChange={selectRightTab}
+									onCloseActivity={() => { if (filesOverlay) setDrawer(null); }}
+									connected={chat.ready && !switching}
+									promptResult={chat.promptResult}
 									isStreaming={conversationState?.isStreaming}
 									conversationId={chat.activeConversationId}
 									cwd={chat.state?.cwd ?? ""}
@@ -1703,7 +1774,9 @@ export function App() {
 									onPreview={openPreview}
 								/>
 							</div>
-							{inlinePreviewHere && filePreview}
+							{/* The other views show the file tree. Keep the editor's draft,
+							    selection, undo stack and navigation guard alive behind it. */}
+							{inlinePreview && <div className="inline-editor-host" hidden={!inlinePreviewHere}>{filePreview}</div>}
 						</FluidDrawer>
 					</>}
 				</div>
@@ -1738,7 +1811,6 @@ export function App() {
 			{chat.ready && chat.state?.omp && (manageModelsOpen || chat.state.omp.needsModel && !setupDismissed) &&
 				<OmpSetupModal state={chat.state} accounts={chat.accounts} send={send} close={() => { setSetupDismissed(true); setManageModelsOpen(false); }} />}
 			<SessionTreeWorkbench state={conversationState} connected={chat.ready} send={send} />
-			<OmpActivity state={conversationState} connected={chat.ready} send={send} />
 			{settingsOpen && (
 				<SettingsModal
 					initialTab={settingsInitialTab}

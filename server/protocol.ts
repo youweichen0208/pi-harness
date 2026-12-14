@@ -29,8 +29,9 @@ export interface UiThinkingBlock {
 }
 
 export interface UiToolCallBlock {
-	/** Browser-only projection of consecutive updates to the same Todo list. */
-	groupedTodo?: boolean;
+	/** Arguments are still being generated. Execution has its own lifecycle. */
+	generating?: boolean;
+	intent?: string;
 	skill?: { name: string; path: string };
 	type: "toolCall";
 	id: string;
@@ -49,6 +50,7 @@ export interface UiImageBlock {
 export interface UiBashBlock {
 	fullOutputError?: string;
 	type: "bash";
+	excludeFromContext?: boolean;
 	language?: "bash" | "python";
 	command: string;
 	output: string;
@@ -164,9 +166,6 @@ export interface ThinkingStatus { mode: "auto" | "level" | "adaptive" | "single"
 export interface UiMessage {
 	archived?: boolean;
 	thinkingLevel?: string;
-	origin?: "auto-reminder" | "auto-recovery";
-	autoRecovery?: { reason: "repetition" | "no-text" | "length"; attempt: number; limit: number };
-	toolText?: { incidentId: string; attempt: number };
 	questionText?: string;
 	userAttachments?: { path: string; mode: "inline" | "lines" | "reference"; preview: string; nativeRef: { entryId: string; index: number } }[];
 	entryId?: string;
@@ -186,12 +185,15 @@ export interface UiMessage {
 	/** Present on toolResult messages; links to the assistant message's toolCall block. */
 	toolCallId?: string;
 	toolName?: string;
-	/** toolResult: execution time recorded by the SDK (1.1+), kept across reloads. */
+	/** OMP wall-clock completion, in milliseconds since epoch. */
+	completedAt?: number;
 	durationMs?: number;
+	/** Only committed Todo snapshots. An empty list explicitly clears the plan. */
+	todos?: OmpTodo[];
+	agents?: OmpAgent[];
+	jobs?: OmpJob[];
 	toolOutputUrl?: string;
 	isError?: boolean;
-	/** Legacy plan tool results may still carry this; ignored by the UI. */
-	planSnapshot?: unknown;
 	nestedCalls?: { calls: UiNestedToolCall[]; complete: boolean };
 
 	/** Extension-injected custom messages. */
@@ -202,31 +204,60 @@ export interface UiMessage {
 	summaryFiles?: UiSummaryFiles;
 }
 
-/** Current task projected from the authoritative transcript. */
-export interface TaskProgress {
-	id: string;
-	conversationId: string;
-	sourceMessageId: string;
-	title: string;
-	status: "running" | "waiting" | "done" | "failed" | "cancelled";
-	startedAt: number;
-	/** Last recorded reply/tool timestamp for a completed turn. */
-	endedAt?: number;
-	completed: number;
-	steps: TaskStep[];
+/** Bounded, display-only projection of one filesystem outcome. */
+export interface UiFileResult {
+	/** An edit can return an unmodified path beside successful files. */
+	unchanged?: true;
+	path?: string;
+	sourcePath?: string;
+	op?: "create" | "update" | "delete" | "move";
+	diff?: string;
+	firstChangedLine?: number;
+	diffTruncated?: boolean;
+	isError?: boolean;
+	errorText?: string;
 }
 
-export interface TaskStep {
+export interface UiToolDetails extends UiFileResult {
+	skipped?: boolean;
+	perFileResults?: UiFileResult[];
+	omitted?: number;
+	touchesNoFiles?: boolean;
+	proposal?: "pending" | "discarded" | "applied";
+	exitCode?: number;
+	cancelled?: boolean;
+	timedOut?: boolean;
+	matchCount?: number;
+	truncated?: boolean;
+	truncation?: { truncated: true };
+	terminalId?: string;
+	commandId?: string;
+	lines?: number;
+	durationMs?: number;
+}
+
+export interface OmpTodo {
+	phase: string;
+	text: string;
+	status: string;
+}
+export interface OmpAgent {
 	id: string;
-	messageId: string;
-	title: string;
-	/** Short action summary; never a full assistant reply. */
-	detail?: string;
-	status: "running" | "done" | "failed";
-	startedAt: number;
-	endedAt?: number;
-	hint?: string;
-	artifacts: { toolCallId: string; kind: string; label: string; path?: string; outputLines?: number }[];
+	name: string;
+	status: string;
+	task: string;
+	parentToolCallId?: string;
+	detached?: boolean;
+	durationMs?: number;
+}
+export interface OmpJob {
+	id: string;
+	type: string;
+	status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
+	agentId?: string;
+	label?: string;
+	exitCode?: number;
+	durationMs?: number;
 }
 
 export type ModelSourceId = "pi" | "claude" | "codex" | "opencode";
@@ -266,28 +297,6 @@ export interface UiCacheWarming {
 
 export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" | "conversation" | "trace-chain" | "trace-chain-html" };
 
-export interface BackgroundCommand {
-	description?: string;
-	command?: string;
-	originatingUserEntryId?: string;
-	engineeringTaskId?: string;
-	assistantEntryId?: string;
-	nodeId?: string;
-	cwd?: string;
-	fullOutputError?: string;
-	lastOutputAtMs?: number;
-	id: string;
-	state: "foreground" | "background" | "stopped" | "failed" | "done" | "interrupted" | "timed_out";
-	deadlineAt?: number;
-	startedAt: number;
-	detachedAt?: number;
-	endedAt?: number;
-	exitCode?: number;
-	error?: string;
-	fullOutputPath?: string;
-	output: string;
-	cursor: number;
-}
 export interface RemoteNodeRequest {
 	clientId: string;
 	conversationId: string;
@@ -322,11 +331,28 @@ export interface OmpGoalInfo {
 	tokenBudget?: number;
 	timeUsedSeconds?: number;
 }
+export type OmpStreamSettings = {
+	subagents: "events" | "progress" | "off";
+	messageUpdates: "full" | "delta";
+	omitted: string[];
+};
+export interface OmpSideTurn {
+	question: string;
+	answer: string;
+	status: string;
+	error?: string;
+	inject?: string;
+	createdAt?: number;
+}
 export interface OmpActivity {
+	stream?: OmpStreamSettings;
+	optionalEvents?: string[];
+	agentEvents?: { id: string; at: number; name: string; detail?: string }[];
+	questionCount?: number;
 	events: { name: string; at: number }[];
-	todos: { phase: string; text: string; status: string }[];
-	agents: { id: string; name: string; status: string; task: string }[];
-	questions: { id: string; question: string; answer: string; status: string }[];
+	todos: OmpTodo[];
+	agents: OmpAgent[];
+	questions: (OmpSideTurn & { id: string; turnCount?: number; truncated?: boolean })[];
 	pending: boolean;
 	compacting: boolean;
 	retrying: boolean;
@@ -337,8 +363,9 @@ export interface OmpActivity {
 	ttsrRules?: string[];
 }
 export interface UiState {
-	omp?: { needsModel?: boolean; startupMs?: number; activity?: OmpActivity; desktopAudio?: boolean; webRtcAudio?: boolean; version: string; profile: string; executable?: string; permissions?: { browserGlobal: boolean; desktop: boolean; version: string }; ready: boolean; tui?: "opening" | "active"; tokensPerSecond?: number | null; usageLimit?: OmpUsageLimit | null };
-	backgroundCommands?: BackgroundCommand[];
+	omp?: { continueShortcuts?: string[]; bashRunning?: boolean; needsModel?: boolean; startupMs?: number; activity?: OmpActivity; desktopAudio?: boolean; webRtcAudio?: boolean; version: string; profile: string; executable?: string; permissions?: { browserGlobal: boolean; desktop: boolean; version: string }; ready: boolean; tui?: "opening" | "active"; tokensPerSecond?: number | null; usageLimit?: OmpUsageLimit | null };
+	/** In-flight native tools, also available to clients reconnecting mid-turn. */
+	activeTools?: { toolCallId: string; toolName: string; startedAt: number }[];
 	tree?: UiTreeState;
 	runSettings?: {
 		autoCompaction: boolean;
@@ -374,10 +401,6 @@ export interface UiState {
 	 * `messages` once the turn finishes (message_end). Null when idle.
 	 */
 	streamingMessage: UiMessage | null;
-	/** Server-derived current task; null before the first user prompt. */
-	taskProgress?: TaskProgress | null;
-	/** Current request from the persistent branch, independent of compaction. No output bodies. */
-
 	isStreaming: boolean;
 	/** Initial detached Wiki session; never restores ordinary conversation history. */
 	wiki?: boolean;
@@ -553,18 +576,23 @@ export type ClientMessage =
 	/** Re-request the slash-command catalog (also pushed on attach / cwd change). */
 	| { type: "get_commands" }
 	| { type: "omp_recheck" }
-	| { type: "omp_activity"; conversationId: string; action: "refresh" | "steer" | "cancel" | "transcript" | "btw" | "btw_cancel" | "compact" | "abort_retry" | "clear_context" | "handoff" | "abort_bash"; id?: string; text?: string }
+	| { type: "omp_stream_settings"; conversationId: string; settings: OmpStreamSettings }
+	| { type: "omp_activity"; conversationId: string; action: "refresh" | "btw_history" | "steer" | "cancel" | "transcript" | "btw" | "btw_cancel" | "compact" | "abort_retry" | "clear_context" | "handoff" | "abort_bash"; id?: string; text?: string; inject?: boolean; before?: number; requestId?: string }
 	| { type: "omp_goal"; conversationId: string; op: "get" | "create" | "resume" | "pause" | "drop"; objective?: string; tokenBudget?: number }
 	| { type: "omp_set_todos"; conversationId: string; phases: { name: string; tasks: { content: string; status: "pending" | "in_progress" | "completed" | "abandoned" }[] }[] }
 	| { type: "omp_model_picker"; conversationId: string; requestId: string; query?: string; limit?: number }
+	| { type: "omp_last_assistant"; conversationId: string; requestId: string }
 	| { type: "omp_prediction"; conversationId: string; requestId: string; text: string; cursor: number; feedback?: { accepted: boolean; suggestion: string } }
 	| { type: "omp_audio"; conversationId: string; action: "dictation_start" | "dictation_stop" | "live_start" | "live_stop" | "live_connect" | "live_mute"; captureId: string; sdpOffer?: string; voice?: string; instructions?: string; muted?: boolean }
 	| { type: "omp_permission"; conversationId: string; key: "browserGlobal" | "desktop"; enabled: boolean; version: string }
-	| { type: "omp_configure_model"; profile?: "chat" | "wiki" | "ssh" | "playground"; conversationId: string; provider: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; modelId: string; baseUrl: string; apiKey: string }
+	| { type: "omp_configure_model"; profile?: "chat" | "wiki" | "ssh" | "playground"; conversationId: string; provider: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; modelId: string; baseUrl: string; apiKey?: string }
 	| { type: "omp_tui"; conversationId: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
 	| { type: "query_prompt_receipt"; requestId: string }
 	| {
 			type: "prompt";
+			/** Explicit native operator action, scoped to a target and a durable request ID. */
+			operation?: "resume" | "abort_and_prompt" | "bash";
+			excludeFromContext?: boolean;
 			wikiProject?: { workspaceId: string; path: string };
 			target?: { cwd: string; conversationId: string; sessionId: string };
 			requestId?: string;
@@ -653,8 +681,8 @@ export type ClientMessage =
 			 */
 			attachments?: PromptAttachment[];
 	  }
-	| { type: "cycle_model" }
-	| { type: "cycle_thinking" }
+	| { type: "cycle_model"; conversationId: string }
+	| { type: "cycle_thinking"; conversationId: string }
 	| { type: "get_state" }
 	| { type: "list_sessions" }
 	| { type: "switch_session"; path: string }
@@ -671,20 +699,20 @@ export type ClientMessage =
 	| { type: "write_file"; path: string; text: string; requestId?: string; cwd?: string; expectedVersion?: string; force?: boolean }
 	| { type: "list_models" }
 
-	| { type: "set_model"; modelId: string; role?: string; thinkingLevel?: string }
-	| { type: "set_thinking"; level: string }
+	| { type: "set_model"; conversationId?: string; modelId: string; role?: string; thinkingLevel?: string }
+	| { type: "set_thinking"; conversationId?: string; level: string }
 	| { type: "set_cwd"; path: string; requestId?: string; source?: "ui" }
 	| { type: "complete_path"; path: string }
 	| { type: "set_run_settings"; conversationId: string; autoCompaction?: boolean; autoRetry?: boolean; fastMode?: boolean; slowMode?: boolean; steeringMode?: "all" | "one-at-a-time"; followUpMode?: "all" | "one-at-a-time"; interruptMode?: "immediate" | "wait" }
-	| { type: "set_cache_warming"; mode: CacheWarmingMode }
+	| { type: "set_cache_warming"; conversationId?: string; mode: CacheWarmingMode }
 	| { type: "get_cache_warming"; conversationId: string }
 	| { type: "dialog_response"; conversationId: string; id: string; value: string | boolean | UiAskAnswer[] | OmpFormData | null }
 	// -- self-update ----------------------------------------------------------
 	/** Check the npm registry for a newer pi-harness version. */
 	| { type: "check_update" }
-	| { type: "login_provider"; provider: string; confirmReplaceKey?: boolean }
-	| { type: "list_logout_accounts"; provider: string }
-	| { type: "logout_provider"; provider: string; credentialId: number }
+	| { type: "login_provider"; conversationId: string; provider: string }
+	| { type: "list_logout_accounts"; conversationId: string; requestId: string; provider: string }
+	| { type: "logout_provider"; conversationId: string; requestId: string; provider: string; credentialId: number }
 	// -- display preferences and native resource views ------------
 	/** Request the current settings state (also pushed automatically on attach). */
 	| { type: "get_settings" }
@@ -1096,13 +1124,15 @@ export interface UiSettingsState {
 }
 
 export type ServerMessage =
-	| { type: "omp_activity_open"; conversationId: string }
-	| { type: "omp_subagent_transcript"; conversationId: string; subagentId: string; messages: UiMessage[] }
+	| { type: "omp_activity_open"; conversationId: string; section?: "questions" }
+	| { type: "omp_subagent_transcript"; conversationId: string; unavailable?: boolean; subagentId: string; requestId?: string; before?: number; messages: UiMessage[] }
+	| { type: "omp_btw_history"; conversationId: string; requestId?: string; before?: string; records: { id: string; turns: OmpSideTurn[] }[] }
+	| { type: "omp_last_assistant_result"; conversationId: string; requestId: string; text?: string }
 	| { type: "omp_prediction_result"; conversationId: string; requestId: string; suffix: string }
 	| { type: "omp_audio_event"; conversationId: string; captureId: string; event: string; text: string; phase?: string; error?: string; role?: string; turn?: number; final?: boolean; inputLevel?: number; outputLevel?: number; sdpAnswer?: string; voice?: string; muted?: boolean }
 	| { type: "omp_tui_output"; conversationId: string; data: string; reset?: boolean }
-	| { type: "logout_accounts"; provider: string; accounts: { credentialId: number; provider: string; label: string; detail?: string; type: "api_key" | "oauth"; active: boolean }[] }
-	| { type: "omp_model_picker_result"; conversationId: string; requestId: string; recent: number; total: number; rows: OmpModelPickerRow[] }
+	| { type: "logout_accounts"; conversationId: string; requestId: string; error?: string; provider: string; accounts: { credentialId: number; provider: string; label: string; detail?: string; type: "api_key" | "oauth"; active: boolean }[] }
+	| { type: "omp_model_picker_result"; conversationId: string; error?: string; requestId: string; recent: number; total: number; rows: OmpModelPickerRow[] }
 
 	| PlaygroundChatEvent
 	| SessionExportResult
@@ -1173,9 +1203,15 @@ export type ServerMessage =
 			seq: number;
 			messageId: string;
 			usage: { input: number; output: number; total: number } | null;
-			assistantMessageEvent: { type: string; contentIndex?: number; delta?: string; summaryDelta?: boolean; /** Bounded draft of the call being generated (bash/bash_task command
-			 *  preview, or a parseable write/edit argument preview). The client
-			 *  replaces the block by call id; execution state comes from tool_status. */ toolCall?: UiToolCallBlock; /** Legacy bash preview for v77 clients. */ commandCall?: UiToolCallBlock };
+			assistantMessageEvent: {
+				type: string;
+				contentIndex?: number;
+				delta?: string;
+				summaryDelta?: boolean;
+				/** The end frame can reclassify provider narration as prose. */
+				finalBlock?: UiTextBlock | UiThinkingBlock;
+				toolCall?: UiToolCallBlock;
+			};
 	  }
 	/** A tool FINISHED executing (SDK tool_execution_end). Unlike toolResult
 	 *  snapshot messages, this arrives the moment the command exits — before
@@ -1185,6 +1221,8 @@ export type ServerMessage =
 			type: "tool_status";
 			skill?: { name: string; path: string };
 			conversationId?: string;
+			startedAt?: number;
+			completedAt?: number;
 			/** A start notification carries true. The matching end carries false. */
 			running?: boolean;
 			argumentsText?: string;
@@ -1638,6 +1676,4 @@ export interface ModelAccount {
 	name: string;
 	loggedIn: boolean;
 	enabled: boolean;
-	replaceKey: boolean;
-	error?: string;
 }

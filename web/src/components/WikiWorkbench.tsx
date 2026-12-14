@@ -14,7 +14,9 @@ import { createPortal } from "react-dom";
 import { FiBookOpen, FiChevronDown, FiChevronRight, FiFile, FiFolder, FiRefreshCw, FiSearch, FiX, FiClock, FiCornerUpLeft, FiCornerUpRight, FiTrash2 } from "react-icons/fi";
 import { useI18n, useT } from "../i18n";
 import type { WikiState, WikiDirectory, WikiDocument, WikiDocumentContent, WikiDocumentReferences, WikiRevision, WikiChange, WikiSearchResult } from "../types";
-import { wikiRequest } from "../wiki-api";
+import { wikiMedia, wikiRequest } from "../wiki-api";
+import { getClientId } from "../use-chat";
+import { desktopAPI } from "../desktop";
 import { wikiMetadata, resolveWikiLink, explicitWikiFilePath } from "../wiki-document";
 import { WikiResizeHandle, useWikiPanelWidth } from "./WikiResizeHandle";
 import { CreateFileForm } from "./CreateFileForm";
@@ -452,11 +454,13 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 							...(!referencesReady || backlinkCount > 0 ? [{ icon: "citations" as const, label: referencesReady ? t("wikiCitations", { count: backlinkCount }) : t("wikiReferencesLoading"), onClick: () => article.current?.querySelector(".wiki-backlinks")?.scrollIntoView({ behavior: "smooth" }) }] : []),
 						]}
 						properties={doc.entry.kind === "document" && properties.length > 0 ? <details key={`${cwd}:${path}`} className="wiki-properties"><summary>{t("wikiProperties")}</summary><dl>{properties.map((property, index) => <div key={index}><dt>{property.key}</dt><dd><ReactMarkdown>{property.value}</ReactMarkdown></dd></div>)}</dl></details> : null}
-						/* Code files have no rich rendering: the read-only source editor is their body. */
-						source={doc.entry.kind === "code"}
-						sourceLabel={doc.entry.kind === "code" ? t("wikiCodeReadOnly") : ""}
+						/* Code files use the source editor with the document's write permissions. */
+						source={doc.text !== undefined && doc.entry.kind === "code"}
+						sourceLabel={doc.entry.kind === "code" && !doc.editable ? t("wikiCodeReadOnly") : ""}
 						sourceEditor={<CodeFileEditor value={draft} name={path} readOnly={editorBusy || !doc.editable} wrap={false} onChange={setDraft} />}
-						editor={<div className="wiki-prose md"><RichMarkdownEditor kernel={/\.(md|markdown)$/i.test(path) ? { conversationId, busyRef: notebookBusy } : undefined} key={`${cwd}:${path}:${conversationId}`} file={{ cwd, path }} value={draft} readOnly={editorBusy || !doc.editable} onChange={setDraft} documentHost={{ toolbar: editorToolbarHost ? { host: editorToolbarHost, variant: "wiki" } : undefined, width: { focused, onToggle: () => { setFocused(!focused); setDrawer(null); } }, links: { paths, open: followLink }, ask: text => { void ask(text); }, resolveCode: value => resolveWikiLink(path, value, paths), added: NO_ADDED_LINES }} /></div>}
+						editor={doc.text === undefined
+							? <WikiMediaPreview cwd={cwd} entry={doc.entry} onError={setError} />
+							: <div className="wiki-prose md"><RichMarkdownEditor kernel={/\.(md|markdown)$/i.test(path) ? { conversationId, busyRef: notebookBusy } : undefined} key={`${cwd}:${path}:${conversationId}`} file={{ cwd, path }} value={draft} readOnly={editorBusy || !doc.editable} onChange={setDraft} documentHost={{ toolbar: editorToolbarHost ? { host: editorToolbarHost, variant: "wiki" } : undefined, width: { focused, onToggle: () => { setFocused(!focused); setDrawer(null); } }, links: { paths, open: followLink }, ask: text => { void ask(text); }, resolveCode: value => resolveWikiLink(path, value, paths), added: NO_ADDED_LINES }} /></div>}
 						backlinks={doc.backlinks.slice(0, backlinkLimit)}
 						backlinksReady={referencesReady}
 						onShowMoreBacklinks={doc.backlinks.length > backlinkLimit ? () => setBacklinkLimit(n => n + 100) : undefined}
@@ -484,4 +488,22 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 		{nav && <UnsavedChangesDialog dialogRef={navigationDialogRef} saving={saving} busy={busy} onCancel={() => { cancelNavigation.current?.(); setNav(null); }} onDiscard={() => { const next = nav; setDraft(doc?.text ?? ""); setNav(null); next(); }} onSave={() => void (async () => { if (await save()) { const next = nav; setNav(null); next(); } })()} />}
 		{zoomImage && <WikiImageZoom image={zoomImage} onClose={() => setZoomImage(null)} />}
 	</section>;
+}
+
+function WikiMediaPreview({ cwd, entry, onError }: {
+	cwd: string;
+	entry: WikiDocument["entry"];
+	onError: (message: string) => void;
+}) {
+	const t = useT();
+	const { path, name, kind, size } = entry;
+	if (kind === "image") return <img className="wiki-image" src={wikiMedia(cwd, path)} alt={name} />;
+	if (kind === "pdf") return <iframe className="wiki-pdf" src={wikiMedia(cwd, path)} title={name} />;
+	const open = desktopAPI?.openWikiFile;
+	return <div className="wiki-empty">
+		<FiFile /><p>{name} · {Math.ceil(size / 1024)} KB</p>
+		{open
+			? <button type="button" onClick={() => void open({ clientId: getClientId(), cwd, path }).catch(e => onError(e.message))}>{t("wikiOpenDefault")}</button>
+			: <a href={wikiMedia(cwd, path, true)} download>{t("wikiDownloadOpen")}</a>}
+	</div>;
 }

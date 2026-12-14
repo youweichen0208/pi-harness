@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { chromium, _electron as electron } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { portUp } from "./lib/port-utils.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "sqlite-ui-"));
@@ -27,7 +28,7 @@ copyFileSync(path, join(graph, "no-extension"));
 writeFileSync(join(graph, "bad.db"), "not SQLite");
 writeFileSync(join(graph, "note.txt"), "regular file");
 const before = readFileSync(path);
-const env = { ...testEnv(), PI_WEB_CWD: workspace, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: join(root, "agent") };
+const env = { ...testEnv(), PI_WEB_CWD: workspace, ...profileEnv(join(root, "data")) };
 let browser, app, server;
 try {
 	let page;
@@ -51,7 +52,7 @@ try {
 	page.on("pageerror", (error) => errors.push(error.message));
 	let apiUrl, requests = 0;
 	page.on("request", (request) => { if (request.url().includes("/api/sqlite?")) { apiUrl = request.url(); requests++; } });
-	await page.locator(".setup-modal .modal-close").click();
+	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	await page.locator(".tree-hidden-summary").click();
 	await page.locator(".file-name", { hasText: ".codegraph" }).click();
 	await page.locator(".file-name", { hasText: "graph.db" }).click();

@@ -1,3 +1,4 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /** 3a/4a real-app regression with a deterministic, model-free reply. */
 import assert from 'node:assert/strict';
 import { verifyComposerSizing } from './lib/composer-sizing.mjs';
@@ -20,7 +21,7 @@ const reply = "## 当前设计树\n\n```text\n根: 产出架构\n├── A. �
 let messages = [{id:"user",role:"user",timestamp:time,content:[{type:"text",text:"请设计架构"}]},{id:"reply",role:"assistant",timestamp:time+1,content:[{type:"text",text:reply}]}];
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: ['ignore', 'pipe', 'pipe'] });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') }, stdio: ['ignore', 'pipe', 'pipe'] });
 	let log = ''; server.stderr.on('data', data => log += data); server.stdout.on('data', data => log += data);
 	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
 	assert(await portUp(port), log);
@@ -45,9 +46,8 @@ try {
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
-				Object.assign(message.state, { messages, piConfigured: true, isStreaming: forceRunning });
+				Object.assign(message.state, { messages, omp: projectedOmp(message.state), isStreaming: forceRunning });
 				if (forceRunning) message.state.queue = { steering: ["skill:server-ops"], followUp: ["pending message"] };
-				message.state.taskProgress = null;
 				snapshot = structuredClone(message);
 			}
 			if (message.type !== 'snapshot_delta') route.send(JSON.stringify(message));

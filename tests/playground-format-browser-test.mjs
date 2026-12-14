@@ -1,4 +1,4 @@
-/** Real Jedi completions rendered by CodeMirror; optional existing app tools are read-only. */
+/** Real Black formatting through CodeMirror; optional existing app tools are read-only. */
 import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -13,12 +13,12 @@ try {
 	await fixture.api("scratch", { expectedVersion: (await (await fixture.api("scratch")).json()).updatedAt, content: invalid, tests: { mode: "program", selectedMethod: "", casesByMethod: {} } }, "PUT");
 	browser = await chromium.launch({ executablePath: CHROME_PATH || undefined });
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
+	page.setDefaultTimeout(12000);
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.locator(".setup-modal .modal-close").click();
 	await page.getByRole("button", { name: "Playground", exact: true }).click();
 	const editor = page.locator('.scratch-editor-cm .cm-content');
 	await editor.waitFor();
-	await page.getByRole('button', { name: '格式化', exact: true }).click();
+	await editor.press("Alt+Shift+f");
 	const error = page.locator('.scratch-code-pane [role="alert"]');
 	await error.waitFor();
 	assert.equal(await editor.innerText(), invalid, 'invalid source remains unchanged');
@@ -28,37 +28,38 @@ try {
 	mkdirSync('tests/scratch', { recursive: true });
 	await page.screenshot({ path: 'tests/scratch/playground-format-error.png' });
 	await error.locator('summary').click();
-	assert.match(await error.locator('pre').innerText(), /Cannot parse/);
+	assert.match(await error.locator('pre').innerText(), /cannot parse/i);
 	// Save repairs the entire script even when only the return statement is selected.
 	assert.equal(await page.getByRole('button', { name: '自动缩进全文', exact: true }).count(), 0);
 	await editor.press('ControlOrMeta+End');
 	await editor.press('Shift+Home');
 	await editor.press('ControlOrMeta+s');
 	await page.waitForFunction(() => document.querySelector('.cm-content')?.innerText.includes('\n    b = 2'));
-	await page.getByRole('button', { name: '格式化', exact: true }).waitFor();
 	await error.waitFor({ state: 'detached' });
 	await page.waitForFunction(() => document.querySelector('.scratch-page')?.dataset.saveState === 'saved');
 	assert.equal((await (await fixture.api('scratch')).json()).content.trimEnd(), invalid.replace('\nb = 2', '\n    b = 2'));
 	const valid = 'def add(a,b):\n    a=1\n    b=2\n    return a+b';
 	await editor.fill(valid);
 	await error.waitFor({ state: 'detached' });
-	await page.getByRole('button', { name: '格式化', exact: true }).click();
+	await editor.press("Alt+Shift+f");
 	await page.waitForFunction(() => document.querySelector('.cm-content')?.textContent.includes('return a + b'));
 	assert.match(await editor.innerText(), /def add\(a, b\):/);
 	await page.route('**/api/playground/format*', route => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'Install black in the selected Python environment.' }) }));
-	await page.getByRole('button', { name: '格式化', exact: true }).click();
+	await editor.press("Alt+Shift+f");
 	await page.locator('.playground-tools-install').waitFor();
 	await editor.fill('print(1)');
 	await error.waitFor({ state: 'detached' });
 	await page.unroute('**/api/playground/format*');
 	let pending;
 	await page.route('**/api/playground/format*', route => { pending = route; });
-	await page.getByRole('button', { name: '格式化', exact: true }).click();
+	await editor.press("Alt+Shift+f");
 	for (let i = 0; !pending && i < 100; i++) await page.waitForTimeout(20);
 	assert(pending);
 	await editor.fill('print(2)');
+	const late = page.waitForResponse(r => new URL(r.url()).pathname === "/api/playground/format" && r.status() === 422);
 	await pending.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ error: 'Cannot parse: 1:0: old source' }) });
-	await page.getByRole('button', { name: '格式化', exact: true }).waitFor();
+	await (await late).finished();
+	await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
 	assert.equal(await error.count(), 0, 'late format errors cannot attach to newer source');
 	assert.equal(await editor.innerText(), 'print(2)');
 	await page.unroute('**/api/playground/format*');

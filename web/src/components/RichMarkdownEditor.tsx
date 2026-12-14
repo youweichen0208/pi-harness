@@ -38,7 +38,7 @@ import { richCodeText } from "../rich-code-text";
 import { createRichCodeHighlighter } from "../rich-code-highlight";
 import { useT } from "../i18n";
 import { LuTableOfContents, LuPanelTop, LuInfo, LuLightbulb, LuTriangleAlert, LuChevronsUpDown, LuListOrdered } from "react-icons/lu";
-import { mountRichDocument, prepareRichDocument, readRichDocument, renderToc } from "../rich-markdown";
+import { mountRichDocument, prepareRichDocument, readRichDocument, renderToc, richBlockBaseline } from "../rich-markdown";
 import type { RichDocument, RichLabels } from "../rich-markdown";
 
 function jupyterGroup(code?: HTMLElement) {
@@ -472,7 +472,9 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 				link.textContent = code.textContent; code.replaceChildren(link);
 			});
 			// Decoration belongs to the render baseline, not to a user's edit.
-			root.current.querySelectorAll<HTMLElement>("[data-rich-block]").forEach(block => { prepared.blocks[Number(block.dataset.richBlock)].html = block.innerHTML; });
+			root.current.querySelectorAll<HTMLElement>("[data-rich-block]").forEach(block => {
+				prepared.blocks[Number(block.dataset.richBlock)].html = richBlockBaseline(block);
+			});
 		}
 		if (!readOnly) ensureTrailingParagraph(root.current);
 		documentState.current = prepared;
@@ -1664,7 +1666,7 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 								if (!event.shiftKey || index > 0) {
 									event.preventDefault();
 									const located = locateCell(cell);
-									if (!event.shiftKey && index === cells.length - 1 && located) editTable("rowBelow", located);
+									if (!event.shiftKey && index === cells.length - 1 && located) editTable("rowBelow", { ...located, column: 0 });
 									else focusCell(cells[index + (event.shiftKey ? -1 : 1)]);
 									return;
 								}

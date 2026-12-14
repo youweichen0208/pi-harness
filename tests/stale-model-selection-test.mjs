@@ -1,49 +1,32 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { chromium } from "playwright-core";
-import { CHROME_PATH } from "./lib/chrome.mjs";
-import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "stale-model-"));
-const agent = join(root, "agent");
-mkdirSync(agent);
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: "http://127.0.0.1:19999", apiKey: "test", models: [{ id: "working", name: "Working model", input: ["text"], contextWindow: 128000, maxTokens: 4096 }] } } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "anthropic", defaultModel: "claude-opus-5-5" }));
-
-let harness, browser;
-try {
-	harness = await startIsolatedHarness({ env: {
-		PI_WEB_CWD: root,
-		PI_WEB_DATA_DIR: join(root, "data"),
-		PI_CODING_AGENT_DIR: agent,
-		ANTHROPIC_API_KEY: "test",
-		ANTHROPIC_BASE_URL: "https://dashscope.aliyuncs.com/apps/anthropic",
-	} });
-	browser = await chromium.launch({ executablePath: CHROME_PATH || undefined });
-	const page = await browser.newPage();
-	const errors = [];
-	page.on("pageerror", error => errors.push(error.message));
-	await page.goto(`http://127.0.0.1:${harness.port}`);
+// Simulate an already-bound conversation after the available model list changed.
+await withSnapshotBrowser([["web", 1360, "en"]], async ({ page, snapshot, sent, respond, emit }) => {
+	const available = { type: "models", models: [{ id: "fixture/working", name: "Working model", provider: "fixture" }] };
+	respond("list_models", () => emit(available));
+	respond("omp_model_picker", m => emit({ type: "omp_model_picker_result", requestId: m.requestId, conversationId: m.conversationId,
+		rows: [{ id: "working", name: "Working model", provider: "fixture" }], total: 1, recent: 0 }));
+	respond("set_model", request => {
+		if (request.modelId === "fixture/working") snapshot({ model: { id: "working", name: "Working model", provider: "fixture" } });
+	});
+	snapshot({ model: { id: "retired", name: "Retired fixture", provider: "fixture" } });
+	emit(available);
 	const picker = page.locator(".input-tools .chip-model-unavailable");
 	await picker.waitFor();
-	assert.match(await picker.innerText(), /Claude Opus/i);
+	assert.match(await picker.innerText(), /Retired fixture/i);
 	assert(await page.locator(".composer-model-warning").isVisible());
 	const input = page.locator(".inputbox textarea").first();
 	await input.fill("keep this draft");
-	assert(await page.locator(".composer-action.send").first().isDisabled());
-	await input.press("Enter");
+	assert(await page.locator(".composer-action.send").first().isEnabled(), "a stale catalog cannot veto native input");
 	assert.equal(await input.inputValue(), "keep this draft");
 	await picker.click();
 	await page.locator(".dd-menu-model .dd-item").filter({ hasText: "Working model" }).click();
 	await picker.waitFor({ state: "detached" });
 	assert(await page.locator(".composer-action.send").first().isEnabled());
-	assert.equal(await page.evaluate(() => localStorage.getItem("pi-preferred-chat-model")), "fixture/working");
-	assert.deepEqual(errors, []);
-	console.log("PASS stale model: visible warning, send blocked, draft retained, switch restores send");
-} finally {
-	await browser?.close();
-	await harness?.stop();
-	rmSync(root, { recursive: true, force: true });
-}
+	assert.equal(await page.evaluate(() => localStorage.getItem("pi-preferred-chat-model")), null);
+	assert.deepEqual(sent.filter(m => m.type === "set_model").map(m => m.modelId), ["fixture/working"]);
+	assert(!sent.some(m => m.type === "prompt"), "no automatic replay on model selection");
+	assert.equal(await input.inputValue(), "keep this draft");
+});
+console.log("PASS stale model warning, OMP keeps admission authority, draft retained without replay");

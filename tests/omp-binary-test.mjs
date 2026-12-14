@@ -1,15 +1,19 @@
-// node --import tsx tests/omp-binary-test.mjs /absolute/path/to/omp [--claude-settings]
+// node --import tsx tests/omp-binary-test.mjs [path/to/omp] [--claude-settings] [--max-requests=6]
 // Reads real credentials only when explicitly requested. Test workspaces contain synthetic data.
 import { removeOmpFixture } from "./lib/remove-omp-fixture.mjs";
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer } from "node:http";
 import { setTimeout as sleep } from "node:timers/promises";
+import { parseArgs } from "node:util";
+import { boundedModelRelay } from "./lib/bounded-model-relay.mjs";
+import { claudeModel, requestLimit } from "./lib/omp-options.mjs";
+import { writeProfile } from "./lib/omp-profile.mjs";
 import { listenIsolated } from "./lib/isolated-server.mjs";
 import "../server/patch-node-pty.ts";
 import pty from "node-pty";
@@ -18,17 +22,23 @@ import { openOmpSession } from "../server/omp/session.ts";
 import { ensureOmp } from "../runtime/ensure-omp.mjs";
 import lock from "../runtime/omp-runtime.lock.json" with { type: "json" };
 
-const pathArg = process.argv.slice(2).find(value => !value.startsWith("--"));
+const { positionals, values } = parseArgs({ allowPositionals: true, options: {
+	"claude-settings": { type: "boolean" }, "max-requests": { type: "string" },
+} });
+if (positionals.length > 1) throw Error("Expected at most one binary path");
+const [pathArg] = positionals;
+const live = !!values["claude-settings"];
+const maxRequests = requestLimit(values["max-requests"] ?? (live ? "6" : "60"));
+const credentials = live ? await claudeModel() : undefined;
 const executable = pathArg ? resolve(pathArg) : await ensureOmp(process.env.HARNESS_TEST_OMP_CACHE ?? join(tmpdir(), "pi-harness-test-omp"));
 const hash = createHash("sha256");
 for await (const bytes of createReadStream(executable)) hash.update(bytes);
 assert.ok(Object.values(lock.platforms).some(a => a.sha256 === hash.copy().digest("hex")), "Expected the locked release binary");
-const live = process.argv.includes("--claude-settings");
 const root = await mkdtemp(join(tmpdir(), "omp-contract-"));
 const agent = join(root, ".omp", "agent"), sessionDir = join(root, "sessions"), cwd = join(root, "workspace");
-const sessionId = randomUUID(), toolName = "harness_probe", nonce = randomUUID();
+const sessionId = randomUUID(), toolName = "harness_probe", nonce = randomUUID(), progress = randomUUID();
 const answer = live ? nonce : "大".repeat(370000) + nonce;
-const observedTools = new Set();
+let resultDelivered = false;
 let calls = 0, cancelProbe = false;
 let tuiRequestReceived = false;
 const tuiMessage = "TUI verification " + randomUUID();
@@ -37,7 +47,6 @@ const provider = createServer(async (req, res) => {
 	for await (const chunk of req) raw += chunk;
 	const body = JSON.parse(raw);
 	const visibleTools = (body.tools ?? []).map(t => t.name);
-	for (const name of visibleTools) observedTools.add(name.replace(/^_/, ""));
 	const tuiRequest = JSON.stringify(body.messages).includes(tuiMessage);
 	if (tuiRequest) tuiRequestReceived = true;
 	const useTool = !tuiRequest && visibleTools.length > 0 && (cancelProbe || !body.messages.some(m => JSON.stringify(m).includes(nonce)));
@@ -55,30 +64,77 @@ const provider = createServer(async (req, res) => {
 	event("message_delta", { delta: { stop_reason: useTool ? "tool_use" : "end_turn" }, usage: { output_tokens: 1 } });
 	event("message_stop", {}); res.end();
 });
-let transport, failure;
+let transport, relay, failure;
 const events = [];
 async function until(predicate) {
 	const deadline = Date.now() + 120_000;
 	while (!predicate()) {
 		if (failure) throw failure;
+		if (relay?.refusal) throw Error("Provider refused binary probe with HTTP " + relay.refusal.status);
+		if (relay?.exhausted) throw Error("Binary probe request or time budget exhausted");
 		if (Date.now() > deadline) throw Error("OMP timeout. Events: " + events.slice(-12).map(e => e.type).join(", "));
 		await sleep(20);
 	}
 }
+// Drive the configured-off branches with the pinned executable. No desktop
+// audio, external login or prediction provider should be needed for these.
+async function checkConditionalCommands(transport) {
+	const rpc = async (command, args) => (await transport.request(command, args)).data;
+	const providerId = "fixture-unregistered";
+	const { providers } = await rpc("get_login_providers");
+	assert(providers.length > 0 && providers.every(p => typeof p.id === "string" && typeof p.name === "string"));
+	assert(!providers.some(p => p.id === providerId));
+	await assert.rejects(rpc("login", { providerId }), /Unknown OAuth provider/);
+	assert.deepEqual((await rpc("get_logout_accounts", { providerId })).accounts, []);
+	await assert.rejects(rpc("logout", { providerId, credentialId: 1 }), /not stored/);
+
+	const position = { text: "autocomp", cursor: 8 };
+	assert.deepEqual(await rpc("predict_word", position), { suffix: null });
+	await assert.rejects(rpc("predict_word", { ...position, cursor: 9 }), /cursor must be/);
+	for (const accepted of [true, false]) await rpc("predict_word_feedback", { ...position, suggestion: "lete", accepted });
+	await assert.rejects(rpc("predict_word_feedback", { ...position, suggestion: "lete" }), /accepted a boolean/);
+
+	// live_connect never opens host audio. Confirm the offline provider gate
+	// on that path before testing live_start, which shares the same gate.
+	await assert.rejects(rpc("live_connect", { sdpOffer: "" }), /requires a non-empty sdpOffer/);
+	const blocked = /Live audio requires .*offline mode/;
+	await assert.rejects(rpc("live_connect", { sdpOffer: "v=0\\r\\n" }), blocked);
+	await assert.rejects(rpc("live_start"), blocked);
+	await assert.rejects(rpc("live_mute", { muted: true }), /No live session is active/);
+	await rpc("live_stop");
+	await assert.rejects(rpc("dictation_start"), /Speech-to-text is disabled/);
+	await rpc("dictation_stop");
+	assert.equal((await rpc("get_state")).isSettled, true);
+	console.log("12 conditional RPCs verified with offline voice, disabled dictation and completion, isolated account storage");
+}
 const ownership = acquireSessionOwnership(root, sessionId);
 try {
 	await Promise.all([cwd, sessionDir, agent].map(path => mkdir(path, { recursive: true, mode: 0o700 })));
-	let modelId = "fixture", baseUrl, apiKey = "fixture";
-	if (live) {
-		const config = JSON.parse(await readFile(join(homedir(), ".claude/settings.json"), "utf8"));
-		modelId = config.model.replace(/\[1m\]$/i, "");
-		baseUrl = config.env.ANTHROPIC_BASE_URL;
-		assert.equal(new URL(baseUrl).protocol, "https:");
-		apiKey = config.env.ANTHROPIC_AUTH_TOKEN ?? config.env.ANTHROPIC_API_KEY;
-		assert.ok(apiKey);
-	} else baseUrl = "http://127.0.0.1:" + await listenIsolated(provider);
-	const model = { id: modelId, name: modelId, maxTokens: 4096, contextWindow: 131072, input: ["text"] };
-	await writeFile(join(agent, "models.yml"), JSON.stringify({ providers: { probe: { api: "anthropic-messages", baseUrl, apiKey: "OMP_PROBE_API_KEY", models: [model] } } }), { mode: 0o600 });
+	const { model: modelId, baseUrl: target, apiKey: key } = credentials ?? {
+		model: "fixture", baseUrl: "http://127.0.0.1:" + await listenIsolated(provider), apiKey: "fixture",
+	};
+	relay = await boundedModelRelay(target, {
+		model: modelId, apiKey: key, maxRequests, timeoutMs: 180000, stopOnRefusal: true,
+		observe(body) {
+			assert(!JSON.stringify(body.messages).includes(progress), "A partial update leaked into the model transcript");
+			const visible = (body.tools ?? []).map(t => t.name.replace(/^_/, ""));
+			if (!cancelProbe) assert.deepEqual(visible, [toolName], "Unexpected probe tool inventory");
+			if (live) {
+				const text = JSON.stringify(body);
+				if ([process.cwd(), key, relay.token].some(value => text.includes(JSON.stringify(value).slice(1, -1)))) {
+					throw Error("Unexpected content in binary probe");
+				}
+				console.log("Relay", relay.requests + 1, "of", maxRequests, "binary");
+			}
+			if (calls === 1 && body.messages.some(m => m.role === "user" && Array.isArray(m.content) &&
+				m.content.some(b => b.type === "tool_result" && !b.is_error && JSON.stringify(b.content).includes(nonce)))) resultDelivered = true;
+		},
+	});
+	const { baseUrl, token: apiKey } = relay;
+	// Keep the large, local framing payload out of automatic compaction.
+	const model = { id: modelId, name: modelId, maxTokens: 4096, contextWindow: live ? 131072 : 1000000, reasoning: false, input: ["text"] };
+	writeProfile(root, { providers: { probe: { api: "anthropic-messages", baseUrl, apiKey: "OMP_PROBE_API_KEY", models: [model] } } },
+		live ? {} : { models: { offline: true }, spelling: { autocomplete: "off" }, stt: { enabled: false } });
 	const request = async (type, args) => (await transport.request(type, args)).data;
 	const sessionEnv = { PATH: process.env.PATH, HOME: root, USERPROFILE: root, ...(process.platform === "win32" ? { SystemRoot: process.env.SystemRoot, TEMP: root, TMP: root } : {}), PI_CODING_AGENT_DIR: agent, OMP_PROBE_API_KEY: apiKey };
 	const extensionPath = join(root, "startup.mjs");
@@ -99,7 +155,7 @@ try {
 					calls++;
 					if (cancelProbe) return;
 					const content = [{ type: "text", text: nonce }];
-					reply({ type: "host_tool_update", id: frame.id, partialResult: { content } });
+					reply({ type: "host_tool_update", id: frame.id, partialResult: { content: [{ type: "text", text: progress }] } });
 					reply({ type: "host_tool_result", id: frame.id, result: { content } });
 				}
 			},
@@ -133,15 +189,19 @@ try {
 			console.log("Concurrent OMP lease observed as", lease.held.includes(sessionId) ? "held" : lease.unknown.includes(sessionId) ? "unknown" : "free");
 			assert.equal((await transport.request("get_state")).data.sessionId, sessionId);
 			assert.equal(second.state.sessionId, secondId);
+			await checkConditionalCommands(second.transport);
+			assert.equal(relay.requests, 0);
 		} finally { await second.transport.close(); }
 	}
 	const result = await transport.request("prompt", { message: "Call harness_probe once and reply with the exact verification code it returns." });
 	await until(() => events.some(e => e.type === "prompt_result" && e.id === result.id));
 	const outcome = events.find(e => e.type === "prompt_result" && e.id === result.id);
-	assert.equal(outcome.status, "completed", "Prompt failed: " + String(outcome.error ?? "unknown").replaceAll(apiKey, "[redacted]"));
+	assert.equal(outcome.status, "completed", live ? "Binary probe prompt failed" : "Prompt failed: " + String(outcome.error ?? "unknown"));
 	await until(() => events.some(e => e.type === "session_settled"));
 	assert.equal(calls, 1, "The configured model must call the host tool");
-	if (!live) assert.deepEqual([...observedTools], [toolName], "Restricted model request contained unexpected tools");
+	assert(events.some(e => e.type === "tool_execution_update" && e.toolName === toolName &&
+		e.partialResult?.content?.[0]?.text === progress), "Missing native host tool progress");
+	assert(resultDelivered, "The next model request must include the probe tool result");
 	assert.ok(events.some(e => e.type === "message_end" && e.message?.role === "assistant" && e.message.content.some(b => b.type === "text" && b.text.includes(nonce))), "Assistant must return the unseen tool result");
 	await transport.close();
 	await start(true);
@@ -181,8 +241,11 @@ try {
 	}
 	console.log("PASS", lock.tag, modelId, "restricted tool round trip, settled, persisted session recovery");
 } finally {
-	await transport?.close();
-	ownership.release();
-	if (provider.listening) await new Promise(resolve => provider.close(resolve));
-	await removeOmpFixture(root, [root], executable);
+	try { await transport?.close(); } finally {
+		ownership.release();
+		await relay?.close();
+		if (live && relay) console.log("Binary probe requests", relay.requests, "of", maxRequests, relay.statuses);
+		if (provider.listening) await new Promise(resolve => provider.close(resolve));
+		await removeOmpFixture(root, [root], executable);
+	}
 }

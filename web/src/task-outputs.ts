@@ -1,5 +1,6 @@
-import type { TaskProgress, UiMessage, UiToolCallBlock } from "../../server/protocol.js";
-import { editWriteChange } from "./edit-write-presentation.js";
+import type { UiMessage, UiToolCallBlock } from "../../server/protocol.js";
+import { matchToolResults } from "./tool-results.js";
+import { editWriteChange, fileOutcomes } from "./edit-write-presentation.js";
 
 /** Normalize lexical aliases only; never infer filesystem changes from shell text. */
 export function outputPath(path: string, cwd: string): string {
@@ -14,33 +15,32 @@ export function outputPath(path: string, cwd: string): string {
 	};
 	const root = normalize(cwd).replace(/\/$/, "");
 	const normalized = normalize(path);
-	return normalized.startsWith(`${root}/`) ? normalized.slice(root.length + 1) : normalized;
+	// macOS may give OMP /var or /tmp while Node's realpath has /private.
+	const relativeTo = (base: string, value: string) => base && value.startsWith(base + "/") ? value.slice(base.length + 1) : undefined;
+	const publicPath = (value: string) => value.replace(/^\/private(?=\/(var|tmp)(?:\/|$))/, "");
+	return relativeTo(root, normalized) ?? relativeTo(publicPath(root), publicPath(normalized)) ?? normalized;
 }
 
-export function taskOutputs(task: TaskProgress | null | undefined, messages: UiMessage[], cwd: string) {
-	const files = new Map<string, { path: string; added: number; removed: number; counted: boolean }>();
-	if (!task) return [];
-	const results = new Map(messages.filter(message => message.role === "toolResult").map(message => [message.toolCallId, message]));
-	const calls = new Map<string, UiToolCallBlock>();
-	for (const message of messages) if (message.role === "assistant") for (const block of message.content) {
-		if (block.type === "toolCall" && typeof block.id === "string") calls.set(block.id, block as UiToolCallBlock);
-	}
-	const seen = new Set<string>();
-	for (const step of task.steps) for (const artifact of step.artifacts) {
-		if (seen.has(artifact.toolCallId)) continue;
-		seen.add(artifact.toolCallId);
-		const result = results.get(artifact.toolCallId), call = calls.get(artifact.toolCallId);
-		if (!artifact.path || !["write", "edit"].includes(artifact.kind) || !result || result.isError) continue;
-		const path = outputPath(artifact.path, cwd);
-		const file = files.get(path) ?? { path, added: 0, removed: 0, counted: false };
-		const change = call && editWriteChange(call, result);
-		// write reports the new content, not a diff against the previous file.
-		if (change?.kind === "edit" && !change.error && !change.diffTruncated && !change.empty) {
-			file.added += change.added;
-			file.removed += change.removed;
-			file.counted = true;
+export function startsTurn(message: UiMessage) {
+	return message.role === "user";
+}
+
+/** A successful command is not necessarily a file operation. */
+export function hasFileOutcome(call: UiToolCallBlock, result?: UiMessage) {
+	if (result) for (const file of fileOutcomes(call, result)) if (!file.error) return true;
+	return false;
+}
+
+/** Use the same call/result associations as search and the transcript.
+ * Failed batches may still contain individually confirmed changes. */
+export function* turnEdits(messages: readonly UiMessage[]) {
+	const start = messages.findLastIndex(startsTurn);
+	if (start < 0) return;
+	for (const { call, result } of matchToolResults(messages, start).values()) {
+		for (const item of fileOutcomes(call, result)) {
+			if (item.error) continue;
+			const change = editWriteChange(call, item.result, Infinity);
+			if (change) yield { id: call.id, change };
 		}
-		files.set(path, file);
 	}
-	return [...files.values()];
 }

@@ -1,3 +1,4 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /** Replay a real local grill-with-docs response (#148); never call a model. */
 import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync, rmSync, mkdirSync } from 'node:fs';
@@ -10,7 +11,7 @@ const reply = readFileSync(new URL('./fixtures/grill-colon-options.md', import.m
 const root = mkdtempSync(join(tmpdir(), 'pi-question-colon-'));
 let server, browser;
 try {
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	for (const lang of ['zh', 'en']) {
 		const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -28,7 +29,7 @@ try {
 			upstream.onMessage(raw => {
 				const message = JSON.parse(String(raw));
 				if (message.type === 'snapshot' && seeded) return;
-				if (message.type === 'snapshot') { seeded = true; Object.assign(message.state, { tree: message.state.tree ? { ...message.state.tree, verifying: false } : undefined, piConfigured: true, isStreaming: false, streamingMessage: null, messages: [{ id: 'u', role: 'user', content: [{ type: 'text', text: '核对方案' }] }, { id: 'a', role: 'assistant', content: [{ type: 'text', text: reply }] }] }); }
+				if (message.type === 'snapshot') { seeded = true; Object.assign(message.state, { tree: message.state.tree ? { ...message.state.tree, verifying: false } : undefined, omp: projectedOmp(message.state), isStreaming: false, streamingMessage: null, messages: [{ id: 'u', role: 'user', content: [{ type: 'text', text: '核对方案' }] }, { id: 'a', role: 'assistant', content: [{ type: 'text', text: reply }] }] }); }
 				if (message.type !== 'snapshot_delta') route.send(JSON.stringify(message));
 			});
 		});
@@ -56,4 +57,8 @@ try {
 		console.log(`PASS ${lang}: all 25 original options, clean headings, narrow layout and non-recommended answer payload`);
 		await page.close();
 	}
-} finally { await browser?.close(); await server?.stop(); rmSync(root, { recursive: true, force: true }); }
+} finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+}

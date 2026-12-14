@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { acquireSmokeLock, parseSmokeArgs, runSmokeTest } from "./lib/smoke-runner.mjs";
 import { testEnv } from "./lib/test-env.mjs";
+import { processIsAlive } from "../server/process-alive.ts";
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function fixture(fn) {
@@ -50,9 +51,9 @@ test("timeout emits progress and kills the owned child tree without killing a by
 		assert(lines.some(line => line.includes("TIMEOUT")));
 		process.kill(bystander.pid, 0);
 		const pid = Number(readFileSync(record, "utf8"));
-		let alive = true;
-		for (let i = 0; i < 50; i++) { try { process.kill(pid, 0); await pause(20); } catch { alive = false; break; } }
-		assert.equal(alive, false, "owned grandchild must exit");
+		assert(Number.isSafeInteger(pid) && pid > 0);
+		for (let i = 0; i < 50 && processIsAlive(pid); i++) await pause(20);
+		assert.equal(processIsAlive(pid), false, "owned grandchild must exit");
 	} finally { const closed = new Promise(resolve => bystander.once("exit", resolve)); bystander.kill(); await closed; }
 }));
 

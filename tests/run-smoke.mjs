@@ -5,10 +5,8 @@
  * 顺序执行一组自起 server 的 *-test.mjs 脚本（各自独立端口 + 临时 data-dir，
  * 结束时自行清理）。任何一个失败不中断后续，最后汇总并以非零码退出。
  *
- * 不收录的脚本及原因：
- *   - 浏览器 E2E（playwright/chromium，路径写死本机）：*-browser*、scm-test、
- *     freeze、goal-pill/ui/rounds、panel/left/sound/settings-ui 等 → 本地手动跑；
- *   - 真模型 live：goal-review-loop、live-test（需已运行 server）、update-test。
+ * 默认清单只使用本地夹具。浏览器、打包应用、需已有服务的脚本与真实模型
+ * 验收分开运行。OMP 的各个入口见 package.json 中的 test:omp-* 脚本。
  *
  * 用法：node tests/run-smoke.mjs [name1 name2 …]   # 无参 = 全量
  */
@@ -26,7 +24,17 @@ const here = dirname(fileURLToPath(import.meta.url));
 const WIN32_KNOWN_ENV_FAIL = new Set(["terminal-smoke-test", "restart-handoff-test"]);
 
 const ALL = [
-	"test-env-test", "smoke-runner-test", "isolated-server-test",
+	"test-env-test", "test-integrity-test", "smoke-runner-test", "isolated-server-test",
+	"model-config-preservation-test",
+	"omp-relay-guard-test", "omp-evidence-test", "session-export-protocol-test", "handoff-runtime-test",
+	"settings-test", "omp-todo-test", "context-edit-contract-test", "extension-ui-test",
+	"model-sources-protocol-test", "automatic-thinking-entries-test", "omp-mcp-recovery-test", "omp-task-control-test",
+	"omp-native-input-test", "omp-activity-stream-test",
+	"client-eviction-test", "session-413-test", "switch-session-background-test", "system-prompt-test", "slash-commands-test",
+	"omp-knowledge-boundary-test", "tool-text-continue-test", "steer-queue-smoke", "left-panel-delete-test",
+	"conv-cwd-test", "title-jsonl-test", "snapshot-delta-test",
+	"file-upload-test", "image-paste-test", "projects-test", "commands-test",
+	"edit-reask-test", "edit-attachments-test", "tool-status-test", "terminal-workspace-scope-test",
 	"omp-workbench-test", "playground-chat-test", "playground-model-admission-test",
 	"node-workbench-test", "node-agent-test", "node-terminal-pty-test",
 	"notes-test", "playground-test", "playground-methods-test", "playground-python-tools-test",
@@ -37,20 +45,6 @@ const ALL = [
 	"preview-test", "quiesce-test", "recursive-watch-test", "restart-handoff-test",
 	"scm-features-test", "ssh-plugin-test", "terminal-smoke-test", "version-handshake-test", "vscode-editor-plugin-test",
 ];
-
-// 不在默认清单里的脚本：
-//   - Wiki 浏览器/窗口回归：由 wiki-modal-browser-test / wiki-assistant-test /
-//     wiki-assistant-window-test / wiki-issues-test 覆盖会话、聊天停靠、保存、选区引用、焦点与小屏交互。
-//   - 需外部已运行 server（attach 型，默认 8787）：ws-session-test /
-//     file-upload-test / image-paste-test / commands-test(8791) /
-//     edit-reask-test / projects-test —— 本地先起 server 再单独跑；
-//   - 需真模型（本地可跑，CI 无凭据必败）：goal-abort-test /
-//     goal-autostart-test / goal-wizard-test / goal-wizard-cancel-test /
-//     tool-status-test（需真模型执行 bash 工具，从仓库根或任意目录均可跑）；
-//   - 平台相关：spawn-helper-test（macOS spawn-helper 二进制）；win32 下
-//     terminal-smoke / restart-handoff 自动跳过（见 WIN32_KNOWN_ENV_FAIL）；
-//   - title-jsonl-test：已修复（原 lsof/URL.pathname 的 Windows 兼容问题），本地可跑；
-//   - 浏览器 E2E 见文件头注释（headless Chrome 路径写死本机）。
 
 async function main() {
 	const { targets, defaultSelection, timeoutMs } = parseSmokeArgs(process.argv.slice(2), ALL);

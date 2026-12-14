@@ -18,8 +18,8 @@ try {
 	writeFileSync(join(repo, 'Search-Example.txt'), 'search fixture');
 	mkdirSync(join(repo, 'nested')); writeFileSync(join(repo, 'nested', 'other.txt'), 'other fixture');
 	git('remote', 'add', 'origin', join(root, 'remote.git')); git('push', '-u', 'origin', 'main');
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: repo, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: repo, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	for (const lang of ['zh', 'en']) {
 		const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(15000);
 		await page.addInitScript(lang => localStorage.setItem('pi-harness:lang', lang), lang);
@@ -74,4 +74,8 @@ try {
 		await page.locator('.scm-operation button').click(); await page.locator('.unified-nav button[aria-current="page"]', { hasText: lang === 'zh' ? '终端' : 'Terminal' }).waitFor(); assert.equal(terminalCommands.length, 0, 'recovery never replays the operation');
 		await page.close(); console.log(`PASS ${lang}: hidden worktrees, file search, switch/push/pull in SCM, failed switch, manual recovery, workspace/session admission`);
 	}
-} finally { await browser?.close(); await server?.stop(); rmSync(root, { recursive: true, force: true }); }
+} finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+}

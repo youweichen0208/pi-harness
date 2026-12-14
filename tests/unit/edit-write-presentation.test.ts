@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
 import type { UiMessage, UiToolCallBlock } from "../../server/protocol.js";
+import { turnChanges } from "../../web/src/changes.js";
+import { toolFiles } from "../../web/src/tool-presentation.js";
+import { matchToolResults } from "../../web/src/tool-results.js";
 import { clampDiffPreview, EDIT_WRITE_PREVIEW_LINES, editWriteChange, parseEditDiff, retriedEditIds, type ChangeLine } from "../../web/src/edit-write-presentation.js";
 
 const call = (id: string, name: string, args: object): UiToolCallBlock => ({ type: "toolCall", id, name, argumentsText: JSON.stringify(args) });
@@ -7,7 +10,8 @@ const result = (id: string, details?: object, isError = false): UiMessage => ({ 
 
 test("edit diff has two line number columns and separate nearby changes", () => {
 	const diff = " 18     def upgrade():\n 19         before()\n-20         nullable=True\n+20         nullable=False\n 21         after()\n   ...\n 41 def clean_db():\n-42     delete()\n+42     truncate()\n+43     commit()\n 43 done()";
-	const hunks = parseEditDiff(diff);
+	const { hunks, truncated } = parseEditDiff(diff);
+	expect(truncated).toBe(false);
 	expect(hunks).toHaveLength(2);
 	expect(hunks[0]).toMatchObject({ line: 20, functionName: "def upgrade():" });
 	expect(hunks[0].lines.map(({ marker, oldLine, newLine }) => [marker, oldLine, newLine])).toEqual([[" ", 18, 18], [" ", 19, 19], ["-", 20, undefined], ["+", undefined, 20], [" ", 21, 21]]);
@@ -17,7 +21,8 @@ test("edit diff has two line number columns and separate nearby changes", () => 
 
 test("multiple edits in one SDK diff segment become separate hunks", () => {
 	const diff = " 10 def first():\n-11     old()\n+11     new()\n 12     a()\n 13     b()\n 14     c()\n 15     d()\n 16     e()\n 17 def second():\n-18     before()\n+18     after()\n 19     done()";
-	const hunks = parseEditDiff(diff);
+	const { hunks, truncated } = parseEditDiff(diff);
+	expect(truncated).toBe(false);
 	expect(hunks).toHaveLength(2);
 	expect(hunks.map((hunk) => hunk.line)).toEqual([11, 18]);
 	expect(hunks.map((hunk) => hunk.functionName)).toEqual(["def first():", "def second():"]);
@@ -62,8 +67,7 @@ test("a later successful edit of the same path marks only the earlier failure as
 	const successCall = call("e2", "edit", { path: "src/a.ts", oldText: "new" });
 	const otherCall = call("e3", "edit", { path: "src/b.ts", oldText: "missing" });
 	const messages: UiMessage[] = [{ id: "a", role: "assistant", content: [failedCall] }, result("e1", undefined, true), { id: "b", role: "assistant", content: [otherCall, successCall] }, result("e3", undefined, true), result("e2", { diff: "-1 old\n+1 new" })];
-	const results = new Map(messages.filter((message) => message.toolCallId).map((message) => [message.toolCallId!, message]));
-	expect([...retriedEditIds(messages, results)]).toEqual(["e1"]);
+	expect([...retriedEditIds(matchToolResults(messages))]).toEqual(["tool:a:e1"]);
 });
 
 test("inline diff preview stops at the line cap instead of dumping the file", () => {
@@ -99,4 +103,32 @@ test("OMP tool results preserve native unified hunks, file identity and line num
 		details: { perFileResults: [{ path: "one", diff }, { path: "two", diff, newText: "hidden" }] } }, 0);
 	expect(multi?.details).toMatchObject({ perFileResults: [{ path: "one", diff }, { path: "two", diff }] });
 	expect(JSON.stringify(multi)).not.toContain("hidden");
+});
+
+test("parallel, pending, unchanged or later-turn edits do not certify a retry", () => {
+	const a = call("same", "edit", { path: "src/a" });
+	const b = call("next", "edit", { path: "src/a" });
+	const user: UiMessage = { id: "u", role: "user", content: [] };
+	const first: UiMessage = { id: "a", role: "assistant", content: [a] };
+	const second: UiMessage = { ...first, id: "b", content: [b] };
+	const fail = result("same", undefined, true);
+	const done = result("next", { path: "src/a" });
+	for (const events of [
+		[{ ...first, content: [a, b] }, fail, done],
+		[first, fail, user, second, done],
+		[first, fail, second, result("next", { unchanged: true })],
+		[first, fail, second, result("next", { proposal: "pending" })],
+		[first, fail, second, result("next", { touchesNoFiles: true })],
+	]) expect(retriedEditIds(matchToolResults(events)).size).toBe(0);
+	const attempts = [first, fail, user, { ...first, id: "again" }, { ...fail, id: "fail2" }, second, done];
+	expect([...retriedEditIds(matchToolResults(attempts))]).toEqual(["tool:again:same"]);
+});
+
+test("a batch cannot drop the enclosing non-file or uncommitted status", () => {
+	const edit = call("batch", "edit", { path: "not-applied" });
+	for (const flag of [{ skipped: true }, { proposal: "pending" }, { proposal: "discarded" }, { touchesNoFiles: true }, { timedOut: true }, { cancelled: true }]) {
+		const r = result("batch", { ...flag, perFileResults: [{ path: "preview.ts", diff: "+1 proposed" }] });
+		expect(toolFiles(edit, r)).toEqual([]);
+		expect(turnChanges([{ id: "u", role: "user", content: [] }, { id: "a", role: "assistant", content: [edit] }, r], "/")).toEqual([]);
+	}
 });

@@ -12,6 +12,15 @@ function checkedPort(port) {
 	return port;
 }
 
+/** Wait for the child to release its OMP profile before removing a test root. */
+export async function stopFixtureServer(child) {
+	if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+	const exited = new Promise(resolve => child.once("exit", resolve));
+	child.kill("SIGTERM");
+	const timer = setTimeout(() => child.kill("SIGKILL"), 15000);
+	try { await exited; } finally { clearTimeout(timer); }
+}
+
 /** A fixture model keeps the actual bound socket throughout the test. */
 export async function listenIsolated(server, { nextPort = nextTestPort, attempts = 8 } = {}) {
 	for (let attempt = 0; attempt < attempts; attempt++) {
@@ -34,10 +43,14 @@ export async function listenIsolated(server, { nextPort = nextTestPort, attempts
 /** Start the real harness on a high port. Only bind collisions are retried;
  * other startup failures remain failures. Ready requires this child's bind log
  * and PID, so an unrelated HTTP server is never mistaken for the fixture. */
-export async function startIsolatedHarness({ env = {}, nextPort = nextTestPort, attempts = 8, timeoutMs = 20000, onOutput = () => {}, executable = process.execPath, args = ["dist/server/index.js"] } = {}) {
+export async function startIsolatedHarness({ env = {}, desktopClientId, nextPort = nextTestPort, attempts = 8, timeoutMs = 20000, onOutput = () => {}, executable = process.execPath, args = ["dist/server/index.js"] } = {}) {
 	for (let attempt = 0; attempt < attempts; attempt++) {
 		const port = checkedPort(nextPort());
-		const child = spawn(executable, args, { env: testEnv({ ...env, PORT: String(port), PI_WEB_HOST: "127.0.0.1" }), stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(executable, args, {
+			env: testEnv({ ...env, PORT: String(port), PI_WEB_HOST: "127.0.0.1",
+				...(desktopClientId && { PI_WEB_DESKTOP_CLIENT_ID: desktopClientId, PI_EMBEDDED_BROWSER: "0" }) }),
+			stdio: desktopClientId ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
+		});
 		let logs = "", closed = false, spawnError;
 		const output = chunk => { logs = (logs + chunk).slice(-16000); onOutput(String(chunk)); };
 		child.stdout.on("data", output); child.stderr.on("data", output);
@@ -46,7 +59,10 @@ export async function startIsolatedHarness({ env = {}, nextPort = nextTestPort, 
 		const stop = async () => {
 			if (closed) return;
 			if (child.pid && child.exitCode === null && child.signalCode === null) child.kill();
-			const force = setTimeout(() => { if (!closed && child.pid) child.kill("SIGKILL"); }, 10000);
+			// OMP's own shutdown escalates at 35 / 38 seconds. Killing the
+			// harness sooner can orphan a detached RPC process (e.g. during
+			// a pending native microphone permission request).
+			const force = setTimeout(() => { if (!closed && child.pid) child.kill("SIGKILL"); }, 45000);
 			try { await completion; } finally { clearTimeout(force); }
 		};
 		try {

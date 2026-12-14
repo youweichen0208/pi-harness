@@ -1,8 +1,8 @@
 import { historyFixture } from "./lib/omp-history-fixture.mjs";
-/** Real persistent history + production browser: summary virtualization,
+/** Real persistent history + production browser: message virtualization,
  * scrolling, expansion, search and message navigation without model calls. */
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -48,12 +48,15 @@ try {
 	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "long-history-ui"));
 	await page.goto(`http://127.0.0.1:${port}/`);
 	await page.waitForFunction(count => document.querySelectorAll(".messages [data-msg-id]").length === count, count);
-	if (await page.locator(".setup-modal .modal-close").count()) await page.locator(".setup-modal .modal-close").click();
+	if (await page.locator(".setup-modal .modal-head > button").count()) await page.locator(".setup-modal .modal-head > button").click();
 	await page.waitForFunction(count => document.querySelectorAll(".msg-lazy-ph").length > count - 200, count);
-	assert(await page.locator(".msg-collapsed").count() < 200, "summary DOM is limited to the viewport buffer");
-	await page.locator(".messages").evaluate(el => { el.scrollTop = 0; });
+	assert(await page.locator(".messages .msg").count() < 200, "Message DOM is limited to the viewport buffer");
+	await page.waitForFunction(() => document.querySelector(".messages").scrollTop > 0);
+	await page.locator(".messages").hover();
+	await page.mouse.wheel(0, -1000000);
+	await page.waitForFunction(() => document.querySelector(".messages").scrollTop < 5);
 	await page.locator(`.msg[data-msg-id="${state.messages[0].id}"]`).waitFor();
-	assert.equal(await page.locator('.msg-collapsed').count(), 0, 'history remains expanded');
+	assert.match(await page.locator(".messages .msg").first().innerText(), /question-0-unique/, "History mounts as full messages");
 	const target = state.messages[Math.floor(count / 2 / 2) * 2];
 	await page.evaluate(id => window.dispatchEvent(new CustomEvent("pi:jump-message", { detail: { messageId: id } })), target.id);
 	await page.locator(`.msg[data-msg-id="${target.id}"]`).waitFor();
@@ -62,19 +65,18 @@ try {
 	await page.locator(".search-input").fill("question-2-unique");
 	await page.waitForFunction(() => document.querySelector(".search-count")?.textContent?.replace(/\s/g, "").includes("1/1"));
 	await page.locator(`.msg[data-msg-id="${state.messages[2].id}"]`).waitFor();
-	const debuggerSession = await page.context().newCDPSession(page);
-	console.log("[history-listeners]", (await debuggerSession.send("Runtime.evaluate", { expression: "getEventListeners(window).keydown.map(x => x.listener.toString()).filter(x => x.includes('Escape'))", includeCommandLineAPI: true, returnByValue: true })).result.value);
 	await page.keyboard.press("Escape");
 	await page.locator(".search-input").waitFor({ state: "detached", timeout: 5000 });
-	await page.locator(".messages").evaluate(el => { el.scrollTop = el.scrollHeight; });
+	await page.locator(".scroll-bottom").click();
+	await page.locator(`.msg[data-msg-id="${state.messages.at(-1).id}"]`).waitFor();
 	await page.waitForFunction(count => document.querySelectorAll(".msg-lazy-ph").length > count - 200, count); // Final virtualization budget.
 
 	assert.deepEqual(errors, []);
-	console.log(`PASS ${count} history rows: bounded summaries, scroll, expand, message jump and search`);
+	console.log(`PASS ${count} history rows: bounded DOM, scroll, expand, message jump and search`);
 } catch (error) {
 	if (browser) console.error("[history-diagnostic]", await browser.contexts()[0]?.pages()[0]?.evaluate(() => ({
 		placeholders: document.querySelectorAll(".msg-lazy-ph").length,
-		collapsed: document.querySelectorAll(".msg-collapsed").length,
+		mounted: document.querySelectorAll(".messages .msg").length,
 		search: !!document.querySelector(".search-input"),
 		scroll: [...document.querySelectorAll(".messages")].map(el => ({ top: el.scrollTop, height: el.scrollHeight, client: el.clientHeight })),
 		zeroRows: [...document.querySelectorAll("[data-lazy-id]")].filter(el => !el.getBoundingClientRect().height).length,

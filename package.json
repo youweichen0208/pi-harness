@@ -60,8 +60,10 @@
     "test:omp-binary": "node --import tsx tests/omp-binary-test.mjs",
     "test:omp-npm": "node tests/omp-npm-test.mjs",
     "check:lockfile": "node scripts/check-lockfile.mjs",
+    "check:omp-capabilities": "node scripts/check-omp-capabilities.mjs",
     "check:protocol": "node scripts/check-protocol-sync.mjs",
     "check:testenv": "node scripts/check-test-env.mjs",
+    "check:test-integrity": "node scripts/check-test-integrity.mjs",
     "test:freeze": "node tests/freeze-test.mjs",
     "start": "node dist/server/index.js",
     "start:electron": "electron .",
@@ -72,7 +74,13 @@
     "build:electron:linux": "electron-builder build --linux",
     "publish:electron": "electron-builder build --publish always",
     "check:design": "node scripts/check-design-tokens.mjs",
-    "test:omp-workbench": "node tests/omp-workbench-test.mjs"
+    "test:omp-workbench": "node tests/omp-workbench-test.mjs",
+    "test:omp-advanced": "node tests/omp-advanced-test.mjs",
+    "test:omp-stability": "node tests/omp-advanced-test.mjs --scenario=vision,switch,reconnect,parallel,long,million --max-requests=44",
+    "test:omp-conditional": "node tests/omp-conditional-test.mjs --browser",
+    "test:omp-audio": "node tests/omp-audio-test.mjs",
+    "test:omp-native": "node tests/omp-advanced-test.mjs --scenario=auto-compact-off,auto-compact,fallback --max-requests=30 && node tests/omp-context-tools-test.mjs && node tests/omp-remote-test.mjs && npm run test:omp-conditional && npm run test:omp-audio",
+    "test:omp-live": "node tests/omp-live-workbench-test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

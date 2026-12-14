@@ -1,6 +1,7 @@
+import { profileEnv } from "./lib/omp-profile.mjs";
 // User-facing directory recovery and accepted-elsewhere draft status, no model calls.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -8,14 +9,11 @@ import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "pi-error-status-"));
-const cwd = join(root, "work"), next = join(root, "next"), agent = join(root, "agent");
-for (const path of [cwd, next, agent]) mkdirSync(path);
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "unused", models: [{ id: "fixture", contextWindow: 32000, maxTokens: 1024 }] } } }));
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "unused" } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture", retry: { enabled: false } }));
+const cwd = join(root, "work"), next = join(root, "next");
+for (const path of [cwd, next]) mkdirSync(path);
 let harness, browser;
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: agent } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, "data")) } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	const errors = [], outgoing = [];
@@ -38,10 +36,17 @@ try {
 	});
 	await page.goto(`http://127.0.0.1:${harness.port}`);
 	const input = page.locator(".inputbar textarea");
-	await input.waitFor();
-	await input.fill(`/cwd ${join(root, "missing")}`); await input.press("Enter");
+	await page.locator(".composer-action.send").waitFor();
+	for (let n = 0; n < 500 && !state?.omp?.ready; n++) await page.waitForTimeout(50);
+	assert(state?.omp?.ready, `OMP bound ${state?.errorMessage ?? JSON.stringify(state?.omp?.needsModel)}`);
+	const original = state.conversationId;
+	upstream.send(JSON.stringify({ type: "set_cwd", path: join(root, "missing"), source: "ui" }));
 	const toast = page.locator(".notice").filter({ hasText: "工作目录不存在，无法切换" });
+	await page.locator(".notice").first().waitFor();
+	assert(await toast.count(), (await page.locator(".notice").allInnerTexts()).join(", "));
 	await toast.waitFor();
+	assert.equal(state.conversationId, original);
+	assert.equal(state.cwd, cwd);
 	assert.equal(await toast.locator("pre").isVisible(), false);
 	await toast.getByText("查看技术详情", { exact: true }).click();
 	assert.match(await toast.locator("pre").innerText(), /ENOENT/);
@@ -85,7 +90,7 @@ try {
 	await page.evaluate(() => { localStorage.setItem("pi-harness:lang", "en"); });
 	await page.reload(); await input.waitFor();
 	await page.evaluate(() => document.documentElement.setAttribute("data-appearance", "dark"));
-	await input.fill(`/cwd ${join(root, "missing-english")}`); await input.press("Enter");
+	upstream.send(JSON.stringify({ type: "set_cwd", path: join(root, "missing-english"), source: "ui" }));
 	const english = page.locator(".notice").filter({ hasText: "Working directory not found" });
 	await english.waitFor();
 	await english.getByText("View technical details", { exact: true }).click();

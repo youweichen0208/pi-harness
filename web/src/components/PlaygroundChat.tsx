@@ -1,3 +1,4 @@
+import { buildTranscript, streamTranscript } from "../chat-transcript";
 import { ThinkingLabel } from "./ThinkingLabel";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
@@ -18,7 +19,10 @@ function ChatMessage({ message, streaming = false, thinkingWrap = false }: { mes
 		if (block.type !== "text") return block;
 		try { const parsed = JSON.parse(String(block.text)); return { type: "text" as const, text: parsed.question ?? block.text }; } catch { return block; }
 	});
-	return <Message message={{ ...message, content: content.filter(b => b.type === "text" || b.type === "thinking" || b.type === "serverTool") }} toolResults={emptyMap} liveOutputs={emptyMap} toolStatuses={emptyMap} streaming={streaming} isLast={streaming} thinkingWrap={thinkingWrap} />;
+	const visible = { ...message, content: content.filter(b => b.type === "text" || b.type === "thinking" || b.type === "serverTool") };
+	const model = streaming ? streamTranscript(buildTranscript([]), visible) : buildTranscript([visible]);
+	return <Message message={visible} parts={model.parts.get(message.id)} liveOutputs={emptyMap} toolStatuses={emptyMap} streaming={streaming} live={streaming} isLast={streaming} thinkingWrap={thinkingWrap} />;
+
 }
 export function PlaygroundChat({ context, apply }: { context: PlaygroundChatContext; apply: (base: string, code: string) => boolean }) {
 	const t = useT();
@@ -36,7 +40,7 @@ export function PlaygroundChat({ context, apply }: { context: PlaygroundChatCont
 	}, [state?.messages, state?.streaming]);
 	useLayoutEffect(() => { if (input.current) { input.current.style.height = "auto"; input.current.style.height = Math.min(input.current.scrollHeight, 120) + "px"; } }, [draft]);
 	const [applyError, setApplyError] = useState(false);
-	useEffect(() => { openPlaygroundChat(host.model, host.thinking); }, []);
+	useEffect(() => { openPlaygroundChat(); }, []);
 	const modelReady = !!state?.model && state.models.some(m => m.provider === state.model!.provider && m.id === state.model!.id);
 	const locked = !connected || !!pending || !!state?.running;
 	const empty = !state?.messages.some(m => m.role === "user" || m.role === "assistant") && !state?.streaming;

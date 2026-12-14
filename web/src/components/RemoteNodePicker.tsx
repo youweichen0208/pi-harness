@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { FiPlus, FiUpload, FiServer, FiSearch, FiTerminal, FiRefreshCw, FiLink, FiX } from "react-icons/fi";
+import { FiServer, FiSearch, FiTerminal, FiRefreshCw, FiLink, FiX } from "react-icons/fi";
 import { useT } from "../i18n";
 import { withToken } from "../auth-token";
 import { getClientId } from "../use-chat";
@@ -8,15 +8,14 @@ import { useDialogFocus } from "../use-dialog-focus";
 import { Dropdown, DropdownItem } from "./Dropdown";
 import type { RemoteNodeRequest, RemoteNodeState } from "../types";
 
-export function RemoteNodePicker({ cwd, conversationId, sessionId, ready, revision, onUpload, onOpenWorkbench, children }: {
+export function RemoteNodePicker({ cwd, conversationId, sessionId, ready, revision, onOpenWorkbench, children }: {
 	cwd: string; conversationId: string; sessionId: string; ready: boolean; revision?: number;
-	onUpload: () => void; onOpenWorkbench: () => void; children?: ReactNode;
+	onOpenWorkbench?: () => void; children: (show?: () => void) => ReactNode;
 }) {
 	const t = useT();
 	const [state, setState] = useState<RemoteNodeState>();
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [menu, setMenu] = useState(false);
 	const [nodeMenu, setNodeMenu] = useState(false);
 	const [open, setOpen] = useState(false);
 	const [selected, setSelected] = useState("");
@@ -39,21 +38,15 @@ export function RemoteNodePicker({ cwd, conversationId, sessionId, ready, revisi
 		finally { if (current === sequence.current) setBusy(false); }
 	}
 	useEffect(() => {
-		setState(undefined); setSelected(""); setOpen(false); setMenu(false); setNodeMenu(false);
+		setState(undefined); setSelected(""); setOpen(false); setNodeMenu(false);
 		if (ready) void request("state");
 		return () => { sequence.current++; };
 	}, [cwd, conversationId, sessionId, ready, revision]);
-	const show = () => { setQuery(""); setMenu(false); setNodeMenu(false); setSelected(state?.nodeId ?? ""); setOpen(true); if (ready) void request("state"); };
+	const show = () => { setQuery(""); setNodeMenu(false); setSelected(state?.nodeId ?? ""); setOpen(true); if (ready) void request("state"); };
 	const matches = state?.nodes.filter(item => `${item.name} ${item.host}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
 	const node = state?.nodes.find(item => item.id === state.nodeId);
 	return <>
-		<div className="composer-tools-menu">
-			<Dropdown direction="up" align="left" keyboardNavigation open={menu} onOpenChange={setMenu} triggerClassName="composer-tools-trigger" triggerTitle={t("composerTools")} trigger={<FiPlus aria-label={t("composerTools")} />}>
-				<DropdownItem disabled={!ready} onClick={() => { setMenu(false); onUpload(); }}><FiUpload aria-hidden="true" />{t("remoteUploadFile")}</DropdownItem>
-				<DropdownItem onClick={show}><FiTerminal aria-hidden="true" />{t("remoteNodeAssociate")}…</DropdownItem>
-			</Dropdown>
-		</div>
-		{children}
+		{children(ready ? show : undefined)}
 		{state?.nodeId && <div className="composer-node-control">
 			<Dropdown direction="up" align="left" keyboardNavigation open={nodeMenu} onOpenChange={setNodeMenu} triggerClassName="composer-node-chip" triggerTitle={node ? `${node.name} (${node.host})` : state.nodeId} trigger={<><FiTerminal aria-hidden="true" /><span>SSH · {node?.name ?? state.nodeId}</span></>}>
 				<DropdownItem onClick={show}><FiRefreshCw aria-hidden="true" />{t("remoteNodeSwitch")}…</DropdownItem>
@@ -78,7 +71,7 @@ export function RemoteNodePicker({ cwd, conversationId, sessionId, ready, revisi
 				{!ready && <p role="status">{t("remoteNodeOffline")}</p>}
 				{state && !state.nodes.length && <p>{t("remoteNodeEmpty")}</p>}
 				{error && <p className="remote-node-error" role="alert">{error}</p>}
-				<div className="remote-node-guidance"><p>{t("remoteNodeHint")}</p><button className="remote-node-workbench-link" disabled={busy} onClick={() => { setOpen(false); onOpenWorkbench(); }}>{t("remoteNodeWorkbench")}</button></div>
+				<div className="remote-node-guidance"><p>{t("remoteNodeHint")}</p><button className="remote-node-workbench-link" disabled={busy || !onOpenWorkbench} onClick={() => { setOpen(false); onOpenWorkbench?.(); }}>{t("remoteNodeWorkbench")}</button></div>
 				<footer><button className="btn" disabled={busy} onClick={() => setOpen(false)}>{t("cancel")}</button><button className="btn primary" aria-label={t("remoteNodeAssociate")} disabled={busy || !ready || !selected || !state?.nodes.some(item => item.id === selected)} onClick={() => void request("associate", selected)}>{t("remoteNodeConfirm")}</button></footer>
 			</section>
 		</div>, document.body)}

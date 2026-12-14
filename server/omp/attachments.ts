@@ -13,8 +13,8 @@ export function composeOmpPrompt(text: string, asides: { message: AttachmentMess
 	}
 	// OMP parses template arguments and joins them with a single space. Quote the
 	// attachment as one argument so source code, tabs and newlines survive.
-	text = text.replace(/^(\/[^\s]+)\s+/u, "$1 ");
 	if (template && content.length) {
+		text = text.replace(/^(\/[^\s]+)\s+/u, "$1 ");
 		const appendix = "\n\n" + content.join("\n\n");
 		const quote = ['"', "'"].find(q => !appendix.includes(q + " ") && !appendix.includes(q + "\t"));
 		if (quote) return { message: text + " " + quote + appendix + quote, images };

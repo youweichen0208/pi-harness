@@ -1,71 +1,87 @@
-import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {mkdtempSync,writeFileSync,readFileSync} from 'node:fs';
-import {tmpdir} from 'node:os';
-import {join} from 'node:path';
-import {setTimeout as sleep} from 'node:timers/promises';
-import {chromium} from 'playwright-core';
-import {CHROME_PATH} from './lib/chrome.mjs';
-import {portUp} from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
-const base=mkdtempSync(join(tmpdir(),'pi-highlight-'));
-const port=8995;
-writeFileSync(join(base,'note.md'),'# Highlight test\n\nOriginal paragraph.\n');
-let server,browser;
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { chromium } from "playwright-core";
+import { CHROME_PATH } from "./lib/chrome.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
+
+const base = mkdtempSync(join(tmpdir(), "pi-highlight-"));
+const file = join(base, "note.md");
+writeFileSync(file, "# Highlight test\n\nOriginal paragraph.\n\n> [!TIP]\n> A helpful tip.\n\n> [!WARNING]\n> A warning.\n\n> A regular quote.\n\nAnother paragraph.\n");
+let server, browser;
 try {
-	assert.equal(await portUp(port),false);
-	server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_CWD:base,PI_WEB_DATA_DIR:join(base,'data'),PI_CODING_AGENT_DIR:join(base,'agent')},stdio:'ignore'});
-	for(let i=0;i<100&&!await portUp(port);i++) await sleep(100);
-	browser=await chromium.launch({executablePath:CHROME_PATH});
-	const page=await browser.newPage({viewport:{width:1440,height:950}});
-	await page.goto(`http://localhost:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
-	await page.locator('.file-name',{hasText:'note.md'}).click();
-	const editRich=async()=>{await page.locator('.fp-more').evaluate(e=>e.open=true);await page.locator('.fp-more-actions').getByRole('button',{name:'编辑文件'}).click();};
-	await editRich();
-	const editor=page.locator('.fp-rich-document');
-	await editor.locator('p').first().evaluate(element=>{
-		const range=document.createRange();range.selectNodeContents(element);
-		const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);
-	});
-	await page.getByRole('toolbar',{name:'文档格式'}).getByRole('button',{name:'粗体',exact:true}).click();
-	assert.equal(await editor.locator('strong, b').first().innerText(),'Original paragraph.');
-	await editor.click();
-	await page.keyboard.press('ControlOrMeta+End');
-	await page.keyboard.press('Enter');
-	await page.keyboard.type('/highlight');
-	await page.getByRole('option',{name:'高亮块',exact:true}).click();
-	const highlight=editor.locator('blockquote.rich-highlight');
-	await highlight.waitFor();
-	assert.equal(await highlight.evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(222, 236, 255)');
-	await page.keyboard.insertText('举个例子：这是高亮内容。');
-	assert.match(await highlight.innerText(),/举个例子/);
-	const save=async()=>{
-		await page.locator('.fp-header-save').click();
-		await page.waitForFunction(()=>document.querySelector('.fp-header-status')?.textContent?.includes('已保存'));
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: base, ...profileEnv(join(base, "data")) } });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
+	const page = await browser.newPage({ viewport: { width: 1440, height: 950 }, colorScheme: "light" });
+	page.setDefaultTimeout(10000);
+	await page.goto(`http://127.0.0.1:${server.port}`);
+	const dialog = page.locator(".wiki-document-dialog[open]");
+	const editor = dialog.locator(".wiki-prose .fp-rich-document");
+	const open = async () => {
+		await page.locator('[data-tree-node="note.md"]').click();
+		await editor.waitFor();
 	};
-	await save();
-	let saved=readFileSync(join(base,'note.md'),'utf8');
-	assert(saved.includes('> [!NOTE]'),saved);
-	assert(saved.includes('**Original paragraph.**'),saved);
-	assert(saved.includes('> 举个例子：这是高亮内容。'),saved);
-	assert(!saved.includes('data-rich-'),saved);
-	await page.locator('.fp-back').click();
-	await page.locator('.file-name',{hasText:'note.md'}).click();
-	await editRich();
+	const save = async () => {
+		await page.keyboard.press("ControlOrMeta+s");
+		await dialog.locator(".fp-header-status", { hasText: "已保存" }).waitFor();
+		return readFileSync(file, "utf8");
+	};
+	const highlight = editor.locator('blockquote[data-rich-highlight="note"]');
+	await open();
+	await editor.locator("p").first().evaluate(element => {
+		element.closest("[contenteditable]").focus();
+		const range = document.createRange();
+		range.selectNodeContents(element);
+		getSelection().removeAllRanges();
+		getSelection().addRange(range);
+	});
+	await dialog.getByRole("toolbar", { name: "文档格式" }).getByRole("button", { name: "粗体", exact: true }).click();
+	assert.equal(await editor.locator("strong, b").first().innerText(), "Original paragraph.");
+	await editor.locator("p", { hasText: "Another paragraph." }).evaluate(element => {
+		element.closest("[contenteditable]").focus();
+		const range = document.createRange();
+		range.selectNodeContents(element);
+		range.collapse(false);
+		getSelection().removeAllRanges();
+		getSelection().addRange(range);
+	});
+	await page.keyboard.press("Enter");
+	await page.keyboard.type("/highlight");
+	await page.getByRole("option", { name: "高亮块", exact: true }).click();
 	await highlight.waitFor();
-	assert.match(await highlight.innerText(),/举个例子/);
-	await highlight.locator('p').fill('修改后的高亮内容');
-	await save();
-	saved=readFileSync(join(base,'note.md'),'utf8');
-	assert(saved.includes('> 修改后的高亮内容'),saved);
-	assert.equal((saved.match(/\[!NOTE\]/g)||[]).length,1);
-	await page.getByRole('button',{name:'源码',exact:true}).click();
-	assert.match(await page.locator('.fp-editor').inputValue(),/> \[!NOTE\]/);
-	await editRich();
+	await page.keyboard.insertText("举个例子：这是高亮内容。");
+	assert.match(await highlight.innerText(), /举个例子/);
+	const saved = await save();
+	assert(saved.includes("> [!NOTE]"), saved);
+	assert(saved.includes("**Original paragraph.**"), saved);
+	assert(saved.includes("> 举个例子：这是高亮内容。"), saved);
+	assert(!saved.includes("data-rich-"), saved);
+	await dialog.locator(".wiki-modal-header > button").last().click();
+	await dialog.waitFor({ state: "detached" });
+	await open();
 	await highlight.waitFor();
-	console.log('PASS highlight insertion, light styling, Markdown save/reopen, editing and source round-trip');
+	assert.match(await highlight.innerText(), /举个例子/);
+	for (const [appearance, expected] of [
+		["light", ["rgb(222, 236, 255)", "rgb(225, 247, 239)", "rgb(251, 240, 209)"]],
+		["dark", ["rgb(35, 55, 76)", "rgb(32, 61, 52)", "rgb(68, 60, 36)"]],
+	]) {
+		await page.evaluate(mode => { document.documentElement.dataset.appearance = mode; }, appearance);
+		const colors = await editor.evaluate(root => ["note", "tip", "warning"].map(kind =>
+			getComputedStyle(root.querySelector(`blockquote[data-rich-highlight="${kind}"]`)).backgroundColor));
+		assert.deepEqual(colors, expected, appearance);
+		assert.equal(await editor.locator("blockquote:not([data-rich-highlight])").evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+	}
+	await highlight.locator("p").fill("修改后的高亮内容");
+	const edited = await save();
+	assert(edited.includes("> 修改后的高亮内容"), edited);
+	for (const kind of ["NOTE", "TIP", "WARNING"]) assert.equal(edited.split(`[!${kind}]`).length, 2);
+	assert(edited.includes("> A regular quote."));
+	assert(!edited.includes("data-rich-"));
+	console.log("PASS Markdown callouts, ordinary quotes, light and dark colors, insertion, edits, disk and reopen");
 } finally {
 	await browser?.close();
-	server?.kill('SIGTERM');
+	await server?.stop();
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

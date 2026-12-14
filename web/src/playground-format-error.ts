@@ -5,5 +5,5 @@ export function missingPythonEditorTools(message: string): boolean {
 }
 
 export function pythonFormatErrorLine(message: string): string | undefined {
-	return /Cannot parse[^:\n]*:\s*(\d+):\d+:/.exec(message)?.[1];
+	return /\bcannot parse[^:\r\n]*:[ \t]*(\d+):\d+(?=:|$)/im.exec(message)?.[1];
 }

@@ -1,48 +1,43 @@
-// Exercise the real Electron window, server IPC and SDK with a local model and login site.
+// Exercise the real Electron window, server IPC and pinned OMP with a local model and login site.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { _electron } from "playwright-core";
-import WebSocket from "ws";
-import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+import { testEnv } from "./lib/test-env.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
+import { connectWorkbench, observeWorkbench, textOf, toolCalls, toolName } from "./lib/omp-workbench.mjs";
+import { checkBrowserExpansion, openRuntimeSettings, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { listenIsolated } from "./lib/isolated-server.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "pi-embedded-"));
-const agent = join(root, "agent");
-mkdirSync(agent);
-let app, page, code, observed, directRead, directAvailable, modelCalls = 0;
-const sockets = [];
+const cwd = join(root, "workspace");
+mkdirSync(cwd);
+let app, page, wire, env, pending, observed, directAvailable, modelCalls = 0;
+const clients = [], browserCalls = [];
 const model = createServer(async (req, res) => {
+	if (req.method === "GET") {
+		res.writeHead(200, { "content-type": "application/json" }).end('{"data":[{"id":"fixture","object":"model"}]}');
+		return;
+	}
 	let body = "";
 	for await (const chunk of req) body += chunk;
 	const request = JSON.parse(body);
 	modelCalls++;
-	const script = code;
-	const inspecting = directRead === "inspect";
-	const direct = inspecting ? false : directRead;
-	directRead = false;
-	if (direct || inspecting) directAvailable = request.tools?.some(tool => tool.function?.name === "embedded_browser");
-	code = undefined;
-	if (!script && !direct) observed = JSON.parse(body).messages.findLast(m => m.role === "tool");
-	const delta = script || direct
-		? {
-				tool_calls: [
-					{
-						index: 0,
-						id: "call-" + Date.now(),
-						type: "function",
-						function: direct ? { name: "embedded_browser", arguments: JSON.stringify(direct === true ? { action: "read" } : direct) } : { name: "codemode", arguments: JSON.stringify({ code: script }) },
-					},
-				],
-			}
-		: { content: "Completed." };
+	const name = request.tools?.find(tool => toolName(tool.function?.name) === "embedded_browser")?.function.name;
+	directAvailable = !!name;
+	const direct = pending;
+	pending = undefined;
+	if (!direct) observed = request.messages.findLast(m => m.role === "tool");
+	const delta = direct && name ? { tool_calls: [{
+		index: 0, id: "call_" + modelCalls, type: "function", function: { name, arguments: JSON.stringify(direct) },
+	}] } : { content: "Completed." };
 	res.writeHead(200, { "content-type": "text/event-stream" });
 	for (const choice of [
 		{ index: 0, delta, finish_reason: null },
-		{ index: 0, delta: {}, finish_reason: script || direct ? "tool_calls" : "stop" },
+		{ index: 0, delta: {}, finish_reason: direct && name ? "tool_calls" : "stop" },
 	])
 		res.write(
 			"data: " + JSON.stringify({ id: "fixture", object: "chat.completion.chunk", model: "fixture", choices: [choice] }) + "\n\n",
@@ -85,7 +80,7 @@ const site = createServer((req, res) => {
 async function launch() {
 	app = await _electron.launch({
 		args: [".", "--force-device-scale-factor=2", "--user-data-dir=" + join(root, "profile")],
-		env: { ...process.env, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: agent, PI_WEB_CWD: root },
+		env,
 	});
 	await app.firstWindow();
 	for (let i = 0; i < 150; i++) {
@@ -96,38 +91,33 @@ async function launch() {
 	assert.ok(page, "application window");
 	page.setDefaultTimeout(10000);
 	await page.waitForURL("http://127.0.0.1:*/**");
-	await page
-		.locator(".topbar-actions")
-		.waitFor({ timeout: 15000 })
-		.catch(async err => {
-			console.error(page.url(), (await page.locator("body").innerText()).slice(-1600));
-			throw err;
-		});
-	if (await page.locator(".setup-modal").count()) await page.locator(".setup-modal .modal-close").click();
-	const switcher = page.locator(".view-switch");
-	const nodes = switcher.getByRole("tab", { name: /^(节点|Nodes)$/i });
-	const browser = switcher.getByRole("button", { name: /^(浏览器|Browser)$/i });
-	const files = switcher.locator(".workspace-files-toggle");
-	await browser.waitFor();
-	assert(await nodes.evaluate(el => el.nextElementSibling?.querySelector("span")?.textContent.match(/^(浏览器|Browser)$/i) && !!el.closest(".view-switch").querySelector(".workspace-files-toggle")), "browser follows nodes; files toggle sits inside the view pill");
-	await browser.click();
+	const current = wire = observeWorkbench({ timeout: 45000 });
+	page.on("websocket", ws => {
+		if (new URL(ws.url()).pathname !== "/ws") return;
+		ws.on("framesent", ({ payload }) => current.sent.push(JSON.parse(String(payload))));
+		ws.on("framereceived", ({ payload }) => current.receive(payload));
+	});
+	await page.reload();
+	await wire.ready("fixture");
+	assert.equal(wire.state.omp.permissions?.desktop, false);
+	const nav = page.locator(".unified-nav");
+	const browser = nav.locator('[data-nav-id="browser"]');
+	const files = nav.locator(".workspace-files-toggle");
+	await browser.waitFor({ state: "attached" });
+	assert.equal(await nav.locator('[data-nav-id="nodes"] + [data-nav-id="browser"]').count(), 1);
+	await openWorkbenchView(page, "browser");
 	await page.locator(".embedded-viewport").waitFor();
 	assert.equal(await files.getAttribute("aria-expanded"), "false");
 	await files.click();
 	assert.equal(await files.getAttribute("aria-expanded"), "true");
-	await browser.click();
-	assert.equal(await browser.getAttribute("aria-expanded"), "true");
+	await openWorkbenchView(page, "browser");
+	assert.equal(await browser.getAttribute("aria-current"), "page");
 	await page.locator(".embedded-viewport").waitFor();
-	// Regression (nav consistency): the browser button stays visible on the
-	// terminal view, clicking it returns to chat, and the labeled settings
-	// dropdown does not fall back into the tab row while navigation is locked.
-	const terminalTab = switcher.getByRole("tab", { name: /^(终端|Terminal)$/i });
-	await terminalTab.click();
-	assert.equal(await terminalTab.getAttribute("aria-selected"), "true", "terminal view active");
-	await browser.waitFor();
-	await page.locator(".topbar-more").waitFor({ state: "detached", timeout: 5000 });
-	await browser.click();
-	assert.equal(await terminalTab.getAttribute("aria-selected"), "false", "browser click from terminal returns to chat");
+	const terminal = nav.locator('[data-nav-id="terminal"]');
+	await openWorkbenchView(page, "terminal");
+	assert.equal(await terminal.getAttribute("aria-current"), "page");
+	await openWorkbenchView(page, "browser");
+	assert.equal(await terminal.getAttribute("aria-current"), null);
 	await page.locator(".embedded-viewport").waitFor();
 }
 async function go() {
@@ -146,38 +136,45 @@ async function go() {
 	await field.fill("http://127.0.0.1:" + site.address().port);
 	await field.press("Enter");
 }
-async function tool(script) {
-	const callsBefore = modelCalls;
-	code = script;
+async function direct(args) {
+	const start = wire.messages.length, before = wire.events.length;
+	pending = args;
 	observed = undefined;
-	const composer = page.locator(".view-pane textarea:visible").first();
-	await composer.fill(directRead ? "可以帮我看一下当前网页有哪些内容吗？" : "Use the embedded browser for the requested fixture check.");
-	await page.locator(".composer-action.send:visible").click();
-	for (let i = 0; i < 300 && !observed; i++) await sleep(100);
-	assert.ok(observed, `model received the tool result (${modelCalls - callsBefore} requests)`);
-	await sleep(400);
-	return JSON.stringify(observed.content);
+	await wire.turn("Use the embedded browser for the requested fixture check.", { browser: {
+		async submit(text) {
+			const after = wire.sent.length, composer = page.locator(".inputbar textarea");
+			await composer.fill(text);
+			await composer.press("Enter");
+			return wire.wait(() => wire.sent.slice(after).find(m => m.type === "prompt" && m.text === text), "desktop prompt");
+		},
+	} });
+	const messages = wire.messages.slice(start);
+	const call = toolCalls(messages).find(b => toolName(b.name) === "embedded_browser");
+	assert(call, "browser call projected by OMP");
+	const result = messages.find(m => m.role === "toolResult" && m.toolCallId === call.id);
+	assert(result && observed?.tool_call_id === call.id, "the model received the matching browser result");
+	const end = wire.events.slice(before).find(e => e.type === "tool_status" && e.toolCallId === call.id && !e.running);
+	assert(end && end.isError === !!result.isError, "browser result and completion event agree");
+	const text = textOf(result);
+	browserCalls.push({ isError: end.isError, stale: text.includes("stale_snapshot") });
+	return text;
+}
+async function newChat() {
+	const prior = wire.id;
+	await page.keyboard.press(process.platform === "darwin" ? "Meta+n" : "Control+n");
+	await wire.wait(() => wire.id !== prior && wire.state.omp?.ready && !wire.messages.length, "empty desktop chat");
+	await page.locator(".embedded-browser").waitFor({ state: "hidden" });
 }
 try {
 	await listenIsolated(model);
 	await listenIsolated(site);
-	writeFileSync(
-		join(agent, "models.json"),
-		JSON.stringify({
-			providers: {
-				fixture: {
-					api: "openai-completions",
-					baseUrl: "http://127.0.0.1:" + model.address().port,
-					apiKey: "fixture",
-					models: [{ id: "fixture", input: ["text", "image"], contextWindow: 64000, maxTokens: 8000 }],
-				},
-			},
-		}),
-	);
-	writeFileSync(
-		join(agent, "settings.json"),
-		JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture", defaultTools: ["+codemode", "+tool_search"] }),
-	);
+	env = testEnv({ PI_WEB_CWD: cwd, ...profileEnv(join(root, "data"), {
+		entries: ["chat", "wiki"], settings: { tools: { commands: false } },
+		models: { providers: { fixture: {
+			api: "openai-completions", baseUrl: "http://127.0.0.1:" + model.address().port, apiKey: "fixture",
+			models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text", "image"], contextWindow: 256000, maxTokens: 8000 }],
+		} } },
+	}) });
 	await launch();
 	if (process.env.PI_BROWSER_TEST_SCREENSHOT)
 		await page.locator(".embedded-browser").screenshot({ path: process.env.PI_BROWSER_TEST_SCREENSHOT });
@@ -231,64 +228,53 @@ try {
 	});
 	await guestTitle("Account");
 	assert.equal(await page.locator(".embedded-browser input[type=checkbox]").count(), 0, "opening the browser authorizes the active conversation");
-	directRead = true;
-	const read = 'const r=await tools.embedded_browser({action:"read"}); text(r);';
-	const result = await tool();
+	const read = { action: "read" };
+	const result = await direct(read);
 	assert.equal(directAvailable, true, "the first model request must declare the current-page tool");
 	assert.match(result, /Private project 314/);
 	const snapshotCard = page.locator(".snapshot-card").first();
 	await snapshotCard.locator(".snap-title").filter({hasText:"Account"}).waitFor();
 	assert.match(await snapshotCard.locator(".snap-url").innerText(), /^http:\/\/127\.0\.0\.1:/);
 	assert.equal(await snapshotCard.locator(".snap-json").count(), 0);
-	const token = result.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i)[0];
+	const getToken = result => {
+		const { snapshot } = JSON.parse(result);
+		assert.match(snapshot, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i);
+		return snapshot;
+	};
+	const token = getToken(result);
 	assert.match(
-		await tool(
-			"text(await tools.embedded_browser(" + JSON.stringify({ action: "fill", snapshot: token, element: 1, text: "Saved314", purpose: "Fill the account name" }) + "));",
-		),
+		await direct({ action: "fill", snapshot: token, element: 1, text: "Saved314", purpose: "Fill the account name" }),
 		/Done/,
 	);
 	assert.equal(await page.locator(".browser-confirmation").count(), 0, "purpose alone does not request a confirmation");
-	const fresh = (await tool(read)).match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i)[0];
-	const clickSave = snapshot => tool("text(await tools.embedded_browser(" + JSON.stringify({ action: "click", snapshot, element: 2 }) + "));");
+	const fresh = getToken(await direct(read));
+	const clickSave = snapshot => direct({ action: "click", snapshot, element: 2 });
 	const cancelled = clickSave(fresh);
 	const confirmation = page.locator(".browser-confirmation");
 	await confirmation.getByRole("button").first().click();
 	assert.match(await cancelled, /cancelled/);
 	await guestTitle("Account");
-	const nextToken = (await tool(read)).match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i)[0];
+	const nextToken = getToken(await direct(read));
 	const accepted = clickSave(nextToken);
 	await confirmation.getByRole("button").last().click();
 	assert.match(await accepted, /Done/);
-	assert.match(await tool('text(await tools.embedded_browser({action:"find",text:"DistantResult"}))'), /DistantResult/);
+	assert.match(await direct({ action: "find", text: "DistantResult" }), /DistantResult/);
 	await guestTitle("Saved314");
-	async function direct(args) {
-		directRead = args;
-		return tool();
-	}
+
 	await setBrowserGlobal(false); // Exercise the explicitly disabled mode before global authorization checks.
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith("http://127.0.0.1:")).hide());
 	assert.match(await direct({ action: "read" }), /inactive/, "hiding the window revokes non-global control");
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith("http://127.0.0.1:")).show());
 	assert.match(await direct({ action: "read" }), /Private project 314/, "focusing the restored window resumes the visible panel authorization");
 	async function setBrowserGlobal(enabled) {
-		await page.getByRole("button", { name: /^(设置|Settings)$/ }).first().click();
-		await page.getByText(/^(所有设置|All settings)$/).click();
-		await page.getByRole("button", { name: "Extensions", exact: true }).click();
-		const row = page.locator('[data-builtin-id="embedded-browser"]');
-		await row.waitFor();
-		assert.equal(await row.locator(".builtin-status").getAttribute("data-status"), "loaded", "inventory reflects the real browser tool resource");
-		const toggle = row.getByRole("switch");
-		for (let i = 0; i < 100 && await toggle.isChecked() !== enabled; i++) {
-			if (i === 0) await toggle.click();
-			await sleep(100);
-		}
-		assert.equal(await toggle.isChecked(), enabled);
-		for (let i = 0; i < 100; i++) {
-			try {
-				if (JSON.parse(readFileSync(join(root, "data", "document-extensions.json"), "utf8")).browserGlobalEnabled === enabled) break;
-			} catch {}
-			await sleep(100);
-		}
+		const settings = await openRuntimeSettings(page);
+		const name = /允许桌面对话后台读取和导航浏览器|Allow background browser reading and navigation/;
+		const toggle = settings.getByRole("checkbox", { name });
+		// React reflects the persisted permission after the server acknowledges it.
+		if (await toggle.isChecked() !== enabled) await toggle.click();
+		await wire.wait(() => wire.state.omp.permissions?.browserGlobal === enabled, "desktop browser permission");
+		await settings.getByRole("checkbox", { name, checked: enabled }).waitFor();
+		assert.equal(JSON.parse(readFileSync(join(root, "data", "document-extensions.json"), "utf8")).browserGlobalEnabled, enabled);
 		await page.keyboard.press("Escape");
 		await page.locator(".settings-modal").waitFor({ state: "hidden" });
 	}
@@ -303,57 +289,29 @@ try {
 		const cookies = await page.context().cookies(page.url());
 		return cookies.map(cookie => `${cookie.name}=${cookie.value}`).join("; ");
 	}
-	async function connectClient(id, wiki = false) {
-		const ws = new WebSocket(`ws://127.0.0.1:${new URL(page.url()).port}/ws`, { headers: { Cookie: await authCookie() } });
-		const client = { id, ws, state: undefined, send: value => ws.send(JSON.stringify(value)) };
-		sockets.push(ws);
-		ws.on("message", raw => {
-			const message = JSON.parse(raw);
-			if (message.type === "snapshot") client.state = message.state;
-			if (message.type === "snapshot_delta" && client.state) client.state = { ...client.state, ...message.state, messages: [...client.state.messages, ...(message.appended ?? [])] };
+	async function checkUnprivilegedClient(clientId, wiki = false) {
+		const project = join(root, clientId);
+		mkdirSync(project);
+		const client = await connectWorkbench(new URL(page.url()).port, {
+			clientId, cookie: await authCookie(), wikiCwd: wiki ? project : undefined, timeout: 45000,
 		});
-		await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
-		client.send({ type: "hello", clientId: id, protocolVersion: PROTOCOL_VERSION, ...(wiki ? { wikiCwd: root } : {}) });
-		for (let i = 0; i < 100 && !client.state; i++) await sleep(100);
-		assert.ok(client.state, `${id} initial snapshot`);
-		if (!wiki) {
-			const cwd = join(root, id);
-			mkdirSync(cwd);
-			client.send({ type: "set_cwd", path: cwd, requestId: `${id}-cwd` });
-			for (let i = 0; i < 100 && client.state.cwd !== cwd; i++) await sleep(100);
-			assert.equal(client.state.cwd, cwd);
-		}
-		return client;
-	}
-	async function clientTool(client, args) {
-		directRead = args;
-		observed = undefined;
-		client.send({ type: "prompt", text: "Check browser authorization", requestId: `${client.id}-${Date.now()}` });
-		for (let i = 0; i < 200 && !observed; i++) await sleep(100);
-		assert.ok(observed, `${client.id} tool result`);
-		return JSON.stringify(observed.content);
-	}
-	async function clientHasBrowserTool(client) {
+		clients.push(client);
+		await client.ready("fixture");
+		if (!wiki) await client.selectWorkspace(project);
 		const before = modelCalls;
-		directRead = "inspect";
-		client.send({ type: "prompt", text: "Inspect available tools", requestId: `${client.id}-${Date.now()}` });
-		for (let i = 0; i < 200 && modelCalls === before; i++) await sleep(100);
-		assert.ok(modelCalls > before, `${client.id} model request`);
-		return directAvailable;
-	}
-	async function clientExtensions(client, action = "builtin-list", extra = {}) {
-		const response = await fetch(`http://127.0.0.1:${new URL(page.url()).port}/api/extensions`, {
-			method: "POST",
-			headers: { Cookie: await authCookie(), "Content-Type": "application/json" },
-			body: JSON.stringify({ clientId: client.id, cwd: client.state.cwd, conversationId: client.state.conversationId, action, ...extra }),
-		});
-		return { status: response.status, body: await response.json() };
+		await client.turn("Inspect available tools");
+		assert.ok(modelCalls > before);
+		assert.equal(directAvailable, false, "embedded_browser is absent outside desktop chat");
+		assert.equal(client.state.omp.permissions, undefined);
+		const denied = await client.request({
+			type: "omp_permission", conversationId: client.id, key: "browserGlobal", enabled: true, version: "stale",
+		}, e => e.type === "notice" && e.level === "error");
+		assert.match(denied.text ?? denied.message, /Desktop permission unavailable/);
 	}
 	assert.match(await direct({action:"find", query:"DistantResult"}), /DistantResult/);
-	assert.match(await direct({action:"clickAt", x:10, y:10}), /Missing snapshot\. Required for click, fill, type, key, scroll, clickAt and scrollAt/, "a missing snapshot fails in execute with recovery guidance, not in the SDK validator");
+	assert.match(await direct({action:"clickAt", x:10, y:10}), /Missing snapshot\. Required for click, fill, type, key, scroll, clickAt and scrollAt/, "a missing snapshot fails in execute with recovery guidance, not in the native validator");
 	assert.match(await direct({action:"find", query:"  "}), /Provide text to find/);
-	const getToken = result => result.match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i)[0];
-	const tabs = JSON.parse(JSON.parse(await direct({action:"tabs"})));
+	const tabs = JSON.parse(await direct({action:"tabs"}));
 	const visualUrl = "http://127.0.0.1:" + site.address().port + "/visual";
 	const nextSlow = slowRequestCount + 1;
 	const opening = direct({action:"openTab", url:siteOrigin + "/slow#/sso?RelayState=fixture"});
@@ -371,7 +329,7 @@ try {
 	assert.match(await direct({action:"navigate", snapshot:getToken(await direct({action:"read"})), url:visualUrl}), /Navigated/);
 	await guestTitle("Visual");
 	await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getTitle() === "Visual").setZoomFactor(1.25));
-	const view = JSON.parse(JSON.parse(await direct({action:"view"})));
+	const view = JSON.parse(await direct({action:"view"}));
 	const pixels = await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getTitle() === "Visual").executeJavaScript("({w:innerWidth,h:innerHeight})"));
 	const hit = direct({action:"clickAt", snapshot:view.snapshot, x:Math.round(65*view.width/pixels.w), y:Math.round(55*view.height/pixels.h), purpose:"Select the green canvas"});
 	await confirmation.getByRole("button").last().click();
@@ -381,7 +339,7 @@ try {
 	const inputSnapshot = getToken(await direct({action:"view"}));
 	assert.match(await direct({action:"type", text:"example", snapshot:inputSnapshot}), /Done/);
 	assert.equal(await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getTitle() === "Canvas clicked").executeJavaScript("document.querySelector('input').value")), "example");
-	const stale = JSON.parse(JSON.parse(await direct({action:"type", text:"outdated", snapshot:inputSnapshot})));
+	const stale = JSON.parse(await direct({action:"type", text:"outdated", snapshot:inputSnapshot}));
 	assert.match(stale.message, /Read the active tab again/);
 	assert.match(stale.snapshot, /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i, "a stale reply carries a fresh snapshot");
 	assert.ok(Array.isArray(stale.elements) && stale.elements.length > 0, "a stale reply carries the current elements");
@@ -390,21 +348,21 @@ try {
 	await confirmation.getByRole("button").last().click();
 	assert.match(await press, /Done/);
 	await guestTitle("Sent 1");
-	const overview = JSON.parse(JSON.parse(await direct({action:"read"})));
+	const overview = JSON.parse(await direct({action:"read"}));
 	assert(overview.elements.some(el => el.label === "Account options"));
 	assert(overview.elements.some(el => el.label === new URL("/settings", visualUrl).href));
 	assert.match(overview.hint, /view/);
 	assert.match(await direct({action:"fill", snapshot:overview.snapshot, element:overview.elements.find(el => el.role === "button").id, text:"test"}), /Unsupported field/);
-	const refreshed = JSON.parse(JSON.parse(await direct({action:"read"})));
+	const refreshed = JSON.parse(await direct({action:"read"}));
 	assert.match(await direct({action:"find", query:"Details"}), /Details/);
 	const expand = refreshed.elements.find(el => el.label === "Details");
 	assert.match(await direct({action:"click", element:expand.id, snapshot:refreshed.snapshot}), /Done/, "find keeps the read snapshot usable");
-	const expanded = JSON.parse(JSON.parse(await direct({action:"read"})));
+	const expanded = JSON.parse(await direct({action:"read"}));
 	assert.match(await direct({action:"click", element:expanded.elements.find(el => el.label === "Next").id, snapshot:expanded.snapshot}), /Done/);
 	assert.match(await direct({action:"read"}), /Second page result/);
 	await direct({action:"navigate", snapshot:getToken(await direct({action:"read"})), url:siteOrigin + "/frames"});
 	await guestTitle("Frame shell");
-	const framed = JSON.parse(JSON.parse(await direct({action:"read"})));
+	const framed = JSON.parse(await direct({action:"read"}));
 	assert.match(framed.text, /HELLO-IFRAME/); assert.match(framed.text, /DEEP FRAME/);
 	assert(framed.frames.some(frame => frame.status === "unread"));
 	assert.match(framed.hint, /cross-origin/);
@@ -414,52 +372,47 @@ try {
 	assert.equal(await page.locator(".browser-confirmation").count(), 0, "purpose does not request a confirmation for fill");
 	assert.match(await direct({action:"find", query:"DEEP FRAME"}), /DEEP FRAME/);
 
-	await direct({action:"selectTab", tab:tabs.active, snapshot:getToken(await direct({action:"tabs"}))});
+	const afterFill = JSON.parse(await direct({ action: "tabs" }));
+	assert.equal(afterFill.snapshot, undefined, "find and tabs do not issue a snapshot after fill");
+	assert(afterFill.tabs.some(tab => tab.id === tabs.active && tab.title === "Saved314"));
+	assert.match(await direct({ action: "selectTab", tab: tabs.active }), /Tab selected/);
 	await guestTitle("Saved314");
-	const scrollSnapshot = JSON.parse(JSON.parse(await direct({action:"view"})));
+	const scrollSnapshot = JSON.parse(await direct({action:"view"}));
 	assert.match(await direct({action:"scrollAt", x:40, y:170, direction:"down", snapshot:scrollSnapshot.snapshot}), /Done/);
 	assert.ok(await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getTitle() === "Saved314").executeJavaScript("scrollY > 0")));
 	const beforeResize = getToken(await direct({action:"view"}));
-	await page.locator(".embedded-toolbar > button").nth(1).click();
-	await page.locator(".embedded-browser.expanded").waitFor();
-	await page.locator(".embedded-toolbar > button").nth(1).click();
+	await checkBrowserExpansion(page);
 	assert.match(await direct({action:"clickAt", x:10, y:10, snapshot:beforeResize}), /Read the active tab again/);
-	const priorTab = (await tool(read)).match(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/i)[0];
+	const priorTab = getToken(await direct(read));
 	await page.locator(".embedded-toolbar > button").first().click();
 	await page.locator(".embedded-viewport section").waitFor();
 	await go();
 	await guestTitle("Account");
 	assert.match(
-		await tool("text(await tools.embedded_browser(" + JSON.stringify({ action: "click", snapshot: priorTab, element: 2 }) + "));"),
+		await direct({ action: "click", snapshot: priorTab, element: 2 }),
 		/Read the active tab again/,
 	);
-	await page.locator(".global-new-chat").click();
-	await page.locator(".embedded-browser").waitFor({ state: "hidden" });
-	await page.locator(".empty-state").waitFor();
-	await sleep(500);
-	assert.match(await tool(read), /inactive/);
-	await page.locator(".view-switch").getByRole("button", { name: /^(浏览器|Browser)$/i }).click();
+	await newChat();
+	assert.match(await direct(read), /inactive/);
+	await openWorkbenchView(page, "browser");
 	await guestTitle("Account");
-	assert.match(await tool(read), /Private project 314/);
+	assert.match(await direct(read), /Private project 314/);
 	await page.locator(".embedded-toolbar").first().locator("button").last().click();
-	assert.match(await tool(read), /inactive/);
+	assert.match(await direct(read), /inactive/);
 	await setBrowserGlobal(true);
-	const hiddenAccount = JSON.parse(JSON.parse(await direct({ action: "read" })));
+	const hiddenAccount = JSON.parse(await direct({ action: "read" }));
 	assert.match(hiddenAccount.text, /Private project 314/);
-	await page.locator(".global-new-chat").click();
-	await page.locator(".embedded-browser").waitFor({ state: "hidden" });
-	await page.locator(".empty-state").waitFor();
-	await sleep(500);
+	await newChat();
 	assert.match(await direct({ action: "read" }), /Private project 314/, "global authorization survives switching to another normal conversation without reopening the panel");
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith("http://127.0.0.1:")).hide());
 	assert.match(await direct({ action: "read" }), /Private project 314/);
 	assert.match(await direct({ action: "view" }), /visible/);
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith("http://127.0.0.1:")).show());
 	assert.match(await direct({ action: "find", query: "DistantResult" }), /DistantResult/);
-	const accountNavigation = JSON.parse(JSON.parse(await direct({ action: "read" })));
+	const accountNavigation = JSON.parse(await direct({ action: "read" }));
 	assert.match(await direct({ action: "navigate", snapshot: accountNavigation.snapshot, url: visualUrl }), /Navigated/);
 	await waitGuest("Visual");
-	const hiddenVisual = JSON.parse(JSON.parse(await direct({ action: "read" })));
+	const hiddenVisual = JSON.parse(await direct({ action: "read" }));
 	for (const args of [
 		{ action: "view" },
 		{ action: "click", snapshot: hiddenVisual.snapshot, element: 1 },
@@ -479,20 +432,13 @@ try {
 	await waitGuest("Visual");
 	assert.match(await direct({ action: "openTab", url: siteOrigin + "/page2" }), /Tab opened/);
 	await waitGuest("Second page");
-	const backgroundTabs = JSON.parse(JSON.parse(await direct({ action: "tabs" })));
+	const backgroundTabs = JSON.parse(await direct({ action: "tabs" }));
 	const targetTab = backgroundTabs.tabs.find(tab => tab.title === "Visual");
 	assert.match(await direct({ action: "selectTab", tab: targetTab.id }), /Tab selected/);
 	assert.match(await direct({ action: "read" }), /Visual/);
-	const otherWeb = await connectClient("other-web-client");
-	assert.match(await clientTool(otherWeb, { action: "read" }), /inactive/);
-	const otherList = await clientExtensions(otherWeb);
-	assert.equal(otherList.body.items.some(item => item.id === "embedded-browser"), false);
-	const otherToggle = await clientExtensions(otherWeb, "builtin-toggle", { id: "embedded-browser", enabled: true, version: otherList.body.documentVersion });
-	assert.equal(otherToggle.status, 400);
-	const wikiClient = await connectClient("wiki-browser-client", true);
-	assert.equal(await clientHasBrowserTool(wikiClient), false);
-	assert.equal((await clientExtensions(wikiClient)).body.items.some(item => item.id === "embedded-browser"), false);
-	const beforeCancel = JSON.parse(JSON.parse(await direct({ action: "read" })));
+	await checkUnprivilegedClient("other-web-client");
+	await checkUnprivilegedClient("wiki-browser-client", true);
+	const beforeCancel = JSON.parse(await direct({ action: "read" }));
 	const cancelSlow = slowRequestCount + 1;
 	const cancelledNavigation = direct({ action: "navigate", snapshot: beforeCancel.snapshot, url: siteOrigin + "/slow" });
 	await waitForSlowRequest(cancelSlow);
@@ -537,7 +483,7 @@ try {
 		for (const wc of webContents.getAllWebContents()) if (wc.getURL().startsWith(origin)) wc.close();
 	}, siteOrigin);
 	await setBrowserGlobal(true);
-	const blank = JSON.parse(JSON.parse(await direct({ action: "read" })));
+	const blank = JSON.parse(await direct({ action: "read" }));
 	assert.equal(blank.text, "New tab");
 	assert.match(await direct({ action: "navigate", snapshot: blank.snapshot, url: siteOrigin }), /Navigated/);
 	await waitGuest("Account");
@@ -545,22 +491,13 @@ try {
 	await setBrowserGlobal(false);
 	await page.evaluate(() => localStorage.setItem("pi-harness:lang", "en"));
 	await page.reload();
-	await page.getByRole("button", { name: "Settings", exact: true }).first().click();
-	await page.getByText("All settings", { exact: true }).click();
-	await page.getByRole("button", { name: "Extensions", exact: true }).click();
-	const englishGlobal = page.locator('[data-builtin-id="embedded-browser"]');
+	const settings = await openRuntimeSettings(page);
+	const englishGlobal = settings.getByRole("checkbox", { name: "Allow background browser reading and navigation in desktop chats" });
 	await englishGlobal.waitFor();
-	assert.match(await englishGlobal.innerText(), /Built-in browser global access/);
-	assert.match(await englishGlobal.innerText(), /Screenshots, input and confirmed actions still require a visible panel/);
-	assert.equal(await englishGlobal.getByRole("switch").isChecked(), false);
+	assert.equal(await englishGlobal.isChecked(), false);
 	await page.keyboard.press("Escape");
-	const traceDir = join(root, "data", "traces");
-	const browserCalls = readdirSync(traceDir).filter(name => name.endsWith(".jsonl")).flatMap(name =>
-		readFileSync(join(traceDir, name), "utf8").trim().split("\n").map(line => JSON.parse(line))
-			.filter(row => row.type === "tool_end" && row.payload.tool.toolName === "embedded_browser")
-			.map(row => row.payload.tool));
-	assert(browserCalls.some(call => call.status === "stale_snapshot" && call.isError === false));
-	assert(browserCalls.some(call => call.status === "failed" && call.isError === true));
+	assert(browserCalls.some(call => call.stale && !call.isError));
+	assert(browserCalls.some(call => call.isError));
 	console.log("PASS embedded browser visible flow, global background text/navigation, revocation, empty tabs, client isolation and persistent session");
 } catch (err) {
 	console.error(
@@ -574,9 +511,9 @@ try {
 	);
 	throw err;
 } finally {
-	for (const socket of sockets) socket.terminate();
+	for (const client of clients) client.close();
 	await app?.close();
 	model.close();
 	site.close();
-	rmSync(root, { recursive: true, force: true });
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 }

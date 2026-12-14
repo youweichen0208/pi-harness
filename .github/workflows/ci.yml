@@ -32,20 +32,50 @@ jobs:
       - name: Check test env isolation
         run: node scripts/check-test-env.mjs
 
+      - name: Check test imports, interfaces and entry points
+        run: npm run check:test-integrity
+
       - name: Typecheck
         run: npm run typecheck
 
       - name: Build
         run: npm run build
 
-
       # 设计令牌检查与纯函数单测（零 token）
       - name: Design tokens and unit tests
         run: npm test
 
+      - name: Prepare missing smoke and OMP test dependencies
+        run: |
+          packages=()
+          python3 -c "import ensurepip, venv" 2>/dev/null || packages+=(python3-venv)
+          command -v clangd || packages+=(clangd)
+          if (( ${#packages[@]} )); then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
+          if ! command -v google-chrome && ! command -v chromium; then
+            npx playwright-core install --with-deps --only-shell chromium
+          fi
+
       # 零 token 协议冒烟（每个测试自起隔离 server：独立端口 + 临时 data-dir）
       - name: Protocol smoke tests
         run: node tests/run-smoke.mjs
+
+      - name: Native OMP tools with isolated local model fixtures
+        run: |
+          node --test tests/context-session-test.mjs
+          node tests/omp-session-controls-test.mjs
+          node tests/omp-native-tools-browser-test.mjs
+          node tests/omp-transcript-browser-test.mjs
+          node tests/omp-background-browser-test.mjs
+          node tests/omp-operator-browser-test.mjs
+          npm run test:omp-stability
+          npm run test:omp-native
+          npm run test:omp-advanced -- --fixture-model=qwen4-max --scenario=task-control,ast,lsp,rules,memory --browser --max-requests=16
+          npm run test:omp-advanced -- --fixture-model=qwen3.8-max --scenario=operator,topics --max-requests=5
+          npm run test:omp-advanced -- --scenario=files,bash,eval,mcp,skill,goal,queue,compact,handoff,tree,wiki-write,ssh,playground
+          npm run test:omp-advanced -- --fixture-model=qwen3.8-max --scenario=files,task,extension,mcp,playground --browser
 
       - name: Native OMP background Eval and Task
         run: |
@@ -93,6 +123,44 @@ jobs:
         run: |
           npx playwright-core install chromium
           node tests/desktop-toolbar-test.mjs
+      - name: Native OMP child activity and extension forms with local fixtures
+        run: |
+          npm run test:omp-advanced -- --scenario=task,extension --browser
+          node tests/extension-ui-test.mjs --browser
+          node tests/questionnaire-test.mjs
+      - name: Workspace and editor browser regressions
+        if: runner.os == 'macOS'
+        run: |
+          node tests/project-workspaces-test.mjs --browser
+          node tests/multi-tab-test.mjs
+          node tests/chat-find-selection-test.mjs
+          node tests/chat-input-shortcuts-test.mjs
+          node tests/ui-ux-polish-browser-test.mjs
+          node tests/reload-ui-test.mjs
+          node tests/terminal-startup-ui-test.mjs
+          node tests/terminal-startup-ui-test.mjs --fresh --missing-chunk
+          node tests/workspace-design-ui-test.mjs
+          node tests/ui-workbenches-browser-test.mjs
+          node tests/knowledge-library-browser-test.mjs
+          node tests/issues-layout-browser-test.mjs
+          node tests/update-test.mjs
+          node tests/changes-panel-ui-test.mjs
+          node tests/file-open-ux-test.mjs
+          node tests/file-editor-ui-test.mjs
+          node tests/rendered-file-edit-test.mjs
+          node tests/wiki-code-editor-test.mjs
+          node tests/highlight-block-ui-test.mjs
+          node tests/sidebar-menu-ui-test.mjs
+          node tests/playground-indent-test.mjs
+          node tests/playground-merged-run-test.mjs
+          node tests/notes-body-edit-test.mjs
+          node tests/agent-working-ui-test.mjs
+          node tests/fluid-interface-browser-test.mjs
+          node tests/download-test.mjs
+          node tests/image-paste-browser-test.mjs
+          node tests/run-recovery-ui-test.mjs
+          node tests/session-export-browser-test.mjs
+          npm run test:freeze
       - name: OMP startup, dialogs and protocol framing
         run: npx vitest run tests/unit/omp-extension-ui.test.ts tests/unit/omp-framing.test.ts tests/unit/omp-transport.test.ts
       - name: SCM operations and worktrees (local Git only)

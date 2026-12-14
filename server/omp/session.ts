@@ -1,11 +1,13 @@
 import { isRecord, OMP_FRAME_BYTES, OMP_MESSAGE_BYTES } from "./framing.js";
-import { OmpTransport, type OmpFrame, type OmpTransportOptions } from "./transport.js";
+import { OmpCommandRejectedError, OmpTransport, type OmpFrame, type OmpTransportOptions } from "./transport.js";
 
 export interface SessionBinding {
 	/** Host-owned absolute directory for this conversation. Never take from a browser command. */
 	sessionDir: string;
 	resume: boolean;
 	askDialog?: boolean;
+	/** Ordinary chats add optional bridges. Restricted sessions require their exact inventory. */
+	optionalHostTools?: boolean;
 	tools: { name: string; label: string; description: string; parameters: Record<string, unknown>; loadMode?: "essential" | "discoverable" }[];
 	schemes: { scheme: string; description: string; writable?: boolean; immutable?: boolean }[];
 }
@@ -14,6 +16,24 @@ function assertInventory(actual: unknown, expected: string[]) {
 	if (!Array.isArray(actual) || actual.length !== expected.length ||
 		[...actual].sort().some((name, index) => name !== expected[index])) {
 		throw Error("OMP registered a different capability set than requested");
+	}
+}
+
+async function registerHostTools(transport: OmpTransport, binding: SessionBinding) {
+	let tools = binding.tools;
+	for (;;) {
+		try {
+			const { data } = await transport.request("set_host_tools", { tools });
+			assertInventory(isRecord(data) && data.toolNames, tools.map(t => t.name).sort());
+			return;
+		} catch (error) {
+			// dumpTools only lists active tools. OMP's registry also includes
+			// inactive ones. Only its explicit conflict permits dropping a bridge.
+			if (!binding.optionalHostTools || !(error instanceof OmpCommandRejectedError)) throw error;
+			const conflict = /^OMP set_host_tools command rejected: RPC host tool "([^"]+)" conflicts with an existing tool$/.exec(error.message);
+			if (!conflict || !tools.some(t => t.name === conflict[1])) throw error;
+			tools = tools.filter(t => t.name !== conflict[1]);
+		}
 	}
 }
 
@@ -58,9 +78,8 @@ export async function openOmpSession(
 		const { data } = await transport.request("open_session", { sessionId: options.conversationId, sessionDir: binding.sessionDir });
 		if (!isRecord(data) || data.cancelled !== false || data.resumed !== binding.resume || data.sessionId !== options.conversationId)
 			throw Error("OMP opened an unexpected session");
-		const tools = (await transport.request("set_host_tools", { tools: binding.tools })).data;
+		await registerHostTools(transport, binding);
 		const uris = (await transport.request("set_host_uri_schemes", { schemes: binding.schemes })).data;
-		assertInventory(isRecord(tools) && tools.toolNames, binding.tools.map(t => t.name).sort());
 		assertInventory(isRecord(uris) && uris.schemes, binding.schemes.map(s => s.scheme).sort());
 		const state = (await transport.request("get_state")).data;
 		if (!isRecord(state) || state.sessionId !== options.conversationId) throw Error("OMP session binding changed during initialization");

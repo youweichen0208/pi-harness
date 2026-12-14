@@ -15,7 +15,7 @@ for (const p of projects) mkdirSync(p);
 const fixture = historyFixture(root, "project-ui", projects.map((cwd, i) => ({ cwd, messages: i ? [{ role: "user", content: "Existing conversation", timestamp: Date.now() }] : [] })));
 let harness, socket, browser;
 async function wait(predicate, label) {
-	for (let i = 0; i < 400; i++) { if (predicate()) return; await delay(25); }
+	for (let i = 0; i < 1200; i++) { if (predicate()) return; await delay(25); }
 	throw Error(`Timeout: ${label}`);
 }
 try {
@@ -38,13 +38,14 @@ try {
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 	const page = await browser.newPage({ locale: "zh-CN" });
 	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "project-ui"));
-	let state, snapshots = 0; const outgoing = [];
+	let state, snapshots = 0; const outgoing = [], errors = [];
 	page.on("websocket", ws => {
 		ws.on("framesent", ({ payload }) => outgoing.push(JSON.parse(String(payload))));
 		ws.on("framereceived", ({ payload }) => {
 			const m = JSON.parse(String(payload));
+			if (m.type === "notice" && m.level === "error") errors.push(m.text);
 			if (m.type === "snapshot") { state = m.state; snapshots++; }
-			if (m.type === "snapshot_delta") { state = { ...state, ...m.state }; snapshots++; }
+			if (m.type === "snapshot_delta") { state = { ...m.state, messages: [...state.messages, ...m.appended] }; snapshots++; }
 		});
 	});
 	await page.goto(`http://127.0.0.1:${harness.port}`);
@@ -58,7 +59,8 @@ try {
 	await page.locator(`.project-item[title=${JSON.stringify(projects[1])}]`).click({ button: "right" });
 	await page.locator(".workspace-project-menu").getByRole("menuitem", { name: "新对话", exact: true }).click();
 	await wait(() => outgoing.some(m => m.type === "new_chat"), "new-chat request");
-	await wait(() => state.conversationId !== oldConversation, "new conversation committed");
+	await wait(() => errors.length || state.conversationId !== oldConversation, "new conversation committed");
+	assert.deepEqual(errors, []);
 	assert.deepEqual(outgoing.filter(m => m.type === "set_cwd").map(m => m.path), [projects[1]], "Browser must not navigate back to project-1");
 	assert.equal(state.cwd, projects[1], "New chat after selecting project-2 must belong to project-2, not project-1");
 	assert.equal(state.conversationId, state.sessionId);

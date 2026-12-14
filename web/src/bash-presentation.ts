@@ -1,22 +1,14 @@
 import { splitCommandChain } from "./bash-steps.js";
 
-/** Only trim search-result indentation, never whitespace in ordinary code output. */
-export function compactSearchLine(line: string) {
-	return line.replace(/^(\s*(?:[^:\s]+:)?\d+[:-])[ \t]+(?=\S)/, "$1 ");
+/** Keep the source prefix and indentation selectable verbatim. A mixed
+ * command can also print times or counters, so require an explicit path. */
+export function numberedOutputLine(raw: string, index: number, searchOutput: boolean | "mixed" = false) {
+	const source = searchOutput && searchSourceNumberParts(raw);
+	if (!source || searchOutput === "mixed" && !source.prefix) return { number: String(index + 1), text: raw };
+	return { prefix: source.prefix, number: source.number.slice(0, -1), text: source.rest };
 }
 
-/** Reuse grep's source line in the gutter instead of adding a second count. */
-export function numberedOutputLine(raw: string, index: number, searchOutput: boolean | "mixed" = false): { number: string; text: string } {
-	// A chained command can print dates, separators and other output before grep.
-	// In that case only path:line: records identify their source unambiguously.
-	const match = searchOutput === "mixed" ? /^([^:\s]+):(\d+):\s*(.*)$/.exec(raw)
-		: searchOutput ? /^(?:([^:\s]+):)?(\d+):\s*(.*)$/.exec(raw) : null;
-	return match
-		? { number: match[2], text: match[1] ? `${match[1]}: ${match[3]}` : match[3] }
-		: { number: String(index + 1), text: raw };
-}
-
-/** The SDK flattens stdout and stderr into one string, so this is a visual
+/** Command output combines stdout and stderr, so this is a visual
  * hint for recognizable failures, not a claim about the original stream. */
 export function isLikelyErrorLine(line: string): boolean {
 	return /^(?:stderr\b|fatal:|error:|[\w.]*Error(?:\s*\[[^\]]+\])?:|[\w.]*Exception:|Traceback \(most recent call last\):|(?:code:\s*[\'\"])?ERR_[A-Z_]+\b|[^:\n]+:\s.*(?:No such file or directory|Permission denied|command not found|not found|cannot access|failed|error))/i.test(line.trim());
@@ -40,11 +32,13 @@ export function displayBashCommand(command: string, cwd: string): string {
 export function searchOutputKind(argumentsText?: string): "standalone" | "mixed" | "none" {
 	try {
 		const command = (JSON.parse(argumentsText ?? "{}") as { command?: unknown }).command;
+		if (typeof command === "string" && hasSearchSourceNumbers(command)) return "standalone";
+		if (typeof command === "string" && hasNumberedPipelineOutput(command)) return "none";
 		if (typeof command !== "string" || !/(?:^|[;&|(\s])(?:grep|rg)\s+(?:-[\w-]*n[\w-]*\s+|--line-number\s+)/.test(command)) return "none";
 		return /^\s*(?:grep|rg)\b/.test(command) && !/[;&|]/.test(command) ? "standalone" : "mixed";
 	} catch { return "none"; }
 }
-export function isSearchCommand(argumentsText?: string): boolean { return searchOutputKind(argumentsText) !== "none"; }
+
 export function differentCommandDirectory(argumentsText: string | undefined, cwd: string): string | null {
 	try {
 		const args = JSON.parse(argumentsText ?? "{}");
@@ -62,7 +56,7 @@ export function differentCommandDirectory(argumentsText: string | undefined, cwd
 }
 
 /** Length of a literal working-directory prefix that can be omitted from a label. */
-export function literalCdPrefixLength(command: string): number {
+function literalCdPrefixLength(command: string): number {
 	const prefix = /^\s*cd\s+(?:"([^"$`\\]+)"|'([^']+)'|([^\s;&|$`\\*?(){}<>]+))\s*&&\s*/.exec(command);
 	if (!prefix) return 0;
 	const literal = prefix.slice(1).find(Boolean)!;
@@ -94,9 +88,8 @@ export function commandPreview(command: string, cwd: string): string {
 		const rest = preview.slice(inline[0].length).trimStart();
 		if (rest && !/^[;&|<>]/.test(rest)) preview = rest;
 	}
-	// GPT-style rows end-truncate: keep the whole first line and let CSS ellipsis
-	// clip it. No mid-string «head…tail» and no «…/leaf» path folding here — the
-	// leaf is only worth rescuing on short labels (commandReading, task steps).
+	// A short Python heredoc label can include the operation. Copy and
+	// the full command view always use the original shell input.
 	const lines = preview.split(/\r?\n/);
 	const heredoc = /^\s*python(?:[23](?:\.\d+)?)?\s+-\s*<<(-?)\s*(?:'([A-Za-z_]\w*)'|"([A-Za-z_]\w*)"|([A-Za-z_]\w*))\s*$/.exec(lines[0]);
 	if (heredoc) {
@@ -147,17 +140,6 @@ function commandSummaryLine(command: string): string {
 export function compactCommandLabel(command: string): string {
 	const label = commandSummaryLine(command).replace(/(?:[~.]?\/|[A-Za-z]:\\)(?:[\w.@-]+[\/\\]){2,}([\w.@-]+)/g, (match, leaf: string, offset: number, source: string) => `${match.startsWith("/") && offset > 0 && /[\w.@-]/.test(source[offset - 1]) ? "/" : ""}…/${leaf}`);
 	return label.length > 80 ? `${label.slice(0, 28)}…${label.slice(-48)}` : label;
-}
-
-/** Git object reads are distinguished by their path, rather than a repeated ref. */
-export function commandRecordLabel(command: string): string {
-	const line = commandSummaryLine(command);
-	const show = /^git\s+show\s+[^\s:'"`;$&|<>]+:([^\s'"`;$&|<>]+)$/.exec(line);
-	return show ? show[1].split("/").at(-1)! : compactCommandLabel(command);
-}
-
-export function commandDuration(ms: number): string {
-	return ms < 100 ? "<0.1s" : `${(ms / 1000).toFixed(1)}s`;
 }
 
 /** Whole-second spans for thinking and step labels: 45s, 1m 17s, 2h 5m. */

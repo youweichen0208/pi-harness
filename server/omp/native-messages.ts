@@ -21,3 +21,18 @@ export function nativeEntryMessage(entry: unknown): unknown {
 		details: entry.details, display: entry.display, attribution: entry.attribution,
 		timestamp: typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : entry.timestamp };
 }
+
+/** Ordered entries of the branch selected in OMP, excluding siblings. */
+export function nativeBranch(data: unknown) {
+	if (!isRecord(data) || !Array.isArray(data.entries)) throw Error("Invalid OMP history");
+	const entries = new Map(data.entries.filter(isRecord).map(e => [e.id, e]));
+	const branch = [];
+	let leaf = data.leafId;
+	while (typeof leaf === "string") {
+		const entry = entries.get(leaf);
+		if (!entry || branch.length >= entries.size) throw Error("Invalid OMP branch");
+		branch.push(entry);
+		leaf = entry.parentId;
+	}
+	return branch.reverse();
+}

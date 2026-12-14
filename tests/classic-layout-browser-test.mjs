@@ -1,3 +1,5 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { openTaskPanel } from "./lib/open-task-panel.mjs";
 /** Classic v1.3.1 layout with the current document workbench. */
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -15,7 +17,7 @@ writeFileSync(join(cwd, 'README.md'), '# Classic workspace\n\n用于阅读、编
 let server, browser;
 try {
 	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') }, stdio: 'ignore' });
 	for (let i = 0; i < 150 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
 	assert(await portUp(port));
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
@@ -26,15 +28,17 @@ try {
 	await page.routeWebSocket('**/ws', route => {
 		socket = route; const upstream = route.connectToServer();
 		route.onMessage(wire => upstream.send(wire));
-		upstream.onMessage(wire => { const message = JSON.parse(wire.toString()); if (message.type === 'snapshot') baseState = message.state; route.send(wire); });
+		upstream.onMessage(wire => { const message = JSON.parse(wire.toString()); if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
+				message.state.omp = projectedOmp(message.state);
+				if (message.type === 'snapshot') baseState = message.state;
+			}
+			route.send(JSON.stringify(message)); });
 	});
 	page.on('pageerror', e => errors.push(e.message));
 	await page.route('**/*', route => { if (!route.request().url().startsWith(`http://127.0.0.1:${port}`)) { external.push(route.request().url()); return route.abort(); } return route.continue(); });
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
-	await page.locator('.status-dot.ok').waitFor();
 	mkdirSync('tests/scratch', { recursive: true });
-	await page.locator('.compact-empty-create').click();
+	await page.locator('.workspace-start-create').click();
 	await page.locator('.workspace-name-field input').fill('Studio');
 	await page.locator('.workspace-name-actions button').last().click();
 	await page.locator('.lp-add-project').click();
@@ -43,25 +47,26 @@ try {
 	assert(await page.locator('.inputbar textarea').isVisible());
 	assert.equal(await page.locator('.home-onboarding, .conversation-home-heading, .workbench-panel-tabs').count(), 0);
 	await page.evaluate(() => document.fonts.ready);
-	const tokens = await page.evaluate(() => Object.fromEntries(['--bg','--accent','--r-sm','--r-md','--r-lg','--r-waiting'].map(k => [k, getComputedStyle(document.documentElement).getPropertyValue(k).trim().toLowerCase()])));
-	assert.deepEqual(tokens, {'--bg':'#fbf9f6','--accent':'#2f7aae','--r-sm':'6px','--r-md':'8px','--r-lg':'12px','--r-waiting':'1.5px'});
+	const tokens = await page.evaluate(() => Object.fromEntries(['--bg','--accent','--r-sm','--r-md','--r-lg'].map(k => [k, getComputedStyle(document.documentElement).getPropertyValue(k).trim().toLowerCase()])));
+	assert.deepEqual(tokens, {'--bg':'#ffffff','--accent':'#008ac4','--r-sm':'6px','--r-md':'8px','--r-lg':'12px'});
 	assert(await page.locator('.statusbar').isVisible());
 	assert.equal(Math.round((await page.locator('.statusbar').boundingBox()).height), 26);
-	assert.deepEqual((await page.locator('.view-switch [role=tab]').allTextContents()).map(text => text.replace(/\d+$/, '')), ['对话','终端','节点','Git']);
-	assert((await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).includes('IBM Plex Sans'));
+	assert.deepEqual(await page.locator('.unified-nav [data-nav-id]').evaluateAll(items => items.map(el => el.dataset.navId)), ['chat','knowledge','playground','notes','terminal','git','trace','nodes']);
+	assert((await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'));
 	assert.equal(await page.locator('.panel-left').evaluate(el => getComputedStyle(el).borderTopLeftRadius), '0px');
 	assert.equal(Math.round((await page.locator('.drawer-left').boundingBox()).x), 0);
-	assert(await page.locator('.panel-right > .panel-body').isVisible());
-	assert(await page.locator('.panel-right > .panel-lower').isVisible());
+	assert(await page.locator('.panel-right .tree-root').isVisible());
+	assert(await page.locator('.right-panel-tabs').isVisible());
 	await page.locator('.inputbar textarea').fill('Review this workspace');
 	await page.screenshot({path:'tests/scratch/classic-chat.png'});
 	await page.locator('.file-name',{hasText:'README.md'}).first().click();
 	await page.locator('.wiki-prose .fp-rich-document').waitFor();
-	assert.equal(await page.locator('.wiki-document-heading h1').evaluate(el => getComputedStyle(el).fontFamily.split(',')[0].replaceAll('"','')), 'Source Serif 4');
+	assert.equal(await page.locator('.wiki-document-heading h1').evaluate(el => getComputedStyle(el).fontFamily.split(',')[0].replaceAll('"','')), 'Inter');
 	await page.screenshot({path:'tests/scratch/classic-wiki.png'});
-	await page.locator('.wiki-modal-header > button').last().click();
-	await page.locator('#sidebar-settings-slot .chip').click();
-	await page.locator('.workspace-settings-menu').getByRole('button',{name:'所有设置',exact:true}).click();
+	await page.keyboard.press('Escape');
+	await page.locator('.wiki-document-dialog[open]').waitFor({ state: 'hidden' });
+	await page.locator('.topbar-more .chip').click();
+	await page.locator('.dd-menu').getByRole('button',{name:'所有设置',exact:true}).click();
 	await page.locator('.settings-modal').waitFor();
 	await page.waitForFunction(() => getComputedStyle(document.querySelector('.settings-modal')).opacity === '1');
 	await page.screenshot({path:'tests/scratch/classic-settings.png'});
@@ -74,8 +79,8 @@ try {
 	await page.emulateMedia({reducedMotion:'reduce'});
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 	await page.screenshot({path:'tests/scratch/classic-mobile.png'});
-	await page.locator('.topbar .brand .panel-toggle').click();
-	await page.locator('.drawer-left.open .sidebar-brand').waitFor();
+	await page.locator('.project-panel-toggle').click();
+	await page.locator('.drawer-left.open .panel-left').waitFor();
 	await page.screenshot({path:'tests/scratch/classic-mobile-sidebar.png'});
 	await page.setViewportSize({width:1440,height:1000});
 	const processMessages = [
@@ -86,17 +91,21 @@ try {
 		{id:'home-bash-result',role:'toolResult',toolCallId:'home-bash-call',toolName:'bash',content:[{type:'text',text:cwd}]},
 		{id:'home-answer',role:'assistant',content:[{type:'text',text:'The workspace is ready for review.'}]},
 	];
-	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,isStreaming:false,streamingMessage:null,messages:processMessages,taskProgress:{id:'home-task',conversationId:baseState.conversationId,sourceMessageId:'home-user',title:'Review workspace',status:'done',startedAt:Date.now(),completed:2,steps:[],plan:{revision:1,added:0,removed:0,items:[{id:'inspect',title:'Read the project',status:'done'},{id:'review',title:'Review the workspace',status:'done'}]}}}}));
+	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,isStreaming:false,streamingMessage:null,messages:processMessages,omp: projectedOmp(baseState, { todos: [
+		{ phase: 'Review', text: 'Read the project', status: 'completed' }, { phase: 'Review', text: 'Review the workspace', status: 'completed' },
+	] })}}));
 	await page.getByText('The workspace is ready for review.',{exact:true}).waitFor();
 	await page.getByText('Inspecting the project.',{exact:true}).first().waitFor();
-	assert.equal(await page.locator('.process-summary').count(), 0);
+	assert.equal(await page.locator('.execution-summary').innerText(), 'Explored files, ran commands');
+	assert.equal(await page.locator('.execution-progress').innerText(), '2/2 steps');
 	await page.screenshot({path:'tests/scratch/classic-conversation.png'});
-	await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:jump-tool',{detail:{messageId:'home-bash',toolCallId:'home-bash-call'}})));
-	await page.locator('.panel-right .task-progress').waitFor();
-	assert(await page.locator('.panel-right > .panel-body').isVisible());
+	await openTaskPanel(page, 'zh');
+	await page.locator('.activity-panel .omp-todo-list li[data-step=completed]').filter({ hasText: 'Review the workspace' }).waitFor();
+	await page.locator('.right-panel-tabs [role=tab]').first().click();
+	await page.locator('.tree-root').waitFor();
 	assert.equal(await page.locator('.inputbar textarea').inputValue(),'Review this workspace');
 	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,isStreaming:true,streamingMessage:null,messages:[{id:'classic-wait',role:'user',content:[{type:'text',text:'Analyze this workspace'}]}]}}));
-	await page.locator('.waiting-indicator .waiting-label').waitFor();
+	await page.locator('.waiting-indicator').waitFor();
 	assert.equal(await page.locator('.waiting-brand').count(), 0);
 	assert.deepEqual(errors, []); assert.deepEqual(external, []);
 	console.log('PASS classic UI: tokens, fixed panels, footer, flat transcript, same-chat Wiki, settings, dark and mobile');

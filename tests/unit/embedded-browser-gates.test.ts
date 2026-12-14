@@ -1,3 +1,4 @@
+import { Script } from "node:vm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -55,6 +56,8 @@ vi.mock("electron", () => {
 		async insertText() {}
 		async executeJavaScript() { return 0; }
 		async executeJavaScriptInIsolatedWorld(_world: number, [{ code }]: [{ code: string }]) {
+			// Electron parses the entire call, even when the action needs no snapshot.
+			new Script(code);
 			const at = code.lastIndexOf('})("');
 			const action = JSON.parse(code.slice(at + 3, code.indexOf('"', at + 4) + 1));
 			this.calls.push(action);
@@ -156,6 +159,18 @@ describe("embedded_browser main-process gates", () => {
 	it("still requires a snapshot for element actions", async () => {
 		await expect(context.request({ action: "fill", element: 1, text: "x" })).resolves.toMatchObject({ error: expect.stringMatching(/^Missing snapshot\./) });
 		await expect(context.request({ action: "click", element: 1, snapshot: "   " })).resolves.toMatchObject({ error: expect.stringMatching(/^Missing snapshot\./) });
+	});
+
+	it("can find text before the first read and immediately after a click consumes the snapshot", async () => {
+		const find = async () => {
+			const reply = await context.request({ action: "find", text: "Details" });
+			expect(reply).toMatchObject({ result: { matches: ["Details"] } });
+			expect(reply.result.snapshot).toBeUndefined();
+		};
+		await find();
+		const { result } = await context.request({ action: "read" });
+		await expect(context.request({ action: "click", element: 1, snapshot: result.snapshot })).resolves.toMatchObject({ result: "Done" });
+		await find();
 	});
 
 	it("keeps the read snapshot usable across find and tabs and rotates it on read", async () => {

@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { writeFileAtomic } from "../private-file.js";
+import { processIsAlive } from "../process-alive.js";
 
 /** Keep this handle through RPC drain, TUI execution and RPC rebind.
  * SQLite's OS lock is process-scoped; a suspended host cannot lose it to a stale timer.
@@ -25,12 +26,7 @@ export function acquireSessionOwnership(registryDir: string, sessionId: string) 
 		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
 		if (previous !== undefined) {
 			if (!Number.isSafeInteger(previous?.pid) || previous.pid < 1) throw Error("Invalid OMP ownership record");
-			try {
-				process.kill(previous.pid, 0);
-				throw Error("Previous OMP process is still running");
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-			}
+			if (processIsAlive(previous.pid)) throw Error("Previous OMP process is still running");
 		}
 	} catch (error) {
 		db.close();

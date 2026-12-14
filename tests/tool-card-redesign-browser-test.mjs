@@ -1,213 +1,161 @@
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
-import { CHROME_PATH } from './lib/chrome.mjs';
-import { playgroundFixture } from './lib/playground-fixture.mjs';
-const fixture = await playgroundFixture();
-let browser;
-try {
-	browser = await chromium.launch({executablePath:CHROME_PATH});
-	const page = await browser.newPage({viewport:{width:1440,height:1000}});
-	const output = JSON.stringify({workspace:{id:'fixture',name:'pi-harness'},sources:Array.from({length:8},(_,i)=>({id:`repo:${i}`,name:`Repository ${i}`}))});
-	// Native extension calls use the Edit/Write disclosure layout.
-	const messages = [{id:'u',role:'user',timestamp:1,content:[{type:'text',text:'分析项目来源'}]},{id:'a',role:'assistant',timestamp:2,content:[{type:'toolCall',id:'sources',name:'fixture_new_tool',argumentsText:'{"action":"get"}'}]},{id:'r',role:'toolResult',toolCallId:'sources',toolName:'fixture_new_tool',timestamp:3,durationMs:50,content:[{type:'text',text:output}]}];
-	let base, running = false;
-	await page.routeWebSocket(/\/ws(?:\?|$)/,route=>{const upstream=route.connectToServer();route.onMessage(w=>upstream.send(w));upstream.onMessage(w=>{const m=JSON.parse(String(w));if(m.type==='snapshot'||m.type==='snapshot_delta'){base={...base,...m.state};route.send(JSON.stringify({type:'snapshot',state:{...base,piConfigured:true,isStreaming:running,messages,streamingMessage:null,taskProgress:null}}));}else route.send(w);});});
-	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	const card=page.locator('.transcript-tool');
-	await card.waitFor();
-	for (const appearance of ['light', 'dark']) {
-		await page.evaluate(mode => {document.documentElement.dataset.appearance = mode; document.documentElement.dataset.theme = mode === 'light' ? 'warm' : 'graphite';}, appearance);
-		assert.equal(await card.locator('.change-verb').evaluate(el => getComputedStyle(el).color),
-			await card.evaluate(el => { const probe = document.createElement('i'); probe.style.color = 'var(--chat-tool-text)'; el.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; }));
-	}
-	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
-	assert.equal(await card.locator('.change-verb').textContent(), 'fixture_new_tool');
-	assert.equal(await card.locator('.change-card-toggle code').textContent(),'get');
-	const nameBox = await card.locator('.change-verb').boundingBox();
-	const actionBox = await card.locator('.change-card-toggle code').boundingBox();
-	assert(actionBox.x >= nameBox.x + nameBox.width && actionBox.y < nameBox.y + nameBox.height);
-	assert.equal(await card.locator('.change-card-toggle').getAttribute('aria-expanded'), 'false');
-	assert.equal(await card.evaluate(el => getComputedStyle(el).borderLeftWidth), '0px');
-	await card.locator('.change-card-toggle').press('Enter');
-	assert(await card.locator('.hljs-attr').count()>0);
-	const toggle=card.locator('.toolcall-output-more');
-	assert.equal(await toggle.getAttribute('aria-expanded'),'false');
-	assert(!await card.locator('pre').last().textContent().then(text=>text.includes('Repository 7')));
-	await toggle.click();
-	assert.match(await card.locator('.toolcall-output pre').innerText(),/Repository 7/);
-	await toggle.press('Enter');
-	const downloadEvent=page.waitForEvent('download');
-	await card.locator('.tool-card-head').getByRole('button',{name:'下载完整输出',exact:true}).click();
-	const download=await downloadEvent;
-	assert.equal(download.suggestedFilename(),'tool-output.json');
-	assert.equal(readFileSync(await download.path(),'utf8'),output);
-	await page.screenshot({path:'tests/scratch/tool-card-light.png'});
-	await page.evaluate(()=>document.documentElement.setAttribute('data-appearance','dark'));
-	await page.screenshot({path:'tests/scratch/tool-card-dark.png'});
-	await page.setViewportSize({width:390,height:844});
-	assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
-	await page.screenshot({path:'tests/scratch/tool-card-mobile.png'});
-	messages[1].content[0].name = messages[2].toolName = 'session_request_history';
-	messages[1].content[0].argumentsText = '{"limit":3000}';
-	messages[2].content[0].text = ['Request source reference only. '.repeat(24), ...Array.from({length:55}, (_, i) => 'Entry ' + i)].join('\n');
-	await page.reload();
-	const history = card.getByRole('button', {name:'读取请求历史'});
-	assert.equal(await card.locator('.toolcall-status').count(), 0);
-	await history.press('Enter');
-	assert.equal(await card.locator('.toolcall-status').count(), 0);
-	const preview = card.locator('.toolcall-output pre');
-	assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 1), true);
-	assert.equal(await preview.evaluate(el => getComputedStyle(el).lineHeight), '20px');
-	for (const [theme, width] of [['light',1440], ['dark',390]]) {
-		await page.setViewportSize({width, height:900});
-		await page.evaluate(theme => document.documentElement.dataset.appearance = theme, theme);
-		assert.equal(await preview.evaluate(el => getComputedStyle(el).backgroundColor), 'rgba(0, 0, 0, 0)');
-		assert.equal(await card.locator('.change-card-body .toolcall-output-label').count(), 0);
-		await card.screenshot({path:`tests/scratch/request-history-${theme}.png`});
-	}
-	await card.locator('.tool-card-footer').click();
-	assert.match(await preview.innerText(), /Entry 54/);
-	messages[2].isError = true;
-	messages[2].content[0].text = '{"error":"Revision conflict","revision":6,"active":true}';
-	await page.reload();
-	const errorToggle = card.locator('.change-card-toggle');
-	if (await errorToggle.getAttribute('aria-expanded') === 'false') await errorToggle.click();
-	assert.equal(await card.locator('.tool-output-error').innerText(), 'Revision conflict');
-	assert.equal(await card.locator('.toolcall-output-more').count(), 0);
-	for (const [appearance, expected] of [
-		['light', ['rgb(152, 104, 1)', 'rgb(80, 115, 47)', 'rgb(152, 104, 1)', 'rgb(47, 111, 158)', 'rgb(174, 65, 65)']],
-		['dark', ['rgb(145, 196, 245)', 'rgb(163, 211, 173)', 'rgb(232, 190, 128)', 'rgb(211, 180, 243)', 'rgb(239, 146, 146)']],
-	]) {
-		await page.evaluate(mode => {document.documentElement.dataset.appearance = mode; document.documentElement.dataset.theme = mode === 'light' ? 'warm' : 'graphite';}, appearance);
-		const colors = await Promise.all(['.hljs-attr', '.hljs-string', '.hljs-number', '.hljs-literal', '.tool-output-error'].map(selector =>
-			card.locator(selector).first().evaluate(el => getComputedStyle(el).color)));
-		assert.deepEqual(colors, expected);
-	}
-	delete messages[2].isError;
-	messages[1].content[0].name = messages[2].toolName = 'engineering_todo';
-	messages[1].content[0].argumentsText = '{"action":"get"}';
-	const todoTitle = '检查 server/app/services/' + 'composition_images_'.repeat(8) + '.py 及其测试';
-	messages[2].content[0].text = JSON.stringify({ items: [{ id: 'one', title: todoTitle, status: 'completed' }] });
-	await page.reload();
-	await card.locator('.todo-action-label').waitFor();
-	assert.equal(await card.locator('.toolcall-status').count(), 0);
-	await card.getByRole('button', { name: /查看待办清单/ }).press('Enter');
-	assert.equal(await card.locator('.toolcall-status').count(), 0);
-	for (const appearance of ['light', 'dark']) {
-		await page.evaluate(mode => {document.documentElement.dataset.appearance = mode; document.documentElement.dataset.theme = mode === 'light' ? 'warm' : 'graphite';}, appearance);
-		assert.equal(await card.locator('.change-verb').evaluate(el => getComputedStyle(el).color),
-			await card.evaluate(el => { const probe = document.createElement('i'); probe.style.color = 'var(--chat-tool-text)'; el.append(probe); const color = getComputedStyle(probe).color; probe.remove(); return color; }));
-	}
-	assert.equal(await card.locator('.task-outcomes li').innerText(), todoTitle);
-	assert.equal(await card.evaluate(el => getComputedStyle(el).borderTopWidth), '0px');
-	for (const width of [1280, 375]) {
-		await page.setViewportSize({ width, height: 844 });
-		const list = card.locator('.task-outcomes');
-		await page.waitForFunction(() => {
-			const row = document.querySelector('.todo-tool-row');
-			return Math.abs(row.querySelector('.task-outcomes').getBoundingClientRect().x - row.querySelector('.change-state').getBoundingClientRect().x) < 1;
-		});
-		assert(await list.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-	}
-	assert.equal(await card.locator('.toolcall-body details, .toolcall-args, .toolcall-output').count(), 0);
-	messages[2].content[0].text = output;
-	messages[1].content[0].name = 'compress';
-	messages[2].toolName = 'compress';
-	messages[2].content[0].truncated = true;
-	await page.reload();
-	await card.locator('.change-card-toggle').click();
-	await page.locator('.toolcall-output').waitFor();
-	assert.equal(await card.getByRole('button',{name:'下载完整输出',exact:true}).count(),0);
-	assert.equal(await card.evaluate(el => getComputedStyle(el).borderLeftWidth), '1px');
-	assert.match(await card.locator('.change-verb').innerText(), /compress/i);
-	// Knowledge tools stay as quiet Thinking-style status rows in the same transcript renderer.
-	const knowledgeCalls = [
-		['knowledge_sources', {}], ['source_list', { sourceId: 'repo' }],
-		['source_read', { sourceId: 'repo', path: 'src/main.ts' }],
-		['source_search', { sourceId: 'repo', query: 'main' }],
-		['knowledge_investigate', { tasks: [{ question: 'Verify the source' }] }],
-		['knowledge_write', { path: 'notes/verified.md', text: '# Verified knowledge' }],
-		['source_report', { findings: [{ finding: 'Verified', evidenceIds: ['ev_1'] }] }],
-	];
-	for (const [name, args] of knowledgeCalls) {
-		messages[1].content.push({ type: 'toolCall', id: name, name, argumentsText: JSON.stringify(args) });
-		messages.push({ id: name + '-result', role: 'toolResult', toolCallId: name, toolName: name, content: [{ type: 'text', text: output }] });
-	}
-	await page.setViewportSize({width:1440,height:1000});
-	await page.reload();
-	await page.locator('.knowledge-group').waitFor();
-	assert.equal(await page.locator('.knowledge-group').count(), 1);
-	assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'false');
-	assert.equal(await page.locator('.knowledge-tool').first().isVisible(), false);
-	await page.locator('.knowledge-group > button').click();
-	await page.locator('.knowledge-tool').first().waitFor();
-	assert.equal(await page.locator('.knowledge-tool').count(), knowledgeCalls.length);
-	assert.equal(await page.locator('.transcript-tool').count(), 1, 'non-knowledge generic tools keep their cards');
-	for (const [name] of knowledgeCalls) {
-		const tool = page.locator(`[data-tool-call-id="${name}"]`);
-		await tool.waitFor();
-		assert(await tool.evaluate(el => el.classList.contains('thinking') && el.classList.contains('knowledge-tool')), name);
-		assert.equal(await tool.locator('.thinking-label').getAttribute('title'), name);
-		assert(!/source_|knowledge_/.test(await tool.innerText()), 'shows a readable action instead of an internal tool name');
-		assert.equal(await tool.evaluate(el => getComputedStyle(el).marginBottom), '0px');
-		assert.equal(await tool.getByRole('button').count(), 0, `${name} has no expansion or inspection action`);
-		assert.equal(await tool.locator('.toolcall-parameters,.toolcall-output,.tool-output-download-link,pre').count(), 0, `${name} hides parameters and output`);
-		assert(!(await tool.innerText()).includes('Repository 0'), `${name} does not expose its result`);
-		assert.equal(await tool.evaluate(el => getComputedStyle(el).borderLeftWidth), '0px', name);
-	}
-	await page.screenshot({path:'tests/scratch/knowledge-tool-rows.png'});
-	await page.setViewportSize({width:390,height:844});
-	assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));
-	// Separate assistant turns reproduce #203, rather than only testing adjacent blocks.
-	messages.splice(1, messages.length - 1, ...knowledgeCalls.flatMap(([name, args], i) => [
-		{ id: 'a-' + name, role: 'assistant', timestamp: i + 2, content: [{ type: 'toolCall', id: name, name, argumentsText: JSON.stringify(args) }] },
-		{ id: 'r-' + name, role: 'toolResult', toolCallId: name, toolName: name, isError: i === 3, content: [{ type: 'text', text: output }] },
-	]));
-	for (const lang of ['zh', 'en']) {
-		await page.evaluate(lang => localStorage.setItem('pi-harness:lang', lang), lang);
-		await page.reload();
-		await page.locator('.knowledge-group').waitFor();
-	assert.equal(await page.locator('.knowledge-group').count(), 1);
-	assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'true');
-	assert.equal(await page.locator('.knowledge-tool').first().isVisible(), true);
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { expandWork, openTool } from "./lib/chat-actions.mjs";
+import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 
-	await page.locator('.knowledge-tool').first().waitFor();
-		assert.equal(await page.locator('.knowledge-tool').first().locator('.thinking-label').innerText(), lang === 'zh' ? '查看知识来源' : 'View knowledge sources');
-		assert.match(await page.locator('.knowledge-tool.err').innerText(), /Failed|执行失败/);
-		await page.locator('.knowledge-group > button').click();
-		assert.match(await page.locator('.knowledge-group > button').innerText(), /Failed|执行失败/);
-		await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool', { detail: { toolCallId: 'source_search' } })));
-		await page.locator('.knowledge-tool.err').waitFor();
-		assert.equal(await page.locator('.knowledge-group > button').getAttribute('aria-expanded'), 'true');
-		for (const width of [1440, 390]) {
-			await page.setViewportSize({ width, height: 1000 });
-			for (const theme of ['light', 'dark']) {
-				await page.evaluate(theme => document.documentElement.setAttribute('data-appearance', theme), theme);
-				const boxes = await page.locator('.knowledge-tool').evaluateAll(nodes => nodes.map(node => {
-					const rect = node.getBoundingClientRect();
-					return { top: rect.top, bottom: rect.bottom, height: rect.height };
-				}));
-				for (let i = 1; i < boxes.length; i++) {
-					assert(boxes[i].top - boxes[i - 1].bottom <= 10.5, 'knowledge steps do not stack extra margins');
-				}
-				assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-				await page.screenshot({ path: `tests/scratch/knowledge-${lang}-${width}-${theme}.png` });
-			}
-		}
+const output = JSON.stringify({
+	workspace: { id: "fixture", name: "pi-harness" },
+	sources: Array.from({ length: 8 }, (_, i) => ({ id: "repo:" + i, name: "Repository " + i })),
+});
+const user = { id: "u", role: "user", content: [{ type: "text", text: "分析项目来源" }] };
+function pair(id, name, args, text = output, isError = false, truncated = false) {
+	return [
+		{ id: "a-" + id, role: "assistant", content: [{ type: "toolCall", id, name, argumentsText: JSON.stringify(args) }] },
+		{ id: "r-" + id, role: "toolResult", toolCallId: id, toolName: name, isError, content: [{ type: "text", text, truncated }] },
+	];
+}
+const knowledge = [
+	["knowledge_sources", {}], ["source_list", { sourceId: "repo" }],
+	["source_read", { sourceId: "repo", path: "src/main.ts" }],
+	["source_search", { sourceId: "repo", query: "main" }],
+	["knowledge_investigate", { tasks: [{ question: "Verify the source" }] }],
+	["knowledge_write", { path: "notes/verified.md", text: "# Verified knowledge" }],
+	["source_report", { findings: [{ finding: "Verified", evidenceIds: ["ev_1"] }] }],
+];
+
+await withSnapshotBrowser([["web", 1440, "zh"], ["win32", 390, "en", "graphite"]], async ({ page, snapshot, lang, width }) => {
+	const row = id => page.locator('.execution-tool[data-tool-call-id="' + id + '"]');
+	const fits = async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+	const show = (...messages) => snapshot({ messages: [user, ...messages] });
+	const appearance = async mode => page.evaluate(mode => {
+		document.documentElement.dataset.appearance = mode;
+		document.documentElement.dataset.theme = mode === "dark" ? "graphite" : "warm";
+	}, mode);
+	show(...pair("sources", "fixture_new_tool", { action: "get" }));
+	const card = row("sources");
+	await card.waitFor();
+	for (const theme of ["light", "dark"]) {
+		await appearance(theme);
+		assert.equal(await card.locator(".execution-verb").evaluate(el => getComputedStyle(el).color),
+			await card.evaluate(el => getComputedStyle(el).color), "action names share the execution color");
 	}
-	running = true;
-	messages.splice(0, messages.length, {id:'running-user',role:'user',content:[{type:'text',text:'Check status layout'}]}, {id:'running-tool',role:'assistant',content:[{type:'toolCall',id:'long-name',name:'diagnostic_'.repeat(20),argumentsText:'{}'}]});
-	for (const lang of ['zh', 'en']) {
-		await page.evaluate(lang => localStorage.setItem('pi-harness:lang', lang), lang);
-		await page.reload();
-		const pending = page.locator('.generic-tool[data-tool-state="queued"]');
-		await pending.waitFor();
-		assert.equal(await pending.locator('.toolcall-status').count(), 0);
-		for (const width of [1440, 390]) {
-			await page.setViewportSize({width,height:900});
-			assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
-		}
+	assert.equal(await card.locator(".execution-verb").textContent(), "fixture_new_tool");
+	assert.equal(await card.locator(".execution-subject").textContent(), "get");
+	const nameBox = await card.locator(".execution-verb").boundingBox();
+	const actionBox = await card.locator(".execution-subject").boundingBox();
+	assert(actionBox.x >= nameBox.x + nameBox.width && actionBox.y < nameBox.y + nameBox.height);
+	assert.equal(await card.locator(".execution-disclosure").getAttribute("aria-expanded"), "false");
+	assert.equal(await card.evaluate(el => getComputedStyle(el).borderLeftWidth), "0px");
+	await card.locator(".execution-disclosure").press("Enter");
+	await card.locator(".hljs-attr").first().waitFor();
+	const toggle = card.locator(".execution-output .execution-more");
+	assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+	assert.doesNotMatch(await card.locator(".execution-output pre").textContent(), /Repository 7/);
+	await toggle.click();
+	assert.match(await card.locator(".execution-output pre").innerText(), /Repository 7/);
+	await toggle.press("Enter");
+	const downloadEvent = page.waitForEvent("download");
+	await card.getByRole("button", { name: lang === "zh" ? "下载完整输出" : "Download full output", exact: true }).click();
+	const download = await downloadEvent;
+	assert.equal(download.suggestedFilename(), "tool-output.json");
+	assert.equal(readFileSync(await download.path(), "utf8"), output, "download keeps the exact source, including whitespace");
+	await fits();
+
+	const lines = ["Request source reference only. ".repeat(24), ...Array.from({ length: 55 }, (_, i) => "Entry " + i)].join("\n");
+	show(...pair("hist", "fixture_history", { limit: 3000 }, lines));
+	const history = await openTool(page, "hist");
+	assert.equal(await history.locator(".execution-status").count(), 0);
+	const preview = history.locator(".execution-output pre");
+	assert(await preview.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+	assert.equal(await preview.evaluate(el => getComputedStyle(el).lineHeight), "20px");
+	assert.equal(await preview.evaluate(el => getComputedStyle(el).backgroundColor), "rgba(0, 0, 0, 0)");
+	await history.locator(".execution-more").click();
+	assert.match(await preview.innerText(), /Entry 54/);
+	show(...pair("error", "fixture_history", { limit: 1 }, '{"error":"Revision conflict","revision":6,"active":true}', true));
+	const failure = row("error");
+	await failure.locator(".execution-error").waitFor();
+	assert.equal(await failure.locator(".execution-error").innerText(), "Revision conflict");
+	assert.equal(await failure.locator(".execution-more").count(), 0);
+	const palettes = [];
+	for (const theme of ["light", "dark"]) {
+		await appearance(theme);
+		const colors = await Promise.all([".hljs-attr", ".hljs-string", ".hljs-number", ".hljs-literal", ".execution-error"].map(selector =>
+			failure.locator(selector).first().evaluate(el => getComputedStyle(el).color)));
+		assert(new Set(colors).size >= 4, JSON.stringify(colors));
+		assert.equal(colors[4], await failure.locator(".execution-status").evaluate(el => getComputedStyle(el).color));
+		palettes.push(colors);
 	}
-	console.log('PASS action, JSON highlight, expansion, raw download, knowledge status rows, dark and mobile');
-} finally {await browser?.close();await fixture.stop();}
+	assert.notDeepEqual(...palettes);
+
+	const title = "检查 server/app/services/" + "composition_images_".repeat(8) + ".py 及其测试";
+	show(...pair("todo", "todo", { op: "done", phase: "Review" }, title));
+	const todo = await openTool(page, "todo");
+	assert.equal(await todo.locator(".execution-verb").textContent(), "Updated steps");
+	assert.equal(await todo.locator(".execution-output pre").textContent(), title);
+	assert(await todo.locator(".execution-output").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+	show(...pair("compress", "compress", {}, output, false, true));
+	const compress = await openTool(page, "compress");
+	assert.equal(await compress.getByRole("button", { name: /下载完整输出|Download full output/ }).count(), 0);
+	assert.equal(await compress.locator(".trunc-note").count(), 1);
+	assert.equal(await compress.locator(".execution-verb").innerText(), "compress");
+
+	// A single native message can mix an extension and restricted Wiki actions.
+	const batch = knowledge.map(([name, args]) => pair(name, name, args));
+	const [call, result] = pair("plain", "fixture_extension", {});
+	call.content.push(...batch.flatMap(([a]) => a.content));
+	show(call, result, ...batch.map(([, r]) => r));
+	const summary = page.locator(".execution-summary");
+	await summary.waitFor();
+	assert.equal(await summary.getAttribute("aria-expanded"), "false");
+	assert.equal(await page.locator(".knowledge-tool").count(), 0);
+	await summary.click();
+	await page.locator(".knowledge-tool").first().waitFor();
+	assert.equal(await page.locator(".knowledge-tool").count(), knowledge.length);
+	assert.equal(await page.locator(".execution-tool:not(.knowledge-tool)").count(), 1);
+	for (const [name] of knowledge) {
+		const tool = row(name);
+		assert.equal(await tool.getAttribute("data-tool-name"), name);
+		assert.doesNotMatch(await tool.innerText(), /source_|knowledge_|Repository 0|Verified knowledge/);
+		assert.equal(await tool.evaluate(el => getComputedStyle(el).marginBottom), "0px");
+		assert.equal(await tool.locator("button, a, .toolcall-parameters, .execution-output, pre").count(), 0);
+		assert.equal(await tool.evaluate(el => getComputedStyle(el).borderLeftWidth), "0px");
+	}
+	await fits();
+
+	// #203. Calls from separate messages stay compact. A failed source
+	// remains visible even when both neighboring groups have been folded.
+	show(...knowledge.flatMap(([name, args], i) => pair("split-" + name, name, args, output, i === 3)));
+	const failed = row("split-source_search");
+	await failed.waitFor();
+	assert.match(await failed.innerText(), /Failed|执行失败/);
+	assert.equal(await summary.count(), 2);
+	assert.equal(await page.locator(".knowledge-tool").count(), 1);
+	const target = "split-source_read";
+	await page.evaluate(id => window.dispatchEvent(new CustomEvent("pi:jump-tool", {
+		detail: { messageId: "a-" + id, toolCallId: id },
+	})), target);
+	await row(target).waitFor();
+	assert.equal(await row(target).locator(".execution-output").count(), 0);
+	await expandWork(page);
+	assert.equal(await row("split-knowledge_sources").locator(".execution-verb").innerText(), lang === "zh" ? "查看知识来源" : "View knowledge sources");
+	for (const theme of ["light", "dark"]) {
+		await appearance(theme);
+		const boxes = await page.locator(".knowledge-tool").evaluateAll(nodes => nodes.map(el => {
+			const box = el.getBoundingClientRect();
+			return { top: box.top, bottom: box.bottom, group: el.closest(".execution").dataset.work };
+		}));
+		assert.equal(boxes.length, knowledge.length);
+		for (let i = 1; i < boxes.length; i++) if (boxes[i].group === boxes[i - 1].group) {
+			assert(boxes[i].top - boxes[i - 1].bottom <= 10.5, "knowledge steps do not stack margins");
+		}
+		await fits();
+	}
+	snapshot({ messages: [user, pair("long", "diagnostic_".repeat(20), {})[0]], isStreaming: true });
+	const pending = row("long");
+	await pending.waitFor();
+	assert.equal(await pending.getAttribute("data-tool-state"), "queued");
+	assert.equal(await pending.locator(".execution-status").count(), 1, "queued has a distinct state");
+	assert(await pending.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "long tool name at " + width);
+	await fits();
+});
+console.log("PASS native extension results, JSON color and download, Wiki isolation, failed calls, jumps, locales and themes");

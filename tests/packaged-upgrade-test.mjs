@@ -1,6 +1,7 @@
 // Read state written by the previous shipped runtime with the newly installed
 // runtime. All data and credentials are fixtures; no model/network calls.
 import assert from "node:assert/strict";
+import { testEnv } from "./lib/test-env.mjs";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -56,9 +57,10 @@ if(mode==='seed') {
 console.log('PASS packaged upgrade '+mode);
 `);
 try {
-	const env = { ...process.env, ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "", NODE_PATH: "", PI_CODING_AGENT_DIR: join(temp, "agent"), PI_WEB_DATA_DIR: join(temp, "data"), PI_WEB_CWD: join(temp, "workspace") };
+	const env = testEnv({ HOME: temp, USERPROFILE: temp, PI_WEB_OMP_HOME: join(temp, "home"),
+		ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "", NODE_PATH: "", PI_CODING_AGENT_DIR: join(temp, "agent"), PI_WEB_DATA_DIR: join(temp, "data"), PI_WEB_CWD: join(temp, "workspace") });
 	const runs = phase ? [[phase, paths[0], paths[1]]] : [["seed", paths[0], paths[1]], ["verify", paths[2], paths[3]]];
 	for (const [mode, executable, root] of runs) {
-		process.stdout.write(execFileSync(executable, [fixture, mode, root, temp], { env, cwd: temp, timeout: 60000, encoding: "utf8" }));
+		process.stdout.write(execFileSync(executable, [fixture, mode, root, temp], { env: { ...env, PI_WEB_PKG_ROOT: root }, cwd: temp, timeout: 60000, encoding: "utf8" }));
 	}
 } finally { if (!phase) rmSync(temp, { recursive: true, force: true }); }

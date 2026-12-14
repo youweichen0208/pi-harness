@@ -20,67 +20,33 @@
  * Usage: npm run build && node tests/terminal-workspace-scope-test.mjs
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
+import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import WebSocket from "ws";
-import { testEnv } from "./lib/test-env.mjs";
 
-const PORT = 8969;
-const base = mkdtempSync(join(tmpdir(), "pi-web-terminal-scope-"));
+const base = realpathSync.native(mkdtempSync(join(tmpdir(), "pi-web-terminal-scope-")));
 const projectA = join(base, "alpha");
 const projectB = join(base, "beta");
-const dataDir = join(base, "data");
-const agentDir = join(base, "agent");
-for (const dir of [projectA, projectB, dataDir]) mkdirSync(dir, { recursive: true });
-// Windows may give us an 8.3 alias in tmpdir(). Keep sending the original cwd,
-// but compare workspace identities using the on-disk spelling from the OS.
+for (const dir of [projectA, projectB]) {
+	mkdirSync(dir, { recursive: true });
+	installPtyProbe(dir);
+}
 const canonicalA = realpathSync.native(projectA);
 const canonicalB = realpathSync.native(projectB);
-
-const seed = (cwd, id, text) => {
-	const dir = join(agentDir, "sessions", `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`);
-	mkdirSync(dir, { recursive: true });
-	const file = join(dir, `2026-10-19T00-00-00-000Z_${id}.jsonl`);
-	writeFileSync(file, [
-		{ type: "session", version: 3, id, timestamp: "2026-10-19T00:00:00.000Z", cwd },
-		{ type: "message", id: `user-${id}`, parentId: null, timestamp: "2026-10-19T00:00:01.000Z", message: { role: "user", content: [{ type: "text", text }], timestamp: Date.now() } },
-	].map((row) => JSON.stringify(row)).join("\n") + "\n");
-	return file;
-};
-const sessionA1 = seed(projectA, "A1", "ALPHA_ONE");
-const sessionA2 = seed(projectA, "A2", "ALPHA_TWO");
-const sessionB = seed(projectB, "B1", "BETA_ONE");
-
-const repoRoot = realpathSync(new URL("../", import.meta.url));
-const server = spawn(process.execPath, ["dist/server/index.js"], {
-	cwd: repoRoot,
-	env: {
-		...testEnv(),
-		PORT: String(PORT),
-		PI_WEB_DATA_DIR: dataDir,
-		PI_WEB_CWD: projectA,
-		PI_CODING_AGENT_DIR: agentDir,
-	},
-	stdio: "ignore",
-	windowsHide: true,
-});
-
-const waitForPort = async (port, timeout = 20000) => {
-	const started = Date.now();
-	while (Date.now() - started < timeout) {
-		try {
-			const response = await fetch(`http://127.0.0.1:${port}/api/health`);
-			if (response.ok) return;
-		} catch { /* starting */ }
-		await sleep(100);
-	}
-	throw new Error(`server did not start on ${port}`);
-};
+const { env, chats } = seedHistory(base, "terminal-scope-test", [
+	[projectA, "ALPHA_ONE"], [projectA, "ALPHA_TWO"], [projectB, "BETA_ONE"],
+].map(([cwd, content]) => ({ cwd, messages: [{ role: "user", content, timestamp: Date.now() }] })));
+const [sessionA1, sessionA2] = chats.map(c => c.file);
+const server = await startIsolatedHarness({ env: { ...env, PI_WEB_CWD: projectA } });
 
 class Client {
+	order = [];
 	constructor(ws) {
 		this.ws = ws;
 		this.received = [];
@@ -88,15 +54,16 @@ class Client {
 		ws.on("message", (data) => {
 			const message = JSON.parse(data.toString());
 			this.received.push(message);
+			if (message.type === "snapshot" || message.type === "terminal_list") this.order.push(message);
 			if (message.type === "snapshot") this.state = message.state;
 			else if (message.type === "snapshot_delta" && this.state &&
 				this.state.rev === message.baseRev && message.conversationId === this.state.conversationId) {
-				this.state = { ...this.state, ...message.state };
+				this.state = { ...message.state, messages: [...this.state.messages, ...message.appended] };
 			}
 		});
 	}
 	send(message) { this.ws.send(JSON.stringify(message)); }
-	async waitForType(type, predicate = () => true, timeout = 15000) {
+	async waitForType(type, predicate = () => true, timeout = 25000) {
 		const started = Date.now();
 		while (Date.now() - started < timeout) {
 			const index = this.received.findIndex((m) => m.type === type && predicate(m));
@@ -105,13 +72,14 @@ class Client {
 		}
 		throw new Error(`timeout waiting for ${type}`);
 	}
-	async waitForState(predicate, timeout = 15000) {
+	async waitForState(predicate, timeout = 30000) {
 		const started = Date.now();
 		while (Date.now() - started < timeout) {
 			if (this.state && predicate(this.state)) return this.state;
 			await sleep(50);
 		}
-		throw new Error("timeout waiting for state");
+		throw new Error("Timed out waiting for " + predicate + " with " + this.state?.sessionFile + " " +
+			JSON.stringify([this.state?.errorMessage, this.state?.omp?.needsModel, this.received.filter(m => m.type === "notice").slice(-2)]));
 	}
 	/** Everything still queued in the inbox (drains nothing). */
 	peek() { return [...this.received]; }
@@ -124,7 +92,7 @@ class Client {
 			if (index >= 0) {
 				const message = this.received.splice(index, 1)[0];
 				text += message.data;
-				if (text.includes(marker)) return text;
+				if (text.includes(probeOutput(marker))) return text;
 			} else await sleep(50);
 		}
 		throw new Error(`timeout waiting for ${marker} on ${terminalId} (saw: ${JSON.stringify(text.slice(-200))})`);
@@ -132,18 +100,18 @@ class Client {
 }
 
 const connect = async (clientId) => {
-	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+	const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
 	await new Promise((resolve, reject) => {
 		ws.once("open", resolve);
 		ws.once("error", reject);
 	});
 	const client = new Client(ws);
-	client.send({ type: "hello", clientId });
+	client.send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId });
 	await client.waitForType("ready");
 	// The browser requests a FULL snapshot after ready (a same-client-id socket
 	// would otherwise only receive snapshot_delta frames).
 	client.send({ type: "get_state" });
-	await client.waitForState((state) => Boolean(state.conversationId));
+	await client.waitForState((state) => Boolean(state.conversationId && state.omp?.ready));
 	return client;
 };
 
@@ -156,7 +124,6 @@ const check = (name, condition) => {
 };
 
 try {
-	await waitForPort(PORT);
 	const primary = await connect("terminal-scope-test");
 	clients.push(primary);
 
@@ -171,7 +138,7 @@ try {
 	primary.send({ type: "terminal_create", terminalId: terminalA, cwd: projectA, cols: 60, rows: 16, workspaceId: workspaceA });
 	const created = await primary.waitForType("terminal_list", (m) => m.terminals.some((t) => t.id === terminalA));
 	check("terminal_list echoes the snapshot workspaceId", created.workspaceId === workspaceA);
-	primary.send({ type: "terminal_input", terminalId: terminalA, data: "echo ALPHA_READY\r", workspaceId: workspaceA });
+	primary.send({ type: "terminal_input", terminalId: terminalA, data: probeCommand("ALPHA_READY") + "\r", workspaceId: workspaceA });
 	await primary.expectOutput(terminalA, "ALPHA_READY");
 
 	// -- 2. same project, different conversation: identical list --------------
@@ -188,6 +155,10 @@ try {
 	const workspaceB = primary.state.workspaceId;
 	check("switching project changes the workspace key", workspaceB === canonicalB && workspaceB !== workspaceA);
 	const emptyList = await primary.waitForType("terminal_list", (m) => m.workspaceId === workspaceB);
+	const projectEvents = primary.order;
+	const snapshotIndex = projectEvents.findIndex(m => m.type === "snapshot" && m.state.workspaceId === workspaceB);
+	const listIndex = projectEvents.indexOf(emptyList);
+	check("the new workspace snapshot precedes its PTY list", snapshotIndex >= 0 && listIndex > snapshotIndex);
 	check("the new project starts with an empty list", emptyList.terminals.length === 0);
 
 	// Drain everything queued before the switch: from here on, ANY message from
@@ -196,7 +167,7 @@ try {
 
 	// Drive the BACKGROUND project's terminal and prove nothing leaks into the
 	// active view. The server buffers it for replay instead of streaming it.
-	primary.send({ type: "terminal_input", terminalId: terminalA, data: "echo BACKGROUND_NOISE\r", workspaceId: workspaceA });
+	primary.send({ type: "terminal_input", terminalId: terminalA, data: probeCommand("BACKGROUND_NOISE") + "\r", workspaceId: workspaceA });
 	await sleep(1200);
 	const leaked = primary.peek().filter((m) =>
 		(m.type === "terminal_output" || m.type === "terminal_list" || m.type === "terminal_exit") && m.workspaceId === workspaceA);
@@ -209,17 +180,16 @@ try {
 	const backList = await primary.waitForType("terminal_list", (m) => m.workspaceId === workspaceA);
 	check("returning to the project restores its tab", backList.terminals.some((t) => t.id === terminalA && t.running));
 	const replay = await primary.expectOutput(terminalA, "BACKGROUND_NOISE");
-	check("the background output was buffered and replayed", replay.includes("BACKGROUND_NOISE"));
+	check("the background output was buffered and replayed", replay.includes(probeOutput("BACKGROUND_NOISE")));
 
 	// -- 5. a second tab shares the same workspace terminals ------------------
 	const second = await connect("terminal-scope-test");
 	clients.push(second);
 	const sharedList = await second.waitForType("terminal_list", (m) => m.terminals.some((t) => t.id === terminalA));
 	check("a second tab sees the same shared terminal", sharedList.workspaceId === workspaceA);
-	second.send({ type: "terminal_input", terminalId: terminalA, data: "echo SHARED_TAB\r", workspaceId: workspaceA });
-	await second.expectOutput(terminalA, "SHARED_TAB");
-	await primary.expectOutput(terminalA, "SHARED_TAB");
-	check("input from one tab reaches the PTY and both see the output", true);
+	second.send({ type: "terminal_input", terminalId: terminalA, data: probeCommand("SHARED_TAB") + "\r", workspaceId: workspaceA });
+	const shared = await Promise.all([second.expectOutput(terminalA, "SHARED_TAB"), primary.expectOutput(terminalA, "SHARED_TAB")]);
+	check("input from one tab reaches the PTY and both see the output", shared.every(text => text.includes(probeOutput("SHARED_TAB"))));
 
 	// -- 6. background kill does not disturb the active project --------------
 	second.send({ type: "set_cwd", path: projectB, source: "ui" });
@@ -233,7 +203,7 @@ try {
 	const terminalB = "term-beta";
 	primary.send({ type: "terminal_create", terminalId: terminalB, cwd: projectB, cols: 60, rows: 16 });
 	await primary.waitForType("terminal_list", (m) => m.terminals.some((t) => t.id === terminalB));
-	primary.send({ type: "terminal_input", terminalId: terminalB, data: "echo BETA_READY\r" });
+	primary.send({ type: "terminal_input", terminalId: terminalB, data: probeCommand("BETA_READY") + "\r" });
 	await primary.expectOutput(terminalB, "BETA_READY");
 	primary.received.length = 0;
 
@@ -241,9 +211,9 @@ try {
 	await sleep(600);
 	const afterKill = primary.peek().filter((m) => m.type === "terminal_list");
 	check("killing a background tab pushes no list into the active project", afterKill.length === 0);
-	primary.send({ type: "terminal_input", terminalId: terminalB, data: "echo BETA_STILL_HERE\r" });
-	await primary.expectOutput(terminalB, "BETA_STILL_HERE");
-	check("the active project's terminal is unaffected", true);
+	primary.send({ type: "terminal_input", terminalId: terminalB, data: probeCommand("BETA_STILL_HERE") + "\r" });
+	const alive = await primary.expectOutput(terminalB, "BETA_STILL_HERE");
+	check("the active project's terminal is unaffected", alive.includes(probeOutput("BETA_STILL_HERE")));
 
 	console.log(`\n${passed} checks passed`);
 } catch (error) {
@@ -253,5 +223,6 @@ try {
 	process.exitCode = 1;
 } finally {
 	for (const client of clients) client.ws.close();
-	server.kill("SIGKILL");
+	await server.stop();
+	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

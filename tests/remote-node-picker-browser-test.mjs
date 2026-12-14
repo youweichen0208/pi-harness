@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { profileEnv } from "./lib/omp-profile.mjs";
 /** Local UI fixture: no SSH connections or model requests. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -12,16 +14,22 @@ const port = 9298, root = mkdtempSync(join(tmpdir(), 'pi-remote-picker-'));
 let server, browser;
 try {
 	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: testEnv({ PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }), stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: testEnv({ PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: root, ...profileEnv(join(root, 'data')) }), stdio: 'ignore' });
 	for (let i = 0; i < 150 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
 	assert(await portUp(port));
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }); page.setDefaultTimeout(12000);
 	const errors = []; page.on('pageerror', e => errors.push(e.message));
 	let nodes = [{ id: 'one', name: 'prod-01', host: '10.0.0.12' }, { id: 'two', name: 'staging-with-a-very-long-name', host: '10.0.0.13' }], nodeId, fail = false;
-	const mutations = [];
+	const mutations = [], queries = [];
+	let bound = false;
+	page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
+		const msg = JSON.parse(String(payload));
+		if (msg.type === 'snapshot' || msg.type === 'snapshot_delta') bound = !!msg.state.omp?.ready && !msg.state.omp.tui;
+	}));
 	await page.route('**/api/remote-node', async route => {
 		const body = route.request().postDataJSON();
+		if (body.action === 'state') queries.push({ bound, conversationId: body.conversationId, sessionId: body.sessionId });
 		if (body.action === 'associate') {
 			mutations.push(body);
 			if (fail) return route.fulfill({ status: 409, json: { error: 'Fixture: task still running' } });
@@ -30,7 +38,11 @@ try {
 		return route.fulfill({ json: { nodes, nodeId } });
 	});
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
+	await page.locator('.inputbar').waitFor();
+	for (let i = 0; !queries.length && i < 500; i++) await sleep(50);
+	assert.equal(queries.length, 1);
+	assert(queries[0].bound, 'SSH state requested before the OMP session was bound');
+	assert.equal(queries[0].sessionId, queries[0].conversationId);
 	await page.locator('.composer-tools-trigger').waitFor();
 	const chooserPromise = page.waitForEvent('filechooser');
 	await page.locator('.composer-tools-trigger').click();
@@ -46,7 +58,7 @@ try {
 	await page.getByRole('searchbox').fill('no-match');
 	await page.getByText('没有匹配的节点').waitFor();
 	await page.getByRole('searchbox').fill('10.0.0.12');
-	assert.equal(await page.getByRole('radio').count(), 1);
+	assert.equal(await page.locator('.remote-node-modal').getByRole('radio').count(), 1);
 	await page.getByRole('searchbox').fill('');
 	await page.getByRole('radio', { name: 'prod-01 10.0.0.12', exact: true }).check();
 	await page.getByRole('button', { name: '关联 SSH 节点', exact: true }).click();

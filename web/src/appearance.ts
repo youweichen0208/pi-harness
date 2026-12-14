@@ -4,14 +4,14 @@ import { FOLLOW_KEY, LEGACY_KEY, THEME_KEY, readAppearanceState, resolveAppearan
 export { THEMES, lightThemeOf, type AppearanceState, type Theme } from "./appearance-model";
 export const APPEARANCE_EVENT = "pi-harness:appearance";
 
-export const BUBBLE_COLORS = ["lavender", "blue", "mint", "rose", "gray"] as const;
+export const BUBBLE_COLORS = ["paper", "lavender", "blue", "mint", "rose", "gray"] as const;
 export type BubbleColor = (typeof BUBBLE_COLORS)[number];
 const BUBBLE_KEY = "pi-harness:bubble-color";
 export function getBubbleColor(): BubbleColor {
 	try {
 		const value = localStorage.getItem(BUBBLE_KEY);
-		return BUBBLE_COLORS.includes(value as BubbleColor) ? value as BubbleColor : "lavender";
-	} catch { return "lavender"; }
+		return BUBBLE_COLORS.includes(value as BubbleColor) ? value as BubbleColor : "paper";
+	} catch { return "paper"; }
 }
 export function setBubbleColor(color: BubbleColor) {
 	try { localStorage.setItem(BUBBLE_KEY, color); } catch { /* private browsing */ }

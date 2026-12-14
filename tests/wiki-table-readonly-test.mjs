@@ -2,12 +2,13 @@
 // document otherwise loads read-only), the editor must not pretend to offer
 // structural gestures it will refuse — no column/row highlight is painted and
 // the right-click menu stays closed, while the whole-table frame gesture
-// remains available for copying. See docs/adr/0007-table-structure-editing.md
-// (「后续修正」第六条: the painted highlight made read-only look interactive).
+// remains available for copying.
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -19,11 +20,12 @@ import { testEnv } from './lib/test-env.mjs';
 const port = 9383, mockPort = 9384;
 assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-wiki-table-readonly-'));
-mkdirSync(join(base, 'agent'));
+
 writeFileSync(join(base, 'note.md'), '# Read only\n\n| Name | Note |\n| --- | --- |\n| a | 1 |\n');
 
-// Every completion streams slowly, so the conversation stays busy long enough
-// to exercise the read-only window deterministically.
+// Hold a real local request until after the read-only interaction.
+const gate = Promise.withResolvers();
+const requested = Promise.withResolvers();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mock = http.createServer((req, res) => {
 	if (!req.url.includes("/chat/completions")) { res.writeHead(404).end(); return; }
@@ -34,25 +36,24 @@ const mock = http.createServer((req, res) => {
 		res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 		const chunk = delta => res.write(`data: ${JSON.stringify({ id: "table-readonly", object: "chat.completion.chunk", created: Date.now(), model: payload.model, choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`);
 		chunk({ content: "slow" });
-		setTimeout(() => {
+		requested.resolve();
+		gate.promise.then(() => {
 			chunk({ content: "done" });
 			res.write(`data: ${JSON.stringify({ id: "table-readonly", object: "chat.completion.chunk", created: Date.now(), model: payload.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
 			res.write("data: [DONE]\n\n");
 			res.end();
-		}, 8000);
+		});
 	});
 });
 await new Promise(resolve => mock.listen(mockPort, "127.0.0.1", resolve));
 
-writeFileSync(join(base, 'agent/models.json'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: `http://127.0.0.1:${mockPort}/v1`, apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(base, 'agent/settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'unused' }));
-writeFileSync(join(base, 'agent/auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'unused' } }));
+const fixtureModels = { providers: { fixture: { api: 'openai-completions', baseUrl: `http://127.0.0.1:${mockPort}/v1`, apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', reasoning: false, input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } };
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...profileEnv(join(base, 'data'), { entries: ["chat", "wiki"], models: fixtureModels }) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
 	const popup = page.context().waitForEvent('page');
@@ -68,13 +69,17 @@ try {
 	const editable = () => editor.evaluate(node => node.getAttribute('contenteditable'));
 	assert.equal(await editable(), 'true', 'the idle document is editable');
 
-	// Send a prompt through 问 OMP; the conversation then streams for ~8s and the
+	// Send a prompt through 问 OMP; the conversation then waits for the fixture and the
 	// workbench locks the document (WikiWorkbench: writingBlocked → readOnly).
 	await wiki.locator('.wiki-ask-toggle').click();
-	const input = wiki.locator('.wiki-agent-chat textarea, .wiki-agent-chat [contenteditable="true"]').first();
+	await wiki.locator(".wiki-assistant .chip-model", { hasText: "Unused" }).waitFor({ timeout: 30000 });
+	const input = wiki.locator(".wiki-assistant .inputbar textarea");
 	await input.waitFor();
 	await input.fill('SLOW');
-	await wiki.keyboard.press('Enter');
+	await input.press('Enter');
+	await wiki.locator('.wiki-assistant .composer-action.stop').waitFor();
+	const deadline = setTimeout(() => requested.reject(Error('Model fixture did not receive the prompt')), 15000);
+	try { await requested.promise; } finally { clearTimeout(deadline); }
 
 	let flipped = false;
 	for (let i = 0; i < 100; i++) { if ((await editable()) === 'false') { flipped = true; break; } await sleep(100); }
@@ -103,6 +108,7 @@ try {
 
 	// Once the stream settles the document becomes editable again and every
 	// gesture comes back.
+	gate.resolve();
 	for (let i = 0; i < 150; i++) { if ((await editable()) === 'true') break; await sleep(200); }
 	assert.equal(await editable(), 'true', 'the editor returns to editable after the stream');
 	await editor.locator('p').last().click();
@@ -115,9 +121,10 @@ try {
 
 	console.log('PASS table read-only interaction: no painted targets or menu while streaming, frame copy gesture kept, gestures restored after');
 } finally {
+	gate.resolve();
 	await browser?.close();
-	server?.kill('SIGTERM');
+	await stopFixtureServer(server);
+	mock.closeAllConnections();
 	mock.close();
-	await sleep(300);
-	try { rmSync(base, { recursive: true, force: true }); } catch {}
+	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

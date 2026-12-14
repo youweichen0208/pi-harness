@@ -1,5 +1,6 @@
-/** Actual Electron/OS rendering; CI runs this on macOS and Windows at 100%/125%/150%. */
+/** Native Electron rendering at 100%, plus 125% and 150% on Windows. */
 import assert from 'node:assert/strict';
+import { fixtureDataDir } from "./lib/omp-profile.mjs";
 import { testEnv } from './lib/test-env.mjs';
 import { _electron as electron } from 'playwright-core';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -23,7 +24,7 @@ const transcript = [
 let app;
 try {
 	for (const scale of process.platform === 'win32' ? [1, 1.25, 1.5] : [1]) {
-		app = await electron.launch({ ...(process.argv[2] ? { executablePath: resolve(process.argv[2]) } : {}), args: [...(process.argv[2] ? [] : ['.']), `--force-device-scale-factor=${scale}`, `--user-data-dir=${join(base, `profile-${scale}`)}`], env: { ...testEnv(), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, `data-${scale}`), PI_WEB_OMP_HOME: ompHome } });
+		app = await electron.launch({ ...(process.argv[2] ? { executablePath: resolve(process.argv[2]) } : {}), args: [...(process.argv[2] ? [] : ['.']), `--force-device-scale-factor=${scale}`, `--user-data-dir=${join(base, `profile-${scale}`)}`], env: { ...testEnv(), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: fixtureDataDir(join(base, `data-${scale}`)), PI_WEB_OMP_HOME: ompHome } });
 		let page;
 		for (let i = 0; i < 200; i++) { page = app.windows().find(p => p.url().startsWith('http://127.0.0.1:')); if (page) break; await sleep(100); }
 		assert(page, 'local app window starts'); page.setDefaultTimeout(15000);
@@ -113,8 +114,14 @@ try {
 			faces[name] = used.map(({ familyName, postScriptName, isCustomFont }) => ({ familyName, postScriptName, isCustomFont }));
 			return used;
 		};
+		// Debian resolves the generic serif fallback to Liberation Serif when
+		// Microsoft fonts are unavailable. Keep native Mac/Windows parity strict.
+		const mottoFonts = process.platform === 'linux'
+			? ['Times New Roman', 'Source Serif 4', 'Georgia', 'Liberation Serif', 'DejaVu Serif']
+			: ['Times New Roman'];
 		for (const [name, selector] of [['motto', '.welcome-motto > span:first-child'], ['mottoEmphasis', '.welcome-motto em']]) {
-			await measureFonts(name, selector, ['Times New Roman']);
+			await measureFonts(name, selector, [mottoFonts]);
+			assert.match(await page.locator(selector).evaluate(el => getComputedStyle(el).fontFamily), /^"?Times New Roman"?,/);
 			assert.equal(await page.locator(selector).evaluate(el => [getComputedStyle(el).fontStyle, getComputedStyle(el).fontWeight].join(' ')), 'italic 400');
 		}
 		const brand = page.locator('.compact-brand').getByRole('img', { name: 'pi-harness', exact: true });
@@ -148,8 +155,8 @@ try {
 		assert(fonts.some(font => /jetbrains-mono/.test(font.url) && font.status === 200));
 		conversation = true; await page.reload(); await page.locator('.msg-text', { hasText: '职责分离' }).waitFor().catch(async error => { await page.screenshot({ path: join(output, `${prefix}-failure.png`) }); writeFileSync(join(output, `${prefix}-failure.txt`), await page.locator('body').innerText()); throw error; }); await page.evaluate(() => document.fonts.ready);
 		for (const [selector, size, weight, height] of [
-			['.msg-text .md p', '16px', '400', '28px'],
-			['.msg-text h1', '24px', '600', '34px'],
+			['.msg-text .md p', '14px', '400', '22px'],
+			['.msg-text h1', '21px', '600', '30px'],
 		]) {
 			const actual = await page.locator(selector).last().evaluate(el => {
 				const { fontSize, fontWeight, lineHeight } = getComputedStyle(el);
@@ -159,7 +166,7 @@ try {
 		}
 		for (const selector of ['.msg-text p code', '.msg-text pre', '.msg-text pre code']) {
 			const style = await page.locator(selector).first().evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontFamily]);
-			assert.equal(style[0], selector.includes('pre') ? '13px' : '14px', selector);
+			assert.equal(style[0], '12.5px', selector);
 			assert.match(style[1], /JetBrains Mono.*Source Han Sans SC/, selector);
 		}
 		const rendered = await platformFonts('.msg-text h2');
@@ -169,8 +176,8 @@ try {
 			await page.evaluate(() => document.documentElement.classList.remove('pi-desktop', 'pi-desktop-win32'));
 			assert(await page.locator('.msg-text h2').evaluate(el => getComputedStyle(el).fontFamily.startsWith('Inter')), 'Windows browser uses the desktop text stack');
 			await page.evaluate(() => document.documentElement.classList.add('pi-desktop', 'pi-desktop-win32'));
-			const prose = page.locator('.msg-assistant .msg-text:not(.process-narration) .md').last();
-			assert.deepEqual(await prose.evaluate(el => { const s = getComputedStyle(el); return [s.fontSize, s.lineHeight, s.letterSpacing]; }), ['16px', '28px', 'normal']);
+			const prose = page.locator('.msg-assistant .msg-text .md').last();
+			assert.deepEqual(await prose.evaluate(el => { const s = getComputedStyle(el); return [s.fontSize, s.lineHeight, s.letterSpacing]; }), ['14px', '22px', 'normal']);
 		}
 		await page.locator('.tree-hidden-summary').click();
 		await page.locator('[data-tree-node=".ruff_cache"] .file-name').waitFor();
@@ -206,7 +213,19 @@ try {
 		assert.equal(metrics.fontSmoothing, 'antialiased');
 		assert.equal(metrics.bodySize, '14px');
 		assert.equal(metrics.width, 1440); assert.equal(metrics.height, 900); assert.equal(metrics.dpr, scale);
-		for (const selector of ['.panel-right > .panel-title > span:first-child', '.bash-group-head > span']) for (const item of await page.locator(selector).all()) assert.equal(await item.evaluate(el => getComputedStyle(el).whiteSpace), 'nowrap');
+		for (const [selector, expected] of [
+			['.right-files-pane > .panel-title > span:first-child', '文件'],
+			['.execution-head > .execution-summary > span', 'Ran commands'],
+		]) {
+			const label = page.locator(selector);
+			await label.waitFor();
+			assert.equal(await label.innerText(), expected, selector);
+			assert(await label.evaluate(el => {
+				const range = document.createRange();
+				range.selectNodeContents(el);
+				return range.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth + 1;
+			}), selector + ' fits on one line');
+		}
 		await page.mouse.move(720, 880); await page.screenshot({ path: join(output, `${prefix}-conversation.png`) });
 		const scroll = page.locator('.right-files-pane > .panel-body');
 		await scroll.waitFor();
@@ -391,4 +410,4 @@ try {
 		await app.close(); app = undefined;
 		console.log(`PASS actual ${prefix} Electron: platform, fonts, SVG icons, labels, 1440x900 screenshots`);
 	}
-} finally { await app?.close().catch(() => {}); rmSync(base, { recursive: true, force: true }); }
+} finally { await app?.close().catch(() => {}); rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }

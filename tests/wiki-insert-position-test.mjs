@@ -1,3 +1,5 @@
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 import { wikiToolbar, wikiInsert } from "./lib/wiki-toolbar.mjs";
 // Real Chromium regression for slash picker anchors after deleting the command text.
@@ -10,23 +12,23 @@ import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
 import { portUp } from './lib/port-utils.mjs';
 import { testEnv } from "./lib/test-env.mjs";
-const port = 8999, base = mkdtempSync(join(tmpdir(), 'wiki-format-editor-'));
+const port = 9385, base = mkdtempSync(join(tmpdir(), 'wiki-format-editor-'));
 writeFileSync(join(base, 'note.md'), '# Code\n\n```java\npublic class Original {}\n```\n\nInsert here.\n');
 let server, browser;
 try {
 	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
+
 	// ADR-0003: the editor lives in the detached Wiki window.
 	const popupPromise = page.context().waitForEvent('page');
 	await openKnowledge(page, base, "note.md");
 	const wiki = await popupPromise;
 	wiki.setDefaultTimeout(15000);
-	await wiki.locator('.setup-modal .modal-close').click().catch(() => {});
+
 	const editor = wiki.locator('.wiki-prose .fp-rich-document');
 	await editor.locator('pre > code').first().waitFor();
 	await wiki.waitForFunction(() => [...(CSS.highlights.get('rich-code-keyword') ?? [])].some(range => range.toString() === 'public'));
@@ -103,6 +105,6 @@ console.log('PASS toolbar positioning and insertion/save');
 
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); }
-	rmSync(base, { recursive: true, force: true });
+	await stopFixtureServer(server);
+	rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

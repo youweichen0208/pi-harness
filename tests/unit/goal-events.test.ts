@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { goalEventText, goalCompletedText, groupGoalEvents } from "../../web/src/goal-events.js";
-import { buildCollapsedGroups } from "../../web/src/collapsed-groups.js";
+import { buildTranscript } from "../../web/src/chat-transcript.js";
 import type { UiMessage } from "../../server/protocol.js";
 const event = (id: string, goal = "Goal Buddy"): UiMessage => ({ id, role: "user", content: [{ type: "text", text: `【目标已设定】\n\n${goal}\n\n请现在开始实现这个目标。` }] });
 describe("goal events", () => {
@@ -15,7 +15,9 @@ describe("goal events", () => {
 		const plain: UiMessage = { id: "p", role: "user", content: [{ type: "text", text: "【目标已设定】 just quoting" }] };
 		expect(goalEventText(plain)).toBeNull();
 		expect(groupGoalEvents([event("a"), plain, event("b")]).groups.size).toBe(2);
-		expect([...buildCollapsedGroups([plain, event("a"), plain], 3, new Set()).groupAt.keys()]).toEqual([0, 2]);
+		const history = buildTranscript([plain, event("a"), { ...plain, id: "p2" }]);
+		expect(history.turns.get("p")?.user?.id).toBe("p");
+		expect(history.turns.get("p2")?.user?.id).toBe("p2");
 	});
 	it("renders the exact completed-goal envelope as a distinct event", () => {
 		const completed: UiMessage = { id: "done", role: "user", content: [{ type: "text", text: "✅ 目标已达成并通过审查（第 2 轮）。\n\n目标：完成界面\n\n审查通过。\n\n（目标模式已解除，接下来按你的普通指令响应。）" }] };

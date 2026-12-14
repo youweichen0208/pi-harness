@@ -1,3 +1,5 @@
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 import { wikiToolbar } from "./lib/wiki-toolbar.mjs";
 // Real Chromium regression for slash aliases, heading levels and persisted selection colors.
@@ -10,23 +12,23 @@ import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
 import { portUp } from './lib/port-utils.mjs';
 import { testEnv } from "./lib/test-env.mjs";
-const port = 8999, base = mkdtempSync(join(tmpdir(), 'wiki-format-editor-'));
+const port = 9383, base = mkdtempSync(join(tmpdir(), 'wiki-format-editor-'));
 writeFileSync(join(base, 'note.md'), '# Code\n\n```java\npublic class Original {}\n```\n\nInsert here.\n');
 let server, browser;
 try {
 	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
+
 	// The knowledge-library entry opens the detached Wiki window.
 	const popupPromise = page.context().waitForEvent('page');
 	await openKnowledge(page, base, "note.md");
 	const wiki = await popupPromise;
 	wiki.setDefaultTimeout(15000);
-	await wiki.locator('.setup-modal .modal-close').click().catch(() => {});
+
 	const editor = wiki.locator('.wiki-prose .fp-rich-document');
 	await wiki.waitForFunction(() => [...(CSS.highlights.get('rich-code-keyword') ?? [])].some(range => range.toString() === 'public'));
 	const failures = [], errors = [];
@@ -75,7 +77,7 @@ try {
 	let source = readFileSync(join(base, 'note.md'), 'utf8');
 	check(source.includes('Before <mark style="background-color: #fff3a3">marked words</mark> after'), 'selected background persists to disk as mark HTML');
 	await wiki.reload();
-	await wiki.locator('.setup-modal .modal-close').click().catch(() => {});
+
 	// Wiki mode restores after reload (ADR-0003) — the popup keeps its URL
 	// client id, so the same ephemeral conversation reattaches with the document.
 	await wiki.locator('.wiki-view:not(.hidden)').waitFor();
@@ -92,6 +94,6 @@ try {
 	assert.deepEqual(failures, []);
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); }
-	rmSync(base, { recursive: true, force: true });
+	await stopFixtureServer(server);
+	rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

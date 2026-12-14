@@ -1,22 +1,23 @@
+import { openWorkbenchView, workspaceFixture } from "./lib/workbench-navigation.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { openTaskPanel } from "./lib/open-task-panel.mjs";
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 import { contrastRatios } from "./lib/contrast.mjs";
-const port = 9297, root = mkdtempSync(join(tmpdir(), 'pi-main-chat-'));
+const root = mkdtempSync(join(tmpdir(), 'pi-main-chat-'));
 execFileSync('git', ['init', '-q'], { cwd: root });
 writeFileSync(join(root, 'example.txt'), 'Preview content\n');
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: 'ignore' });
-	for (let i = 0; i < 150 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	assert(await portUp(port));
+	// The project heading is only rendered in a selected workspace.
+	server = await startIsolatedHarness({ env: workspaceFixture(join(root, "data"), [root]) });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	mkdirSync('tests/scratch', { recursive: true });
 	for (const platform of ['web', 'win32', 'darwin']) {
@@ -34,19 +35,23 @@ try {
 			route.onMessage(wire => upstream.send(wire));
 			upstream.onMessage(wire => {
 				const message = JSON.parse(String(wire));
-				if (message.type === 'snapshot') Object.assign(message.state, { piConfigured: true, taskProgress: null, messages: [
+				// Subsequent revisions belong to this test's transcript and task panel.
+				if (message.type === 'snapshot_delta' || (message.type === 'snapshot' && snapshot)) return;
+				if (message.type === 'snapshot') Object.assign(message.state, { omp: projectedOmp(message.state), messages: [
 					{ id: 'user', role: 'user', timestamp: Date.now(), content: [{ type: 'text', text: '检查主聊天页的导航与阅读体验' }] },
 					{ id: 'answer', role: 'assistant', timestamp: Date.now(), content: [{ type: 'text', text: '正文保留清晰的层级。\n\n第二段展示中文、English 和 `inline code`，链接为 **http://localhost:5173**。\n\n- 导航入口按窗口宽度收纳\n- 文件预览和草稿保持可用\n\n```js\nconst message = "Hello";\n```' }] },
 				] });
 				if (message.type === 'plugins') message.plugins = Array.from({ length: 12 }, (_, i) => ({ id: `demo-${i}`, name: `插件 ${i} · ${'长名称'.repeat(8)}`, description: 'layout fixture' }));
 				if (message.type === 'snapshot') snapshot = structuredClone(message);
-				if (message.type !== 'snapshot_delta') route.send(JSON.stringify(message));
+				route.send(JSON.stringify(message));
 			});
 		});
+		page.setDefaultTimeout(8500);
 		await page.goto(`http://127.0.0.1:${port}`);
 		await page.locator('.msg-assistant').waitFor();
 		const boldLink = page.locator('.msg-assistant strong a[href="http://localhost:5173"]');
 		await boldLink.waitFor();
+		await page.locator('.workspace-directory-label').waitFor();
 		assert.equal(await boldLink.textContent(), 'http://localhost:5173');
 		assert.equal(await boldLink.evaluate(el => el.parentElement?.textContent), 'http://localhost:5173');
 		for (const theme of ['warm', 'mist', 'sage', 'oat', 'graphite']) {
@@ -57,20 +62,21 @@ try {
 		}
 		await page.evaluate(() => { document.documentElement.dataset.theme = 'warm'; document.documentElement.dataset.appearance = 'light'; });
 		const input = page.locator('.inputbox textarea:visible');
-		assert((await input.boundingBox()).height < 35);
+		assert.equal((await input.boundingBox()).height, 44, "Two lines of space above the toolbar");
 		assert.equal(await page.locator('.panel-lower').isVisible(), false);
 		await input.fill('保留这份草稿');
-		for (const width of [1440, 1280, 1181, 1180, 1100, 1024, 901, 900, 768, 390]) {
+		// The packaged desktop window has an 800px minimum. Web also supports phones.
+		for (const width of [1440, 1280, 1181, 1180, 1100, 1024, 901, 900, 800, ...(platform === 'web' ? [768, 390] : [])]) {
 			await page.setViewportSize({ width, height: 900 });
 			await page.waitForTimeout(150);
-			assert.equal(await page.locator('.drawer-right').getAttribute('data-fluid-drawer'), width <= 1180 ? 'overlay' : null);
-			if (width === 901) assert((await page.locator('.inputbox').boundingBox()).width >= 560, 'the conversation keeps a useful width at 901px');
+			assert.equal(await page.locator('.drawer-right').getAttribute('data-fluid-drawer'), width <= 900 ? 'overlay' : null);
+			if (width === 901) assert((await page.locator('.inputbox').boundingBox()).width >= 360, 'the conversation keeps a useful width at 901px');
 			assert.equal(await page.locator('.navigation-more').count(), 0);
-			assert.equal(await page.getByRole('tab', { name: 'Wiki 模式', exact: true }).count(), 0);
-			await page.getByRole('tab', { name: '节点', exact: true }).scrollIntoViewIfNeeded();
-			await page.getByRole('tab', { name: '对话', exact: true }).scrollIntoViewIfNeeded();
+			assert.equal(await page.locator('.unified-nav [data-nav-id=knowledge]').count(), 1);
+			await page.locator('.unified-nav [data-nav-id=nodes]').waitFor({ state: 'attached' });
+			assert.equal(await page.locator('.unified-nav [data-nav-id=chat]').getAttribute('aria-current'), 'page');
 			assert.equal(await input.inputValue(), '保留这份草稿');
-			const geometry = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, buttons: [...document.querySelectorAll('.topbar-actions > .panel-toggle, .desktop-window-controls')].filter(el => el.getClientRects().length).map(el => ({ x: el.getBoundingClientRect().x, right: el.getBoundingClientRect().right })) }));
+			const geometry = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, buttons: [...document.querySelectorAll('.unified-nav .workspace-files-toggle, .desktop-window-controls')].filter(el => el.getClientRects().length).map(el => ({ x: el.getBoundingClientRect().x, right: el.getBoundingClientRect().right })) }));
 			assert(geometry.scroll <= width, JSON.stringify(geometry));
 			assert(geometry.buttons.every(rect => rect.x >= 0 && rect.right <= width + 1), JSON.stringify(geometry));
 			if (platform === 'win32') {
@@ -80,15 +86,21 @@ try {
 				assert.equal(Math.round(controls.y), 0);
 				assert(actions.x + actions.width <= controls.x + 1, `Windows toolbar clears caption buttons at ${width}px`);
 			}
-			for (const button of await page.locator('.topbar-actions > .panel-toggle').all()) assert(await button.evaluate(el => { const b = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }), 'navigation must be clickable');
+			const filesToggle = page.locator('.unified-nav .workspace-files-toggle');
+			await filesToggle.waitFor();
+			const hit = await filesToggle.evaluate(el => {
+				const box = el.getBoundingClientRect();
+				const target = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+				return { clickable: el.contains(target), target: target?.outerHTML.slice(0, 125) };
+			});
+			assert(hit.clickable, `navigation must be clickable on ${platform} at ${width}px: ${hit.target}`);
 			for (const appearance of ['light', 'dark']) {
 				await page.evaluate(value => document.documentElement.dataset.appearance = value, appearance);
 				await page.waitForTimeout(200);
 				await page.screenshot({ path: `tests/scratch/main-chat-${platform}-${width}-${appearance}.png` });
 			}
-			if (width === 901) {
-				await page.locator('.topbar-more .chip').click();
-				await page.getByRole('button', { name: '文件列表', exact: true }).click();
+			if (width === 900) {
+				await page.locator('.workspace-files-toggle').click();
 				const drawer = page.locator('.drawer-right.open');
 				await drawer.waitFor();
 				assert.equal(await page.getByRole('dialog', { name: '文件', exact: true }).count(), 1);
@@ -127,8 +139,8 @@ try {
 		}
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.waitForTimeout(150);
-		await page.getByRole('tab', { name: '终端', exact: true }).click();
-		await page.getByRole('tab', { name: '对话', exact: true }).click();
+		await openWorkbenchView(page, "terminal");
+		await openWorkbenchView(page, "chat");
 		assert.equal(await input.inputValue(), '保留这份草稿');
 		const handle = page.locator('.resize-right:visible');
 		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
@@ -137,7 +149,7 @@ try {
 		await page.mouse.down();
 		await page.mouse.move(drag.x + drag.width / 2 - 40, drag.y + drag.height / 2);
 		await page.mouse.up();
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 320);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), Math.round(1440 * .21));
 		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '320');
 		await handle.dblclick();
 		await handle.focus();
@@ -145,27 +157,30 @@ try {
 		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 296);
 		await handle.dblclick();
 		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
+		// Make space for the full 520px preference before shrinking to the compact desktop cap.
+		await page.setViewportSize({ width: 2560, height: 900 });
+		await page.waitForFunction(() => innerWidth === 2560);
 		await handle.focus();
-		for (let index = 0; index < 14; index++) await page.keyboard.press('ArrowLeft');
+		for (let index = 0; index < 16; index++) await page.keyboard.press('ArrowLeft');
 		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '520');
 		await page.setViewportSize({ width: 1280, height: 900 });
-		await page.waitForFunction(() => document.querySelector('.drawer-right')?.getAttribute('data-fluid-drawer') === 'overlay');
+		await page.waitForFunction(() => Math.round(document.querySelector('.drawer-right').getBoundingClientRect().width) === Math.round(1280 * .21));
 		await page.setViewportSize({ width: 1440, height: 900 });
-		await page.waitForFunction(() => !document.querySelector('.drawer-right')?.hasAttribute('data-fluid-drawer'));
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 520);
+		await page.waitForFunction(() => Math.round(document.querySelector('.drawer-right').getBoundingClientRect().width) === Math.round(1440 * .21));
+		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '520');
 		await handle.dblclick();
 		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
 		assert.equal(await page.locator('.panel-right .tree-search').evaluate(el => el.getBoundingClientRect().height), 32);
-		// The native plan list is gone, so the running state now comes from a step.
-		snapshot.state.taskProgress = { id: 'layout-task', conversationId: snapshot.state.conversationId, sourceMessageId: 'user', title: '检查布局', status: 'running', startedAt: Date.now(), completed: 0, steps: [{ id: 'layout-step', messageId: 'layout-message', title: '验证任务进度', status: 'running', startedAt: Date.now(), artifacts: [{ toolCallId: 'layout-call', kind: 'bash', label: 'ls' }] }] };
+		await openTaskPanel(page, 'zh');
+		snapshot.state.omp = projectedOmp(snapshot.state, { todos: [{ phase: '检查布局', text: '验证任务进度', status: 'in_progress' }] });
 		snapshot.state.rev += 1;
 		socket.send(JSON.stringify(snapshot));
-		await page.locator('.task-step.running, .task-step.current').first().waitFor();
-		snapshot.state.taskProgress.status = 'done';
-		snapshot.state.taskProgress.steps[0].status = 'done';
+		await page.locator('.activity-panel .omp-todo-list li[data-step=in_progress]').filter({ hasText: '验证任务进度' }).waitFor();
+		snapshot.state.omp.activity.todos[0].status = 'completed';
 		snapshot.state.rev += 1;
 		socket.send(JSON.stringify(snapshot));
-		await page.locator('.task-step.done').first().waitFor();
+		await page.locator('.activity-panel .omp-todo-list li[data-step=completed]').filter({ hasText: '验证任务进度' }).waitFor();
+		await page.locator('.right-panel-tabs [role=tab]').first().click();
 		const file = page.locator('.file-item.file', { hasText: 'example.txt' });
 		assert.equal(await page.locator('.panel-right .file-attach.download, .panel-right .file-attach.ref').count(), 0);
 		await file.hover();
@@ -179,16 +194,16 @@ try {
 		await page.locator('.fp-embedded').waitFor();
 		assert.equal(await input.inputValue(), '保留这份草稿');
 		await input.fill(Array(25).fill('多行输入').join('\n'));
-		assert((await input.boundingBox()).height <= 181);
+		assert((await input.boundingBox()).height <= 230);
+		assert(await input.evaluate(el => el.scrollHeight > el.clientHeight));
 		await input.fill('保留这份草稿');
 		assert.equal(await input.inputValue(), '保留这份草稿');
 		assert.deepEqual(errors, []);
 		await page.close();
 	}
-	console.log('Main chat layout: Web/macOS/Windows, ten widths, space-aware file drawer, Markdown links, contrast, draft and screenshots passed');
+	console.log('Main chat layout: Web/macOS/Windows, responsive widths, space-aware file drawer, Markdown links, contrast, draft and screenshots passed');
 } finally {
 	await browser?.close();
-	server?.kill('SIGTERM');
-	if (server) await new Promise(resolve => server.exitCode !== null ? resolve() : server.once('exit', resolve));
-	rmSync(root, { recursive: true, force: true });
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 }

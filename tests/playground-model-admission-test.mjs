@@ -7,7 +7,7 @@ const cache = process.env.HARNESS_TEST_OMP_CACHE ?? process.env.PI_WEB_OMP_CACHE
 scrubHostEnv();
 process.env.PI_WEB_OMP_CACHE_DIR = cache;
 const root = mkdtempSync(join(tmpdir(), 'pg-model-admission-'));
-process.env.PI_CODING_AGENT_DIR = join(root, 'agent');
+process.env.PI_WEB_OMP_HOME = join(root, 'agent');
 process.env.CLAUDE_CONFIG_DIR = join(root, 'claude');
 const { PlaygroundChat } = await import('../dist/server/playground-chat.js');
 let chat;
@@ -19,7 +19,7 @@ try {
 	await chat.handle('test', { action: 'open', requestId: 'open' }, reply);
 	assert.ok(state, JSON.stringify(events));
 	await chat.handle('test', { action: 'send', requestId: 'hello', conversationId: state.id, text: 'hello', context: { code: '', parameters: '', output: '', partial: false, stale: false, truncated: false } }, reply);
-	assert.equal(events.find(e => e.type === 'playground_chat_error')?.error, 'Error: pgChatModelUnavailable');
+	assert.equal(events.find(e => e.type === 'playground_chat_error')?.error, 'Error: pgChatModelUnavailable', 'empty profile must not admit a model: ' + JSON.stringify({ models: state.models, model: state.model, error: state.error, events: events.map(e => e.type === 'playground_chat_state' ? { type: e.type, models: e.state.models, model: e.state.model } : e) }));
 	assert.equal(state.model, undefined);
 	await chat.close();
 	mkdirSync(process.env.CLAUDE_CONFIG_DIR);

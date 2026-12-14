@@ -1,3 +1,5 @@
+import { profileEnv } from "./lib/omp-profile.mjs";
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -8,20 +10,14 @@ import { CHROME_PATH } from './lib/chrome.mjs';
 import { testEnv } from './lib/test-env.mjs';
 import { portUp } from './lib/port-utils.mjs';
 const root = mkdtempSync(join(tmpdir(), 'node-simple-')), port = 9471;
-const agentDir = join(root, "agent");
-mkdirSync(agentDir);
-writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { fixture: {
-	api: "openai-completions", baseUrl: "http://127.0.0.1:1", apiKey: "fixture",
-	models: [{ id: "fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
-} } }));
-writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture" }));
+
 let server, browser;
 try {
 	assert.equal(await portUp(port), false);
 	writeFileSync(join(root, 'config'), 'Host demo\n HostName example.invalid\n User tester\n');
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), HOME: root, USERPROFILE: root, PORT: String(port), PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), HOME: root, USERPROFILE: root, PORT: String(port), PI_WEB_CWD: root, ...profileEnv(join(root, "data"), { entries: ["chat", "ssh"] }) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator('[data-nav-id=nodes]').waitFor();
@@ -107,6 +103,6 @@ try {
 	console.log('PASS four entry points, SSH config import, Xshell form, collapsed settings and narrow layout');
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); }
+	await stopFixtureServer(server);
 	rmSync(root, { recursive: true, force: true });
 }

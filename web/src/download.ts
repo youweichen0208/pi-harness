@@ -1,4 +1,4 @@
-import { getClientId } from "./use-chat";
+import { getClientId } from "./client-id";
 import { withToken } from "./auth-token";
 
 // showSaveFilePicker is missing from this TS version's DOM lib; the handle

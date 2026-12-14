@@ -169,7 +169,7 @@ const EXT_LANG: Record<string, string> = {
 /** hljs language for a file path by extension, or null when unrecognized. */
 export function langFromPath(path: string): string | null {
 	const ext = path.split(/[\\/]/).pop()?.split(".").pop()?.toLowerCase();
-	return (ext && EXT_LANG[ext]) || null;
+	return ext && Object.hasOwn(EXT_LANG, ext) ? EXT_LANG[ext] : null;
 }
 
 /**

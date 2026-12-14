@@ -1,3 +1,6 @@
+import { ComposerAttachments } from "./ComposerAttachments";
+import { ComposerQueue } from "./ComposerQueue";
+import { useComposerChoices } from "./ComposerChoices";
 import { RemoteNodePicker } from "./RemoteNodePicker";
 import { OmpComposerTools } from "./OmpComposerTools";
 import { copyText } from "../clipboard";
@@ -5,17 +8,16 @@ import { getClientId } from "../use-chat";
 import type { WikiCoordinator } from "../wiki-coordinator";
 import { UiIcon } from "./UiIcon";
 import { appendChatReference, takeChatReference, type ChatReferenceRequest } from "../chat-reference";
-import { queuedMessagePreview } from "../skill-block";
 import { TreeDraftRestore } from "./TreeDraftRestore";
 import { useExtensionEditor } from "../extension-editor";
-import { useComposerAppend, useComposerModelSettings } from "../composer-text";
+import { exceedsOmpHistoryLimit, useComposerAppend, useComposerModelSettings } from "../composer-text";
 import type { MutableRefObject, ReactNode } from "react";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "../current-file";
 import { mergeCurrentFile } from "../current-file";
 import { randomUuid } from "../uuid";
-import { memo, useCallback, useId, useLayoutEffect, useEffect, useRef, useState } from "react";
-import { FiAlertCircle, FiInfo, FiCornerUpLeft, FiPlus, FiPaperclip, FiArrowUp } from "react-icons/fi";
-import type { ClientMessage, WikiProjectReference, PromptAttachment, ServerMessage, ModelInfo, OmpUsageLimit, SlashCommandInfo, UiMessage, UiState } from "../types";
+import { memo, useCallback, useId, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import { FiAlertCircle, FiInfo, FiPlus, FiArrowUp, FiX } from "react-icons/fi";
+import type { ClientMessage, WikiProjectReference, PromptAttachment, ServerMessage, ModelInfo, OmpUsageLimit, SlashCommandInfo, UiState } from "../types";
 import { useT, useI18n } from "../i18n";
 import { isRasterImage } from "../image-paste";
 
@@ -24,11 +26,11 @@ import { UsagePopover } from "./UsagePopover";
 import { acceptRecommended, useQuestionAnswers } from "../question-answers";
 import { composeAnswers, isAnswered } from "../question-cards";
 
-/** Props are deliberately NARROW (no whole-ChatState object): every field is
- *  stable while tokens stream in (the messages ARRAY reference is kept stable
- *  by the server when the persisted set is unchanged), so the shallow-compared
- *  memo() below skips this input bar on every text delta. */
-interface ChatInputProps {
+/** Narrow props let this memoized composer skip streaming text deltas. */
+export interface ChatInputProps {
+	continueShortcuts?: string;
+	bashRunning?: boolean;
+	ompReady?: boolean;
 	desktopAudio?: boolean;
 	webRtcAudio?: boolean;
 	tokensPerSecond?: number | null;
@@ -62,14 +64,14 @@ interface ChatInputProps {
 	workingStatus?: ReactNode;
 	streaming: boolean;
 	silentActivity?: "model" | "tool" | null;
-	/** Persisted messages (stable reference while unchanged) — used by /copy. */
-	messages: UiMessage[];
 	slashCommands: SlashCommandInfo[];
 	/** Forwarded to ModelPicker (all fields stable while streaming). */
 	modelState: {
 		conversationId: string;
 		runSettings?: UiState["runSettings"];
 		thinkingStatus?: UiState["thinkingStatus"];
+		thinkingLevel: UiState["thinkingLevel"];
+		availableThinkingLevels: UiState["availableThinkingLevels"];
 		model: UiState["model"];
 		routedModel?: UiState["routedModel"];
 		wiki?: UiState["wiki"];
@@ -120,13 +122,12 @@ interface ChatInputProps {
 }
 
 export const ChatInput = memo(function ChatInput({
-	remoteNode, desktopAudio, webRtcAudio, tokensPerSecond, usageLimit, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
+	remoteNode, continueShortcuts, bashRunning, ompReady, desktopAudio, webRtcAudio, tokensPerSecond, usageLimit, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
 	stats,
 	ready, promptResult, verifying, pendingCount = 0, queue, workingStatus,
 	streaming,
 	silentActivity,
-	messages,
 	slashCommands,
 	modelState,
 	models,
@@ -163,13 +164,9 @@ export const ChatInput = memo(function ChatInput({
 	}, [receiptWarning]);
 	const mounted = useRef(true);
 	const [submissionEpoch, setSubmissionEpoch] = useState(0);
-	const pendingSubmit = useRef<{ id: string; sessionId?: string; conversation: string; text: string; queued: boolean; newSessionCommand?: boolean; attachments: ChatInputProps["attachments"] } | null>(null);
+	const pendingSubmit = useRef<{ id: string; sessionId?: string; conversation: string; text: string; queued: boolean; attachments: ChatInputProps["attachments"] } | null>(null);
 
 	const { locale } = useI18n();
-	const slashDesc = (c: SlashCommandInfo) =>
-		locale === "en" && c.descriptionEn ? c.descriptionEn : (c.description ?? "");
-	const slashHint = (c: SlashCommandInfo) =>
-		locale === "en" && c.argumentHintEn ? c.argumentHintEn : (c.argumentHint ?? "");
 	const drafts = useRef(new Map<string, string>());
 	const draftKey = useRef(activeConversationId);
 	const [text, setText] = useState(() => { try { return draftStorageKey ? sessionStorage.getItem(draftStorageKey) ?? "" : ""; } catch { return ""; } });
@@ -177,20 +174,14 @@ export const ChatInput = memo(function ChatInput({
 		if (!draftStorageKey) return;
 		try { if (text) sessionStorage.setItem(draftStorageKey, text); else sessionStorage.removeItem(draftStorageKey); } catch { /* Optional draft persistence. */ }
 	}, [text, draftStorageKey]);
-	const [queueOpen, setQueueOpen] = useState(false);
-	useEffect(() => { setQueueOpen(false); }, [activeConversationId, streaming]);
 	const recallQueue = () => send({ type: "recall_queue", conversationId: activeConversationId, requestId: randomUuid() });
-	const removeQueued = (item: { text: string; steer: boolean }) => send({ type: "remove_queued_message", conversationId: activeConversationId, message: item.text, queue: item.steer ? "steering" : "followUp" });
-	const promoteQueued = (text: string) => send({ type: "promote_queued_message", conversationId: activeConversationId, message: text });
-	const deliverQueueNow = () => send({ type: "abort_and_deliver_queue", conversationId: activeConversationId });
 	const stop = () => {
 		const accepted = send({ type: "abort" });
 		if (!connected) onNotice(accepted ? "warning" : "error", t(accepted ? "stopQueuedAfterReconnect" : "stopUnavailable"));
 	};
-	const queued = queue ? [...queue.steering.map(text => ({ text, steer: true })), ...queue.followUp.map(text => ({ text, steer: false }))] : [];
 
 	useLayoutEffect(() => {
-		// Wiki inputs are keyed by stable SDK session ID; runtime IDs may change
+		// Wiki inputs are keyed by stable OMP session ID; runtime IDs may change
 		// while reopening that same session. Keep the persisted draft intact.
 		if (draftStorageKey) { draftKey.current = activeConversationId; return; }
 		if (draftKey.current !== activeConversationId) {
@@ -218,20 +209,12 @@ export const ChatInput = memo(function ChatInput({
 			return;
 		}
 		if (pending.sessionId !== sessionId) {
-			// /new replaces the native session before its success receipt arrives.
-			// Only a command sent by this mounted composer can consume that draft;
-			// restored receipts must never clear input belonging to another session.
-			if (pending.newSessionCommand && promptResult.commandExecuted &&
-				promptResult.sessionId === pending.sessionId && pending.conversation === activeConversationId) {
-				setText(value => value === pending.text ? "" : value);
-				return;
-			}
 			setReceiptWarning("acceptedElsewhere"); return;
 		}
 		if (promptResult.attachmentsConsumed !== false) onSent(pending.conversation, pending.attachments);
 		if (pending.conversation === activeConversationId && pending.sessionId === sessionId) {
 			setText((value) => value === pending.text ? "" : value);
-			if (!pending.queued && !promptResult.commandExecuted && pending.text.trim() !== "/reload") setPendingEcho(activeConversationId, pending.text.trim());
+			if (!pending.queued && !promptResult.commandExecuted) setPendingEcho(activeConversationId, pending.text.trim());
 		} else {
 			if (drafts.current.get(pending.conversation) === pending.text) drafts.current.delete(pending.conversation);
 		}
@@ -241,7 +224,7 @@ export const ChatInput = memo(function ChatInput({
 			try {
 				const saved = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null");
 				if (saved && typeof saved.id === "string" && typeof saved.text === "string" && typeof saved.conversation === "string") {
-					pendingSubmit.current = { ...saved, newSessionCommand: false, attachments: [] };
+					pendingSubmit.current = { ...saved, attachments: [] };
 					setText(value => value || saved.text);
 				}
 			} catch { /* Invalid browser metadata does not permit replay. */ }
@@ -262,17 +245,13 @@ export const ChatInput = memo(function ChatInput({
 	}, [ready, pendingKey, send, submissionEpoch]);
 	useEffect(() => { mounted.current = true; return () => { mounted.current = false; sendLease.current?.release(); }; }, []);
 	const [dragOver, setDragOver] = useState(false);
-	/** Slash-command picker: non-null while open (filtered by the current input). */
-	const [completions, setCompletions] = useState<SlashCommandInfo[] | null>(
-		null,
-	);
-	const [completionIndex, setCompletionIndex] = useState(0);
-	/** /help modal — shows the full command catalog. */
-	const [showHelp, setShowHelp] = useState(false);
-	/** Width captured from the input box when /help opens — the modal overlays
-	 *  the whole viewport, so it must measure the chat column to match. */
-	const [helpWidth, setHelpWidth] = useState<number | undefined>(undefined);
 	const shortcutId = useId();
+	const ordinaryChat = wikiReferences === undefined && !modelState?.wiki;
+	const [mode, setMode] = useState<"draft" | "chat">("chat");
+	const draftMode = ordinaryChat && mode === "draft";
+	const draftHint = t("composerDraftShortcutHint", { keys: document.documentElement.dataset.platform === "darwin" ? "⌘+Enter" : "Ctrl+Enter" });
+	const shortcutHint = draftMode ? draftHint : t("composerShortcutHint");
+	const draftCount = useMemo(() => draftMode ? Array.from(text).length.toLocaleString(locale) : "", [draftMode, text, locale]);
 	const taRef = useRef<HTMLTextAreaElement>(null);
 	const consumedReferences = useRef(new Set<string>());
 	useEffect(() => {
@@ -286,87 +265,47 @@ export const ChatInput = memo(function ChatInput({
 		return () => cancelAnimationFrame(frame);
 	}, [referenceRequest, cwd, activeConversationId]);
 	const fileInputRef = useRef<HTMLInputElement>(null);
-	const menuRef = useRef<HTMLDivElement>(null);
 
-	const SOURCE_LABEL: Record<SlashCommandInfo["source"], string> = {
-		builtin: t("slashBuiltin"),
-		extension: t("slashExtension"),
-		prompt: t("slashPrompt"),
-		skill: t("slashSkill"),
-		plugin: t("slashPlugin"),
-	};
-
-	/** Recompute the command picker from the current input text. */
-	const updateCompletions = (value: string) => {
-		// Match the RAW value (no trim): a trailing space must close the picker
-		// so Enter right after it submits instead of completing the command.
-		const m = value.match(/^\/([^\s]*)$/);
-		if (m && ready) {
-			const prefix = m[1].toLowerCase();
-			const matches = slashCommands.filter((c) => {
-				const name = c.name.toLowerCase();
-				if (name.startsWith(prefix)) return true;
-				// Namespaced commands ("skill:wayfinder", "prompt:foo") should also
-				// match on the part after the colon, so "/wa" finds "/skill:wayfinder"
-				// instead of requiring the "skill:" prefix to be typed out first.
-				const colon = name.indexOf(":");
-				return colon >= 0 && name.slice(colon + 1).startsWith(prefix);
-			});
-			setCompletions(matches.length > 0 ? matches : null);
-			setCompletionIndex(0);
-		} else {
-			setCompletions(null);
-		}
-	};
-
-	// Keep the highlighted command visible while navigating with the keyboard
-	// (the picker scrolls; arrow keys must not leave the selection off-screen —
-	// same behavior as the FooterBar path completions).
+	// Let React commit the textarea value, then place the caret in the
+	// same commit. Waiting for a frame can undo a newer selection.
+	const pendingCaret = useRef<{ value: string; position: number }>();
+	const insertDraft = useCallback((value: string, start?: number, end?: number) => {
+		const input = taRef.current;
+		if (!input) return;
+		const from = start ?? input.selectionStart;
+		const next = input.value.slice(0, from) + value + input.value.slice(end ?? input.selectionEnd);
+		const position = from + value.length;
+		input.focus({ preventScroll: true });
+		if (input.value === next) { input.setSelectionRange(position, position); return; }
+		pendingCaret.current = { value: next, position };
+		setText(next);
+	}, []);
+	useLayoutEffect(() => {
+		const caret = pendingCaret.current;
+		pendingCaret.current = undefined;
+		if (caret?.value === text) taRef.current?.setSelectionRange(caret.position, caret.position);
+	}, [text]);
+	const picker = useComposerChoices({
+		active: ready && active, conversationId: activeConversationId, text, insertDraft, send, input: taRef, slashCommands,
+		roles: ordinaryChat && !!ompReady,
+	});
+	// Fetch from the active native session. Visible history may be paged or truncated.
+	const copyRequest = useRef<string | null>(null);
+	useEffect(() => () => { copyRequest.current = null; }, [activeConversationId, sessionId, ready, active]);
 	useEffect(() => {
-		const el = menuRef.current?.querySelector(".slash-item.active");
-		el?.scrollIntoView({ block: "nearest" });
-	}, [completionIndex, completions]);
-
-	/** Insert the highlighted command into the input (" /cmd " + rest). */
-	const acceptCompletion = (cmd?: SlashCommandInfo) => {
-		const list = completions ?? [];
-		const pick =
-			cmd ?? list[completionIndex % Math.max(list.length, 1)];
-		if (!pick) {
-			setCompletions(null);
-			return;
-		}
-		// Replace the current "/prefix" token with the completed command. The
-		// trailing space closes the picker and lets the user type args right away.
-		const m = text.match(/^\/([^\s]*)([\s\S]*)$/);
-		const rest = m ? m[2] : "";
-		setText(`/${pick.name} ${rest}`);
-		setCompletions(null);
-		taRef.current?.focus();
-	};
-
-	const copyLastAssistant = async () => {
-		const msgs = messages;
-		const last = [...msgs].reverse().find(
-			(m) =>
-				m.role === "assistant" &&
-				m.content.some((b) => b.type === "text" && (b as { text?: string }).text),
-		);
-		const textToCopy = last
-			?.content.filter((b) => b.type === "text")
-			.map((b) => (b as { text: string }).text)
-			.join("\n");
-		if (!textToCopy) {
-			onNotice("warning", t("slashCopyEmpty"));
-			return;
-		}
-		try {
-			await copyText(textToCopy, taRef.current?.ownerDocument ?? document);
-			onNotice("info", t("slashCopied"));
-		} catch {
-			onNotice("error", t("slashCopyFailed"));
-		}
-	};
+		const receive = (event: Event) => {
+			const reply = (event as CustomEvent<Extract<ServerMessage, { type: "omp_last_assistant_result" }>>).detail;
+			if (!copyRequest.current || reply?.requestId !== copyRequest.current || reply.conversationId !== activeConversationId) return;
+			copyRequest.current = null;
+			if (!reply.text) { onNotice("warning", t("slashCopyEmpty")); return; }
+			void copyText(reply.text, taRef.current?.ownerDocument ?? document).then(
+				() => onNotice("info", t("slashCopied")),
+				() => onNotice("error", t("slashCopyFailed")),
+			);
+		};
+		window.addEventListener("omp_last_assistant_result", receive);
+		return () => window.removeEventListener("omp_last_assistant_result", receive);
+	}, [activeConversationId, onNotice, t]);
 
 	const handleFiles = (files: FileList | File[] | null) => {
 		if (!files || files.length === 0) {
@@ -403,22 +342,10 @@ export const ChatInput = memo(function ChatInput({
 			} else if (item.type === "text/plain") parts.push(data.getData("text/plain"));
 		}
 		if (!data.items.length) parts.push(...Array.from(data.files, mark));
-		input.setRangeText(parts.join(" "), input.selectionStart, input.selectionEnd, "end");
-		setText(input.value);
+		insertDraft(parts.join(" "));
 	};
 
 	const connected = ready;
-
-	// Re-open the picker when the command catalog arrives late — the user may
-	// have typed "/" before the server pushed slash_commands (cold start).
-	const lastTextRef = useRef(text);
-	useEffect(() => {
-		lastTextRef.current = text;
-	}, [text]);
-	useEffect(() => {
-		updateCompletions(lastTextRef.current);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [slashCommands]);
 
 	// Fill the input from the welcome-page example cards.
 	useEffect(() => {
@@ -431,26 +358,16 @@ export const ChatInput = memo(function ChatInput({
 		return () => window.removeEventListener("pi-web:fill", onFill);
 	}, []);
 
-	// Esc closes the /help modal.
-	useEffect(() => {
-		if (!showHelp) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") { e.preventDefault(); setShowHelp(false); }
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [showHelp]);
-
 	// Older browsers need a measurement fallback before paint. Chromium sizes the field in CSS.
 	useLayoutEffect(() => {
 		if (CSS.supports("field-sizing", "content")) return;
 		const ta = taRef.current;
 		if (!ta) return;
-		ta.style.height = "auto"; // natural height first, then clamp
-		const capped = ta.scrollHeight > 180;
-		ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`;
-		ta.style.overflowY = capped ? "auto" : "hidden";
-	}, [text]);
+		ta.style.height = "auto";
+		// Both modes use their CSS min/max heights, including after a resize.
+		ta.style.height = `${ta.scrollHeight}px`;
+		ta.style.overflowY = "auto";
+	}, [text, draftMode]);
 
 	// 4a: the newest reply's question cards are answered from here.
 	const questionState = useQuestionAnswers();
@@ -466,40 +383,43 @@ export const ChatInput = memo(function ChatInput({
 	const answeredCount = choices.filter(question => isAnswered(question, questionState.answers, questionState.custom)).length;
 	const unanswered = choices.filter(question => !isAnswered(question, questionState.answers, questionState.custom)).map(question => question.id);
 	const modelUnavailable = isCurrentModelUnavailable(modelState?.model ?? null, models, modelsLoading);
-	const submit = (queue = false, override?: string) => {
+	// Only an exact configured operator input may resume. Letters remain
+	// ordinary answers while a question is active. Attachments always go through
+	// the regular composer, never into a continuation.
+	const shortcut = !modelState?.wiki && text.length === 1 && !!continueShortcuts?.includes(text)
+		&& !(answering && text === "c") && !autoFile && !attachments.length;
+	const submit = (queue = false, override?: string, replace = false) => {
+		if (bashRunning) return;
+		const operation = replace ? "abort_and_prompt" : shortcut && !queue && override === undefined ? "resume" : undefined;
 		if (verifying) { onNotice("info", t("treeVerifying")); return; }
 		const trimmed = (override ?? text).trim();
-		const extensionCommand = slashCommands.some(c => c.source === "extension" && c.name === trimmed.slice(1).split(" ", 1)[0]) && trimmed.startsWith("/");
+		const slash = /^\/([^\s]+)/u.exec(trimmed)?.[1];
+		const command = slash ? slashCommands.find(c => c.name === slash)
+			?? slashCommands.find(c => c.source === "builtin" && slash.startsWith(c.name + ":")) : undefined;
+		const retainFiles = !modelState?.wiki && (command?.source === "extension" || command?.source === "builtin"
+			|| !command && /^\/(?:btw|tree|fork)(?:\s|$)/.test(trimmed));
 		const hasRawAttach = attachments.some((a) => a.imageData || a.fileData);
 		if (attachments.some(a => a.pasteState) || pendingSubmit.current || !connected || (!trimmed && !hasRawAttach)) return;
-		// Client-side slash commands (never sent to the server).
-		if (trimmed === "/help") {
-			// Match the modal width to the input box (the backdrop spans the full
-			// viewport, so the CSS max-width would be wider than the chat column).
-			const box = taRef.current?.closest(".inputbox")?.getBoundingClientRect();
-			setHelpWidth(box?.width);
-			setShowHelp(true);
+		// An OMP command or alias always takes precedence.
+		if (!command && trimmed === "/help") {
+			picker.showHelp();
 			setText("");
 			taRef.current?.focus();
 			return;
 		}
-		if (trimmed === "/copy") {
+		if (!command && trimmed === "/copy") {
+			const requestId = randomUuid();
+			copyRequest.current = requestId;
+			if (!send({ type: "omp_last_assistant", conversationId: activeConversationId, requestId })) {
+				copyRequest.current = null;
+				onNotice("error", t("slashCopyFailed"));
+				return;
+			}
 			setText("");
 			taRef.current?.focus();
-			void copyLastAssistant();
 			return;
 		}
-		if (modelUnavailable) {
-			onNotice("error", t("modelUnavailableSelectAnother"));
-			return;
-		}
-		// While the agent is streaming, the server queues this prompt as a
-		// steering message (delivered as soon as the current assistant turn
-		// settles, skipping remaining tool calls — the pi CLI Enter semantic)
-		// and the agent immediately responds to it — see AgentService.prompt()
-		// in agent-service.ts. Follow-up delivery passes queue=true,
-		// which the server delivers as followUp instead — the prompt is sent
-		// only after the WHOLE run finishes ("AI 生成结束才发送").
+		// Enter steers and Alt+Enter follows up. Replacement requires an explicit click.
 		const selectedProject = wikiProject;
 		const selectedReferences = wikiReferences ? [...wikiReferences] : [];
 		const deliverPrompt = () => {
@@ -523,7 +443,7 @@ export const ChatInput = memo(function ChatInput({
 			for (const path of selectedReferences) if (!outgoing.some(item => item.path === path && item.mode !== "lines")) outgoing.push({ path, name: path.split("/").at(-1) || path, mode: "reference" });
 			// 当前文件 chip：发送时才取编辑器快照（含未保存修改），并取代同路径的
 			// 整文件附件 — chip 始终只指向当前打开的文件，不随历史累积。
-			if (autoFile && !extensionCommand) {
+			if (autoFile && !retainFiles) {
 				const snapshot = contextReader.current?.(autoFile.id);
 				if (!snapshot?.editorSnapshot || snapshot.path !== autoFile.path || snapshot.editorSnapshot.cwd !== autoFile.cwd) {
 					onNotice("error", t("currentFileUnavailable"));
@@ -544,8 +464,8 @@ export const ChatInput = memo(function ChatInput({
 			if (!/^[\/!]/.test(trimmed)) {
 				if (selectedProject) promptText += "\n\n" + t("wikiProjectPrompt", { workspace: selectedProject.workspaceName, path: JSON.stringify(selectedProject.path) });
 			}
-			if (send({ type: "prompt", wikiProject: selectedProject ? { workspaceId: selectedProject.workspaceId, path: selectedProject.path } : undefined, target: sessionId ? { cwd, conversationId: activeConversationId, sessionId } : undefined, text: promptText, queue, requestId, attachments: outgoing })) {
-				pendingSubmit.current = { id: requestId, sessionId, conversation: activeConversationId, text, queued: streaming, newSessionCommand: /^\/new(?:\s|$)/.test(trimmed), attachments };
+			if (send({ type: "prompt", operation, wikiProject: selectedProject ? { workspaceId: selectedProject.workspaceId, path: selectedProject.path } : undefined, target: sessionId ? { cwd, conversationId: activeConversationId, sessionId } : undefined, text: promptText, queue, requestId, attachments: outgoing })) {
+				pendingSubmit.current = { id: requestId, sessionId, conversation: activeConversationId, text, queued: streaming, attachments };
 				try { sessionStorage.setItem(pendingKey, JSON.stringify({ id: requestId, sessionId, conversation: activeConversationId, text, queued: streaming })); } catch { /* Live connection still tracks the receipt. */ }
 				setSubmissionEpoch(value => value + 1);
 				setReceiptWarning(null);
@@ -563,7 +483,7 @@ export const ChatInput = memo(function ChatInput({
 		// 发送即保存：携带当前文件且草稿未保存时，先落盘再发送（磁盘 == 快照 ==
 		// 模型的工作基准）。落盘冲突/失败由编辑器的冲突 UI 呈现且不回调 —
 		// 本次发送被挡住，输入内容保留；保存中无法启动同样阻止。
-		if (autoFile && !extensionCommand) {
+		if (autoFile && !retainFiles) {
 			const preview = contextReader.current?.(autoFile.id);
 			// 尺寸预检放在落盘之前：发不出去的快照不值得写盘。
 			if (preview?.editorSnapshot && new TextEncoder().encode(preview.editorSnapshot.text).length > 512 * 1024) {
@@ -580,50 +500,26 @@ export const ChatInput = memo(function ChatInput({
 			}
 		}
 		dispatchPrompt();
-
 	};
 
 	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
 		if (e.nativeEvent.isComposing) return;
-		if (e.key === "Enter" && e.ctrlKey) {
+		if (!draftMode && e.key === "Enter" && e.ctrlKey) {
 			e.preventDefault();
-			const input = e.currentTarget;
-			const start = input.selectionStart;
-			const end = input.selectionEnd;
-			setText(value => value.slice(0, start) + "\n" + value.slice(end));
-			requestAnimationFrame(() => input.setSelectionRange(start + 1, start + 1));
+			insertDraft("\n");
 			return;
 		}
-		// Only Ctrl+Enter inserts a newline.
-		if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); return; }
-		// Slash-command picker navigation.
-		if (completions && completions.length > 0) {
-			switch (e.key) {
-				case "ArrowDown":
-					e.preventDefault();
-					setCompletionIndex((i) => (i + 1) % completions.length);
-					return;
-				case "ArrowUp":
-					e.preventDefault();
-					setCompletionIndex(
-						(i) => (i - 1 + completions.length) % completions.length,
-					);
-					return;
-				case "Tab":
-				case "Enter":
-					e.preventDefault();
-					acceptCompletion();
-					return;
-				case "Escape":
-					e.preventDefault();
-					setCompletions(null);
-					return;
-			}
-		}
+		// Keep the existing chat shortcuts. In draft mode the textarea owns newlines.
+		if (!draftMode && e.key === "Enter" && e.shiftKey) { e.preventDefault(); return; }
+		if (picker.navigate(e)) return;
 		if (e.key === "Escape") {
 			e.preventDefault();
 			e.stopPropagation();
-			if (text) setText("");
+			// Holding Escape to collapse the editor must not also clear its contents.
+			if (e.repeat) return;
+			if (draftMode) setMode("chat");
+			else if (text) setText("");
+			else if (bashRunning) send({ type: "omp_activity", conversationId: activeConversationId, action: "abort_bash" });
 			else if (streaming) stop();
 			return;
 		}
@@ -631,24 +527,70 @@ export const ChatInput = memo(function ChatInput({
 			e.preventDefault(); recallQueue(); return;
 		}
 		if (e.key === "Enter" && !e.shiftKey) {
+			if (draftMode && !e.ctrlKey && !e.metaKey && !(streaming && e.altKey)) return;
 			e.preventDefault();
 			submit(streaming && e.altKey);
 		}
 	};
 
+	const upload = () => fileInputRef.current?.click();
+	const toggleMode = () => {
+		setMode(draftMode ? "chat" : "draft");
+		taRef.current?.focus({ preventScroll: true });
+	};
+	const renderDraftBar = (completion?: ReactNode) => (
+		<div className="composer-draft-bar">
+			{completion}
+			<span className="composer-draft-count">{t("composerDraftCount", { count: draftCount })}</span>
+			<span className="composer-draft-hint">{draftHint}</span>
+			<button type="button" className="icon-btn" title={t("composerModeChat")} aria-label={t("composerModeChat")} onClick={toggleMode}><FiX /></button>
+		</div>
+	);
 	// Both states use the same compact controls in the bottom toolbar.
 	const hasDraftContent = Boolean(text.trim()) || attachments.some(a => a.imageData || a.fileData);
+	const pending = pendingSubmit.current;
+	const submitted = pending && pending.conversation === activeConversationId && pending.sessionId === sessionId && pending.text === text;
 	const renderActions = () => (
 		<div className="inputbox-actions">
-			{streaming ? <button type="button" className="btn composer-action stop" title={`${t("stopTask")} · Esc`} aria-label={t("stopTask")} onClick={stop}><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11" rx="2" /></svg></button> :
-			<button type="button" className="btn composer-action send" title={t("composerShortcutHint")} aria-describedby={shortcutId} aria-label={t("sendTip")}
-				disabled={!connected || verifying || attachments.some(a => a.pasteState) || (modelUnavailable && text.trim() !== "/help" && text.trim() !== "/copy") || !hasDraftContent}
+			{(streaming || bashRunning) && <button type="button" className="btn composer-action stop" title={`${t("stopTask")} · Esc`} aria-label={t(bashRunning ? "ompAbortBash" : "stopTask")} onClick={bashRunning ? () => send({ type: "omp_activity", conversationId: activeConversationId, action: "abort_bash" }) : stop}><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11" rx="2" /></svg></button>}
+			{!bashRunning && (!streaming || hasDraftContent) && <button type="button" className="btn composer-action send" title={shortcutHint} aria-describedby={shortcutId} aria-label={t(draftMode ? "composerDraftSend" : "sendTip")}
+				disabled={!connected || verifying || attachments.some(a => a.pasteState) || !hasDraftContent}
 				onClick={() => submit()}><FiArrowUp strokeWidth={3} aria-hidden="true" /></button>}
 		</div>
 	);
 
+	const toolbar = (add?: ReactNode, microphone?: ReactNode) => (
+		<div className="input-tools">
+			<div className="input-tools-left">
+				{add ?? <button type="button" className="btn composer-attach" title={t("uploadFile")} aria-label={t("uploadFile")} disabled={!connected} onClick={upload}><FiPlus aria-hidden="true" /></button>}
+				<ModelPicker
+					state={modelState}
+					separateEffort={ordinaryChat && !!ompReady && connected}
+					models={models}
+					accounts={accounts} modelsLoading={modelsLoading}
+					send={send}
+					onManageModels={onManageModels}
+					compact
+				/>
+			</div>
+			<div className="input-tools-right">
+				<UsagePopover stats={stats} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} usageLimit={usageLimit} send={send} />
+				{microphone}
+				{renderActions()}
+			</div>
+		</div>
+	);
+	const renderTools = (onAssociate?: () => void) => (
+		<OmpComposerTools conversationId={activeConversationId}
+			audio={desktopAudio} webRtcAudio={webRtcAudio} ready={!!ompReady && connected} text={text}
+			renderDraftBar={draftMode ? renderDraftBar : undefined}
+			toolbar={ompReady ? toolbar : () => toolbar()} onModeChange={toggleMode}
+			onUpload={upload} onAssociate={onAssociate} send={send}
+			cursor={() => taRef.current?.selectionEnd ?? text.length}
+			insert={insertDraft}
+		/>
+	);
 	return (
-
 		<div
 			className={`inputbar${dragOver ? " drop-active" : ""}`}
 			onDragOver={(e) => {
@@ -673,92 +615,14 @@ export const ChatInput = memo(function ChatInput({
 					<span><UiIcon name="paperclip" /> {t("dropHereToAttach")}</span>
 				</div>
 			)}
-			{completions && completions.length > 0 && (
-				<div className="slash-menu" role="listbox" ref={menuRef} aria-label={t("slashCommands")}>
-					<div className="slash-menu-hint">
-						<span>{t("slashMenuHint")}</span>
-						<span className="slash-menu-close" onClick={() => setCompletions(null)}>
-							Esc
-						</span>
-					</div>
-					{completions.map((c, i) => (
-						<button
-							type="button"
-							key={c.name}
-							className={`slash-item${i === completionIndex ? " active" : ""}`}
-							onMouseEnter={() => setCompletionIndex(i)}
-							onClick={() => acceptCompletion(c)}
-						>
-							<span className="slash-name">/{c.name}</span>
-							<span className={`slash-source ${c.source}`}>
-								{SOURCE_LABEL[c.source]}
-							</span>
-							<span className="slash-desc">
-								{slashDesc(c)}
-								{c.argumentHint && (
-									<span className="slash-hint">{slashHint(c)}</span>
-								)}
-							</span>
-						</button>
-					))}
-				</div>
-			)}
-			{showHelp && (
-				<div className="modal-backdrop" onClick={() => setShowHelp(false)}>
-					<div
-						className="slash-help"
-						style={helpWidth ? { width: helpWidth } : undefined}
-						onClick={(e) => e.stopPropagation()}
-					>
-						<div className="slash-help-head">
-							<span><UiIcon name="zap" /> {t("slashHelpTitle")}</span>
-							<button
-								type="button"
-								className="btn"
-								onClick={() => setShowHelp(false)}
-							>
-								{t("close")}
-							</button>
-						</div>
-						<div className="slash-help-body">
-							{slashCommands.length === 0 ? (
-								<div className="slash-help-empty">{t("slashLoading")}</div>
-							) : (
-								slashCommands.map((c) => (
-									<div className="slash-help-row" key={c.name}>
-										<span className="slash-help-cmd">/{c.name}</span>
-										<span className={`slash-source ${c.source}`}>
-											{SOURCE_LABEL[c.source]}
-										</span>
-										<span className="slash-help-desc">
-											{slashDesc(c)}
-											{c.argumentHint && (
-												<span className="slash-hint">{slashHint(c)}</span>
-											)}
-										</span>
-									</div>
-								))
-							)}
-						</div>
-					</div>
-				</div>
-			)}
+			{picker.panel}
 			<TreeDraftRestore conversationId={activeConversationId} active={active} text={text} replace={setText} restoreImages={images => onAddImageFiles(images.map((image, index) => {
 				const bytes = Uint8Array.from(atob(image.data), char => char.charCodeAt(0));
 				return new File([bytes], `recalled-${index}.${image.mimeType.split("/")[1] ?? "png"}`, { type: image.mimeType });
 			}))} restoreAttachments={onRestoreAttachments} />
 			{workingStatus && <div className="composer-working">{workingStatus}</div>}
-			{pendingCount > 0 && <div className="composer-queue">
-				<div className="composer-queue-head">
-					{pendingCount > 1 ? <button type="button" className="queue-toggle" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>{t("pendingMessages", { n: pendingCount })} {queueOpen ? "▴" : "▾"}</button> : <span className="queue-single"><span className="queue-badge">{t(queued[0]?.steer ? "queueSteerTag" : "queueFollowTag")}</span><span className="queued-text" title={queuedMessagePreview(queued[0]?.text ?? "")}>{queuedMessagePreview(queued[0]?.text ?? "")}</span></span>}
-					{pendingCount === 1 && <span className="queue-when">{t(queued[0]?.steer ? "deliverySteerHint" : "deliveryFollowHint")}</span>}
-					{pendingCount === 1 && queued[0] && !queued[0].steer && <button type="button" className="queue-item-action" title={t("ompQueuePromote")} disabled={!connected} onClick={() => promoteQueued(queued[0].text)}>{t("ompQueuePromote")}</button>}
-					{pendingCount === 1 && queued[0] && <button type="button" className="queue-item-action" title={t("ompQueueRemove")} aria-label={t("ompQueueRemove")} disabled={!connected} onClick={() => removeQueued(queued[0])}>×</button>}
-					{streaming && <button type="button" className="queue-item-action" title={t("ompQueueDeliverNow")} disabled={!connected} onClick={deliverQueueNow}>{t("ompQueueDeliverNow")}</button>}
-					<button type="button" className="recall-queue" title={t("recallQueue")} disabled={!connected} onClick={recallQueue}><FiCornerUpLeft aria-hidden="true" />{t("recallQueueEdit")}</button>
-				</div>
-				{queueOpen && pendingCount > 1 && <div className="composer-queue-list">{queued.map((item, i) => <div className="composer-queue-item" key={i}><span className="queue-badge">{t(item.steer ? "queueSteerTag" : "queueFollowTag")}</span><span className="queued-text" title={queuedMessagePreview(item.text)}>{queuedMessagePreview(item.text)}</span><span className="queue-when">{t(item.steer ? "deliverySteerHint" : "deliveryFollowHint")}</span>{!item.steer && <button type="button" className="queue-item-action" title={t("ompQueuePromote")} disabled={!connected} onClick={() => promoteQueued(item.text)}>{t("ompQueuePromote")}</button>}<button type="button" className="queue-item-action" title={t("ompQueueRemove")} aria-label={t("ompQueueRemove")} disabled={!connected} onClick={() => removeQueued(item)}>×</button></div>)}</div>}
-			</div>}
+			{pendingCount > 0 && <ComposerQueue key={activeConversationId + streaming} queue={queue} activeConversationId={activeConversationId}
+				send={send} streaming={streaming} pendingCount={pendingCount} connected={connected} recallQueue={recallQueue} />}
 			{answering && <div className="question-answer-bar" role="group" aria-label={t("questionSend")}>
 				<strong>{t("questionSelected", { n: answeredCount, total: choices.length })}</strong>
 				{unanswered.length > 0 && <span>{t("questionPending", { ids: unanswered.slice(0, 3).join("、") + (unanswered.length > 3 ? "…" : "") })}</span>}
@@ -767,74 +631,20 @@ export const ChatInput = memo(function ChatInput({
 			</div>}
 			{wikiProject && <div className="wiki-reference-chips"><button title={wikiProject.path} onClick={onRemoveWikiProject}><span>{wikiProject.workspaceName} / {wikiProject.name}</span><span aria-hidden="true">×</span></button></div>}
 			{wikiReferences && wikiReferences.length > 0 && <div className="wiki-reference-chips">{wikiReferences.filter(path => path !== autoFile?.path).map(path => <button key={path} title={path} aria-label={`${t("removeAttachment")} ${path}`} onClick={() => onRemoveWikiReference?.(path)}><span>{path.split("/").at(-1)}</span><span aria-hidden="true">×</span></button>)}</div>}
-			<div className={`inputbox chat-composer${hasDraftContent ? " has-draft" : ""}`}>
+			<div className={`inputbox chat-composer${ordinaryChat ? " main-composer" : ""}${hasDraftContent ? " has-draft" : ""}`} data-input-mode={ordinaryChat ? mode : undefined}>
+			{bashRunning ? <div className="composer-receipt-status" role="status">{t("ompBashBusy")}</div>
+				: shortcut ? <div className="composer-receipt-status" role="status">{t(streaming ? "ompInterruptAndContinue" : "ompShortcut")}</div>
+				: streaming && !modelState?.wiki && wikiReferences === undefined && hasDraftContent && !/^[!/]/.test(text.trimStart()) &&
+					<div className="omp-replace"><button type="button" className="queue-item-action" disabled={!connected || verifying || !!pendingSubmit.current || attachments.some(a => a.pasteState)}
+						onClick={() => submit(false, undefined, true)}>{t("ompReplace")}</button></div>}
+			{exceedsOmpHistoryLimit(text) && <div className="composer-receipt-status" role="status">{t("ompHistoryLimit")}</div>}
 			{receiptWarning && <div className="composer-receipt-status" role="status"><FiInfo aria-hidden="true" /> {t(receiptWarning === "unknown" ? "promptReceiptUnknown" : "promptReceiptAcceptedElsewhere")}</div>}
-			{(attachments.length > 0 || autoFile) && (
-				<div className="attach-row">
-					{autoFile && <span className="attach-chip current-file" title={`${autoFile.cwd}/${autoFile.path}`}>
-						@{autoFile.name}{autoFile.dirty ? ` · ${t("currentFileUnsaved")}` : ""}
-						{wikiReferences === undefined && <button type="button" className="attach-remove" title={t("removeAttachment")}
-							onClick={() => setDismissed((previous) => ({ ...previous, [activeConversationId]: autoFile.id }))}>×</button>}
-					</span>}
-					{attachments.map((a) => (
-						<span
-							key={a.key ?? `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}`}
-							className={`attach-chip${a.marker ? " pasted" : ""} ${a.imageData ? "image" : a.fileData ? "file" : a.mode}`}
-							title={
-								a.imageData
-									? t("attachImage", { name: a.name })
-									: a.fileData
-										? t("attachFile", { name: a.name })
-										: a.isDir
-											? t("folderRef", { path: a.path })
-											: a.mode === "reference"
-												? t("refOnly", { path: a.path })
-												: a.mode === "lines" && a.lines
-													? t("attachLines", {
-															path: a.path,
-															start: a.lines.start,
-															end: a.lines.end,
-														})
-													: t("attachContent", { path: a.path })
-							}
-						>
-							{a.marker && a.imageData ? <img className="attach-thumbnail" width={32} height={32} alt="" decoding="async" src={`data:${a.mimeType || "image/png"};base64,${a.imageData}`} /> : a.imageData
-								? <UiIcon name="image" />
-								: a.fileData
-									? <UiIcon name="file" />
-									: a.isDir
-										? <UiIcon name="folder" />
-										: a.mode === "reference"
-											? <UiIcon name="link" />
-											: <UiIcon name="paperclip" />}{" "}
-							{a.marker ? <span className="attach-caption">
-								<strong>{a.marker.slice(1, -1)}</strong>
-								{(!a.imageData || !/^image\.(?:png|jpe?g|webp)$/i.test(a.name)) && <span className="attach-filename">{a.name}</span>}
-								{a.pasteState && <span role="status">{t(a.pasteState === "reading" ? "loading" : "pasteFailed")}</span>}
-							</span> : a.name}
-							{a.mode === "lines" && a.lines && (
-								<span className="attach-range">
-									L{a.lines.start}-{a.lines.end}
-								</span>
-							)}
-							<button
-								type="button"
-								className="attach-remove"
-								title={`${t("removeAttachment")} · ${a.marker ?? ""} ${a.name}`.trim()}
-								aria-label={`${t("removeAttachment")} ${a.marker ?? ""} ${a.name}`.trim()}
-								onClick={() => {
-									if (a.marker) setText(value => value.replaceAll(a.marker!, ""));
-									onRemoveAttachment(a.key ?? a.path);
-								}}
-							>
-								×
-							</button>
-						</span>
-					))}
-					<span className="attach-hint">{t("attachHint")}</span>
-				</div>
-			)}
-
+				<ComposerAttachments attachments={attachments} autoFile={autoFile}
+					dismiss={autoFile && wikiReferences === undefined ? () => setDismissed(previous => ({ ...previous, [activeConversationId]: autoFile.id })) : undefined}
+					remove={a => {
+						if (a.marker) setText(value => value.replaceAll(a.marker!, ""));
+						onRemoveAttachment(a.key ?? a.path);
+					}} />
 				<input
 					ref={fileInputRef}
 					type="file"
@@ -846,73 +656,42 @@ export const ChatInput = memo(function ChatInput({
 					}}
 				/>
 				<div className="inputbox-row">
-					<button
-						type="button"
-						className="btn attach-img"
-						title={t("uploadFile")}
-						disabled={!connected}
-						onClick={() => fileInputRef.current?.click()}
-					>
-						<FiPaperclip />
-					</button>
 					<textarea
 						ref={taRef}
 						className="chat-prompt-field"
-						aria-label={t("composerPlaceholder")}
+						data-submitted={submitted || undefined}
+						aria-label={t(draftMode ? "composerDraftPlaceholder" : ordinaryChat ? "composerPlaceholder" : "composerWikiPlaceholder")}
 						aria-describedby={connected ? shortcutId : undefined}
+						aria-autocomplete="list" aria-controls={picker.controls} aria-activedescendant={picker.selected}
+						onSelect={e => picker.setCursor(e.currentTarget.selectionStart)}
 						value={text}
 						rows={1}
-						placeholder={t(!connected ? "placeholderConnecting" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : "composerPlaceholder")}
+						placeholder={t(!connected ? "placeholderConnecting" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : draftMode ? "composerDraftPlaceholder" : ordinaryChat ? "composerPlaceholder" : "composerWikiPlaceholder")}
 						disabled={!connected}
 						onChange={e => {
 							setText(e.currentTarget.value);
-							updateCompletions(e.currentTarget.value);
+							picker.setCursor(e.currentTarget.selectionStart);
 						}}
 						onKeyDown={onKeyDown}
 						onPaste={onPaste}
 					/>
 				</div>
-				{/* Mobile second line: model/thinking left, file/send right — the top
-				    bar folds those away on phones (styles.css ≤768px). */}
-
 				{modelUnavailable && <p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("modelUnavailableSelectAnother")}</p>}
-				<div className="input-tools">
-					<div className="input-tools-left">
-						{active && wikiReferences === undefined && <OmpComposerTools key={activeConversationId} conversationId={activeConversationId} audio={desktopAudio} webRtcAudio={webRtcAudio} ready={connected} text={text} cursor={() => taRef.current?.selectionEnd ?? text.length} send={send} insert={value => {
-							const start = taRef.current?.selectionStart ?? text.length, end = taRef.current?.selectionEnd ?? start;
-							setText(s => s.slice(0, start) + value + s.slice(end));
-							requestAnimationFrame(() => { taRef.current?.focus(); taRef.current?.setSelectionRange(start + value.length, start + value.length); });
-						}} />}
-						{remoteNode && sessionId ? <RemoteNodePicker key={`${activeConversationId}:${sessionId}`} cwd={cwd} conversationId={activeConversationId} sessionId={sessionId} ready={connected} revision={remoteNode.revision} onOpenWorkbench={remoteNode.onOpenWorkbench} onUpload={() => fileInputRef.current?.click()}>
-						</RemoteNodePicker> : <>
-						<button type="button" className="btn composer-attach" title={t("uploadFile")} disabled={!connected} onClick={() => fileInputRef.current?.click()}><FiPlus /></button>
-						</>}
-						<ModelPicker
-							state={modelState}
-							models={models}
-							accounts={accounts} modelsLoading={modelsLoading}
-							send={send}
-							onManageModels={onManageModels}
-							compact
-						/>
-
-					</div>
-					<div className="input-tools-right">
-						<UsagePopover stats={stats} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} usageLimit={usageLimit} send={send} />
-						<button
-							type="button"
-							className="btn attach-img"
-							title={t("uploadFile")}
-							disabled={!connected}
-							onClick={() => fileInputRef.current?.click()}
-						>
-							<FiPaperclip />
-						</button>
-						{renderActions()}
-					</div>
-				</div>
+				{/* Keep the toolbar mounted while the native runtime starts.
+				    Changing its owner must still dispose voice and SSH state. */}
+				{active && ordinaryChat ? (
+					<RemoteNodePicker key={`${activeConversationId}:${sessionId}`}
+						cwd={cwd} conversationId={activeConversationId} sessionId={sessionId ?? ""}
+						ready={!!remoteNode && !!sessionId && !!ompReady && connected}
+						revision={remoteNode?.revision} onOpenWorkbench={remoteNode?.onOpenWorkbench}>
+						{renderTools}
+					</RemoteNodePicker>
+				) : <>
+					{draftMode && renderDraftBar()}
+					{toolbar()}
+				</>}
 			</div>
-			{connected && <p className="visually-hidden composer-shortcuts" id={shortcutId}>{t("composerShortcutHint")}</p>}
+			{connected && <p className="visually-hidden composer-shortcuts" id={shortcutId}>{shortcutHint}</p>}
 		</div>
 	);
 });

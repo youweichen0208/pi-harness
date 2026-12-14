@@ -1,3 +1,6 @@
+import { disposeElectronFixture, electronWindow } from "./lib/electron-window.mjs";
+import { testEnv } from "./lib/test-env.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Real Electron: the Wiki window is a second BrowserWindow (ADR-0003); closing
 // it (or quitting the app) must wait for Wiki saves, including failure.
@@ -7,12 +10,10 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-const base = mkdtempSync(join(tmpdir(), 'wiki-desktop-save-')), cwd = join(base, 'work'), agent = join(base, 'agent');
-mkdirSync(cwd); mkdirSync(agent);
+const base = mkdtempSync(join(tmpdir(), 'wiki-desktop-save-')), cwd = join(base, 'work');
+mkdirSync(cwd);
 writeFileSync(join(cwd, 'README.md'), '# Desktop save\n\nContent.\n');
-writeFileSync(join(agent, 'auth.json'), JSON.stringify({ local: { type: 'api_key', key: 'unused' } }));
-writeFileSync(join(agent, 'settings.json'), JSON.stringify({ defaultProvider: 'local', defaultModel: 'unused' }));
-writeFileSync(join(agent, 'models.json'), JSON.stringify({ providers: { local: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:1', apiKey: 'unused', models: [{ id: 'unused', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
+
 let app, page, wiki;
 const wikiUrls = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter(w => !w.isDestroyed()).map(w => w.webContents.getURL()));
 const closeWindow = fragment => app.evaluate(({ BrowserWindow }, f) => { BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.webContents.getURL().includes(f))?.close(); }, fragment);
@@ -21,15 +22,12 @@ const closeMainWindow = () => app.evaluate(({ BrowserWindow }) => { BrowserWindo
 // window would otherwise shadow the lookup).
 const windowVisible = fragment => app.evaluate(({ BrowserWindow }, f) => { const w = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && w.webContents.getURL().includes(f) && !w.webContents.getURL().includes('wiki-window=1')); return w ? w.isVisible() : false; }, fragment);
 try {
-	app = await electron.launch({ args: ['.', `--user-data-dir=${join(base, 'profile')}`], env: { ...process.env, PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: agent } });
-	for (let i = 0; i < 200; i++) { page = app.windows().find(p => p.url().startsWith('http://127.0.0.1:')); if (page) break; await sleep(100); }
-	assert(page); page.setDefaultTimeout(10000);
+	app = await electron.launch({ args: ['.', `--user-data-dir=${join(base, 'profile')}`], env: { ...testEnv(), PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, 'data')) } });
+	page = await electronWindow(app);
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
 	await openKnowledge(page, cwd, "README.md");
 	// Wiki mode opens a second BrowserWindow; the main window stays in normal view.
-	for (let i = 0; i < 100; i++) { wiki = app.windows().find(p => p.url().includes('wiki-window=1')); if (wiki) break; await sleep(100); }
-	assert(wiki, 'clicking a Markdown file opens the detached Wiki window');
-	wiki.setDefaultTimeout(10000);
+	wiki = await electronWindow(app, "wiki-window=1");
 	assert.equal(await page.locator('.wiki-view:not(.hidden)').count(), 0, 'the main window stays in normal view');
 	// The Wiki window is a separate client from the main window (no shared session):
 	// its identity lives in the URL client param (ADR-0003), not sessionStorage.
@@ -54,11 +52,8 @@ try {
 	assert.equal(dragSurface.hitIsControl, false, 'the center of the Wiki header is not covered by an interactive control');
 	assert(dragSurface.controls.length > 0 && dragSurface.controls.every(region => region === 'no-drag'), 'Wiki header controls opt out of native dragging');
 	assert.match(await wiki.locator('body').evaluate(el => getComputedStyle(el).fontFamily), /Source Han Sans SC/);
-	assert.equal(await wiki.locator('.wiki-prose .fp-rich-document p').first().evaluate(el => getComputedStyle(el).fontSize), '16px');
-	await wiki.screenshot({ path: '/tmp/pi-desktop-reference-wiki.png' });
-	await page.screenshot({ path: '/tmp/pi-desktop-reference-main.png' });
-
-	await wiki.waitForFunction(() => !document.querySelector('.wiki-send')?.textContent?.includes('会话准备中'));
+	assert.equal(await wiki.locator('.wiki-prose .fp-rich-document p').first().evaluate(el => getComputedStyle(el).fontSize), '15px');
+	await wiki.locator(".wiki-ask-toggle:enabled").waitFor();
 	// Re-entering reuses the same window instead of spawning more.
 	await openKnowledge(page, cwd, "README.md");
 	await sleep(500);
@@ -73,8 +68,7 @@ try {
 
 	// Failed saves keep the Wiki window open and the draft intact.
 	await openKnowledge(page, cwd, "README.md");
-	for (let i = 0; i < 100; i++) { wiki = app.windows().find(p => p.url().includes('wiki-window=1')); if (wiki && !wiki.isClosed()) break; await sleep(100); }
-	wiki.setDefaultTimeout(10000);
+	wiki = await electronWindow(app, "wiki-window=1");
 	// The reused window is a NEW Page object — rebind the editor to it.
 	const reopened = wiki.locator('.wiki-prose .fp-rich-document');
 	await reopened.waitFor();
@@ -96,13 +90,15 @@ try {
 	// Quitting the app waits for the Wiki window's pending save.
 	await wiki.locator('.wiki-prose .fp-rich-document').locator('p').last().evaluate(el => { el.closest('[contenteditable]').focus(); const r = document.createRange(), s = getSelection(); r.selectNodeContents(el); r.collapse(false); s.removeAllRanges(); s.addRange(r); });
 	await wiki.keyboard.type(' Saved on quit.');
-	await app.close(); app = null;
+	const child = app.process();
+	let timedOut = false;
+	const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, 20000);
+	try { await app.close(); app = null; } finally { clearTimeout(timer); }
+	assert(!timedOut, "native quit must finish after all editors saved");
 	assert(readFileSync(join(cwd, 'README.md'), 'utf8').includes('Saved on quit.'));
 	console.log('PASS real Electron detached Wiki window: own client, reuse, save before close/quit; failed save keeps the window; main window still hides to tray');
 } finally {
 	await wiki?.unrouteAll({ behavior: 'ignoreErrors' }).catch(() => {});
-	// app.close() can hang when the app itself is wedged (e.g. a close guard
-	// waiting on an unresponsive window) — bound it so the real failure prints.
-	if (app) await Promise.race([app.close(), sleep(15000).then(() => app.process()?.kill('SIGKILL'))]).catch(() => {});
-	rmSync(base, { recursive: true, force: true });
+	await disposeElectronFixture(app).catch(() => {});
+	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

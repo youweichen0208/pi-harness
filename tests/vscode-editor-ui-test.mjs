@@ -17,6 +17,10 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { ensurePluginSsh2Dep } from "./lib/mock-ssh.mjs";
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
 const CHROME = CHROME_PATH;
@@ -39,33 +43,32 @@ const repo = new globalThis.URL("../", import.meta.url).pathname.replace(/^\/(?=
 cpSync(join(repo, "dev/plugins/vscode-editor/manifest.json"), join(plugDst, "manifest.json"));
 cpSync(join(repo, "dev/plugins/vscode-editor/index.mjs"), join(plugDst, "index.mjs"));
 cpSync(join(repo, "dev/plugins/vscode-editor/client"), join(plugDst, "client"), { recursive: true });
+ensurePluginSsh2Dep(plugDst);
 mkdirSync(join(workspace, "src"), { recursive: true });
 writeFileSync(join(workspace, "README.md"), "# Hello\n");
 writeFileSync(join(workspace, "src", "app.js"), "let n = 1;\n");
 // CRLF 行尾文件（Windows 仓库常见）：回归「刚打开就提示未保存」误报
 writeFileSync(join(workspace, "src", "crlf.js"), "let a = 1;\r\nlet b = 2;\r\n");
 
-let server = null;
+let server, browser;
 try {
 	server = spawn(process.execPath, ["dist/server/index.js"], {
 		cwd: repo,
-		env: { ...testEnv(), PORT: String(PORT), PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: workspace },
+		env: { ...testEnv(), PORT: String(PORT), ...profileEnv(dataDir), PI_WEB_CWD: workspace },
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 	server.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
 	for (let i = 0; i < 60 && !(await portUp(PORT)); i++) await sleep(250);
 	if (!(await portUp(PORT))) throw new Error("server did not start");
 
-	const browser = await chromium.launch({ executablePath: CHROME, headless: true });
+	browser = await chromium.launch({ executablePath: CHROME, headless: true });
 	const page = await browser.newPage();
 	page.on("pageerror", (e) => console.error("[pageerror]", e.message));
 	await page.goto(URL);
 
 	// 等插件清单到达（顶栏出现插件 tab）
-	await page.waitForSelector("button.plugin-tab", { timeout: 20000 });
-	const tab = page.locator("button.plugin-tab", { hasText: "代码编辑器" }).first();
-	check("顶栏出现 📝 插件 tab", (await tab.count()) > 0);
-	await tab.click();
+	await openWorkbenchView(page, "plugin:vscode-editor");
+	check("插件入口使用清单名称", await page.locator('[data-nav-id="plugin:vscode-editor"]').getAttribute("aria-label") === "编辑器");
 
 	// 视图挂载 + 文件树渲染
 	await page.waitForSelector(".vsc .vsc-tree .vsc-row", { timeout: 15000 });
@@ -130,15 +133,12 @@ try {
 	const activeTab = await page.locator(".vsc-tab.active .tn").innerText().catch(() => "");
 	check("Ctrl+P 快速打开 app.js", activeTab.includes("app.js"), activeTab);
 
-	await browser.close();
 } catch (err) {
 	failures++;
 	console.error("test error:", err);
 } finally {
-	try {
-		server?.kill("SIGTERM");
-	} catch {}
-	await sleep(400);
+	await browser?.close();
+	await stopFixtureServer(server);
 	rmSync(dataDir, { recursive: true, force: true });
 }
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

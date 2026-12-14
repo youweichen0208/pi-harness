@@ -2,10 +2,6 @@ import { BrandWordmark } from "./BrandWordmark";
 import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-	FiSearch,
-	FiCode,
-	FiBookOpen,
-	FiFeather,
 	FiMessageSquare,
 	FiCheck,
 	FiChevronDown,
@@ -164,7 +160,12 @@ export const LeftPanel = memo(function LeftPanel({
 	const switcherButton = useRef<HTMLButtonElement>(null);
 	useEffect(() => {
 		if (!workspaceOpen) return;
-		const outside = (event: PointerEvent) => { if (!switcherRef.current?.contains(event.target as Node)) setWorkspaceOpen(false); };
+		const outside = (event: PointerEvent) => {
+			// The workspace action menu is rendered in a portal. Keep it mounted
+			// through pointerup so Rename and Delete receive their click.
+			if (event.target instanceof Element && event.target.closest(".lp-menu-popover")) return;
+			if (!switcherRef.current?.contains(event.target as Node)) setWorkspaceOpen(false);
+		};
 		document.addEventListener("pointerdown", outside);
 		return () => document.removeEventListener("pointerdown", outside);
 	}, [workspaceOpen]);

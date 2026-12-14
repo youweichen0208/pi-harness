@@ -1,3 +1,5 @@
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import assert from "node:assert/strict";
 import { statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn, execFileSync } from "node:child_process";
@@ -15,8 +17,7 @@ const env = {
 	...testEnv(),
 	PORT: String(port),
 	PI_WEB_CWD: dir,
-	PI_WEB_DATA_DIR: join(dir, "data"),
-	PI_CODING_AGENT_DIR: join(dir, "agent"),
+	...wikiFixtureEnv(join(dir, "data")),
 	...(python ? { PI_WEB_PYTHON: python } : {}),
 };
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6eN0AAAAASUVORK5CYII=";
@@ -43,32 +44,26 @@ writeFileSync(join(dir, "deletion.ipynb"), JSON.stringify({ nbformat:4, nbformat
 	{ id:"delete-first", cell_type:"code", metadata:{}, source:"first", execution_count:null, outputs:[] },
 	{ id:"delete-second", cell_type:"code", metadata:{}, source:"second", execution_count:null, outputs:[] },
 ]}));
-mkdirSync(join(dir, "agent"));
-writeFileSync(
-	join(dir, "agent/models.json"),
-	JSON.stringify({
-		providers: {
-			fixture: {
-				api: "openai-completions",
-				baseUrl: "http://127.0.0.1:9",
-				apiKey: "unused",
-				models: [{ id: "unused", name: "Unused", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
-			},
-		},
-	}),
-);
-writeFileSync(join(dir, "agent/settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "unused" }));
-writeFileSync(join(dir, "agent/auth.json"), JSON.stringify({ fixture: { type: "api_key", key: "unused" } }));
-writeFileSync(join(dir, "list.md"), readFileSync(new URL("../docs/python-list-example.md", import.meta.url)));
+
+writeFileSync(join(dir, "list.md"), readFileSync(new URL("./fixtures/python-list-example.md", import.meta.url)));
 let server, browser;
 try {
 	assert.equal(await portUp(port), false);
 	server = spawn(process.execPath, ["dist/server/index.js"], { env, stdio: "ignore" });
 	for (let i = 0; i < 100 && !(await portUp(port)); i++) await new Promise((r) => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage();
 	const sent = [];
-	page.on("websocket", ws => ws.on("framesent", ({payload}) => sent.push(JSON.parse(String(payload)))));
+	// Capture the selection sent by the UI without starting a model turn.
+	await page.routeWebSocket("**/ws", route => {
+		const upstream = route.connectToServer();
+		route.onMessage(raw => {
+			const msg = JSON.parse(String(raw));
+			sent.push(msg);
+			if (msg.type !== "prompt") upstream.send(raw);
+			else route.send(JSON.stringify({ type: "prompt_result", requestId: msg.requestId, ok: true, receipt: "accepted" }));
+		});
+	});
 	await page.goto(`http://127.0.0.1:${port}/?wiki-window=1&cwd=${encodeURIComponent(dir)}`);
 	if (python) {
 		await page.locator('.wiki-tree-main[title="list.md"]').click();
@@ -367,8 +362,7 @@ try {
 	assert.doesNotMatch(attachment.editorSnapshot.text, /base64|read_csv|image\/png/);
 	await page.locator('.wiki-tree-main[title="deletion.ipynb"]').click();
 	const deletion = page.locator(".nb-editor");
-	await deletion.locator("textarea").nth(1).waitFor();
-	await page.waitForTimeout(300);
+	await page.waitForFunction(() => document.querySelectorAll(".nb-editor textarea")[1]?.value === "second");
 	const interrupt = page.getByRole("button", {name:/中断并继续|Interrupt and continue/i});
 	if (await interrupt.count()) await interrupt.click();
 	if (await page.locator(".wiki-assistant").isVisible()) await page.locator(".wiki-ask-toggle").click();
@@ -415,6 +409,6 @@ try {
 	);
 } finally {
 	await browser?.close();
-	server?.kill();
+	await stopFixtureServer(server);
 	rmSync(dir, { recursive: true, force: true });
 }

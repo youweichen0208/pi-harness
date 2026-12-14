@@ -1,3 +1,4 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /** Browser regression: a lost WebSocket must not leave a live timer or drop Stop. */
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -16,7 +17,7 @@ const cwd=join(root,'workspace');mkdirSync(cwd);
 let server,browser;
 try {
 	assert.equal(await portUp(PORT),false);
-	server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(PORT),PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:join(root,'data'),PI_CODING_AGENT_DIR:join(root,'agent')},stdio:['ignore','pipe','pipe']});
+	server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(PORT),PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:join(root,'data'),PI_WEB_OMP_HOME:join(root,'agent')},stdio:['ignore','pipe','pipe']});
 	let stderr='';server.stderr.on('data',data=>stderr+=data);
 	for(let n=0;n<80&&!await portUp(PORT);n++)await sleep(250);
 	assert(await portUp(PORT),stderr);
@@ -31,7 +32,7 @@ try {
 			const msg=JSON.parse(wire.toString());
 			if(msg.type==='snapshot')Object.assign(msg.state,{
 				...(otherConversation?{conversationId:'another-conversation'}:{}),
-				isStreaming:true,streamingMessage:null,piConfigured:true,
+				isStreaming:true,streamingMessage:null,omp: projectedOmp(msg.state),
 				messages:[{id:'user-question',role:'user',content:[{type:'text',text:'Check this'}]}],
 			});
 			route.send(JSON.stringify(msg));

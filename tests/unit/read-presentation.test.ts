@@ -1,10 +1,12 @@
 import { expect, test } from "vitest";
-import { dedentReadPreview, displayReadPath, readIndentColumns, readPath, splitFrontmatter } from "../../web/src/read-presentation.js";
+import { readTarget } from "../../web/src/tool-presentation.js";
+import { toolArguments } from "../../web/src/tool-results.js";
+import { dedentReadPreview, displayReadPath, readIndentColumns, splitFrontmatter } from "../../web/src/read-presentation.js";
 
 test("read calls show a compact path instead of internal JSON", () => {
-	expect(readPath('{"path":"/Users/alice/.agents/skills/grilling/SKILL.md"}')).toBe("/Users/alice/.agents/skills/grilling/SKILL.md");
+	expect(readTarget(toolArguments('{"path":"/Users/alice/.agents/skills/grilling/SKILL.md"}')).path).toBe("/Users/alice/.agents/skills/grilling/SKILL.md");
 	expect(displayReadPath("/Users/alice/.agents/skills/grilling/SKILL.md")).toBe("~/.agents/skills/grilling/SKILL.md");
-	expect(readPath('{"command":"ls"}')).toBeNull();
+	expect(readTarget(toolArguments('{"command":"ls"}')).path).toBe("");
 });
 
 test("skill frontmatter is separated from Markdown prose", () => {

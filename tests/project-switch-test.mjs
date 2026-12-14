@@ -64,7 +64,6 @@ try {
 	send({ type: "list_files" });
 	assert.equal((await wait((m) => m.type === "files")).cwd, projects[2]);
 	console.log("PASS protocol: rapid switches, final target, failure rollback, scoped listing");
-	if (!CHROME_PATH) throw new Error("Chrome unavailable");
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 	const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
 	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "switch-ui"));
@@ -86,7 +85,7 @@ try {
 	// Dismiss first-run model setup without configuring or invoking a model.
 	await page.waitForSelector("textarea");
 	await page.keyboard.press("Escape");
-	if (await page.locator(".setup-modal .modal-close").isVisible()) await page.locator(".setup-modal .modal-close").click();
+	if (await page.locator(".setup-modal .modal-head > button").isVisible()) await page.locator(".setup-modal .modal-head > button").click();
 	await page.waitForSelector(`.project-item[title="${projects[1]}"]`);
 	const select = async (i) => {
 		const elapsed = await page.evaluate(async ({ project, marker }) => {

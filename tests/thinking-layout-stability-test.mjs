@@ -8,6 +8,7 @@ let browser;
 try {
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+	page.setDefaultTimeout(6000);
 	let base, socket, seq = 0;
 	const messages = [{ id: "user", role: "user", content: [{ type: "text", text: "Check the repository" }] }];
 	for (let i = 0; i < 10; i++) {
@@ -16,7 +17,7 @@ try {
 		messages.push({ id: `result-${i}`, role: "toolResult", toolCallId: `rd-${i}`, toolName: "read", content: [{ type: "text", text: "Navigation rule line 1\nNavigation rule line 2" }], durationMs: 100 });
 	}
 	const live = { id: "live", role: "assistant", content: [{ type: "thinking", thinking: "Internal text", displaySummary: "Wait — should I also check the navigation rules?" }] };
-	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, piConfigured: true, omp: base?.omp ? { ...base.omp, needsModel: false } : base?.omp, isStreaming: true, messages, streamingMessage: live, taskProgress: null } }));
+	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, omp: base?.omp ? { ...base.omp, needsModel: false } : base?.omp, isStreaming: true, messages, streamingMessage: live } }));
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		socket = route;
 		const upstream = route.connectToServer();
@@ -28,16 +29,16 @@ try {
 		});
 	});
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	const thought = page.locator(".thinking.live");
+	const thought = page.locator(".execution-thinking[data-live]");
 	await thought.waitFor();
 	if (await thought.locator("button").getAttribute("aria-expanded") === "true") await thought.locator("button").click();
-	assert.equal(await page.locator(".toolcall-read-head").count(), 10, "all completed read cards stay visible");
+	assert.equal(await page.locator(".execution-tool[data-tool-name=read] .execution-verb").count(), 10, "all completed read cards stay visible");
 	for (const scenario of ["desktop", "mobile-dark", "parked", "expanded"]) {
 		await page.setViewportSize({ width: scenario === "mobile-dark" ? 390 : 1280, height: 800 });
 		await page.emulateMedia({ colorScheme: scenario === "mobile-dark" ? "dark" : "light", reducedMotion: scenario === "mobile-dark" ? "reduce" : "no-preference" });
 		if (scenario === "expanded") {
 			await thought.locator("button").click();
-			await thought.locator('.thinking-body').waitFor();
+			await thought.locator('.execution-reasoning').waitFor();
 		}
 		await page.locator(".messages").evaluate(el => { el.scrollTop = el.scrollHeight; });
 		await page.waitForTimeout(250);
@@ -50,19 +51,19 @@ try {
 		}
 		await page.evaluate(() => {
 			const node = document.querySelector('[data-msg-id="body-9"]');
-			window.layoutProbe = { node, samples: [], stop: false, replacements: 0, bodyLost: 0, hadBody: !!document.querySelector('.thinking-body') };
+			window.layoutProbe = { node, samples: [], stop: false, replacements: 0, bodyLost: 0, hadBody: !!document.querySelector('.execution-reasoning') };
 			const tick = () => {
 				const p = window.layoutProbe;
 				const current = document.querySelector('[data-msg-id="body-9"]');
 				if (node !== current) p.replacements++;
-				if (p.hadBody && !document.querySelector('.thinking-body')) p.bodyLost++;
-				p.samples.push({ y: current.getBoundingClientRect().top, height: document.querySelector('.thinking.live').getBoundingClientRect().height });
+				if (p.hadBody && !document.querySelector('.execution-reasoning')) p.bodyLost++;
+				p.samples.push({ y: current.getBoundingClientRect().top, height: document.querySelector('.execution-thinking[data-live]').getBoundingClientRect().height });
 				if (!p.stop) requestAnimationFrame(tick);
 			};
 			requestAnimationFrame(tick);
 		});
 		// English token prefixes and technical lines occur during ordinary reasoning.
-		// Alternate SDK deltas with authoritative snapshots, as a real run does.
+		// Alternate OMP deltas with authoritative snapshots, as a real run does.
 		for (const chunk of Array.from({ length: 6 }, () => ["\nWait", " — should I check the next file?", "\nnpm", " run test", "\nNow", " I can verify the result."]).flat()) {
 			live.content[0].displaySummary += chunk;
 			socket.send(JSON.stringify({ type: "message_delta", conversationId: base.conversationId, seq: ++seq, messageId: "live", usage: null, assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: chunk, summaryDelta: true } }));

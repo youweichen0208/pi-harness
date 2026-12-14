@@ -6,7 +6,7 @@ const readline = require('node:readline');
 const send = x => process.stdout.write(JSON.stringify(x)+'\\n');
 readline.createInterface({input:process.stdin}).on('line', line => {
  const m=JSON.parse(line);
- if(m.type==='hang' || m.type==='compact') return;
+ if(m.type==='hang' || m.type==='compact' || m.type==='bash') return;
  if(m.type==='prompt') {
   send({type:'response',id:m.id,success:true,command:m.type});
   setTimeout(() => {
@@ -21,6 +21,11 @@ readline.createInterface({input:process.stdin}).on('line', line => {
  if(m.type==='decline_reason') return send({type:'response',id:m.id,success:false,command:m.type,error:'Nothing to compact (session too small)'});
  if(m.type==='bad') return process.stdout.write('not-json\\n');
  send({type:'response',id:m.id,success:true,command:m.type});
+ if(m.type==='resume') {
+  send({type:'response',id:'unrelated',command:'resume',success:false,error:'other'});
+  const late={type:'response',id:m.id,command:'resume',success:false,error:'Continuation unavailable'};
+  send(late); send(late);
+ }
  if(m.type==='run') {
   send({type:'agent_start'});
   send({type:'agent_end'});
@@ -74,10 +79,17 @@ describe("OMP subprocess transport", () => {
 		await Promise.all([transport.close(), transport.close(), pending]);
 		expect(errors).toEqual([]);
 	});
-	it("waits for summary completion beyond the admission deadline, but rejects on close", async () => {
+	it("surfaces a same-ID late resume failure exactly once", async () => {
+		const { transport, events } = start();
+		try {
+			await transport.request("resume"); await tick();
+			expect(events.map(e => e.frame)).toEqual([{ type: "notice", level: "error", source: "resume", message: "Continuation unavailable" }]);
+		} finally { await transport.close(); }
+	});
+	it.each(["compact", "bash"])("waits for %s completion beyond the admission deadline, but rejects on close", async command => {
 		const { transport } = start(100);
 		let settled = false;
-		const result = transport.request("compact").then(() => { settled = true; }, () => { settled = true; });
+		const result = transport.request(command).then(() => { settled = true; }, () => { settled = true; });
 		try {
 			await new Promise(resolve => setTimeout(resolve, 250));
 			expect(settled).toBe(false);

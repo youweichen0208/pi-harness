@@ -1,4 +1,6 @@
 import type { OmpActivity, OmpGoalInfo, OmpUsageLimit, UiState } from "../protocol.js";
+import { nativeAgent, nativeTodos } from "./tool-presentation.js";
+import { sideTurn } from "./inspection.js";
 import { isRecord } from "./framing.js";
 
 const label = (v: unknown, limit = 240) => typeof v === "string" ? v.slice(0, limit) : "";
@@ -39,7 +41,7 @@ export function nativeGoal(raw: unknown): OmpGoalInfo | null {
 export function applyActivity(a: OmpActivity, state: Record<string, unknown>) {
 	a.pending = state.hasPendingAsyncWork === true;
 	a.compacting = state.isCompacting === true;
-	a.todos = rows(state.todoPhases).flatMap(p => rows(p.tasks).map(t => ({ phase: label(p.name), text: label(t.content, 2000), status: label(t.status) }))).slice(0, 256);
+	a.todos = nativeTodos(state.todoPhases);
 	if (isRecord(state.goal)) {
 		a.goal = nativeGoal(state.goal.goal);
 	} else if (state.goal === null) {
@@ -47,22 +49,45 @@ export function applyActivity(a: OmpActivity, state: Record<string, unknown>) {
 	}
 }
 
-export function nativeAgent(raw: Record<string, unknown>) {
-	return { id: label(raw.id), name: label(raw.agent), task: label(raw.description ?? raw.task, 2000), status: label(raw.status) };
-}
+export { nativeAgent };
 
-export function nativeQuestion(raw: Record<string, unknown>) {
-	return { id: label(raw.id), question: label(raw.question, 4000), answer: label(raw.answer, 12000), status: label(raw.status) };
+export function nativeQuestion(raw: Record<string, unknown>, draft?: unknown) {
+	const followUps = rows(raw.followUps);
+	const latest = sideTurn(followUps.at(-1) ?? raw, draft);
+	const { question, answer, inject, error } = latest;
+	const truncated = question.length > 4000 || answer.length > 12000 || (inject?.length ?? 0) > 12000;
+	return { ...latest, id: label(raw.id), turnCount: followUps.length + 1, question: label(question, 4000),
+		answer: label(answer, 12000), error: error && label(error, 2000), inject: truncated ? undefined : inject, truncated };
 }
 
 export function activityEvent(a: OmpActivity, type: string, frame: Record<string, unknown>) {
 	if (type === "btw_record" && isRecord(frame.record)) {
-		const record = nativeQuestion(frame.record);
+		const record = nativeQuestion(frame.record, frame.inject);
+		if (record.turnCount === 1 && !a.questions.some(q => q.id === record.id)) a.questionCount = (a.questionCount ?? a.questions.length) + 1;
 		a.questions = [record, ...a.questions.filter(q => q.id !== record.id)].slice(0, 20);
 	}
 	if (type === "btw_delta") {
 		const q = a.questions.find(q => q.id === frame.recordId);
 		if (q) q.answer = (q.answer + label(frame.delta, 12000)).slice(0, 12000);
+	}
+	if (type === "subagent_event") {
+		const p = frame.payload;
+		if (!isRecord(p) || !isRecord(p.event) || !label(p.id) || !label(p.event.type)) return;
+		const id = label(p.id), name = label(p.event.type, 100), event = p.event;
+		const update = isRecord(event.assistantMessageEvent) ? event.assistantMessageEvent : undefined;
+		const delta = update?.type === "text_delta" ? label(update.delta, 1000) : "";
+		const log = a.agentEvents ??= [];
+		const last = log.at(-1);
+		// Keep token noise off the parent's lifecycle log. No raw child
+		// payload, arguments, session path or thinking signature crosses here.
+		if (name === "message_update" && last?.id === id && last.name === name) {
+			last.detail = ((last.detail ?? "") + delta).slice(-1000);
+			last.at = Date.now();
+		} else {
+			const detail = delta || label(event.toolName) || (isRecord(event.message) ? label(event.message.role) : "");
+			a.agentEvents = [...log.slice(-63), { id, name, at: Date.now(), detail }];
+		}
+		return;
 	}
 	if (type === "auto_compaction_start" || type === "manual_compaction_start") a.compacting = true;
 	if (type === "auto_compaction_end" || type === "manual_compaction_end") a.compacting = false;
@@ -93,7 +118,11 @@ export function activityEvent(a: OmpActivity, type: string, frame: Record<string
 	if ((type === "subagent_lifecycle" || type === "subagent_progress") && isRecord(frame.payload)) {
 		const p = frame.payload;
 		const agent = nativeAgent(isRecord(p.progress) ? { ...p, ...p.progress } : p);
-		if (agent.id) a.agents = [agent, ...a.agents.filter(x => x.id !== agent.id)].slice(0, 100);
+		if (agent.id) {
+			const previous = a.agents.find(x => x.id === agent.id);
+			a.agents = [{ ...previous, ...agent, name: agent.name || previous?.name || "", task: agent.task || previous?.task || "",
+				status: agent.status || previous?.status || "" }, ...a.agents.filter(x => x.id !== agent.id)].slice(0, 100);
+		}
 	}
 	if (type === "session_settled" || type === "prompt_result" && frame.sessionSettled === true) {
 		a.pending = false;

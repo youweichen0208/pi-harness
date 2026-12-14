@@ -1,11 +1,12 @@
 /** Electron regression: an unexpected server child exit restores the same URL. */
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {mkdtempSync,mkdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {_electron as electron} from 'playwright-core';
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
 const root=mkdtempSync(join(tmpdir(),'pi-desktop-recovery-'));
@@ -20,7 +21,7 @@ const childPid=(parent)=>{
 };
 let app;
 try {
-	app=await electron.launch({args:['.',`--user-data-dir=${join(root,'profile')}`],env:{...testEnv(),PI_WEB_DATA_DIR:join(root,'data'),PI_WEB_CWD:cwd,PI_CODING_AGENT_DIR:join(root,'agent')}});
+	app=await electron.launch({args:['.',`--user-data-dir=${join(root,'profile')}`],env:testEnv({PI_WEB_CWD:cwd,...profileEnv(join(root,'data'))})});
 	let page;
 	for(let n=0;n<200;n++){
 		page=app.windows().find(window=>window.url().startsWith('http://127.0.0.1:'));
@@ -44,4 +45,7 @@ try {
 	assert.equal(new URL(page.url()).origin+'/',url,'window kept its URL and conversation state');
 	assert((await fetch(`${url}api/health`)).ok,'server responds after restart');
 	console.log('PASS desktop server recovery: same port and window URL');
-} finally {await app?.close();}
+} finally {
+	await app?.close();
+	rmSync(root, { recursive: true, force: true, maxRetries: 15 });
+}

@@ -534,6 +534,8 @@ export class NodeWorkbench {
 			if (secret) opts.passphrase = secret;
 		}
 		await this.disconnect(clientId, node.id);
+		// A newer connect for this node supersedes this one; only the latest request may win.
+		if (this.disposed || this.pendingConnections.get(connectionKey) !== token) throw new Error("连接已被新的请求替代");
 		const client = new Client();
 		const c: Connection = { client, clientId, nodeId: node.id, terminals: new Map(), ready: false, startedAt: Date.now() };
 		const key = identity(clientId, node.id);
@@ -548,7 +550,7 @@ export class NodeWorkbench {
 				client.on("close", () => { if (!settled) { settled = true; reject(new Error("SSH 连接已关闭")); } this.drop(c); });
 				client.connect(opts);
 			});
-			if (this.connections.get(key) !== c) throw new Error("连接已被新的请求替代");
+			if (this.connections.get(key) !== c || this.pendingConnections.get(connectionKey) !== token) throw new Error("连接已被新的请求替代");
 			this.pendingConnections.delete(connectionKey); this.authStates.delete(connectionKey);
 			c.ready = true; c.connectedAt = Date.now(); node.lastConnected = c.connectedAt; this.save(); this.broadcastState();
 			// Preparing the local SDK session performs no model request. An Agent

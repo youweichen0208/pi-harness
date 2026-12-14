@@ -1,6 +1,8 @@
+import { testEnv } from "./lib/test-env.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 import assert from "node:assert/strict";
 import { _electron as electron } from "playwright-core";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,7 +10,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { companionSocket } from "../electron/wiki-companion.mjs";
 const bundle = resolve(process.argv[2] || "release/wiki-dock-delivery/mac-arm64/pi.app");
 const base = mkdtempSync(join(tmpdir(), "pi-wiki-cold-")), data = join(base, "data"), agent = join(base, "agent"), cwd = join(base, "work");
-mkdirSync(agent); mkdirSync(cwd); writeFileSync(join(agent, "auth.json"), "{}");
+mkdirSync(cwd);
 const alive = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === "EPERM"; } };
 // The host is Electron: SIGTERM leaves its browser helpers draining for a while.
 // Teardown has to wait for the pid to actually disappear, escalate to SIGKILL, and
@@ -24,7 +26,11 @@ async function reap(pid) {
 }
 let app, child, hostPid;
 try {
-	app = await electron.launch({ executablePath: join(bundle, "Contents/Helpers/pi 知识库.app/Contents/MacOS/pi-wiki"), env: { ...process.env, PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agent, PI_WEB_CWD: cwd } });
+	app = await electron.launch({
+		executablePath: join(bundle, "Contents/Helpers/pi 知识库.app/Contents/MacOS/pi-wiki"),
+		env: testEnv({ ...profileEnv(data, { home: agent, entries: ["chat", "wiki"] }), PI_WEB_CWD: cwd,
+			PI_WEB_PKG_ROOT: join(bundle, "Contents/Resources/app"), PI_WEB_OMP_CACHE_DIR: join(base, "cache") }),
+	});
 	child = app.process();
 	await app.evaluate(({ dialog }) => { dialog.showErrorBox = (title, message) => { console.error("Cold startup failed:", title, message); }; });
 	child.stderr.on("data", data => { const text = data.toString(); if (text.includes("Cold startup failed")) console.error(text); });

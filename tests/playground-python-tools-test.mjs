@@ -76,14 +76,13 @@ for name, source in modules.items():
 		browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 		const page = await browser.newPage();
 		await page.goto(`${fixture.base}/?token=${fixture.token}`);
-		await page.locator(".setup-modal .modal-close").click();
 		await page.getByRole("button", { name: "Playground", exact: true }).click();
 		const editor = page.locator(".scratch-editor-cm .cm-content");
 		await editor.fill("value=1");
 		await page.getByRole("button", { name: "安装补全与格式化工具", exact: true }).click();
 		await page.getByRole("button", { name: "正在安装…", exact: true }).waitFor();
 		await page.getByText("Python 语言服务已就绪", { exact: true }).waitFor({ timeout: 60000 });
-		await page.getByRole("button", { name: "格式化", exact: true }).click();
+		await editor.press("Alt+Shift+f");
 		await page.waitForFunction(() => document.querySelector('.scratch-editor-cm .cm-content')?.textContent?.includes('value = 1'));
 		console.log("PASS browser: missing-tools install button, busy state, automatic language retry and formatting");
 		await browser.close(); browser = undefined;

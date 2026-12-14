@@ -1,8 +1,29 @@
 import { describe, expect, it } from "vitest";
 import { hasProjectedMessage, projectMessage, projectMessageWithMap, projectThinkingStatus } from "../../server/omp/presentation.js";
-import { isEmptyReply } from "../../web/src/collapsed-groups.js";
+import { isEmptyReply } from "../../web/src/assistant-content.js";
 
 describe("OMP message & thinking projection", () => {
+	it("keeps the original editable user text and any OMP persistence notice", () => {
+		const raw = "a".repeat(480000) + "\n\n[Session persistence truncated large content]";
+		for (const content of [raw, [{ type: "text", text: raw }]]) {
+			const projected = projectMessage({ role: "user", content }, 0);
+			const block = projected?.content[0];
+			expect(block?.type === "text" && block.text === raw && !block.truncated).toBe(true);
+		}
+	});
+
+	it("projects only bounded native grep counts without exposing the search metadata", () => {
+		const grep = { role: "toolResult", toolCallId: "q1", toolName: "grep", content: [{ type: "text", text: "No matches found" }] };
+		for (const matchCount of [0, 3]) {
+			const details = { matchCount, truncated: matchCount > 0, files: ["/private/path"], cwd: "/private" };
+			expect(projectMessage({ ...grep, details }, 0)?.details).toEqual({ matchCount, truncated: matchCount > 0 });
+			expect(projectMessage({ ...grep, toolName: "extension", details }, 0)?.details).toBeUndefined();
+		}
+		for (const matchCount of [-1, 1.2, "3", Infinity, 2 ** 54]) {
+			expect(projectMessage({ ...grep, details: { matchCount } }, 0)?.details).toBeUndefined();
+		}
+	});
+
 	it("populates both thinking and displaySummary for OMP thinking blocks", () => {
 		const msg = projectMessage({
 			role: "assistant",

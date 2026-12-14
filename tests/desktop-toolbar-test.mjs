@@ -1,22 +1,23 @@
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { startIsolatedHarness } from './lib/isolated-server.mjs';
+import { checkBrowserExpansion, openWorkbenchView } from './lib/workbench-navigation.mjs';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 const data = mkdtempSync(join(tmpdir(), 'pi-toolbar-'));
-const port = 8957;
-const server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_DATA_DIR: data, PI_WEB_CWD: data, PI_CODING_AGENT_DIR: join(data, 'agent') }, stdio: 'ignore' });
-let browser;
+let browser, server;
 try {
-	for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch {} await new Promise(r => setTimeout(r, 100)); }
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	server = await startIsolatedHarness({ env: { PI_WEB_DATA_DIR: data, PI_WEB_CWD: data, PI_WEB_OMP_HOME: join(data, 'agent') } });
+	const { port } = server;
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	mkdirSync('tests/scratch', { recursive: true });
 	const macFileHeaders = new Map();
 	for (const platform of ['darwin', 'win32']) {
 		const page = await browser.newPage();
+		page.setDefaultTimeout(8500);
 		let socket, changeCount = 11;
 		await page.routeWebSocket('**/ws', route => {
 			socket = route;
@@ -25,8 +26,11 @@ try {
 			upstream.onMessage(wire => {
 				const message = JSON.parse(wire.toString());
 				if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
-					if (message.state.omp) message.state.omp = { ...message.state.omp, needsModel: false };
-					message.state.taskProgress = { id: 'toolbar-task', conversationId: message.state.conversationId, sourceMessageId: 'toolbar-user', title: 'Implement service', status: 'running', startedAt: Date.now(), completed: 1, steps: [], plan: { revision: 1, added: 0, removed: 0, items: Array.from({ length: 5 }, (_, i) => ({ id: `step-${i}`, title: `Step ${i + 1}`, status: i === 0 ? 'done' : i === 1 ? 'running' : 'pending' })) } };
+					message.state.omp = projectedOmp(message.state, {
+						todos: Array.from({ length: 5 }, (_, i) => ({
+							phase: 'Implement service', text: 'Step ' + (i + 1), status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending',
+						})),
+					});
 				}
 				if (message.type === 'git_branch') message.notRepo = false;
 				if (message.type === 'scm_data' && message.kind === 'status') Object.assign(message, { ok: true, notRepo: false, files: Array.from({ length: changeCount }, (_, i) => ({ path: `changed-${i}.ts`, x: ' ', y: 'M' })) });
@@ -34,7 +38,10 @@ try {
 			});
 		});
 		await page.addInitScript(platform => {
-			window.electronAPI = { platform, windowAction() {}, onWindowState() { return () => {}; } };
+			window.electronAPI = {
+				platform, windowAction() {}, onWindowState() { return () => {}; },
+				async browser() { return { tabs: [] }; }, onBrowser() { return () => {}; },
+			};
 			localStorage.setItem('pi-left-collapsed', 'true');
 		}, platform);
 		for (const width of [800, 1000, 900, 1500]) {
@@ -53,13 +60,15 @@ try {
 			assert.equal(await page.evaluate(() => getComputedStyle(document.body).fontSize), '14px');
 			assert.equal(await page.locator('.topbar-actions > .icon-btn').count(), 0);
 			const input = page.locator('.inputbox textarea'), sendButton = page.locator('.inputbox .btn.send:visible');
+			const restingShadow = await page.locator('.inputbox').evaluate(el => getComputedStyle(el).boxShadow);
+			assert.notEqual(restingShadow, 'none', 'the composer has a resting shadow');
 			assert(await sendButton.isDisabled());
 			const disabledColor = await sendButton.evaluate(el => getComputedStyle(el).backgroundColor);
 			assert(disabledColor && disabledColor !== 'rgba(0, 0, 0, 0)');
 			await input.fill('draft');
 			assert.equal(await sendButton.isDisabled(), false);
 			await page.waitForFunction(color => [...document.querySelectorAll('.inputbox .btn.send')].filter(el => el.getClientRects().length).every(el => getComputedStyle(el).backgroundColor !== color), disabledColor);
-			assert.equal(await page.locator('.inputbox').evaluate(el => getComputedStyle(el).boxShadow), 'none');
+			assert.equal(await page.locator('.inputbox').evaluate(el => getComputedStyle(el).boxShadow), restingShadow, 'focus must not add a glow');
 			await input.fill('');
 			await page.keyboard.press('Escape');
 			assert.equal(await page.locator('.header-task-progress').count(), 0, 'task access lives in the right panel');
@@ -136,7 +145,8 @@ try {
 			if (platform === 'darwin') macFileHeaders.set(width, geometry);
 			else assert.deepEqual(geometry, macFileHeaders.get(width), `file header matches macOS at ${width}px`);
 			await taskTab.click();
-			await page.locator('.task-progress:visible').waitFor();
+			await page.locator('.activity-panel:visible').waitFor();
+			assert.equal(await page.locator('.omp-todo-list [data-step]').count(), 5);
 			assert.equal(await page.locator('.right-panel-tabs [aria-selected="true"]').textContent(), '任务');
 			assert.equal(await page.locator('.tree-filter, .tree-modified-count').count(), 0);
 			if (width === 1500) {
@@ -180,13 +190,25 @@ try {
 		await page.locator('.settings-tab', { hasText: '外观' }).click();
 		await page.locator('.appearance-panel').waitFor();
 
+		await page.keyboard.press('Escape');
+		await page.locator('.settings-modal').waitFor({ state: 'detached' });
+		for (const width of [1500, 800]) {
+			await page.setViewportSize({ width, height: 850 });
+			if (width === 800) {
+				await page.locator('.drawer-right.open .activity-panel').waitFor();
+				await page.locator('.drawer-right.open .fluid-drawer-close').click();
+				await page.locator('.drawer-backdrop').waitFor({ state: 'detached' });
+			}
+			await openWorkbenchView(page, 'browser');
+			await checkBrowserExpansion(page);
+			await page.locator('.embedded-browser div.embedded-toolbar > button').last().click();
+			await page.locator('.embedded-browser').waitFor({ state: 'detached' });
+		}
 		await page.close();
 	}
 	console.log('PASS Windows/macOS toolbar bounds and settings at 800/900/1000/1193/1500px');
 } finally {
 	await browser?.close();
-	if (server.exitCode === null && server.signalCode === null) {
-		const stopped = new Promise(resolve => server.once('exit', resolve)); server.kill(); await stopped;
-	}
-	rmSync(data, { recursive: true, force: true });
+	await server?.stop();
+	rmSync(data, { recursive: true, force: true, maxRetries: 5 });
 }

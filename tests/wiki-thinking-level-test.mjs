@@ -1,3 +1,4 @@
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Wiki chats keep the thinking level chosen in the main chat. Always-thinking
 // models (Volc GLM) reject the default "off" with a 400.
@@ -48,7 +49,7 @@ try {
 	await new Promise(r => mock.listen(mockPort, '127.0.0.1', r));
 	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
 	// The native configuration supplies thinking; no manual UI is needed.
@@ -79,6 +80,6 @@ try {
 } finally {
 	await browser?.close();
 	await new Promise(r => mock.close(r));
-	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); }
-	rmSync(base, { recursive: true, force: true });
+	await stopFixtureServer(server);
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

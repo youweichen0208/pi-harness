@@ -1,6 +1,8 @@
 // Table structure editing: add/remove rows and columns must reach the saved
 // Markdown. The regression this guards is real — the entry points were deleted
-// once (see docs/adr/0007-table-structure-editing.md) and no test noticed.
+// once and no test noticed.
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
@@ -15,12 +17,9 @@ import { testEnv } from './lib/test-env.mjs';
 const port = 9401;
 assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-wiki-table-edit-'));
-mkdirSync(join(base, 'agent'));
+
 // Hand-written table: two columns and one data row, so every assertion is unambiguous.
 writeFileSync(join(base, 'note.md'), '# Table editing\n\n| Name | Note |\n| --- | --- |\n| a | 1 |\n| b | 2 |\n| c | 3 |\n');
-writeFileSync(join(base, 'agent/models.json'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:9', apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(base, 'agent/settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'unused' }));
-writeFileSync(join(base, 'agent/auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'unused' } }));
 
 /** Columns declared by the GFM delimiter row. */
 const columnsOf = markdown => {
@@ -32,9 +31,9 @@ const rowsIn = markdown => markdown.split('\n').filter(line => /^\s*\|/.test(lin
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(15000);
 	const open = async () => {
@@ -122,6 +121,6 @@ try {
 	console.log('PASS numbering, sequence column, batch clear, undo, batch row/column deletion and reopen');
 } finally {
 	await browser?.close();
-	server?.kill();
-	rmSync(base, { recursive: true, force: true });
+	await stopFixtureServer(server);
+	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

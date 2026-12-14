@@ -130,9 +130,19 @@ try {
 	const abortSummaryReq = randomUUID();
 	a.send({ type: "tree_abort_summary", conversationId: a.state.conversationId, reqId: abortSummaryReq });
 	await a.wait(() => a.events.some(e => e.type === "tree_navigate_result" && e.reqId === abortSummaryReq && e.status === "aborted"), "tree_abort_summary");
-	const pickerReq = randomUUID();
-	a.send({ type: "omp_model_picker", conversationId: a.state.conversationId, requestId: pickerReq, query: "" });
-	await a.wait(() => a.events.some(e => e.type === "omp_model_picker_result" && e.requestId === pickerReq && e.rows.some(r => r.id === "mock")), "omp_model_picker");
+	// OMP may answer before its background model-registry refresh lands on a loaded
+	// CI host; re-query a few times and report the rows actually returned.
+	const pickerRows = [];
+	for (let attempt = 0; attempt < 5; attempt++) {
+		const pickerReq = randomUUID();
+		a.send({ type: "omp_model_picker", conversationId: a.state.conversationId, requestId: pickerReq, query: "" });
+		await a.wait(() => a.events.some(e => e.type === "omp_model_picker_result" && e.requestId === pickerReq), "omp_model_picker reply");
+		const rows = a.events.find(e => e.type === "omp_model_picker_result" && e.requestId === pickerReq).rows;
+		pickerRows.push(rows.map(r => r.provider + "/" + r.id));
+		if (rows.some(r => r.id === "mock")) break;
+		await sleep(500);
+	}
+	assert(pickerRows.at(-1).includes("mock/mock"), "omp_model_picker rows: " + JSON.stringify(pickerRows));
 	a.send({ type: "omp_activity", conversationId: a.state.conversationId, action: "abort_bash" });
 	a.send(request);
 	await a.wait(() => a.events.filter(e => e.type === "prompt_result" && e.ok && e.requestId === request.requestId).length >= 2, "deduplication");
@@ -185,7 +195,7 @@ try {
 	await restored.wait(() => restored.events.some(e => e.type === "prompt_result" && e.receipt === "accepted" && e.requestId === interrupted.requestId), "recover crashed request receipt");
 	assert.equal(requests.filter(t => t === interruptedTag).length, 1, "reconnect or duplicate submission replayed interrupted work");
 	restored.send({ type: "query_prompt_receipt", requestId: request.requestId });
-	await restored.wait(() => restored.events.some(e => e.receipt === "accepted"), "saved receipt");
+	await restored.wait(() => restored.events.some(e => e.type === "prompt_result" && e.requestId === request.requestId && e.receipt === "accepted"), "saved receipt");
 	for (const format of ["html", "jsonl"]) {
 		const requestId = randomUUID();
 		restored.send({ type: "prompt", requestId, text: "/export " + format });

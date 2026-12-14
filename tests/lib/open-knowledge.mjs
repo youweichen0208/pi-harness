@@ -1,5 +1,4 @@
-/** Configure the fixture library, then open it through the public navigation. */
-export async function openKnowledge(page, cwd, path = "README.md") {
+export async function configureKnowledge(page, cwd, path = "README.md") {
 	await page.evaluate(async ({ cwd, path }) => {
 		const post = async body => {
 			const response = await fetch("/api/knowledge-library", {
@@ -11,5 +10,10 @@ export async function openKnowledge(page, cwd, path = "README.md") {
 		const config = await post({ action: "configure", cwd });
 		await post({ action: "remember", cwd: config.cwd, path });
 	}, { cwd, path });
+}
+
+/** Configure the fixture library, then open it through the public navigation. */
+export async function openKnowledge(page, cwd, path = "README.md") {
+	await configureKnowledge(page, cwd, path);
 	await page.getByRole("button", { name: "知识库", exact: true }).click();
 }

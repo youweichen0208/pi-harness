@@ -19,7 +19,7 @@ const base = mkdtempSync(join(tmpdir(), 'pi-static-cache-'));
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let server;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_WEB_OMP_HOME: join(base, 'agent') }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
 
 	const head = async path => (await fetch(`http://127.0.0.1:${port}${path}`)).headers;

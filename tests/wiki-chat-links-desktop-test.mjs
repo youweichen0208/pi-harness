@@ -1,34 +1,39 @@
+import { testEnv } from "./lib/test-env.mjs";
+import { workspaceFixture } from "./lib/workbench-navigation.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Real Electron, local streaming model, isolated data. Run after npm run build.
 // Desktop-only regression: chat links must not navigate the Wiki renderer to /file.md.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { _electron as electron } from "playwright-core";
-import { portUp } from "./lib/port-utils.mjs";
-
-const port = 9297;
-assert.equal(await portUp(port), false, "local model port must be free");
-const base = mkdtempSync(join(tmpdir(), "wiki-chat-links-"));
-const cwd = join(base, "work"), agent = join(base, "agent");
+import { listenIsolated } from "./lib/isolated-server.mjs";
+import { disposeElectronFixture, electronWindow } from "./lib/electron-window.mjs";
+const base = realpathSync(mkdtempSync(join(tmpdir(), "wiki-chat-links-")));
+const cwd = join(base, "work");
 const second = join(base, "second"), empty = join(base, "empty");
 mkdirSync(second); mkdirSync(empty);
 writeFileSync(join(second, "README.md"), "# Second workspace\n\nOther folder content.\n");
-mkdirSync(cwd); mkdirSync(agent);
+mkdirSync(cwd);
 writeFileSync(join(cwd, "README.md"), "# Starting document\n\nOriginal content.\n");
 writeFileSync(join(cwd, "other.md"), "# Other document\n\nTarget content.\n");
-writeFileSync(join(agent, "auth.json"), JSON.stringify({ local: { type: "api_key", key: "unused" } }));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "local", defaultModel: "unused" }));
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { local: {
+writeFileSync(join(cwd, "reference notes.txt"), "Notes from the same workspace.\n");
+
+const fixtureModels = port => ({ providers: { local: {
 	api: "openai-completions", baseUrl: `http://127.0.0.1:${port}`, apiKey: "unused",
-	models: [{ id: "unused", input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
-} } }));
+	models: [{ id: "unused", reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
+} } });
 
 const replies = [];
 const mock = createServer(async (req, res) => {
+	if (req.method === "GET") {
+		res.writeHead(200, { "content-type": "application/json" });
+		res.end('{"data":[]}');
+		return;
+	}
 	for await (const chunk of req) { /* Drain the local prompt. */ }
 	res.writeHead(200, { "content-type": "text/event-stream" });
 	const emit = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({
@@ -40,14 +45,14 @@ const mock = createServer(async (req, res) => {
 		finish: () => { emit({}, "stop"); res.end("data: [DONE]\n\n"); },
 	});
 	// No blank line yet: the link starts in the active streaming tail.
-	emit({ role: "assistant", content: `[Open document](${target})` });
+	emit({ role: "assistant", content: `[Open document](${target}) [Open text](./reference%20notes.txt#L1)` });
 });
 let app, wiki;
 const errors = [];
 try {
-	await new Promise((resolve, reject) => { mock.once("error", reject); mock.listen(port, "127.0.0.1", resolve); });
+	const port = await listenIsolated(mock);
 	app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env: {
-		...process.env, PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(base, "data"), PI_CODING_AGENT_DIR: agent,
+		...testEnv(), ...workspaceFixture(join(base, "data"), [cwd], { entries: ["chat", "wiki"], models: fixtureModels(port) }),
 	} });
 	// Record external opens instead of launching the user's real browser.
 	await app.evaluate(({ shell, BrowserWindow }) => {
@@ -55,25 +60,12 @@ try {
 		shell.openExternal = async url => { globalThis.wikiLinkExternal.push(url); };
 		for (const window of BrowserWindow.getAllWindows()) window.setSize(1440, 1000);
 	});
-	let main;
-	for (let i = 0; i < 200; i++) {
-		main = app.windows().find(page => page.url().startsWith("http://127.0.0.1:"));
-		if (main) break;
-		await sleep(100);
-	}
-	assert(main, "main window ready");
-	main.setDefaultTimeout(10000);
+	const main = await electronWindow(app);
 	await main.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	// This suite exercises docked chat; native floating coverage lives in wiki-assistant-window-test.
 	await main.evaluate(() => localStorage.setItem("pi-wiki-assistant-docked", "true"));
 	await openKnowledge(main, cwd, "README.md");
-	for (let i = 0; i < 100; i++) {
-		wiki = app.windows().find(page => page.url().includes("wiki-window=1"));
-		if (wiki) break;
-		await sleep(100);
-	}
-	assert(wiki, "main-window Markdown opens a detached Wiki window");
-	wiki.setDefaultTimeout(10000);
+	wiki = await electronWindow(app, "wiki-window=1");
 	wiki.on("pageerror", error => errors.push(error.message));
 	const editor = wiki.locator(".wiki-prose .fp-rich-document");
 	await editor.waitFor();
@@ -95,21 +87,21 @@ try {
 	};
 	const showChat = async () => {
 		if (!await wiki.locator(".wiki-assistant").isVisible()) await wiki.getByRole("button", { name: "问 OMP", exact: true }).click();
-		await wiki.locator(".wiki-assistant").waitFor();
+		await wiki.locator(".wiki-assistant .chip-model", { hasText: "unused" }).waitFor({ timeout: 35000 });
 	};
 	const send = async () => {
 		const before = replies.length;
 		const input = wiki.locator(".inputbar textarea");
 		await input.fill("Show document link");
 		// Click the enabled button: native focus can remain on the document after navigation.
-		await wiki.locator(".inputbar .composer-action.send").click();
+		await wiki.locator(".wiki-assistant .composer-action.send:enabled").click();
 		for (let i = 0; i < 200 && replies.length === before; i++) await sleep(50);
 		assert.equal(replies.length, before + 1, await wiki.locator("body").innerText());
 		await wiki.locator(".wiki-agent-chat a", { hasText: "Open document" }).last().waitFor();
 	};
+	const picker = wiki.getByRole("dialog", { name: "更换知识库文件夹", exact: true });
 	const pickFolder = async target => {
-		await wiki.locator(".wiki-sidebar").getByRole("button", { name: "更换知识库文件夹", exact: true }).click();
-		const picker = wiki.getByRole("dialog", { name: "更换知识库文件夹", exact: true });
+		if (!(await picker.isVisible())) await wiki.locator(".wiki-sidebar").getByRole("button", { name: "更换知识库文件夹", exact: true }).click();
 		await picker.locator("input").fill(target);
 		await picker.getByRole("button", { name: "更换知识库文件夹", exact: true }).click();
 	};
@@ -118,6 +110,9 @@ try {
 	const interrupt = wiki.getByRole("dialog", { name: "对话任务仍在运行", exact: true });
 	await showChat(); await send();
 	// Active tail: cancel must leave both the document and running reply intact.
+	await wiki.locator(".wiki-agent-chat a", { hasText: "Open text" }).click();
+	await interrupt.getByRole("button", { name: "取消", exact: true }).click();
+	await checkWindow("README.md");
 	await link.click(); await interrupt.waitFor();
 	const confirmStyle = await interrupt.getByRole("button", { name: "中断并继续", exact: true }).evaluate(button => ({ background: getComputedStyle(button).backgroundColor, color: getComputedStyle(button).color }));
 	assert.notEqual(confirmStyle.background, "rgba(0, 0, 0, 0)", "interrupt confirmation needs a visible background outside Wiki token scope (#122)");
@@ -127,6 +122,9 @@ try {
 	await pickFolder(second); await interrupt.waitFor();
 	await interrupt.getByRole("button", { name: "取消", exact: true }).click();
 	await checkWindow("README.md");
+	// Cancelling the interrupt keeps the pending folder choice editable.
+	await picker.getByTitle("取消", { exact: true }).click();
+	await picker.waitFor({ state: "detached" });
 	// Freeze that same link by appending another paragraph. This failed before the fix.
 	replies[0].append("\n\nContinuing reply.");
 	await wiki.locator(".wiki-agent-chat .msg-text", { hasText: "Continuing reply." }).waitFor();
@@ -165,7 +163,6 @@ try {
 	await checkWindow("README.md");
 	// Failed directory validation preserves the current Wiki and permits retry.
 	await pickFolder(join(base, "missing"));
-	const picker = wiki.getByRole("dialog", { name: "更换知识库文件夹", exact: true });
 	await picker.getByRole("alert").waitFor();
 	await checkWindow("README.md");
 	await picker.getByTitle("取消", { exact: true }).click();
@@ -189,7 +186,7 @@ try {
 	await wiki.waitForFunction(() => new URL(location.href).searchParams.get("doc") === "README.md");
 	await checkWindow("README.md", second);
 	assert(readFileSync(join(cwd, "README.md"), "utf8").includes("Saved before changing folders."));
-	assert.equal(await main.locator('.file-name[title="other.md"]').count(), 1, "main project is unchanged");
+	assert.equal(await main.locator('[data-tree-node="other.md"]').count(), 1, "main project is unchanged");
 	await wiki.reload(); await editor.getByText("Other folder content.", { exact: true }).waitFor();
 	navigations.length = 0; // The explicit reload above is intentional.
 	await checkWindow("README.md", second);
@@ -208,7 +205,7 @@ try {
 	if (wiki && !wiki.isClosed()) console.error({
 		url: wiki.url(),
 		editor: await wiki.locator(".wiki-prose .fp-rich-document").allTextContents(),
-		input: await wiki.locator(".inputbar textarea").inputValue(),
+		dialogs: await wiki.getByRole("dialog").allTextContents(),
 		save: await wiki.locator(".wiki-save-status, .wiki-error, .wiki-confirm").allTextContents(),
 	});
 	throw error;
@@ -216,11 +213,9 @@ try {
 	await wiki?.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
 	// End only this test's model streams and Electron process, including failure paths.
 	mock.closeAllConnections();
-	if (app) {
-		const timer = setTimeout(() => app.process()?.kill("SIGKILL"), 15000);
-		try { await app.evaluate(({ BrowserWindow }) => { for (const win of BrowserWindow.getAllWindows()) win.destroy(); }).catch(() => {}); await app.close(); } finally { clearTimeout(timer); }
-	}
+	await disposeElectronFixture(app);
 	mock.closeAllConnections();
 	await new Promise(resolve => mock.close(resolve));
-	rmSync(base, { recursive: true, force: true });
+	// The last OMP session write can race cleanup of the isolated data directory.
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

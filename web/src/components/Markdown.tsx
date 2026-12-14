@@ -1,4 +1,6 @@
 import { useChangeLinks } from "../changes-context";
+import { WorkspacePathContext } from "../workspace-context";
+import { openToolFile } from "./ChatFile";
 import { remarkChangeLinks } from "../remark-change-links";
 import { remarkReportContext } from "../remark-report-context";
 import { remarkTextHighlight } from "../remark-text-highlight";
@@ -15,7 +17,7 @@ import { common } from "lowlight";
 import { extraCodeLanguages } from "../hljs-lite";
 import { isCjkDominant } from "../text-script";
 import { remarkCjkAutolink } from "../remark-cjk-autolink";
-import { useChatT } from "../i18n";
+import { useT } from "../i18n";
 import { UiIcon } from "./UiIcon";
 import { CopyButton } from "./copy-button";
 import { MermaidDiagram } from "./MermaidDiagram";
@@ -104,6 +106,7 @@ const replyComponents: Components = {
 export function MarkdownBody({ text, imageSrc, sourceLines, fileLinks }: MarkdownProps) {
 	const reply = useContext(ReplyDocument);
 	const report = useContext(ReportConclusion);
+	const workspace = useContext(WorkspacePathContext);
 	const changes = useChangeLinks();
 	const links = changes && !sourceLines ? [...remarkPlugins, remarkChangeLinks(changes.files.map(file => file.path))] : remarkPlugins;
 	return (
@@ -119,9 +122,24 @@ export function MarkdownBody({ text, imageSrc, sourceLines, fileLinks }: Markdow
 						window.dispatchEvent(new CustomEvent("pi-harness:open-evidence", { detail: { id, line } }));
 					}
 				}
-				else if (href?.startsWith("#pi-change=")) { event.preventDefault(); const path = decodeURIComponent(href.slice(11)); changes?.show(changes.files, path); }
+				else if (href?.startsWith("#pi-change=")) {
+					event.preventDefault();
+					const path = decodeLink(href.slice(11));
+					if (path) changes?.show(changes.files, path);
+				}
 				else if (fileLinks && href?.startsWith("#pi-file=")) { event.preventDefault(); openLocalFile(href.slice(9)); }
-				else if (changes && href && !/^(?:[a-z]+:|#|\/\/)/i.test(href) && /\.[a-z0-9]+(?:#L\d+)?$/i.test(href)) { event.preventDefault(); const [path, line] = href.split("#L"); const file = changes.files.find(file => file.path === path); if (file) changes.show(changes.files, file.path); else window.dispatchEvent(new CustomEvent("pi-harness:open-tool-file", { detail: { path: decodeURIComponent(path), line: Number(line) || 1 } })); }
+				// Wiki uses the same transcript with Review disabled. Route file
+				// links through its navigation guards even in the detached window.
+				else if (workspace && href && !/^(?:[a-z][a-z\d+.-]*:|#|\/\/)/i.test(href)) {
+					const [raw, anchor] = href.split("#");
+					if (!/\.[a-z0-9]+$/i.test(raw)) return;
+					event.preventDefault();
+					const path = decodeLink(raw)?.replace(/^\.\//, "");
+					if (!path) return;
+					const file = changes?.files.find(file => file.path === path);
+					if (file && changes) changes.show(changes.files, file.path);
+					else openToolFile(path, Number(/^L(\d+)/.exec(anchor ?? "")?.[1]) || 1);
+				}
 			}}>{pr ? `#${pr[1]}` : children}</a>;
 		}, ...(sourceLines ? sourceLineComponents : { ...headingNotes, strong: ({ children }) => <strong>{compactStatusMarker(children)}</strong> }), ...(imageSrc ? { img: ({ node: _node, src, ...props }) => <img {...props} src={imageSrc(src ?? "")} /> } : {}) }}>
 			{text}
@@ -141,10 +159,10 @@ export const Markdown = memo(function Markdown({ text, imageSrc, sourceLines, fi
 	);
 });
 
-export function PreWithCopy({ children, fileLinks, showLanguage, ...props }: JSX.IntrinsicElements["pre"] & { fileLinks?: boolean; showLanguage?: boolean }) {
+function PreWithCopy({ children, fileLinks, showLanguage, ...props }: JSX.IntrinsicElements["pre"] & { fileLinks?: boolean; showLanguage?: boolean }) {
 	const reply = useContext(ReplyDocument);
 	const [wrap, setWrap] = useState(false);
-	const t = useChatT();
+	const t = useT();
 	if (isMermaidCodeBlock(children)) {
 		return <MermaidDiagram code={codeText(children)} />;
 	}
@@ -179,12 +197,16 @@ function isAsciiTableCodeBlock(children: unknown): boolean {
 		/(^|\s)language-ascii-table(\s|$)/.test(String((child as { props?: { className?: unknown } }).props?.className ?? ""));
 }
 
+function decodeLink(value: string) {
+	try { return decodeURIComponent(value); }
+	catch { return undefined; }
+}
+
 function openLocalFile(reference: string): void {
 	const match = /^(.+):([1-9]\d*)$/.exec(reference);
 	if (!match) return;
-	try {
-		window.dispatchEvent(new CustomEvent("pi-harness:open-tool-file", { detail: { path: decodeURIComponent(match[1]), line: Number(match[2]) } }));
-	} catch { /* Ignore malformed links pasted into a message. */ }
+	const path = decodeLink(match[1]);
+	if (path) openToolFile(path, Number(match[2]));
 }
 
 function linkedFilePaths(code: string) {

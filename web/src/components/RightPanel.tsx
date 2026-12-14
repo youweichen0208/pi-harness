@@ -1,10 +1,11 @@
-import { memo, useId, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FiCheck, FiEyeOff, FiChevronRight, FiFolder, FiFile, FiSearch, FiMaximize2, FiMoreHorizontal, FiPlus, FiRefreshCw, FiX } from "react-icons/fi";
-import type { OmpActivity, ClientMessage, FileEntry, FileListing, ScmFileEntry, UiMessage } from "../types";
+import type { UiState, PromptResult, ClientMessage, FileEntry, FileListing, ScmFileEntry, UiMessage } from "../types";
 import { useT } from "../i18n";
 import { mentionedHiddenDirs } from "../conversation-files";
 import { CreateFileForm } from "./CreateFileForm";
-import { TaskProgressPanel } from "./TaskProgressPanel";
+import type { ActivityTarget } from "../activity-links";
+import { ActivityPanel } from "./ActivityPanel";
 
 // Icon accents are file categories; filenames and Git status retain their own styling.
 function fileIconCategory(name: string): string {
@@ -23,7 +24,12 @@ interface RightPanelProps {
 	inlineFilePaths?: ReadonlySet<string>;
 	onRemoveInlineFiles?: (path?: string) => void;
 	selectedPath?: string;
-	taskFocusRequest?: number;
+	activityTarget?: ActivityTarget;
+	onTabChange?: (tab: "files" | "task") => void;
+	onCloseActivity?: () => void;
+	activityState?: UiState | null;
+	connected?: boolean;
+	promptResult?: PromptResult | null;
 	active: boolean;
 	onSearchFiles: () => void;
 	files: FileListing | null;
@@ -33,7 +39,6 @@ interface RightPanelProps {
 	widgets: { key: string; lines: string[] }[];
 	messages: UiMessage[];
 	streamingMessage: UiMessage | null;
-	activity?: OmpActivity;
 	isStreaming?: boolean;
 	conversationId: string;
 	cwd: string;
@@ -42,24 +47,17 @@ interface RightPanelProps {
 	onPreview: (path: string, name: string) => void;
 }
 
-export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFilePaths, onRemoveInlineFiles, selectedPath, taskFocusRequest = 0, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, activity, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
+export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFilePaths, onRemoveInlineFiles, selectedPath, activityTarget, onTabChange, activityState, onCloseActivity, connected = false, promptResult = null, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
 	const t = useT();
 	const tabId = useId();
 	const [selection, setSelection] = useState<{ cwd: string; path: string }>();
 	const currentPath = selectedPath ?? (selection?.cwd === cwd ? selection.path : undefined);
-	const [tab, setTab] = useState<"files" | "task">("files");
-	const focusedRequest = useRef(0);
-	useEffect(() => {
-		if (!taskFocusRequest || focusedRequest.current === taskFocusRequest) return;
-		if (tab !== "task") { setTab("task"); return; }
-		const frame = requestAnimationFrame(() => {
-			focusedRequest.current = taskFocusRequest;
-			const panel = document.getElementById(`${tabId}-task`)?.querySelector<HTMLElement>(".task-progress");
-			panel?.focus({ preventScroll: true });
-			panel?.querySelector(".task-step.running")?.scrollIntoView({ block: "nearest" });
-		});
-		return () => cancelAnimationFrame(frame);
-	}, [taskFocusRequest, tabId, tab]);
+	const tab = !filesOnly && activityTarget ? "task" : "files";
+	const closeActivity = useCallback(() => {
+		onTabChange?.("files");
+		onCloseActivity?.();
+		document.getElementById(tabId + "-files-tab")?.focus({ preventScroll: true });
+	}, [onCloseActivity, onTabChange, tabId]);
 	const [rootOpen, setRootOpen] = useState(true);
 	useEffect(() => setRootOpen(true), [cwd]);
 	const [creating, setCreating] = useState(false);
@@ -69,7 +67,18 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 	const [expanded, setExpanded] = useState<Set<string>>(new Set());
 	const [showOtherDirectories, setShowOtherDirectories] = useState(false);
 	useEffect(() => setShowOtherDirectories(false), [cwd, conversationId]);
-	const compactTree = isStreaming && !notRepo && changed.length > 0 && !showOtherDirectories;
+	const { fileBadges, changedTopLevel } = useMemo(() => {
+		const fileBadges = new Map<string, "A" | "M">();
+		const changedTopLevel = new Set<string>();
+		for (const { path, x, y } of changed) {
+			// A staged deletion can share its path with a new, untracked file.
+			if (x === "D" || y === "D") continue;
+			fileBadges.set(path, x === "A" || y === "A" || x === "?" ? "A" : "M");
+			changedTopLevel.add(path.split("/", 1)[0]);
+		}
+		return { fileBadges, changedTopLevel };
+	}, [changed]);
+	const compactTree = isStreaming && !notRepo && changedTopLevel.size > 0 && !showOtherDirectories;
 	const [showHidden, setShowHidden] = useState(false);
 	const [controlsOpen, setControlsOpen] = useState(false);
 	const controlsRef = useRef<HTMLDivElement>(null);
@@ -143,50 +152,31 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 		});
 		if (!expanded.has(path)) request(path);
 	};
-	const directoryEntries = (path: string): { entry: FileEntry; virtual: boolean }[] => {
-		const entries = (directories[path]?.entries ?? []).map((entry) => ({ entry, virtual: false }));
-		const known = new Set(entries.map(({ entry }) => entry.name));
-		for (const change of changed) {
-			if (change.x !== "D" && change.y !== "D") continue;
-			const relative = path ? change.path.startsWith(`${path}/`) ? change.path.slice(path.length + 1) : "" : change.path;
-			if (!relative) continue;
-			const name = relative.split("/")[0];
-			if (known.has(name)) continue;
-			known.add(name);
-			entries.push({ entry: { name, path: path ? `${path}/${name}` : name, type: relative.includes("/") ? "dir" : "file" }, virtual: true });
-		}
-		return entries.sort((a, b) => a.entry.type === b.entry.type ? a.entry.name.localeCompare(b.entry.name) : a.entry.type === "dir" ? -1 : 1);
-	};
-	const renderEntry = (entry: FileEntry, depth: number, virtual: boolean) => {
+	// Git decorates the workspace listing. Deleted paths belong in the Git view.
+	const directoryEntries = (path: string) => directories[path]?.entries ?? [];
+	const renderEntry = (entry: FileEntry, depth: number) => {
 		const dir = entry.type === "dir";
 		const attached = inlineFilePaths?.has(entry.path) ?? false;
 		const open = expanded.has(entry.path);
-		const count = changed.filter((change) => change.path === entry.path || (dir && change.path.startsWith(`${entry.path}/`))).length;
-		const change = !dir ? changed.find((item) => item.path === entry.path) : undefined;
-		const changeKind = change ? change.x === "D" || change.y === "D" ? "D" : change.x === "A" || change.y === "A" || change.x === "?" ? "A" : "M" : null;
-		if (compactTree && depth === 0 && dir && count === 0) return null;
+		const changeKind = dir ? undefined : fileBadges.get(entry.path);
+		if (compactTree && depth === 0 && dir && !changedTopLevel.has(entry.path)) return null;
 		const mentioned = dir && entry.name.startsWith(".") && hiddenMentioned.has(entry.name);
 		if ((!showHidden && entry.name.startsWith(".")) && !mentioned) return null;
 		return <div key={entry.path} role="treeitem" aria-selected={entry.path === currentPath} aria-expanded={dir ? open : undefined}>
 			<div className={`file-item ${dir ? "dir" : "file"}`} style={{ paddingLeft: filesOnly ? 26 + depth * 18 : 4 + depth * 14 }}>
-				<button type="button" aria-current={entry.path === currentPath ? "page" : undefined} data-tree-node={entry.path} className={dir ? "file-dir-main" : "file-name"} title={entry.path} disabled={virtual && !dir} onClick={() => {
+				<button type="button" aria-current={entry.path === currentPath ? "page" : undefined} data-tree-node={entry.path} className={dir ? "file-dir-main" : "file-name"} title={entry.path} onClick={() => {
 					setSelection({ cwd, path: entry.path });
-					if (!dir) onPreview(entry.path, entry.name);
-					else if (!virtual) toggle(entry.path);
-					else setExpanded(previous => {
-						const next = new Set(previous);
-						if (open) next.delete(entry.path); else next.add(entry.path);
-						return next;
-					});
+					if (dir) toggle(entry.path);
+					else onPreview(entry.path, entry.name);
 				}}>
 					<span className={`tree-caret ${open ? "open" : ""}`}>{dir && <FiChevronRight />}</span>
 					{dir ? <FiFolder className="tree-entry-icon tree-icon-folder" aria-hidden="true" /> : <FiFile className={`tree-entry-icon tree-icon-${fileIconCategory(entry.name)}`} aria-hidden="true" />}
 					<span className={dir ? "file-name" : "file-name-text"}>{entry.name}</span>
 				</button>
-				{changeKind && <span className={`tree-change-badge ${changeKind.toLowerCase()}`} title={changeKind === "A" ? "Added" : changeKind === "D" ? "Deleted" : "Modified"}>{changeKind}</span>}
-				{!dir && !virtual && <button type="button" className="file-attach inline" aria-pressed={inlineFilePaths ? attached : undefined} aria-label={t(attached ? "removeAttachment" : "attachInlineTip") + " · " + entry.name} title={t(attached ? "removeAttachment" : "attachInlineTip")} onClick={() => attached ? onRemoveInlineFiles?.(entry.path) : onAttach(entry.path, entry.name, "inline")}>{attached ? <FiCheck /> : <FiPlus />}</button>}
+				{changeKind && <span className={`tree-change-badge ${changeKind.toLowerCase()}`} title={changeKind === "A" ? "Added" : "Modified"}>{changeKind}</span>}
+				{!dir && <button type="button" className="file-attach inline" aria-pressed={inlineFilePaths ? attached : undefined} aria-label={t(attached ? "removeAttachment" : "attachInlineTip") + " · " + entry.name} title={t(attached ? "removeAttachment" : "attachInlineTip")} onClick={() => attached ? onRemoveInlineFiles?.(entry.path) : onAttach(entry.path, entry.name, "inline")}>{attached ? <FiCheck /> : <FiPlus />}</button>}
 			</div>
-			{dir && open && <div role="group">{directories[entry.path] || virtual ? renderDirectory(entry.path, depth + 1) : <div className="tree-loading">{t("loading")}</div>}</div>}
+			{dir && open && <div role="group">{directories[entry.path] ? renderDirectory(entry.path, depth + 1) : <div className="tree-loading">{t("loading")}</div>}</div>}
 		</div>;
 	};
 	const renderDirectory = (path: string, depth: number): React.ReactNode => <>
@@ -194,19 +184,19 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 			<span>{t(directories[path].error?.code === "missing" ? "directoryMissing" : directories[path].error?.code === "denied" ? "directoryDenied" : directories[path].error?.code === "not_directory" ? "directoryNotFolder" : "directoryUnavailable")}</span>
 			{!path && <span>{t("directoryChooseProject")}</span>}
 			<button type="button" onClick={() => request(path)}>{t("refreshWorkspaceFiles")}</button>
-		</div> : directoryEntries(path).map(({ entry, virtual }) => renderEntry(entry, depth, virtual))}
+		</div> : directoryEntries(path).map(entry => renderEntry(entry, depth))}
 		{directories[path]?.truncated && <div className="panel-empty files-truncated">{t("filesTruncated")}</div>}
 	</>;
-	const hiddenRootEntries = directoryEntries("").filter(({ entry }) => entry.name.startsWith(".") && !(entry.type === "dir" && hiddenMentioned.has(entry.name)));
-	const otherDirectories = directoryEntries("").filter(({ entry }) => entry.type === "dir" && !changed.some((change) => change.path === entry.path || change.path.startsWith(`${entry.path}/`)) && (showHidden || !entry.name.startsWith("."))).length;
-	return <aside className={`panel panel-right has-task-progress${filesOnly ? "" : " workspace-file-panel"}`}>
+	const hiddenRootEntries = directoryEntries("").filter(entry => entry.name.startsWith(".") && !(entry.type === "dir" && hiddenMentioned.has(entry.name)));
+	const otherDirectories = compactTree ? directoryEntries("").filter(entry => entry.type === "dir" && !changedTopLevel.has(entry.path) && (showHidden || !entry.name.startsWith("."))).length : 0;
+	return <aside className={`panel panel-right${filesOnly ? "" : " workspace-file-panel"}`}>
 		{!filesOnly && <div className="right-panel-tabs" role="tablist" aria-label={t("rightPanelTabs")} onKeyDown={event => {
 			if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
 			event.preventDefault();
 			const next = event.key === "Home" ? "files" : event.key === "End" ? "task" : tab === "files" ? "task" : "files";
-			setTab(next); document.getElementById(`${tabId}-${next}-tab`)?.focus();
+			onTabChange?.(next); document.getElementById(`${tabId}-${next}-tab`)?.focus();
 		}}>
-			{(["files", "task"] as const).map(value => <button type="button" key={value} id={`${tabId}-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls={`${tabId}-${value}`} tabIndex={tab === value ? 0 : -1} onClick={() => setTab(value)}>{t(value === "files" ? "workspaceFiles" : "rightPanelTask")}</button>)}
+			{(["files", "task"] as const).map(value => <button type="button" key={value} id={`${tabId}-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls={`${tabId}-${value}`} tabIndex={tab === value ? 0 : -1} onClick={() => onTabChange?.(value)}>{t(value === "files" ? "workspaceFiles" : "rightPanelTask")}</button>)}
 		</div>}
 		<div className="right-files-pane" role={filesOnly ? undefined : "tabpanel"} id={`${tabId}-files`} aria-labelledby={filesOnly ? undefined : `${tabId}-files-tab`} hidden={!filesOnly && tab !== "files"}>
 		<div className="panel-title"><span>{t(filesOnly ? "codeWorkspaceExplorer" : "workspaceFiles")}</span><button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")} disabled={isStreaming || !cwd} onClick={() => setCreating(value => !value)}><FiPlus /></button><button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")} onClick={refreshFiles}><FiRefreshCw /></button><div className="tree-controls" ref={controlsRef}><button type="button" className="tree-menu-trigger" aria-label={t("more")} aria-expanded={controlsOpen} onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>{controlsOpen && <div className="tree-controls-menu"><button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}><span>{t("showHiddenFiles")}</span><span className="tree-switch-track" /></button>{onRemoveInlineFiles && <button type="button" className="tree-clear-context" disabled={!inlineFilePaths?.size} onClick={() => { onRemoveInlineFiles(); setControlsOpen(false); controlsRef.current?.querySelector("button")?.focus(); }}>{t("clearFileSelection")}</button>}</div>}</div></div>
@@ -240,14 +230,18 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, inlineFi
 			{rootOpen && <div role="group">
 			{directories[""] ? renderDirectory("", 0) : <div className="panel-empty">{t("loading")}</div>}
 			{(hiddenRootEntries.length > 0 || (compactTree && otherDirectories > 0)) && <div className="tree-aux-group">
-			{hiddenRootEntries.length > 0 && <button type="button" className="tree-hidden-summary" aria-expanded={showHidden} onClick={() => { setShowHidden(!showHidden); if (!showHidden) setShowOtherDirectories(true); }} title={hiddenRootEntries.map(({ entry }) => entry.name).join(", ")}><FiEyeOff aria-hidden="true" />{showHidden ? t("collapseHiddenItems") : t("showHiddenCount", { n: hiddenRootEntries.length })}{!showHidden && <FiChevronRight aria-hidden="true" />}</button>}
+			{hiddenRootEntries.length > 0 && <button type="button" className="tree-hidden-summary" aria-expanded={showHidden} onClick={() => { setShowHidden(!showHidden); if (!showHidden) setShowOtherDirectories(true); }} title={hiddenRootEntries.map(entry => entry.name).join(", ")}><FiEyeOff aria-hidden="true" />{showHidden ? t("collapseHiddenItems") : t("showHiddenCount", { n: hiddenRootEntries.length })}{!showHidden && <FiChevronRight aria-hidden="true" />}</button>}
 			{compactTree && otherDirectories > 0 && <button type="button" className="tree-other-directories" onClick={() => setShowOtherDirectories(true)}><FiFolder aria-hidden="true" />{t("otherDirectories", { n: otherDirectories })}</button>}
 			</div>}
 			</div>}
 			</div>
 		</div>
 		</div>
-		<div className="panel-lower" role="tabpanel" id={`${tabId}-task`} aria-labelledby={`${tabId}-task-tab`} hidden={filesOnly || tab !== "task"}><TaskProgressPanel activity={activity} conversationId={conversationId} /></div>
+		<div className="panel-lower" role="tabpanel" id={`${tabId}-task`} aria-labelledby={`${tabId}-task-tab`} hidden={filesOnly || tab !== "task"}>
+			{!filesOnly && tab === "task" && activityState && !activityState.wiki &&
+				<ActivityPanel key={activityState.conversationId + ":" + activityState.sessionId} state={activityState} active={active}
+					connected={connected} promptResult={promptResult} target={activityTarget} send={send} close={closeActivity} />}
+		</div>
 			{widgets.filter((w) => w.lines.length > 0).length > 0 && (
 				<div className="panel-widgets">
 					{widgets

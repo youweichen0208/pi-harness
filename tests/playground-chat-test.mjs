@@ -1,16 +1,16 @@
+import { writeProfile } from "./lib/omp-profile.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ensureOmp } from "#omp-runtime";
 import WebSocket from "ws";
 import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 const root = mkdtempSync(join(tmpdir(), "pg-chat-"));
-const agent = join(root, "agent"), data = join(root, "data");
-mkdirSync(agent); mkdirSync(data);
+const ordinaryHome = join(root, "ordinary-home"), data = join(root, "data");
+mkdirSync(data);
 writeFileSync(join(root, "AGENTS.md"), "PROJECT_SECRET_SENTINEL");
-writeFileSync(join(agent, "APPEND_SYSTEM.md"), "GLOBAL_SECRET_SENTINEL");
 const requests = [];
 let hold = false, fail = false;
 const mock = createServer(async (req, res) => {
@@ -29,17 +29,13 @@ const mock = createServer(async (req, res) => {
 	res.end("data: [DONE]\n\n");
 });
 const mockPort = await listenIsolated(mock);
-writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: "fixture", models: ["mock", "other"].map(id => ({ id, name: id, reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 4096 })) } } }));
-const profile = join(data, "omp", "profiles", "playground", ".omp", "agent");
-mkdirSync(profile, { recursive: true });
-writeFileSync(join(profile, "models.yml"), readFileSync(join(agent, "models.json")));
-writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "mock", defaultThinkingLevel: "low", modelThinkingLevels: { "fixture/mock": "high" } }));
+const models = { providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: "fixture", models: ["mock", "other"].map(id => ({ id, name: id, reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 4096 })) } } };
+const agent = writeProfile(ordinaryHome, models);
+writeFileSync(join(agent, "APPEND_SYSTEM.md"), "GLOBAL_SECRET_SENTINEL");
+writeProfile(join(data, "omp", "profiles", "playground"), models, { modelRoles: { default: "fixture/mock" } });
 const cache = process.env.PI_WEB_OMP_CACHE_DIR ?? join(tmpdir(), "pi-harness-test-omp");
 await ensureOmp(cache);
-const ordinaryHome = join(root, "ordinary-home");
-mkdirSync(join(ordinaryHome, ".omp", "agent"), { recursive: true });
-writeFileSync(join(ordinaryHome, ".omp", "agent", "models.yml"), readFileSync(join(profile, "models.yml")));
-const env = { PI_WEB_OMP_HOME: ordinaryHome, PI_WEB_OMP_CACHE_DIR: cache, PI_WEB_CWD: root, PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agent, PI_WEB_PLAYGROUND: "off" };
+const env = { PI_WEB_OMP_HOME: ordinaryHome, PI_WEB_OMP_CACHE_DIR: cache, PI_WEB_CWD: root, PI_WEB_DATA_DIR: data, PI_WEB_PLAYGROUND: "off" };
 let harness, ws, state, main, browser, events = [];
 const wait = async fn => { for (let i = 0; i < 2400; i++) { if (fn()) return; if (events.at(-1)?.type === "playground_chat_error") throw Error(events.at(-1).error); await new Promise(r => setTimeout(r, 25)); } throw Error("Timed out " + JSON.stringify(events.filter(e => e.type === "playground_chat_error").slice(-3)) + harness.logs); };
 async function connect() {
@@ -52,8 +48,8 @@ async function connect() {
 const send = (action, extra = {}) => ws.send(JSON.stringify({ type: "playground_chat", action, requestId: crypto.randomUUID(), conversationId: state?.id, ...extra }));
 try {
 	harness = await startIsolatedHarness({ env }); await connect();
-	send("open", { model: { provider: "fixture", id: "mock" }, thinking: "high" }); await wait(() => state);
-	assert.equal(state.thinking, "high", "a fresh Playground uses the configured model preference");
+	send("open", { model: { provider: "fixture", id: "other" }, thinking: "high" }); await wait(() => state);
+	assert.equal(state.model.id, "mock", "legacy opener overrides must not replace the Playground OMP selection");
 	send("thinking", { thinking: "off" }); await wait(() => state.thinking === "off");
 	send("model", { model: { provider: "fixture", id: "other" } }); await wait(() => state.model?.id === "other");
 		send("model", { model: { provider: "fixture", id: "mock" } }); await wait(() => state.model?.id === "mock");
@@ -134,6 +130,11 @@ try {
 		assert.deepEqual(errors, []);
 		await browser.close(); browser = undefined;
 	}
+	const longCode = "# " + "word ".repeat(26000) + "END_FROZEN_CODE";
+	const beforeLong = requests.length;
+	send("send", { text: "Read the entire draft", context: { ...context, code: longCode } });
+	await wait(() => !state.running && requests.length > beforeLong);
+	assert(JSON.stringify(requests[beforeLong].messages).includes(longCode), "OMP receives a valid draft even when its byte count exceeds the token window");
 	const beforeRun = requests.length;
 	hold = true; send("send", { text: "Wait", context }); await wait(() => requests.length === beforeRun + 1);
 	send("stop"); await wait(() => !state.running);

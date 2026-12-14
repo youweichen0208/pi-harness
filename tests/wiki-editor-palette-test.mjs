@@ -1,16 +1,13 @@
 // Markdown editor design review: production layout, isolated files and no model calls.
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9320;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'wiki-issues-'));
 const longName = 'CODING_STANDARD-long-document-name-with-full-path.md';
 const command = 'public class Example {\n    String value = "original";\n}';
@@ -19,15 +16,12 @@ writeFileSync(join(base,'note.md'), original);
 writeFileSync(join(base,longName),'# Long filename\n');
 writeFileSync(join(base,'backlink.md'),'# Ref\n\n[Note](./note.md)\n');
 writeFileSync(join(base,'large.md'),'x'.repeat(3*1024*1024));
-mkdirSync(join(base, 'agent'));
-writeFileSync(join(base, 'agent/models.json'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:9', apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(base, 'agent/settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'unused' }));
-writeFileSync(join(base, 'agent/auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'unused' } }));
+
 let server, browser; const sockets=[];
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
 	await page.context().routeWebSocket('**/ws', route => { sockets.push(route); route.connectToServer(); });
@@ -108,6 +102,6 @@ try {
 	console.log('PASS numbered code, folding, resize preservation, width toggle, grid/H1-H3, callouts, recent actions and narrow palette');
 } finally {
 	await browser?.close();
-	if(server){server.kill('SIGTERM');if(server.exitCode===null) await new Promise(resolve=>server.once('exit',resolve));}
-	rmSync(base,{recursive:true,force:true});
+	await server?.stop();
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

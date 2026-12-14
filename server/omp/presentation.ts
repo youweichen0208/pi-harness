@@ -1,4 +1,5 @@
 import type { ThinkingStatus, UiContentBlock, UiMessage } from "../protocol.js";
+import { milliseconds, projectAsyncDelivery, projectToolResult } from "./tool-presentation.js";
 import { isRecord } from "./framing.js";
 import { parseUserAttachments, visibleUserPrompt } from "../user-attachments.js";
 import { skillUserDraft } from "./native-messages.js";
@@ -41,22 +42,51 @@ function bounded(text: string, cap = 200_000) {
 	return text.length <= cap ? { text } : { text: text.slice(0, cap) + "\n… [truncated]", truncated: true };
 }
 
-function editDetails(details: Record<string, unknown>) {
-	let remaining = 200_000;
-	const file = (value: Record<string, unknown>) => {
-		const diff = typeof value.diff === "string" ? value.diff.slice(0, remaining) : undefined;
-		remaining -= diff?.length ?? 0;
-		return {
-			path: typeof value.path === "string" ? value.path.slice(0, 8192) : undefined, diff,
-			firstChangedLine: typeof value.firstChangedLine === "number" ? value.firstChangedLine : undefined,
-			diffTruncated: value.diffOmitted === true || diff !== value.diff,
-			isError: value.isError === true,
-			errorText: typeof value.errorText === "string" ? value.errorText.slice(0, 4096) : undefined,
-		};
-	};
-	const files = Array.isArray(details.perFileResults) ? details.perFileResults : [];
-	if (!files.length) return file(details);
-	return { perFileResults: files.slice(0, 256).filter(isRecord).map(file), omitted: Math.max(0, files.length - 256) };
+// Only expose display arguments. Transport- and provider-only values may be
+// nested in MCP arguments. A partially generated object is not safe to echo
+// until its keys can be checked.
+const privateField = /^(?:.*(?:password|passwd|secret|credential|authorization|cookie|signature|privatekey|apikey|accesstoken|authtoken|refreshtoken|sessiontoken)|token|headers|env|providermetadata|encryptedcontent)$/i;
+export function displayArguments(value: unknown) {
+	return JSON.stringify(value, (key, arg) => privateField.test(key.replace(/[-_]/g, "")) ? undefined : arg);
+}
+
+function argumentPreview(value: Record<string, unknown>) {
+	if (typeof value.partialJson === "string" && value.partialJson) {
+		try { return displayArguments(JSON.parse(value.partialJson)); }
+		catch {
+			// Streaming command/path previews are intentionally limited to
+			// safe, completed fields. Avoid interpreting a nested object as a call.
+			const head = /^\s*\{\s*"(path|command|pattern|query|file_path|description|intent)"\s*:\s*("(?:[^"\\]|\\.)*")/.exec(value.partialJson);
+			if (head) try { return JSON.stringify({ [head[1]]: JSON.parse(head[2]) }); } catch { /* incomplete escape */ }
+			return;
+		}
+	}
+	return displayArguments(value.arguments);
+}
+
+/** Cutting a serialized call mid-string loses even a short path or command
+ * when the browser parses it. Preserve complete targets and bound only
+ * the input preview. Work on the already filtered arguments. */
+function argumentBlock(text: string, full: boolean) {
+	const cap = 20_000;
+	if (full || text.length <= cap) return { text, truncated: undefined };
+	const args: unknown = JSON.parse(text);
+	if (isRecord(args)) {
+		const preview: Record<string, string> = {};
+		for (const name of ["path", "file_path", "description", "command", "code", "script", "content"]) {
+			const value = args[name];
+			if (typeof value !== "string") continue;
+			const remaining = cap - JSON.stringify({ ...preview, [name]: "" }).length;
+			if (remaining < 1) break;
+			let part = value.slice(0, remaining);
+			// Account for escaped newlines, quotes and other JSON escapes.
+			while (JSON.stringify(part).length - 2 > remaining) part = part.slice(0, Math.floor(part.length / 2));
+			if (part !== value && (name === "path" || name === "file_path")) continue;
+			preview[name] = part;
+		}
+		if (Object.keys(preview).length) return { text: JSON.stringify(preview), truncated: true };
+	}
+	return bounded(text, cap);
 }
 
 function imageBlock(value: unknown): UiContentBlock | undefined {
@@ -66,13 +96,14 @@ function imageBlock(value: unknown): UiContentBlock | undefined {
 	}
 }
 
-function block(value: unknown, durationMs?: number): UiContentBlock | undefined {
+function block(value: unknown, durationMs?: number, full = false): UiContentBlock | undefined {
 	if (!isRecord(value)) return;
-	if (value.type === "text" && typeof value.text === "string") return { type: "text", ...bounded(value.text) };
+	if (value.type === "text" && typeof value.text === "string") return { type: "text", ...bounded(value.text, full ? Infinity : undefined) };
 	if (value.type === "thinking" && typeof value.thinking === "string") {
 		// OMP marks user-directed prose returned on the provider's thinking channel with narration=true.
-		if (value.narration === true) return { type: "text", ...bounded(value.thinking) };
-		const text = bounded(value.thinking);
+		if (value.narration === true) return { type: "text", ...bounded(value.thinking, full ? Infinity : undefined) };
+		const text = bounded(value.thinking, full ? Infinity : undefined);
+		if (milliseconds(value.duration)) durationMs = value.duration;
 		return {
 			type: "thinking",
 			thinking: text.text,
@@ -86,16 +117,16 @@ function block(value: unknown, durationMs?: number): UiContentBlock | undefined 
 		return { type: "thinking", thinking: "", displaySummary: "", redacted: true };
 	}
 	if (value.type === "toolCall" && typeof value.id === "string" && typeof value.name === "string") {
-		const rawArgs = typeof value.partialJson === "string" && value.partialJson
-			? value.partialJson
-			: value.arguments === undefined ? undefined : JSON.stringify(value.arguments);
-		const args = rawArgs === undefined ? undefined : bounded(rawArgs, 20_000);
-		return { type: "toolCall", id: value.id, name: value.name, argumentsText: args?.text, argumentsTruncated: args?.truncated };
+		const rawArgs = argumentPreview(value);
+		const args = rawArgs === undefined ? undefined : argumentBlock(rawArgs, full);
+		return { type: "toolCall", id: value.id, name: value.name, argumentsText: args?.text, argumentsTruncated: args?.truncated,
+			...(typeof value.intent === "string" && { intent: value.intent.slice(0, 500) }),
+			...(typeof value.partialJson === "string" && { generating: true }) };
 	}
 	if (value.type === "anthropicServerTool" && isRecord(value.block)) {
 		const raw = value.block;
 		const name = typeof raw.name === "string" ? raw.name : typeof raw.type === "string" ? raw.type : "server_tool";
-		const preview = bounded(JSON.stringify(raw), 4_000).text;
+		const preview = isRecord(raw.input) ? bounded(displayArguments(raw.input), 4_000).text : undefined;
 		return { type: "serverTool", name, preview };
 	}
 	return imageBlock(value);
@@ -128,13 +159,13 @@ export interface ProjectedMessageResult {
 	narrationIndices: Set<number>;
 }
 
-export function projectMessageWithMap(value: unknown, index: number, entryId?: string, durations?: Readonly<Record<string, number>>): ProjectedMessageResult | undefined {
+export function projectMessageWithMap(value: unknown, index: number, entryId?: string, durations?: Readonly<Record<string, number>>, full = false): ProjectedMessageResult | undefined {
 	const indexMap = new Map<number, number>();
 	const narrationIndices = new Set<number>();
 	if (isRecord(value) && (value.role === "compactionSummary" || value.role === "branchSummary") && typeof value.summary === "string") {
 		return {
 			message: { id: `${value.role === "compactionSummary" ? "cs" : "bs"}-${value.timestamp}-${index}`, role: value.role, ...(entryId ? { entryId } : {}),
-				content: [{ type: "text", ...bounded(value.summary) }], ...(typeof value.timestamp === "number" ? { timestamp: value.timestamp } : {}) },
+				content: [{ type: "text", ...bounded(value.summary, full ? Infinity : undefined) }], ...(typeof value.timestamp === "number" ? { timestamp: value.timestamp } : {}) },
 			indexMap,
 			narrationIndices,
 		};
@@ -150,9 +181,9 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 	let content: UiContentBlock[] = [];
 	if (rawRole === "bashExecution" || rawRole === "pythonExecution") {
 		const isPython = rawRole === "pythonExecution";
-		const command = bounded(String(isPython ? value.code ?? "" : value.command ?? ""), 16_000).text;
+		const command = bounded(String(isPython ? value.code ?? "" : value.command ?? ""), full ? Infinity : 16_000).text;
 		const outputText = typeof value.output === "string" ? value.output : "";
-		const boundedOutput = bounded(outputText, 100_000);
+		const boundedOutput = bounded(outputText, full ? Infinity : 100_000);
 		content = [{
 			type: "bash",
 			language: isPython ? "python" : "bash",
@@ -160,6 +191,7 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 			output: boundedOutput.text,
 			...(typeof value.exitCode === "number" ? { exitCode: value.exitCode } : {}),
 			...(value.cancelled === true ? { cancelled: true } : {}),
+			...(!isPython && value.excludeFromContext === true ? { excludeFromContext: true } : {}),
 			...(value.truncated === true || boundedOutput.truncated ? { truncated: true } : {}),
 		}];
 		if (Array.isArray(value.images)) {
@@ -176,7 +208,7 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 			const count = typeof f.lineCount === "number" ? ` (${f.lineCount} lines)` : "";
 			return `- \`${path}\`${count}`;
 		});
-		if (lines.length) content.push({ type: "text", ...bounded(lines.join("\n")) });
+		if (lines.length) content.push({ type: "text", ...bounded(lines.join("\n"), full ? Infinity : undefined) });
 		for (const item of items) {
 			const img = imageBlock(item.image);
 			if (img) content.push(img);
@@ -185,13 +217,16 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 		// OMP emits this transient cancellation event but does not persist it.
 		// The session interruption state carries the stop; retain all partial content.
 		const sourceContent = skillDraft === undefined ? value.content : [{ type: "text", text: skillDraft }, ...(Array.isArray(value.content) ? value.content.filter(part => isRecord(part) && part.type === "image") : [])];
+		// The user block is also the source of edit and regenerate. Display
+		// previews must never become the input of a new native turn.
+		const preserveText = full || role === "user";
 		if (typeof sourceContent === "string") {
-			content = [{ type: "text", ...bounded(sourceContent) }];
+			content = [{ type: "text", ...bounded(sourceContent, preserveText ? Infinity : undefined) }];
 			indexMap.set(0, 0);
 		} else if (Array.isArray(sourceContent)) {
 			sourceContent.forEach((b, nativeIndex) => {
 				if (isRecord(b) && b.type === "thinking" && b.narration === true) narrationIndices.add(nativeIndex);
-				const projected = block(b, durations?.[nativeIndex]);
+				const projected = block(b, durations?.[nativeIndex], preserveText);
 				if (projected) {
 					indexMap.set(nativeIndex, content.length);
 					content.push(projected);
@@ -207,11 +242,13 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 			? value.content.flatMap(part => isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n") : "");
 		const parsed = parseUserAttachments(raw);
 		const question = visibleUserPrompt(parsed.text);
-		if (question !== raw) out.questionText = bounded(question).text;
+		if (question !== raw) out.questionText = question;
 		if (entryId && parsed.attachments.length) out.userAttachments = parsed.attachments.map((attachment, i) => ({ path: attachment.path, mode: attachment.mode,
 			preview: attachment.preview.slice(0, 12000), nativeRef: { entryId, index: i } }));
 	}
-	if (typeof value.timestamp === "number") out.timestamp = value.timestamp;
+	if (milliseconds(value.timestamp)) out.timestamp = value.timestamp;
+	if (milliseconds(value.completedAt) && value.completedAt >= (out.timestamp ?? 0)) out.completedAt = value.completedAt;
+	if (milliseconds(value.duration)) out.durationMs = value.duration;
 	for (const key of ["model", "provider", "stopReason", "errorMessage", "toolCallId", "toolName", "customType"] as const) if (typeof value[key] === "string") out[key] = value[key].slice(0, 200_000);
 	if (delegate) out.customType = "acp-delegate";
 	if (rawRole === "fileMention") out.customType = "file-mention";
@@ -221,17 +258,10 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 		const number = (key: string) => typeof value.usage === "object" && value.usage !== null && typeof (value.usage as Record<string, unknown>)[key] === "number" ? (value.usage as Record<string, number>)[key] : 0;
 		out.usage = { input: number("input"), output: number("output"), cacheRead: number("cacheRead"), cacheWrite: number("cacheWrite") };
 	}
-	if (role === "toolResult" && out.toolCallId) {
-		out.id = `t-${out.toolCallId}`;
-		if (isRecord(value.details)) {
-			const meta = isRecord(value.details.meta) ? value.details.meta : {};
-			const details = { ...(typeof value.details.exitCode === "number" ? { exitCode: value.details.exitCode } : {}),
-				...(out.toolName === "edit" || out.toolName === "apply_patch" ? editDetails(value.details) : {}),
-				...(out.toolName === "remote_command" && typeof value.details.terminalId === "string" && typeof value.details.commandId === "string" ? { terminalId: value.details.terminalId, commandId: value.details.commandId, lines: typeof value.details.lines === "number" ? value.details.lines : undefined, durationMs: typeof value.details.durationMs === "number" ? value.details.durationMs : undefined } : {}),
-				...(isRecord(meta.truncation) ? { truncation: { truncated: true } } : {}) };
-			if (Object.keys(details).length) out.details = details;
-		}
-	}
+	// Keep the timestamp and position in the result's UI ID too. A later
+	// provider request may reuse the same toolCallId in this conversation.
+	if (role === "toolResult" && out.toolCallId && isRecord(value.details)) projectToolResult(out, value.details);
+	if (role === "custom") projectAsyncDelivery(out, value.details);
 	return { message: out, indexMap, narrationIndices };
 }
 

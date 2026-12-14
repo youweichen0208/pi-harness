@@ -1,6 +1,6 @@
 import { openKnowledge } from "./lib/open-knowledge.mjs";
-import { wikiToolbar, wikiInsert } from "./lib/wiki-toolbar.mjs";
-/** Real SDK, isolated workspace and local model: Wiki mode contracts (ADR-0003 独立窗口). */
+import { wikiInsert } from "./lib/wiki-toolbar.mjs";
+/** Locked OMP, isolated workspace and local model: Wiki mode contracts (ADR-0003 独立窗口). */
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -59,7 +59,7 @@ try {
 	}
 	const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
 	assert.equal(health.pid, server.pid);
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(15000);
 	// 每个窗口自己的 WebSocket 上跟踪最新快照会话、发送的 prompt 与切会话导航。
@@ -113,7 +113,7 @@ try {
 		await openKnowledge(page, cwd, "README.md");
 		if (!reuse) wireWiki(await popupPromise);
 		await wiki.view.waitFor(); await wiki.editor.waitFor();
-		assert.equal(new URL(wiki.page.url()).searchParams.get("model"), "fixture/unused");
+		for (const key of ["model", "thinking"]) assert.equal(new URL(wiki.page.url()).searchParams.has(key), false);
 	};
 	/** The close event is authoritative: Chromium can close before click resolves. */
 	const clickToClose = async button => {
@@ -184,7 +184,7 @@ try {
 	assert.deepEqual(await menuModels(wiki.page), await menuModels(page), "Wiki and normal chat use the same model catalog");
 	// Wiki chat carries the open document as its automatic current-file chip.
 	assert.equal(await wiki.page.locator(".wiki-agent-chat .attach-chip.current-file").count(), 1, "Wiki chat must attach the open document");
-	assert((await wiki.page.locator(".attach-chip.current-file").innerText()).includes("@README.md"));
+	assert((await wiki.page.locator(".attach-chip.current-file").innerText()).includes("README.md"));
 	// Nested search consumes Escape; the workbench stays open.
 	await wiki.page.getByRole("button", {name: "搜索全部文件", exact: true}).click(); await wiki.page.locator(".wiki-search-modal").waitFor();
 	await wiki.page.keyboard.press("Escape"); await wiki.page.locator(".wiki-search-modal").waitFor({state: "detached"});
@@ -218,8 +218,13 @@ try {
 	// be re-pinned by the next re-render and the check below would prove nothing.
 	await page.evaluate(() => document.fonts.ready);
 	await page.locator(".messages").hover();
-	await page.mouse.wheel(0, -1200);
-	await page.waitForTimeout(100);
+	const range = await page.locator(".messages").evaluate(el => el.scrollHeight - el.clientHeight);
+	assert(range > 400, "fixture needs room for a parked reading position");
+	await page.mouse.wheel(0, -Math.floor(range / 2));
+	await page.waitForFunction(() => {
+		const el = document.querySelector(".messages");
+		return el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop > 200;
+	});
 	const chatScroll = await page.locator(".messages").evaluate(el => {
 		const max = el.scrollHeight - el.clientHeight;
 		return { offset: el.scrollTop, max, distance: max - el.scrollTop };
@@ -242,7 +247,7 @@ try {
 	assert.equal(await input.inputValue(), "Existing draft"); assert.equal(await page.locator(".attach-chip.file").count(), 1);
 	// Restoring the main transcript's scroll is async; sample once it settles instead
 	// of racing the first frame after the Wiki window closes.
-	await page.waitForFunction(offset => document.querySelector(".messages")?.scrollTop === offset, chatScroll.offset, { timeout: 5000 }).catch(() => {});
+	await page.waitForFunction(offset => document.querySelector(".messages")?.scrollTop === offset, chatScroll.offset, { timeout: 5000 });
 	assert.equal(await page.locator(".messages").evaluate(el => el.scrollTop), chatScroll.offset);
 
 	// Immediate close joins the autosave and flushes pending edits.
@@ -336,7 +341,7 @@ try {
 	assert.notEqual(wiki.state.conversation, wikiConversation, "switching documents opens its own Wiki conversation");
 	assert.equal(await wiki.page.locator(".wiki-assistant").isVisible(), true, "a new document preserves the open panel");
 	await showChat();
-	assert((await wiki.page.locator(".attach-chip.current-file").innerText()).includes("@other.md"));
+	assert((await wiki.page.locator(".attach-chip.current-file").innerText()).includes("other.md"));
 	assert.equal(await wiki.page.locator(".attach-chip.current-file .attach-remove").count(), 0, "the bound document cannot be dismissed");
 
 	// The file tree keeps creation and deletion actions without a reference shortcut.
@@ -394,11 +399,11 @@ try {
 	// A background preview on the main window keeps its own context; the Wiki
 	// window carries its own chip and closing it leaves the preview untouched.
 	await page.evaluate(() => window.dispatchEvent(new CustomEvent("pi-harness:open-tool-file", {detail: {path: "background.txt"}})));
-	await page.locator(".attach-chip.current-file", {hasText: "@background.txt"}).waitFor();
+	await page.locator(".attach-chip.current-file", {hasText: "background.txt"}).waitFor();
 	await page.locator(".fp-editor, .fp-code-editor, .fp-markdown").first().waitFor();
 	await open();
 	await showChat();
-	await wiki.page.locator(".attach-chip.current-file", {hasText: "@README.md"}).waitFor();
+	await wiki.page.locator(".attach-chip.current-file", {hasText: "README.md"}).waitFor();
 	const knowledgeRow = wiki.page.locator('.wiki-tree-main[title="knowledge"]').locator('..');
 	await knowledgeRow.hover();
 	await knowledgeRow.getByRole("button", {name: "新建 · knowledge"}).click();
@@ -439,7 +444,7 @@ try {
 	});
 	await wiki.editor.waitFor();
 	await close();
-	await page.locator(".attach-chip.current-file", {hasText: "@background.txt"}).waitFor();
+	await page.locator(".attach-chip.current-file", {hasText: "background.txt"}).waitFor();
 
 	// Mobile: the Wiki window's chat panel is an overlay toggled from the view header.
 	await open();
@@ -467,5 +472,5 @@ finally {
 	await browser?.close();
 	await new Promise(r => mock.close(r));
 	if (server.exitCode === null && server.signalCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; }
-	rmSync(base, { recursive: true, force: true });
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

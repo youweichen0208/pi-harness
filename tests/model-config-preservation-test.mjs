@@ -1,51 +1,61 @@
-/** Exercise the production model editor read/save path with isolated configuration. */
-import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { ModelAdminService } from '../dist/server/model-admin.js';
-import { createServer } from 'node:http';
-const directory = mkdtempSync(join(tmpdir(), 'pi-model-preservation-'));
-const endpoint = createServer((request, response) => response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: [{ id: 'chat' }, { id: 'picture' }] })));
+// Exercise the same YAML writer as omp_configure_model. Wire secrecy is checked
+// independently by the workbench and model setup browser tests.
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parse, stringify } from "yaml";
+import { configureOmpModel } from "../dist/server/omp/model-config.js";
+
+const profile = mkdtempSync(join(tmpdir(), "omp-model-preservation-"));
+const file = join(profile, "models.yml");
+const request = {
+	type: "omp_configure_model", conversationId: "test", provider: "fixture", api: "openai-completions",
+	modelId: "chat", baseUrl: "http://127.0.0.1:23456/v1", apiKey: "rotated-fixture",
+};
+const read = () => readFileSync(file, "utf8");
+const original = {
+	api: request.api, baseUrl: request.baseUrl, apiKey: "older-fixture", headers: { "X-Custom": "fixture" },
+	compat: { futureField: { preserve: true } },
+	models: [{ id: "chat", name: "Custom name", maxTokens: 1234, cost: { input: 2 } }, { id: "picture", type: "image" }],
+};
 try {
-	const image = { id: 'picture', type: 'image', maxImages: 3 };
-	const classifier = { id: 'label', type: 'classifier', compat: { imageInput: true, sendImageOptInHeader: true }, samplingParams: { temperature: 0 } };
-	const chat = { id: 'chat', type: 'chat', cost: { input: 2 }, samplingParams: { temperature: 0.4 }, compat: { supportsMessageThreads: false, promptCacheKeyMode: 'auto', futureField: { token: 'SECRET_COMPAT' } } };
-	const original = { compat: { imageInput: true, sendImageOptInHeader: false }, futureField: { preserve: true }, api: 'openai-completions', headers: { Authorization: 'FIXTURE_SECRET' }, operations: { image: { enabled: true } }, models: [chat, image, classifier] };
-	const path = join(directory, 'models.json');
-	writeFileSync(path, JSON.stringify({ providers: { fixture: original } }));
-	const wire = [];
-	let refreshes = 0;
-	const service = new ModelAdminService({ agentDir: directory, emit: message => wire.push(message), flushSnapshot() {}, isDisposed: () => false, modelRuntime: () => ({ getModel: () => undefined, refresh: async () => { refreshes++; } }), invalidatePiConfig() {}, pushModels: async () => {} });
-	await service.listModelsConfig();
-	const form = wire.at(-1).providers[0];
-	assert.deepEqual(form.models.map(model => model.id), ['chat']);
-	assert(!JSON.stringify(wire).includes('FIXTURE_SECRET'));
-	assert(!JSON.stringify(wire).includes('SECRET_COMPAT'));
-	assert.deepEqual(form.models[0].compat, { supportsMessageThreads: false, promptCacheKeyMode: 'auto' });
-	form.models[0].name = 'Renamed';
-	await service.saveModelConfig('fixture', form);
-	assert.equal(refreshes, 1);
-	assert.deepEqual(JSON.parse(readFileSync(path)).providers.fixture, { ...original, models: [{ ...chat, name: 'Renamed' }, image, classifier] });
-	const before = readFileSync(path, 'utf8');
-	await service.saveModelConfig('fixture', { providerId: 'fixture', models: [{ id: 'chat' }, { id: 'chat' }] });
-	assert.equal(readFileSync(path, 'utf8'), before);
-	assert.equal(wire.at(-1).level, 'error');
-	form.models[0].compat = { supportsMessageThreads: null, promptCacheKeyMode: 'disabled', requiresNonNullAssistantContent: true, requiresToolsWithToolHistory: false };
-	form.compat = { supportsMessageThreads: true };
-	await service.saveModelConfig('fixture', form);
-	const saved = JSON.parse(readFileSync(path)).providers.fixture;
-	assert.deepEqual(saved.compat, { ...original.compat, supportsMessageThreads: true });
-	assert.deepEqual(saved.models[0].compat, { futureField: chat.compat.futureField, promptCacheKeyMode: 'disabled', requiresNonNullAssistantContent: true, requiresToolsWithToolHistory: false });
-	await new Promise((resolve, reject) => { endpoint.once('error', reject); endpoint.listen(0, '127.0.0.1', resolve); });
-	const configured = JSON.parse(readFileSync(path));
-	configured.providers.fixture.baseUrl = `http://127.0.0.1:${endpoint.address().port}`;
-	writeFileSync(path, JSON.stringify(configured));
-	await service.refreshProviderModels('fixture', 1);
-	const refreshed = JSON.parse(readFileSync(path)).providers.fixture.models;
-	assert.deepEqual(refreshed.find(model => model.type === 'image'), image);
-	assert.deepEqual(refreshed.find(model => model.type === 'classifier'), classifier);
-	assert(refreshed.some(model => model.id === 'picture' && !model.type));
-	assert.equal(refreshed.find(model => model.id === 'chat').name, 'Renamed');
-	console.log('PASS production model editor preserves typed models and metadata; duplicate chat IDs do not mutate configuration');
-} finally { endpoint.closeAllConnections(); await new Promise(resolve => endpoint.close(resolve)); rmSync(directory, { recursive: true, force: true }); }
+	const peer = { api: "anthropic-messages", baseUrl: "https://example.invalid", models: [{ id: "peer" }] };
+	writeFileSync(file, "# locally configured\n" + stringify({ providers: { fixture: original, peer } }).replace("id: chat", "id: chat # keep this note"));
+	configureOmpModel(profile, request);
+	assert.match(read(), /# locally configured/);
+	assert.deepEqual(parse(read()).providers, { fixture: { ...original, apiKey: request.apiKey }, peer });
+	if (process.platform !== "win32") assert.equal(statSync(file).mode & 0o777, 0o600);
+	for (let i = 0; i < 2; i++) configureOmpModel(profile, { ...request, modelId: "another" });
+	assert.deepEqual(parse(read()).providers.fixture.models, [...original.models, { id: "another", name: "another" }]);
+	assert.match(read(), /# keep this note/);
+	const inherited = { ...request, apiKey: undefined, modelId: "inherited-key" };
+	configureOmpModel(profile, inherited);
+	assert.equal(parse(read()).providers.fixture.apiKey, request.apiKey);
+	assert.equal(parse(read()).providers.fixture.models.at(-1).id, inherited.modelId);
+	const before = read();
+	assert.throws(() => configureOmpModel(profile, { ...inherited, provider: "missing" }));
+	assert.equal(read(), before);
+	for (const change of [{ api: "openai-responses" }, { baseUrl: "https://example.invalid" }, { modelId: "" }, { apiKey: "" }]) {
+		assert.throws(() => configureOmpModel(profile, { ...request, ...change }));
+		assert.equal(read(), before);
+	}
+	for (const models of [{ inherited: true }, "from-external-file"]) {
+		const content = stringify({ providers: { fixture: { ...original, models } } });
+		writeFileSync(file, content);
+		assert.throws(() => configureOmpModel(profile, request));
+		assert.equal(read(), content);
+	}
+	// A no-op save must not reformat a profile maintained by OMP or
+	// another editor (quotes, inline lists and line endings included).
+	const compact = stringify({ providers: { fixture: original } }).replace(/\n/g, "\r\n");
+	writeFileSync(file, compact);
+	configureOmpModel(profile, { ...request, apiKey: undefined });
+	assert.equal(read(), compact);
+	configureOmpModel(profile, { ...request, apiKey: original.apiKey });
+	assert.equal(read(), compact);
+	writeFileSync(file, "providers: [");
+	assert.throws(() => configureOmpModel(profile, request), /parsed/);
+	assert.equal(read(), "providers: [");
+	console.log("PASS OMP model save preserves metadata, other providers, file privacy and invalid input");
+} finally { rmSync(profile, { recursive: true, force: true }); }

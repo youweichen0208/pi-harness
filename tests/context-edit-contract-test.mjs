@@ -1,82 +1,104 @@
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import WebSocket from "ws";
-import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { scrubHostEnv } from "./lib/test-env.mjs";
-scrubHostEnv();
-const { PROTOCOL_VERSION } = await import("../dist/server/protocol-version.js");
-const root = mkdtempSync(join(tmpdir(), "pi-context-edit-"));
-const cwd = join(root, "work"), agentDir = join(root, "agent"), data = join(root, "data");
-for (const dir of [cwd, agentDir, data]) mkdirSync(dir);
-writeFileSync(join(cwd, "case.txt"), 'selected = "external-value"\nuntouched = true\n');
-const requests = [];
-let fixtureError;
-const mock = createServer((req, res) => {
-	void (async () => {
-		let body = ""; for await (const chunk of req) body += chunk;
-		const request = JSON.parse(body); requests.push(request);
-		const index = requests.length;
-		if (index === 2) {
-			const result = request.messages.filter(m => m.role === "tool").at(-1);
-			assert.match(JSON.stringify(result), /external-value/);
-			assert.match(JSON.stringify(result), /Candidate at line 1/);
-			assert.equal(readFileSync(join(cwd, "case.txt"), "utf8"), 'selected = "external-value"\nuntouched = true\n');
+import { offlineCase } from "./lib/omp-suite.mjs";
+import { call, nonce, read } from "./lib/omp-case-utils.mjs";
+import { resultFor, textOf, toolCalls } from "./lib/omp-workbench.mjs";
+
+await offlineCase("hashline", async c => {
+	const name = "case.txt", path = join(c.cwd, name);
+	const contents = value => 'selected = "' + value + '"\nuntouched = true\n';
+	const initial = "original", external = "external", intended = "corrected";
+	const disk = () => readFile(path, "utf8");
+	await writeFile(path, contents(initial));
+	let old;
+	c.reply = async (body, n) => {
+		const last = JSON.stringify(body.messages.at(-1));
+		const tag = () => {
+			const match = last.match(/case\.txt#([A-F0-9]{4})/);
+			assert(match, "Read did not expose a Hashline snapshot: " + last.slice(0, 300));
+			return match[1];
+		};
+		const edit = hash => call("edit", { input: "[case.txt#" + hash + ']\nPUT 1.=1:\n+selected = "' + intended + '"' });
+		switch (n) {
+			case 1: return read(name);
+			case 2:
+				assert(last.includes(initial));
+				old = tag();
+				await writeFile(path, contents(external));
+				return edit(old);
+			case 3:
+				assert.equal(await disk(), contents(external), "Stale Hashline overwrote a concurrent edit");
+				assert(last.includes(external), "Missing diagnostic for the new line: " + last.slice(0, 300));
+				return read(name);
+			case 4:
+				assert.notEqual(tag(), old);
+				return edit(tag());
+			case 5: return read(name);
+			case 6:
+				assert(last.includes(intended));
+				return "recovered";
+			case 7: return "large input delivered";
+			case 8: return "restored";
 		}
-		assert(index <= 4, "unexpected provider request");
-		res.writeHead(200, { "content-type": "text/event-stream" });
-		const chunk = (delta, finish_reason = null) => res.write(`data: ${JSON.stringify({ id: `mock-${index}`, object: "chat.completion.chunk", choices: [{ index: 0, delta, finish_reason }], ...(finish_reason ? { usage: { prompt_tokens: 1000, completion_tokens: 10, total_tokens: 1010 } } : {}) })}\n\n`);
-		chunk({ role: "assistant", content: "" });
-		if (index < 3) {
-			chunk({ tool_calls: [{ index: 0, id: `edit-${index}`, type: "function", function: { name: "edit", arguments: JSON.stringify({ path: "case.txt", edits: [{ oldText: `selected = "${index === 1 ? "old-value" : "external-value"}"`, newText: 'selected = "new-value"' }] }) } }] });
-			chunk({}, "tool_calls");
-		} else { chunk({ content: "EDIT_DONE" }); chunk({}, "stop"); }
-		res.end("data: [DONE]\n\n");
-	})().catch(error => { fixtureError = error; res.destroy(); });
-});
-let harness, ws;
-try {
-	const port = await listenIsolated(mock);
-	writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${port}`, apiKey: "fake", models: [{ id: "fixture", input: ["text"], contextWindow: 1000000, maxTokens: 4096 }] } } }));
-	const settings = JSON.stringify({ defaultProvider: "fixture", defaultModel: "fixture", defaultTools: ["read", "edit"], retry: { enabled: false }, compaction: { enabled: false } });
-	writeFileSync(join(agentDir, "settings.json"), settings);
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_CODING_AGENT_DIR: agentDir } });
-	ws = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
-	await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
-	const received = []; let state;
-	ws.on("message", raw => {
-		const message = JSON.parse(raw); received.push(message);
-		if (message.type === "snapshot") state = message.state;
-		if (message.type === "snapshot_delta" && state && state.rev === message.baseRev) state = { ...state, ...message.state, messages: [...state.messages, ...(message.appended ?? [])] };
-	});
-	const send = message => ws.send(JSON.stringify(message));
-	const wait = async predicate => {
-		const end = Date.now() + 20000;
-		while (!predicate()) { if (fixtureError) throw fixtureError; if (Date.now() > end) throw Error(`Fixture timeout: ${state?.errorMessage ?? ""}; requests=${requests.length}`); await sleep(20); }
 	};
-	send({ type: "hello", clientId: "context-edit", protocolVersion: PROTOCOL_VERSION });
-	await wait(() => state?.model?.id === "fixture");
-	send({ type: "prompt", requestId: "edit", text: "Apply the controlled edit and correct any stale match using its diagnostics." });
-	await wait(() => !state.isStreaming && state.messages.some(m => m.role === "assistant" && m.content?.some(c => c.text === "EDIT_DONE")));
-	assert.equal(requests.length, 3);
-	assert.equal(readFileSync(join(cwd, "case.txt"), "utf8"), 'selected = "new-value"\nuntouched = true\n');
-	send({ type: "trace_get", reqId: "edit-trace", conversationId: state.conversationId });
-	await wait(() => received.some(m => m.type === "trace_result" && m.reqId === "edit-trace"));
-	const tools = received.find(m => m.type === "trace_result" && m.reqId === "edit-trace").trace.runs.flatMap(r => r.tools);
-	assert.deepEqual(tools.filter(t => t.isError).map(t => t.failureCategory), ["exact_match"]);
-	const oversized = "oversized input ".repeat(40000);
-	send({ type: "prompt", requestId: "oversized", text: oversized });
-	await wait(() => requests.length === 4 && !state.isStreaming);
-	assert(!JSON.stringify(state.messages).includes("request was not sent"));
-	assert(JSON.stringify(requests[3]).includes(oversized), "large input reaches provider without truncation");
-	assert(readFileSync(state.sessionFile, "utf8").includes(oversized), "oversized original is retained, never silently truncated");
-	assert.equal(readFileSync(join(agentDir, "settings.json"), "utf8"), settings);
-	console.log("PASS native edit diagnostic recovery, accurate failure category, large context delivery and unchanged native settings/history");
-} finally {
-	ws?.terminate(); await harness?.stop(); mock.closeAllConnections();
-	if (mock.listening) await new Promise(resolve => mock.close(resolve));
-	rmSync(root, { recursive: true, force: true });
-}
+	const wire = await c.start({ settings: { edit: { mode: "hashline" }, compaction: { enabled: false } } });
+	const settings = await readFile(join(c.profile, "config.yml"), "utf8");
+	assert.equal(await wire.turn("Correct the stale edit after re-reading the file."), "recovered");
+	assert.equal(await disk(), contents(intended));
+	const bad = resultFor(wire.messages, "edit", { failed: true, contains: external });
+	const good = resultFor(wire.messages, "edit");
+	assert.notEqual(bad.toolCallId, good.toolCallId);
+	assert(wire.messages.indexOf(bad) < wire.messages.indexOf(good));
+	assert.equal(toolCalls(wire.messages).length, 5);
+	assert(textOf(resultFor(wire.messages, "read", { contains: intended })).includes("untouched"));
+	c.evidence.push("stale Hashline failed without a write, refreshed tag succeeded, verified disk and readback");
+
+	const large = "oversized input ".repeat(40000) + nonce();
+	assert.equal(await wire.turn(large), "large input delivered");
+	assert.equal(c.requests.length, 7);
+	assert(JSON.stringify(c.requests.at(-1).messages.at(-1)).includes(large));
+	// v19.5.1 session-persistence.ts caps each string at 500,000
+	// characters including its notice. Verify the exact retained data on
+	// disk and after a cold restart, independently of the active in-memory view.
+	const notice = "\n\n[Session persistence truncated large content]";
+	const persisted = large.slice(0, 500000 - notice.length) + notice;
+	const jsonl = await readFile(wire.state.sessionFile, "utf8");
+	assert(jsonl.includes(JSON.stringify(persisted)), "Unexpected native persistence limit or missing marker");
+	const preview = wire.messages.findLast(m => m.role === "user").content[0];
+	assert(!preview.truncated && (preview.text === large || preview.text === persisted), "Unexpected workbench cutoff");
+	const reopened = await c.restart();
+	assert.equal(reopened.id, wire.id);
+	const restoredInput = reopened.messages.findLast(m => m.role === "user").content[0];
+	assert(!restoredInput.truncated && restoredInput.text === persisted, "Missing native truncation notice after reopening");
+	assert.equal(await reopened.turn("Check the previous input."), "restored");
+	assert.equal(c.requests.length, 8);
+	assert(JSON.stringify(c.requests.at(-1).messages).includes(JSON.stringify(persisted)), "Stored input lost on cold reopen");
+	assert.equal(await readFile(join(c.profile, "config.yml"), "utf8"), settings);
+	c.evidence.push("full first request and original OMP text including its 500k notice after cold reopen");
+
+	// The persistence limit applies to a single string, not the sum of
+	// earlier turns. Verify every character after restart, not just markers.
+	const prior = reopened.id;
+	reopened.send({ type: "new_chat" });
+	await reopened.wait(() => reopened.id !== prior && reopened.state.omp.ready && !reopened.messages.length, "empty history");
+	const segments = [0, 1, 2].map(i => nonce() + ("行" + i).repeat(165000) + nonce());
+	c.reply = () => "received";
+	for (const segment of segments) await reopened.turn(segment);
+	const saved = await readFile(reopened.state.sessionFile, "utf8");
+	for (const segment of segments) assert(saved.includes(JSON.stringify(segment)), "An individual segment was truncated on disk");
+	const restored = await c.restart();
+	assert.equal(restored.id, reopened.id);
+	assert.equal(restored.state.sessionFile, reopened.state.sessionFile);
+	await restored.turn("Check the three previous segments.");
+	const final = JSON.stringify(c.requests.at(-1).messages);
+	let index = -1;
+	for (const segment of segments) {
+		assert(restored.messages.some(m => m.role === "user" && textOf(m) === segment), "Edited text would not round-trip");
+		const next = final.indexOf(segment);
+		assert(next > index, "A restored segment was missing or reordered");
+		index = next;
+	}
+	assert.equal(c.requests.length, 12, "Cold restart repeated an earlier prompt");
+	c.evidence.push("three separately submitted strings totalling 990096 characters fully preserved across cold restart");
+});

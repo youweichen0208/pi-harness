@@ -1,17 +1,15 @@
 /** Design 14: real app with a deterministic, model-free command transcript. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { profileEnv } from "./lib/omp-profile.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { deriveTaskProgress } from '../dist/server/task-progress.js';
-import { testEnv } from "./lib/test-env.mjs";
-const port = 8997;
-assert.equal(await portUp(port), false, `Port ${port} busy`);
+import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { captureClipboard, expandWork, jumpToTool, openTool } from "./lib/chat-actions.mjs";
+import { openTaskPanel } from "./lib/open-task-panel.mjs";
 const root = mkdtempSync(join(tmpdir(), 'pi-design14-'));
 const cwd = join(root, 'workspace'); mkdirSync(cwd);
 writeFileSync(join(cwd, 'README.md'), '# Design review\n\n## Overview\n\nA local test document.\n');
@@ -23,12 +21,9 @@ let messages = [{ id: 'user', role: 'user', timestamp: time, content: [{ type: '
 ])];
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') }, stdio: ['ignore', 'pipe', 'pipe'] });
-	let log = ''; server.stderr.on('data', data => log += data); server.stdout.on('data', data => log += data);
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	assert(await portUp(port), log);
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, 'data')) } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
-	const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ['clipboard-read', 'clipboard-write'] });
+	const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 	const page = await context.newPage(); page.setDefaultTimeout(10000);
 	const errors = []; page.on('pageerror', error => errors.push(error.message));
 	let socket, snapshot;
@@ -48,93 +43,87 @@ try {
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
-				Object.assign(message.state, { messages, piConfigured: true, isStreaming: forceRunning });
+				Object.assign(message.state, { messages, omp: projectedOmp(message.state), isStreaming: forceRunning });
 				if (forceRunning) message.state.queue = { steering: ["skill:server-ops"], followUp: ["pending message"] };
-				message.state.taskProgress = { id: 'task', conversationId: message.state.conversationId, sourceMessageId: 'user', title: '核对项目', status: 'failed', startedAt: time - 42000, endedAt: time, completed: 9, steps: calls.map((call, i) => ({ id: call.id, messageId: `a-${i}`, title: '运行命令', status: i === 8 ? 'failed' : 'done', startedAt: time, endedAt: time, artifacts: [{ toolCallId: call.id, kind: 'bash', label: JSON.parse(call.argumentsText).command, outputLines: 12 }] })) };
 				snapshot = structuredClone(message);
 			}
 			if (message.type !== 'snapshot_delta') route.send(JSON.stringify(message));
 		});
 	});
-	await page.goto(`http://localhost:${port}`);
-	await page.locator('.process-group').first().waitFor();
-	assert.match(await page.locator('.process-group-head').innerText(), /运行了 10 条命令.*1 项失败/s);
-	assert.equal(await page.locator('.bash-row.err').count(), 1);
-	assert.equal(await page.locator('[data-tool-call-id="cmd-8"].bash-row').count(), 1);
-	assert.equal(await page.locator('.process-group.err').count(), 0);
-	await page.locator('.bash-row').first().waitFor();
-	assert.equal(await page.locator('.bash-row').count(), 4);
-	// 29a: rows are borderless; the command reads in monospace with no friendly-name span.
-	assert.equal(await page.locator('.bash-row-subtitle').first().innerText(), JSON.parse(calls[0].argumentsText).command);
-	await page.locator('.bash-range-toggle').last().click();
-	await page.locator('.bash-range-toggle').first().click();
-	const last = page.locator('[data-tool-call-id="cmd-9"]');
-	await last.locator('.bash-row-head').click();
-	assert.equal(await last.locator('.bash-numbered-line').count(), 6);
-	assert.equal(await last.locator('.bash-request-code').textContent(), JSON.parse(calls[9].argumentsText).command);
-	await last.getByRole('button', { name: '展开完整内容' }).click();
-	assert.equal(await last.locator('.bash-numbered-line').count(), 12);
+	await page.goto(`http://127.0.0.1:${server.port}`);
+	const clipboard = await captureClipboard(page);
+	const group = page.locator('.execution-summary');
+	await group.waitFor();
+	assert.equal(await group.innerText(), "Ran commands");
+	assert.equal(await page.locator('.execution-tool[data-tool-state=failed]').count(), 1);
+	const failure = page.locator('[data-tool-call-id="cmd-8"].execution-tool');
+	assert.equal(await failure.count(), 1);
+	assert.match(await failure.innerText(), /fatal: invalid revision/);
+	assert.equal(await failure.locator('.execution-exit').innerText(), 'exit 128');
+	assert.equal(await page.locator('.execution-tool').count(), 2, "only the failure and lone final action start visible");
+	await expandWork(page);
+	assert.equal(await page.locator('.execution-tool').count(), 10);
+	assert.match(await page.locator('.execution-command').first().innerText(), /git show .*file-0.ts/);
+	assert.match(await page.locator('.execution-command').first().evaluate(el => getComputedStyle(el).fontFamily), /JetBrains Mono/);
+	const last = await openTool(page, "cmd-9");
+	assert.equal(await last.locator('.bash-output-line').count(), 8);
+	assert.equal((await last.locator('.execution-input code').allTextContents()).join("\n"), JSON.parse(calls[9].argumentsText).command);
+	await last.locator('.bash-output-gap-button').click();
+	assert.equal(await last.locator('.bash-output-line').count(), 12);
 	await last.getByRole('button', { name: '复制命令', exact: true }).click();
-	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), JSON.parse(calls[9].argumentsText).command);
-	assert.equal(await last.getByRole('button', { name: '下载完整输出', exact: true }).count(), 0);
-	const truncated = page.locator('[data-tool-call-id="cmd-7"]');
-	await truncated.locator('.bash-row-head').click();
+	assert.equal(await clipboard(), JSON.parse(calls[9].argumentsText).command);
+	assert.equal(await last.getByRole('button', { name: '下载完整输出', exact: true }).count(), 1);
+	const truncated = await openTool(page, "cmd-7");
 	assert.equal(await truncated.getByRole('button', { name: '下载完整输出', exact: true }).count(), 1);
-	await page.locator('.process-group-head').click();
-	assert.equal(await page.locator('.bash-row:visible').count(), 0);
-	await page.evaluate(() => window.dispatchEvent(new CustomEvent('pi:reveal-tool', { detail: { toolCallId: 'cmd-0' } })));
-	await page.locator('[data-tool-call-id="cmd-0"] .bash-numbered-output').waitFor();
-	assert.equal(await page.locator('.bash-row').count(), 10);
-	// Without a native plan the right panel shows the step log, labelled as such.
-	assert.match(await page.locator('.task-section-heading').first().innerText(), /^步骤\d+\/\d+$/);
-	assert.equal(await page.locator('.task-progress-meta').count(), 0);
-	assert.equal(await page.locator('.task-artifact-row').count(), 0);
+	await group.click();
+	assert.equal(await page.locator('.execution-tool').count(), 2);
+	const target = await jumpToTool(page, "a-0", "cmd-0");
+	await target.locator('.execution-output pre').waitFor();
+	assert.equal(await page.locator('.execution-tool').count(), 10);
+	await openTaskPanel(page, "zh");
+	const panel = page.locator(".activity-panel:visible");
+	await panel.getByText("暂无任务", { exact: true }).waitFor();
 	const colors = await page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ['--green', '--red', '--yellow-fg', '--accent'].map(key => s.getPropertyValue(key).trim()); });
 	assert.deepEqual(colors, ['#12a453', '#dc4848', '#8a5a00', '#008ac4']);
+	await page.locator('.workspace-files-toggle').click();
 	await page.mouse.move(0, 0);
 	await page.waitForTimeout(1800);
 	assert.equal(await page.locator('.bash-group-location').count(), 0);
-	await page.screenshot({ path: '/tmp/pi-design14-light.png' });
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
 	await page.waitForTimeout(350);
 	const sendButton = page.locator('.input-tools .composer-action.send').first();
 	assert(await sendButton.isDisabled());
 	assert.notEqual(await sendButton.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(47, 122, 174)');
-	await page.screenshot({ path: '/tmp/pi-design14-dark.png' });
 	for (const width of [900, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		await page.waitForTimeout(350);
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `overflow at ${width}`);
 		assert(await page.locator('.input-tools .composer-action.send').first().isVisible());
 	}
-	await page.screenshot({ path: '/tmp/pi-design14-mobile.png' });
 	// A result replaces the live status, retaining measured duration for display.
 	await page.setViewportSize({ width: 1440, height: 1000 });
+	snapshot.state.messages.at(-1).durationMs = 321;
 	socket.send(JSON.stringify({ type: 'tool_status', conversationId: snapshot.state.conversationId, toolCallId: 'cmd-9', toolName: 'bash', isError: false, durationMs: 321, running: false }));
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	// 组此时是收起态（上面已点过一次组头），行不可见；再点开才读得到行内统计。
-	if (await page.locator('.process-group-rows').evaluate(el => el.hidden)) await page.locator('.process-group-head').click();
-	await page.locator('[data-tool-call-id="cmd-9"] .bash-row-stats', { hasText: '0.3s' }).waitFor({ state: 'attached' });
-	await page.locator('.process-group-head').click();
+	await last.locator('.execution-time', { hasText: '321ms' }).waitFor();
+	if (await group.getAttribute("aria-expanded") === "true") await group.click();
 	await page.keyboard.press('ControlOrMeta+f');
 	await page.locator('.search-input').fill('file-4.ts');
-	await page.locator('[data-tool-call-id="cmd-4"] .bash-numbered-output').waitFor();
+	await page.locator('[data-tool-call-id="cmd-4"] .execution-details').waitFor();
 	await page.keyboard.press('Escape');
 	snapshot.state.isStreaming = true;
 	snapshot.state.streamingMessage = { id: 'a-live', role: 'assistant', content: [{ type: 'toolCall', id: 'live-call', name: 'bash', argumentsText: '{"command":"sleep 1"}' }] };
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	// 9 rendered commands + the live one (the failed call stays filtered out).
-	await page.locator('.process-group.run .process-group-head', { hasText: /Ran 10 commands|已运行 10 条命令/ }).waitFor();
-	assert.equal(await page.locator('.bash-group').count(), 1);
-	assert.equal(await page.locator('.bash-row.run').count(), 1);
-	// A previous interrupted tool must not become running again on a new turn —
-	// and since it never executed it counts as a failed call, so it is filtered
-	// out of the transcript instead of lingering as a ✗ row.
+	socket.send(JSON.stringify({ type: 'tool_status', conversationId: snapshot.state.conversationId, toolCallId: "live-call", toolName: "bash", isError: false, running: true }));
+	await page.locator('[data-tool-call-id="live-call"][data-tool-state="running"]').waitFor({ state: "attached" });
+	assert.equal(await page.locator('.execution-tool[data-tool-state=running]').count(), 1);
+	// An interrupted call cannot become the running command on the next turn.
+	socket.send(JSON.stringify({ type: 'tool_status', conversationId: snapshot.state.conversationId, toolCallId: "live-call", toolName: "bash", isError: true, running: false }));
 	snapshot.state.messages.push(snapshot.state.streamingMessage, { id: 'user-next', role: 'user', content: [{ type: 'text', text: 'Next task' }] });
 	snapshot.state.streamingMessage = null;
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	await page.locator('[data-tool-call-id="live-call"]').waitFor({ state: 'detached' });
-	assert.equal(await page.locator('.bash-row.run').count(), 0);
+	await page.locator('[data-tool-call-id="live-call"][data-tool-state="running"]').waitFor({ state: 'detached' });
+	assert.equal(await page.locator('.execution-tool[data-tool-state=running]').count(), 0);
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	// Completed tools remain part of a running turn until the model settles.
 	const reads = ['progress.json', 'ARCHITECTURE.md'].map((name, i) => ({ type: 'toolCall', id: `read-${i}`, name: 'bash', argumentsText: JSON.stringify({ command: `git show feat/hermes-design-package:docs/architecture/decisions/${name} 2>/dev/null` }) }));
@@ -144,23 +133,16 @@ try {
 	])];
 	snapshot.state.streamingMessage = null;
 	snapshot.state.isStreaming = true;
-	snapshot.state.taskProgress = deriveTaskProgress(snapshot.state.conversationId, snapshot.state.messages, null, true);
+	snapshot.state.omp.activity.todos = [{ phase: "检查", text: "检查文档", status: "in_progress" }];
 	snapshot.state.stats = { ...snapshot.state.stats, tokens: { input: 6, cacheRead: 94, cacheWrite: 0, output: 10 }, contextUsage: { tokens: 600, contextWindow: 10000, percent: 6 } };
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	await page.locator('.task-progress.running').waitFor({ state: 'attached' });
-	assert.equal(await page.locator('.task-progress.done').count(), 0);
-	assert.equal(await page.locator('.task-file-result').count(), 0);
-	assert.equal(await page.locator('.task-artifact-row').count(), 0);
-	for (let i = 0; i < reads.length; i++) socket.send(JSON.stringify({ type: 'tool_status', conversationId: snapshot.state.conversationId, toolCallId: reads[i].id, toolName: 'bash', isError: false, durationMs: i * 80, running: false }));
-	assert.equal(await page.locator('.bash-group-duration').count(), 0);
-	// Compact rows show measured durations from 0.1s; shorter runs show their line count instead.
-	assert.equal(await page.locator('.bash-row-stats', { hasText: '<0.1s' }).count(), 0);
-	await page.locator('.process-group-head[aria-expanded="false"]').first().click();
-	await page.locator('[data-tool-call-id="read-0"] .bash-row-head').click();
-	assert.match(await page.locator('[data-tool-call-id="read-0"] .bash-row-subtitle').innerText(), /progress\.json$/);
-	assert.equal(await page.locator('[data-tool-call-id="read-0"] .bash-full-command').textContent(), JSON.parse(reads[0].argumentsText).command);
-	await page.locator('[data-tool-call-id="read-0"]').getByRole('button', { name: '复制命令', exact: true }).click();
-	assert.equal(await page.evaluate(() => navigator.clipboard.readText()), JSON.parse(reads[0].argumentsText).command);
+	await openTaskPanel(page, "zh");
+	await panel.locator('[data-step=in_progress]').filter({ hasText: "检查文档" }).waitFor();
+	assert.equal(await page.locator('.execution-summary').innerText(), 'Ran commands', "no invented duration");
+	const read = await openTool(page, "read-0");
+	assert.equal(await read.locator('.execution-input code').textContent(), JSON.parse(reads[0].argumentsText).command);
+	await read.getByRole('button', { name: '复制命令', exact: true }).click();
+	assert.equal(await clipboard(), JSON.parse(reads[0].argumentsText).command);
 	await page.locator('.usage-trigger').click();
 	await page.locator('.usage-popover').waitFor();
 	assert.match(await page.locator('.usage-popover').innerText(), /94%/);
@@ -172,28 +154,23 @@ try {
 	assert.equal(await page.locator('.inputbox').evaluate(el=>getComputedStyle(el).boxShadow),restingShadow,'focus must not add a glow');
 	assert.equal(await page.locator('.inputbox textarea').first().evaluate(el=>getComputedStyle(el).outlineStyle),'none');
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
-	await page.screenshot({ path: '/tmp/pi-command-refinement-light.png' });
 	for (const width of [900, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		await page.waitForTimeout(200);
 		// 29a: the row truncates with an ellipsis rather than overflowing the column.
-		const leaf = page.locator('[data-tool-call-id="read-1"] .bash-inline-command');
-		assert.match(await leaf.textContent(), /…\/ARCHITECTURE\.md$/);
+		const leaf = page.locator('[data-tool-call-id="read-1"] .execution-command');
 		assert.equal(await leaf.evaluate(el => getComputedStyle(el).textOverflow), 'ellipsis');
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	}
-	await page.screenshot({ path: '/tmp/pi-command-refinement-mobile.png' });
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	snapshot.state.isStreaming = false;
-	snapshot.state.taskProgress = deriveTaskProgress(snapshot.state.conversationId, snapshot.state.messages, null, false, Date.now());
+	snapshot.state.omp.activity.todos[0].status = "completed";
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	await page.locator('.task-progress.done').waitFor({ state: 'attached' });
-	// A failed plan completion after successful commands is not a successful turn.
-	snapshot.state.messages.push({ id: 'a-plan-error', role: 'assistant', content: [{ type: 'toolCall', id: 'bad-plan', name: 'plan', argumentsText: '{"action":"update","status":"completed"}' }] }, { id: 'r-plan-error', role: 'toolResult', toolName: 'plan', toolCallId: 'bad-plan', isError: true, content: [{ type: 'text', text: 'Validation failed for tool "plan": steps is required' }] });
-	snapshot.state.taskProgress = deriveTaskProgress(snapshot.state.conversationId, snapshot.state.messages, null, false, Date.now());
+	await panel.locator("[data-step=completed]").filter({ hasText: "检查文档" }).waitFor();
+	// A tool error does not mutate the independent native todo status.
+	snapshot.state.messages.push({ id: 'a-plan-error', role: 'assistant', content: [{ type: 'toolCall', id: 'bad-plan', name: 'todo', argumentsText: '{"action":"update","status":"completed"}' }] }, { id: 'r-plan-error', role: 'toolResult', toolName: 'todo', toolCallId: 'bad-plan', isError: true, content: [{ type: 'text', text: 'Validation failed for tool "plan": steps is required' }] });
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	await page.locator('.task-progress.failed').waitFor({ state: 'attached' });
-	assert.equal(await page.locator('.task-progress.done').count(), 0);
+	await panel.locator("[data-step=completed]").filter({ hasText: "检查文档" }).waitFor();
 
 	// The queue contains the authored OMP draft.
 	snapshot.state.queue = { steering: ['/skill:digitalocean-server-ops'], followUp: ['普通待发问题'] };
@@ -215,7 +192,6 @@ try {
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 		assert(await page.locator('.input-tools .composer-action.stop').isVisible());
 	}
-	await page.screenshot({ path: '/tmp/pi-queue-preview-mobile.png' });
 	// Selected delivery, alternate delivery, draft clearing and stopping use native commands.
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	const input = page.locator('.inputbox textarea');
@@ -234,7 +210,6 @@ try {
 	assert.match(await page.locator('.composer-action.stop').getAttribute('aria-label'), /停止/);
 	assert.equal(await page.locator('.composer-action.send').isVisible(), false);
 	assert.equal(await page.locator('.messages .waiting-indicator').count(), 1);
-	await page.screenshot({ path: '/tmp/pi-design16-running.png' });
 	snapshot.state.isStreaming = false; snapshot.state.queue = { steering: [], followUp: [] };
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
 	await page.locator('.composer-action.stop').waitFor({ state: 'detached' });
@@ -247,18 +222,23 @@ try {
 	await input.press('ArrowUp'); await page.waitForTimeout(100);
 	assert.equal(submitted.at(-1).type, 'recall_queue');
 	await input.fill('line one'); await input.press('Shift+Enter');
+	assert.equal(await input.inputValue(), 'line one');
+	await input.press('Control+Enter');
 	assert.equal(await input.inputValue(), 'line one\n');
 	// Light diff rows and their markers follow the supplied palette.
-	snapshot.state.messages.push({ id: 'write-demo', role: 'assistant', content: [{ type: 'toolCall', id: 'write-demo-call', name: 'write', argumentsText: JSON.stringify({ path: 'demo.ts', content: 'const value = 1;' }) }] }, { id: 'write-demo-result', role: 'toolResult', toolCallId: 'write-demo-call', toolName: 'write', content: [{ type: 'text', text: 'Successfully wrote file' }] });
-	snapshot.state.taskProgress = deriveTaskProgress(snapshot.state.conversationId, snapshot.state.messages, null, true);
+	snapshot.state.messages.push({ id: 'write-demo', role: 'assistant', content: [{ type: 'toolCall', id: 'write-demo-call', name: 'write', argumentsText: JSON.stringify({ path: 'demo.ts', content: 'const value = 1;' }) }] }, { id: 'write-demo-result', role: 'toolResult', toolCallId: 'write-demo-call', toolName: 'write', details: { path: 'demo.ts', diff: '+1 const value = 1;', firstChangedLine: 1 }, content: [{ type: 'text', text: 'Successfully wrote file' }] });
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
+	await page.locator('[data-tool-call-id="write-demo-call"]').waitFor();
+	await openTool(page, "write-demo-call");
 	await page.keyboard.press('ControlOrMeta+d');
-	await page.locator('.changes-line.add').waitFor();
-
-	// Diff surfaces and their markers stay readable in the light appearance. The exact
-	// wash is no longer asserted (it resolves through the diff tokens, not --green-soft).
-	assert.equal(await page.locator('.changes-line.add .changes-line-sign').textContent(), '+');
-	assert(await page.locator('.changes-line.add').evaluate(el => getComputedStyle(el).borderLeftColor !== 'rgba(0, 0, 0, 0)'));
+	// The transcript and Changes panel each render the same edit.
+	for (const surface of ['.execution-file', '.changes-panel']) {
+		const line = page.locator(surface).locator('.changes-line.add');
+		await line.waitFor();
+		assert.equal(await line.locator('.changes-line-number').textContent(), '1');
+		assert.equal(await line.locator('code').textContent(), 'const value = 1;');
+		assert(await line.evaluate(el => getComputedStyle(el).borderLeftColor !== 'rgba(0, 0, 0, 0)'));
+	}
 	await page.keyboard.press('ControlOrMeta+d');
 	await page.locator('.changes-panel').waitFor({state:'detached'});
 	// English has longer control labels; verify the same narrow layout.
@@ -272,16 +252,16 @@ try {
 	for (const width of [900, 390]) {
 		await page.setViewportSize({ width, height: 900 }); await page.waitForTimeout(350);
 		const box = await page.locator('.inputbox').boundingBox();
-		assert.equal(await page.locator('.chat-composer .composer-action').count(), 1);
+		assert.equal(await page.locator('.chat-composer .composer-action').count(), 2);
+		assert(await page.locator('.composer-action.send').isEnabled());
 		const button = await page.locator('.composer-action.stop').boundingBox();
 		assert(button.x >= box.x && button.x + button.width <= box.x + box.width + 1, `English stop control overflow at ${width}`);
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	}
-	await page.screenshot({ path: '/tmp/pi-design16-english-mobile.png' });
 	assert.deepEqual(errors, []);
 	console.log('Design 14 browser checks passed: grouping, failure, output, copy, download, jump, timing, themes and mobile.');
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit', resolve)); }
-	rmSync(root, { recursive: true, force: true });
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

@@ -1,62 +1,48 @@
-// Self-contained WS regression: request identity, versions, errors and workspace checks.
+// Versioned files and forbidden editor context over a bound OMP socket.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import WebSocket from "ws";
-import { portUp } from "./lib/port-utils.mjs";
-import { testEnv } from "./lib/test-env.mjs";
-const port = 8991;
-const root = mkdtempSync(join(tmpdir(), "file-editor-ws-"));
-writeFileSync(join(root, "note.txt"), "before");
-let server, ws;
-try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: join(root, "agent") }, stdio: "ignore" });
-	for (let n = 0; n < 80 && !(await portUp(port)); n++) await sleep(100);
-	assert.equal(await portUp(port), true);
-	ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-	const messages = [];
-	ws.on("message", (wire) => messages.push(JSON.parse(wire)));
-	await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
-	const send = (msg) => ws.send(JSON.stringify(msg));
-	const wait = async (predicate) => {
-		for (let n = 0; n < 150; n++) {
-			const index = messages.findIndex(predicate);
-			if (index >= 0) return messages.splice(index, 1)[0];
-			await sleep(50);
-		}
-		throw new Error("response timeout");
+import { offlineCase } from "./lib/omp-suite.mjs";
+
+await offlineCase("file-editor-protocol", async c => {
+	const note = join(c.cwd, "note.txt");
+	writeFileSync(note, "before");
+	// The file exists so the boundary check cannot pass on a missing file.
+	writeFileSync(join(c.cwd, "..", "outside.txt"), "outside");
+	const wire = await c.start();
+	const { cwd, conversationId, sessionId } = wire.state;
+	const request = (type, extra = {}) => {
+		const requestId = randomUUID();
+		return wire.request({ type, requestId, path: "note.txt", cwd, ...extra }, e => e.requestId === requestId);
 	};
-	send({ type: "hello", clientId: "file-editor-protocol" });
-	await wait((m) => m.type === "snapshot");
-	send({ type: "read_file", path: "note.txt", cwd: root, requestId: "r1" });
-	const content = await wait((m) => m.type === "file_content" && m.requestId === "r1");
-	assert.equal(content.cwd, root);
+	const content = await request("read_file");
+	assert.equal(content.type, "file_content");
+	assert.equal(content.cwd, cwd);
+	assert.equal(content.text, "before");
 	assert(content.version);
-	send({ type: "write_file", path: "note.txt", cwd: root, requestId: "w1", expectedVersion: content.version, text: "after" });
-	const saved = await wait((m) => m.type === "file_result" && m.requestId === "w1");
+	const saved = await request("write_file", { expectedVersion: content.version, text: "after" });
+	assert.equal(saved.type, "file_result");
 	assert.equal(saved.ok, true);
-	assert.notEqual(saved.version, content.version);
-	assert.equal(readFileSync(join(root, "note.txt"), "utf8"), "after");
-	send({ type: "write_file", path: "note.txt", cwd: root, requestId: "w2", expectedVersion: content.version, text: "stale" });
-	assert.equal((await wait((m) => m.requestId === "w2")).conflict, true);
-	send({ type: "write_file", path: "note.txt", cwd: root + "-wrong", requestId: "w3", force: true, text: "wrong workspace" });
-	assert.equal((await wait((m) => m.requestId === "w3")).ok, false);
-	assert.equal(readFileSync(join(root, "note.txt"), "utf8"), "after");
-	send({ type: "read_file", path: "missing", cwd: root, requestId: "r2" });
-	assert.equal((await wait((m) => m.requestId === "r2")).ok, false);
-	for (const [requestId, path, cwd] of [["context-workspace", "note.txt", root + "-wrong"], ["context-path", "../outside.txt", root]]) {
-		send({ type: "prompt", requestId, text: "must reject before calling agent", attachments: [{ path, editorSnapshot: { cwd, text: "draft", dirty: true } }] });
-		assert.equal((await wait((m) => m.type === "prompt_result" && m.requestId === requestId)).ok, false);
+	assert(saved.version && saved.version !== content.version);
+	assert.equal(readFileSync(note, "utf8"), "after");
+	const stale = await request("write_file", { expectedVersion: content.version, text: "stale" });
+	assert.equal(stale.conflict, true);
+	assert.equal((await request("write_file", { cwd: cwd + "-wrong", force: true, text: "wrong workspace" })).ok, false);
+	assert.equal((await request("read_file", { path: "missing" })).ok, false);
+	assert.equal(readFileSync(note, "utf8"), "after");
+	for (const [path, workspace, reason] of [
+		["note.txt", cwd + "-wrong", "当前文件快照身份或类型无效"],
+		["../outside.txt", cwd, "当前文件路径超出工作区"],
+	]) {
+		const requestId = randomUUID(), before = wire.events.length;
+		const result = await wire.request({
+			type: "prompt", requestId, target: { cwd, conversationId, sessionId }, text: "must reject before calling agent",
+			attachments: [{ path, editorSnapshot: { cwd: workspace, text: "draft", dirty: true } }],
+		}, e => e.type === "prompt_result" && e.requestId === requestId && e.receipt !== "processing");
+		assert.equal(result.ok, false);
+		assert.equal(result.receipt, "rejected");
+		await wire.wait(() => wire.events.slice(before).some(e => e.type === "notice" && e.level === "error" && e.text.includes(reason)), reason);
 	}
-	console.log("PASS versioned file WS protocol and editor context rejection");
-} finally {
-	ws?.close();
-	if (server?.pid && server.exitCode === null && server.signalCode === null) {
-		server.kill("SIGTERM");
-		await new Promise((resolve) => server.once("exit", resolve));
-	}
-}
+	assert(!wire.messages.some(m => m.role === "user"));
+}, { noRequests: true });

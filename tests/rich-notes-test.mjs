@@ -1,3 +1,4 @@
+import { selectTableFrame } from "./lib/table-frame.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
@@ -15,7 +16,7 @@ const sleep = ms => new Promise(r => setTimeout(r,ms));
 const api = (path, method = 'GET', body) => fetch(`${base}${path}?token=${token}`,{method,headers:{'Content-Type':'application/json'},body:body === undefined ? undefined : JSON.stringify(body)});
 async function until(fn) { for(let i=0;i<100;i++) { if(await fn()) return; await sleep(100); } throw Error('Condition timeout'); }
 try {
-	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:token,PI_WEB_CWD:root,PI_WEB_DATA_DIR:join(root,'data'),PI_CODING_AGENT_DIR:join(root,'agent')},stdio:['ignore','pipe','pipe']});
+	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:token,PI_WEB_CWD:root,PI_WEB_DATA_DIR:join(root,'data'),PI_WEB_OMP_HOME:join(root,'agent')},stdio:['ignore','pipe','pipe']});
 	server.stdout.on('data',d=>log+=d); server.stderr.on('data',d=>log+=d);
 	await until(async()=>{ try{return (await fetch(`${base}/api/health`)).ok;}catch{return false;} });
 	const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZioAAAAASUVORK5CYII=';
@@ -29,7 +30,7 @@ try {
 	const read = async()=> (await (await api(`/api/notes/${note.id}`)).json()).note;
 	browser=await chromium.launch({executablePath:CHROME_PATH,headless:true});
 	const page=await browser.newPage({viewport:{width:1440,height:1000}}); const errors=[]; page.on('pageerror',e=>errors.push(e.message));
-	await page.goto(`${base}/?token=${token}`); await page.locator('.setup-modal .modal-close').click();
+	await page.goto(`${base}/?token=${token}`); await page.locator('.setup-modal .modal-head > button').click();
 	await page.getByRole('button',{name:'小记',exact:true}).click(); await page.locator('.note-list-item').first().click();
 	const editor=page.locator('.notes-editor .fp-rich-document');
 	await editor.waitFor();
@@ -81,7 +82,7 @@ try {
 	// Exercise formatting transactions and literal unknown HTML on a separate document.
 	let formatting = (await (await api('/api/notes','POST',{title:'Formatting',body:'Alpha 中文\n\nBeta target\n\n<script>window.richUnsafe = true</script>\n',pinned:false})).json()).note;
 	const readFormatting = async () => (await (await api(`/api/notes/${formatting.id}`)).json()).note;
-	await page.reload(); await page.locator('.setup-modal .modal-close').click(); await page.getByRole('button',{name:'小记',exact:true}).click(); await page.locator('.note-list-item',{hasText:'Formatting'}).click();
+	await page.reload(); await page.locator('.setup-modal .modal-head > button').click(); await page.getByRole('button',{name:'小记',exact:true}).click(); await page.locator('.note-list-item',{hasText:'Formatting'}).click();
 	await page.locator('.rich-format-tools').getByRole('button',{name:'更多',exact:true}).click();
 	await select('p'); await page.getByLabel('对齐',{exact:true}).selectOption('center');
 	await until(async()=> (await readFormatting()).body.includes('text-align: center'));
@@ -97,8 +98,7 @@ try {
 	await editor.locator('td:not([data-rich-gutter])').first().click();
 	const rows = await editor.locator('tr').count();
 	// Whole-table selection is the frame gesture (ui-design.md): click 6px inside the border.
-	const frame = await editor.locator('table').first().evaluate(el => { const rect = el.getBoundingClientRect(); return { x: rect.left + 3, y: rect.top + 3 }; });
-	await page.mouse.click(frame.x, frame.y);
+	await selectTableFrame(page, editor.locator('table').first());
 	await page.keyboard.press('Backspace');
 	assert.equal(await editor.locator('tr').count(),0);
 	await page.getByRole('button',{name:'撤销',exact:true}).click();

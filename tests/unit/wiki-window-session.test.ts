@@ -6,18 +6,16 @@ const tick = async () => { await Promise.resolve(); await Promise.resolve(); awa
 function fixture(library = true, initial = "") {
 	vi.useFakeTimers();
 	const target = { cwd: initial || null, doc: null as string | null, client: "window", model: null as string | null, thinking: null as string | null };
-	const current: WikiWindowObservation = { ready: true, switching: false, switchError: false, cwd: "/main", conversationId: "conv", sessionId: "session", wiki: true, opened: false, model: "p/model", models: [], thinking: "off", availableThinking: ["off", "high"] };
+	const current: WikiWindowObservation = { ready: true, switching: false, switchError: false, cwd: "/main", conversationId: "conv", sessionId: "session", wiki: true, opened: false };
 	let memory: WikiWindowMemory | null = null;
-	let preferredModel: string | null = null;
 	const send = vi.fn<(message: ClientMessage) => boolean>(() => true);
 	const configure = vi.fn<(action: "read" | "configure" | "remember", cwd?: string, path?: string | null) => Promise<LibraryConfig>>(async (_action, cwd) => ({ cwd: cwd ?? "/library", path: null, available: true }));
 	const enter = vi.fn(async () => true), restore = vi.fn(), changeFolder = vi.fn(), warn = vi.fn();
 	const session = new WikiWindowSession(library, true, {
 		params: () => target, target: (cwd, path) => { target.cwd = cwd; target.doc = path; },
-		preferredModel: () => preferredModel,
 		readMemory: () => memory, writeMemory: value => { memory = value; }, configure, send, enter, restore, changeFolder, warn,
 	});
-	return { session, current, target, configure, send, enter, restore, changeFolder, setMemory: (value: WikiWindowMemory) => { memory = value; }, setPreferredModel: (value: string | null) => { preferredModel = value; } };
+	return { session, current, target, configure, send, enter, restore, changeFolder, setMemory: (value: WikiWindowMemory) => { memory = value; } };
 }
 it("loads configured target before switching, then opens only after authoritative cwd confirmation", async () => {
 	const f = fixture(); f.session.connect(); f.session.observe(f.current);
@@ -53,14 +51,10 @@ it("a matching refresh restores the runtime, while a changed URL document cannot
 		expect(f.enter).toHaveBeenCalledTimes(doc === "two.md" ? 1 : 0);
 	}
 });
-it("model and thinking inheritance precede entry, with a bounded fallback", () => {
+it("enters Wiki without overriding OMP from an old window URL", () => {
 	const f = fixture(false, "/main"); f.target.model = "p/new"; f.target.thinking = "high";
 	f.session.connect(); f.session.observe(f.current);
-	expect(f.send).toHaveBeenLastCalledWith({ type: "set_model", modelId: "p/new" });
-	f.session.observe({ ...f.current, model: "p/new" });
-	expect(f.send).toHaveBeenLastCalledWith({ type: "set_thinking", level: "high" });
-	expect(f.enter).not.toHaveBeenCalled();
-	vi.advanceTimersByTime(5000);
+	expect(f.send).not.toHaveBeenCalled();
 	expect(f.enter).toHaveBeenCalledOnce();
 });
 it("missing folders and failed switches return to folder selection instead of entering a wrong chat", async () => {
@@ -80,42 +74,13 @@ it("existing windows use coordinated switching and commit configuration only aft
 	expect(await f.session.folderOpened("/other")).toBe(true);
 });
 
-it("applies carried settings after the target workspace resets its session defaults", () => {
+it("leaves model selection to the new workspace and the restored OMP session", () => {
 	const f = fixture(false, "/library"); f.target.thinking = "high";
 	f.session.connect(); f.session.observe(f.current);
 	expect(f.send).toHaveBeenCalledExactlyOnceWith({ type: "set_cwd", path: "/library", source: "ui" });
-	vi.advanceTimersByTime(6000);
-	f.session.observe({ ...f.current, cwd: "/library", thinking: "off" });
-	expect(f.send).toHaveBeenLastCalledWith({ type: "set_thinking", level: "high" });
-	expect(f.enter).not.toHaveBeenCalled();
-	f.session.observe({ ...f.current, cwd: "/library", thinking: "high" });
+	const current = { ...f.current, cwd: "/library", model: "p/old", models: [{ id: "p/new", provider: "p" }] };
+	f.session.observe(current);
+	f.session.observe({ ...current, opened: true });
 	expect(f.enter).toHaveBeenCalledOnce();
-});
-
-it("recovers a restored Wiki session from an unavailable model using the normal chat's available model", () => {
-	const f = fixture(false, "/main");
-	const models = [{ id: "p/valid", provider: "p" }, { id: "other/fallback", provider: "other" }];
-	f.session.connect();
-	f.session.observe({ ...f.current, model: "p/valid", models });
-	expect(f.enter).toHaveBeenCalledOnce();
-	f.target.model = "other/fallback";
-	f.setPreferredModel("p/valid");
-	const restored = { ...f.current, model: "anthropic/claude-opus-5-5", models, opened: true };
-	f.session.observe({ ...restored, streaming: true });
-	expect(f.send).not.toHaveBeenCalled();
-	f.session.observe(restored);
-	expect(f.send).toHaveBeenCalledExactlyOnceWith({ type: "set_model", modelId: "p/valid" });
-	f.session.observe(restored);
 	expect(f.send).toHaveBeenCalledTimes(1);
-});
-
-it("uses the first available model when the carried model is also unavailable", () => {
-	const f = fixture(false, "/main");
-	f.session.connect();
-	f.session.observe({ ...f.current, model: "p/valid", models: [{ id: "p/valid", provider: "p" }] });
-	f.target.model = "anthropic/claude-opus-5-5";
-	f.session.observe({ ...f.current, model: "anthropic/claude-opus-5-5", models: [], opened: true });
-	expect(f.send).not.toHaveBeenCalled();
-	f.session.observe({ ...f.current, model: "anthropic/claude-opus-5-5", models: [{ id: "p/valid", provider: "p" }], opened: true });
-	expect(f.send).toHaveBeenCalledExactlyOnceWith({ type: "set_model", modelId: "p/valid" });
 });

@@ -1,4 +1,3 @@
-import { NodeDiagnosis, checkpoint, nodeDiagnosisInstructions } from "./node-diagnosis.js";
 import { NodeCommandApprovals } from "./node-command-policy.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -25,7 +24,7 @@ const specifications = [
 	{ name: "remote_write", label: "SSH write", description: "Replace a UTF-8 file on the connected node after user confirmation.", properties: { path: string, text: string }, required: ["path", "text"] },
 ];
 const tools: SessionBinding["tools"] = specifications.map(({ name, label, description, properties, required }) => ({
-	name, label, description, loadMode: "essential", parameters: { type: "object", properties: { ...properties, diagnosticGoal: { ...string, maxLength: 200 } }, required, additionalProperties: false },
+	name, label, description, loadMode: "essential", parameters: { type: "object", properties, required, additionalProperties: false },
 }));
 
 export class NodeAgent {
@@ -37,7 +36,6 @@ export class NodeAgent {
 	private closing?: Promise<void>;
 	private timer?: ReturnType<typeof setTimeout>;
 	private changing = false;
-	private diagnosis = new NodeDiagnosis();
 	private readonly calls = new Map<string, AbortController>();
 	private serial = Promise.resolve();
 	private readonly lifetime = new AbortController();
@@ -79,10 +77,7 @@ export class NodeAgent {
 		signal.throwIfAborted();
 		const args = frame.arguments, spec = specifications.find(t => t.name === frame.toolName);
 		if (!spec || !isRecord(args) || typeof frame.toolCallId !== "string" ||
-			Object.keys(args).some(k => k !== "diagnosticGoal" && !Object.hasOwn(spec.properties, k)) ||
-			(args.diagnosticGoal !== undefined && (typeof args.diagnosticGoal !== "string" || args.diagnosticGoal.length > 200)))
-			throw Error("Invalid SSH tool request");
-		if (this.diagnosis.suspended) throw Error(checkpoint);
+			Object.keys(args).some(k => !Object.hasOwn(spec.properties, k))) throw Error("Invalid SSH tool request");
 		if (spec.name === "remote_command") {
 			const timeout = args.timeout ?? 120;
 			if (typeof args.command !== "string" || !args.command.trim() || args.command.length > 100000 || typeof timeout !== "number" || !Number.isInteger(timeout) || timeout < 1 || timeout > 600) throw Error("Invalid SSH command");
@@ -116,10 +111,6 @@ export class NodeAgent {
 				try { ({ output, details } = await this.execute(frame, signal)); }
 				catch (error) { output = (error as Error).message; isError = true; }
 				if (signal.aborted) return;
-				if (isRecord(frame.arguments) && this.diagnosis.record(String(frame.toolName), frame.arguments, output, isError)) {
-					output += "\n" + checkpoint;
-					await this.session?.transport.request("set_host_tools", { tools: [] });
-				}
 				reply({ type: "host_tool_result", id, isError, result: { content: [{ type: "text", text: output }], details } });
 			}).catch(error => { if (!signal.aborted) this.set({ error: String(error) }); }).finally(() => { this.calls.delete(id); });
 			return;
@@ -152,11 +143,10 @@ export class NodeAgent {
 		const saved = !fresh && existsSync(this.identityFile()) ? JSON.parse(readFileSync(this.identityFile(), "utf8")) : undefined;
 		const id = saved?.id ?? randomUUID();
 		const sessionDir = join(this.sessionDir, id);
-		const selection = this.state.model ?? saved?.model;
 		const opened = await openManagedSession({
 			entry: "ssh", owner: this.sessionDir, dataDir: this.dataDir ?? this.sessionDir, id, cwd: join(this.sessionDir, "workspace"), sessionDir,
 			resume: !!(saved?.file && existsSync(saved.file)), tools, schemes: [],
-			systemPrompt: `Assist the user on the one authorized SSH node. Remote working directory: ${JSON.stringify(this.state.cwd)}. Only use the supplied remote tools. Each command starts in that directory. Wait for per-operation confirmation for writes and state changes.\n${nodeDiagnosisInstructions}`,
+			systemPrompt: `Assist the user on the one authorized SSH node. Remote working directory: ${JSON.stringify(this.state.cwd)}. Only use the supplied remote tools. Each command starts in that directory. Wait for per-operation confirmation for writes and state changes.`,
 			onEvent: (event, reply) => this.event(event.frame, reply),
 			onExit: error => { if (!this.closing) { this.set({ error: error.message }, true); if (this.session) void this.close(); } },
 		});
@@ -165,19 +155,15 @@ export class NodeAgent {
 			this.lifetime.signal.throwIfAborted();
 			const models = (await listOmpModels(opened.transport)).map(({ id, provider, name }) => ({ id, provider, name }));
 
-			if (selection && models.some(m => m.provider === selection.provider && m.id === selection.id)) {
-				await opened.transport.request("set_model", { provider: selection.provider, modelId: selection.id });
-			}
-			const state = (await opened.transport.request("get_state")).data;
+			const state = opened.state;
 			const messages = this.retain(await readOmpHistory(opened.transport));
 			this.lifetime.signal.throwIfAborted();
 			if (!isRecord(state)) throw Error("Invalid OMP state");
 			const sessionFile = typeof state.sessionFile === "string" ? state.sessionFile : undefined;
 			const model = projectModel(state.model);
 			const selected = models.find(m => m.provider === model?.provider && m.id === model?.id);
-			writeFileAtomic(this.identityFile(), JSON.stringify({ id, file: sessionFile, model: selected }));
-			this.diagnosis = new NodeDiagnosis();
-			this.set({ models, model: selected, phase: "ready", sessionId: id, sessionFile, messages, thinkingLevel: String(state.thinkingLevel ?? "off"), thinkingStatus: projectThinkingStatus(state, model), running: false, error: undefined, tools: [], streamingMessage: undefined }, true);
+			writeFileAtomic(this.identityFile(), JSON.stringify({ id, file: sessionFile }));
+			this.set({ models, model: selected, phase: "ready", sessionId: id, sessionFile, messages, thinkingLevel: String(state.configuredThinkingLevel ?? state.thinkingLevel ?? "off"), thinkingStatus: projectThinkingStatus(state, model), running: false, error: undefined, tools: [], streamingMessage: undefined }, true);
 		} catch (error) { await opened.close(); throw error; }
 	}
 	async start() {
@@ -209,9 +195,6 @@ export class NodeAgent {
 		if (typeof text !== "string" || !text.trim() || text.length > 200000) throw Error("消息无效");
 		if (!this.state.model) throw Error("请先配置 SSH 助手的 OMP 模型");
 		if (this.state.running && !queue) throw Error("节点 Agent 正在处理请求");
-		if (!this.state.running && this.diagnosis.suspended) {
-			await transport.request("set_host_tools", { tools }); this.diagnosis = new NodeDiagnosis();
-		}
 		this.set({ running: true, error: undefined }, true);
 		try {
 			// Keep SSH input on the model path; native slash/bang commands belong to the unrestricted client.
@@ -242,8 +225,14 @@ export class NodeAgent {
 		this.changing = true;
 		try {
 			await transport.request("set_model", { provider, modelId });
-			writeFileAtomic(this.identityFile(), JSON.stringify({ id: this.state.sessionId, file: this.state.sessionFile, model }));
-			this.set({ model }, true);
+			const { data } = await transport.request("get_state");
+			if (!isRecord(data) || data.sessionId !== this.state.sessionId) throw Error("SSH OMP session changed");
+			const current = projectModel(data.model);
+			this.set({
+				model: this.state.models.find(m => m.provider === current?.provider && m.id === current.id),
+				thinkingLevel: String(data.configuredThinkingLevel ?? data.thinkingLevel ?? "off"),
+				thinkingStatus: projectThinkingStatus(data, current),
+			}, true);
 		} finally { this.changing = false; }
 	}
 	dialog(id: string, response: { cancelled?: boolean; value?: string; confirmed?: boolean; remember?: boolean }) {

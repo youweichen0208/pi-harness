@@ -1,4 +1,5 @@
 // Zero-token HTTP integration: authentication, real-path boundaries, PDF search, versioned edits and history.
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -18,7 +19,7 @@ let pdf = '%PDF-1.4\n', offsets = [];
 for (let i = 0; i < objects.length; i++) { offsets.push(Buffer.byteLength(pdf)); pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`; }
 const xref = Buffer.byteLength(pdf); pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.map(n => String(n).padStart(10, '0') + ' 00000 n ').join('\n')}\ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
 writeFileSync(join(workspace, 'report.pdf'), pdf);
-const server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: token, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent'), PI_WEB_CWD: workspace }, stdio: 'ignore' });
+const server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: token, PI_WEB_DATA_DIR: join(base, 'data'), PI_WEB_OMP_HOME: join(base, 'agent'), PI_WEB_CWD: workspace }, stdio: 'ignore' });
 let ws;
 try {
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
@@ -117,5 +118,5 @@ try {
 	assert.equal((await request('new-conversation', { path: 'note.md', conversationId: state.conversationId })).status, 400, 'stale navigation cannot replace current session');
 	console.log('PASS Wiki HTTP auth/origin/workspace boundaries, PDF full-text/media, saves and persistent undo');
 } finally {
-	ws?.terminate(); server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); rmSync(base, { recursive: true, force: true });
+	ws?.terminate(); await stopFixtureServer(server); rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

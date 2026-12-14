@@ -1,17 +1,14 @@
 // Markdown editor design review: production layout, isolated files and no model calls.
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
 import { openKnowledge } from "./lib/open-knowledge.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9318;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'wiki-issues-'));
 const longName = 'CODING_STANDARD-long-document-name-with-full-path.md';
 const command = 'rsync -az --delete ' + Array.from({length: 12}, (_,i)=>`--exclude long-directory-${i}`).join(' ') + ' ./source remote:/opt/workbench/';
@@ -20,15 +17,12 @@ writeFileSync(join(base,'note.md'), original);
 writeFileSync(join(base,longName),'# Long filename\n');
 writeFileSync(join(base,'backlink.md'),'# Ref\n\n[Note](./note.md)\n');
 writeFileSync(join(base,'large.md'),'x'.repeat(3*1024*1024));
-mkdirSync(join(base, 'agent'));
-writeFileSync(join(base, 'agent/models.json'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:9', apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
-writeFileSync(join(base, 'agent/settings.json'), JSON.stringify({ defaultProvider: 'fixture', defaultModel: 'unused' }));
-writeFileSync(join(base, 'agent/auth.json'), JSON.stringify({ fixture: { type: 'api_key', key: 'unused' } }));
+
 let server, browser; const sockets=[];
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
 	await page.context().routeWebSocket('**/ws', route => { sockets.push(route); route.connectToServer(); });
@@ -127,11 +121,17 @@ try {
 	await editor.locator('table').first().locator('td:not([data-rich-gutter])').first().fill('Updated');
 	await page.keyboard.press('ControlOrMeta+s'); await page.locator('.wiki-save-status.saved').waitFor();
 	const saved=readFileSync(join(base,'note.md'),'utf8');
-	assert(saved.includes(command)); assert(saved.includes('| --- | ---: |')); assert(!saved.includes('wiki-table-status'));
+	assert(saved.includes(command));
+	assert(saved.includes('| Updated |'));
+	// The Markdown serializer can normalize ---: to --:. Preserve its meaning on disk and on reload.
+	assert.match(saved, /\| Name \| Status \|\n\| --- \| -{2,}: \|\n\| Explicit \| Right \|/);
+	assert(!saved.includes('wiki-table-status'));
 	await page.reload(); await editor.waitFor();
 	assert.equal(await editor.locator('p').filter({hasText:'正文行距'}).textContent(), '正文行距应该紧凑，表格根据内容排列，代码保持完整。');
 	assert(await editor.locator('p').filter({hasText:'正文行距'}).locator('b,strong').count(), 'colored bold survives reopening');
 	assert.equal(await editor.locator('table').first().locator('td').last().evaluate(el=>getComputedStyle(el).textAlign),'center');
+	assert.equal(await editor.locator('table').nth(1).locator('td').last().evaluate(el => getComputedStyle(el).textAlign), 'right');
+	assert.equal(await editor.locator('table').first().locator('td:not([data-rich-gutter])').first().textContent(), 'Updated');
 	assert.equal(await code.textContent(),command+'\n');
 	await page.evaluate(()=>document.documentElement.dataset.appearance='dark');
 	await page.screenshot({ path: '/tmp/pi-wiki-review-dark.png' });
@@ -139,6 +139,6 @@ try {
 
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); }
-	rmSync(base, { recursive: true, force: true });
+	await server?.stop();
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

@@ -1,3 +1,4 @@
+import { writeProfile } from "./lib/omp-profile.mjs";
 // Pinned local OMP + real SSH transport; the SSH fixture has no Pi or model credentials.
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
@@ -19,17 +20,17 @@ const { ensureOmp } = await import("#omp-runtime");
 await ensureOmp(cache);
 const port = 9232, modelPort = 9233;
 for (const portNumber of [port, modelPort]) assert.equal(await portUp(portNumber), false);
-const root = mkdtempSync(join(tmpdir(), "pi-node-agent-")), agentDir = join(root, "local-agent"), remoteDir = join(root, "ssh-node");
-mkdirSync(agentDir); mkdirSync(remoteDir);
-process.env.PI_CODING_AGENT_DIR = agentDir;
+const root = mkdtempSync(join(tmpdir(), "pi-node-agent-")), ordinaryHome = join(root, "local-home"), remoteDir = join(root, "ssh-node");
+mkdirSync(remoteDir);
+process.env.PI_WEB_OMP_HOME = ordinaryHome;
 const { NodeWorkbench } = await import("../dist/server/node-workbench.js");
 const { nodeCommand, runNodeCommand } = await import("../dist/server/node-command.js");
 const { NodeAgent } = await import("../dist/server/node-agent.js");
-writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { local: { api: "openai-completions", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "local-only-secret", models: [{ id: "test", name: "Local fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }, { id: "other", name: "Other fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } }));
-const profile = join(root, "data", "omp", "profiles", "ssh", ".omp", "agent");
-mkdirSync(profile, { recursive: true });
-writeFileSync(join(profile, "models.yml"), readFileSync(join(agentDir, "models.json")));
-writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ defaultProvider: "local", defaultModel: "test", defaultTools: ["bash", "read", "codemode", "tool_search"], retry: { enabled: true, baseDelayMs: 10, maxAgentDelayMs: 20, provider: { maxRetries: 0 } } }));
+const models = { providers: { local: { api: "openai-completions", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "local-only-secret", models: [{ id: "test", name: "Local fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }, { id: "other", name: "Other fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } };
+const agentDir = writeProfile(ordinaryHome, models);
+const sshHome = join(root, "data", "omp", "profiles", "ssh");
+writeProfile(sshHome, models, { modelRoles: { default: "local/test" },
+	model: { toolCallLoopGuard: { enabled: false } }, retry: { enabled: true, modelFallback: false, baseDelayMs: 200 } });
 mkdirSync(join(agentDir, "extensions"));
 writeFileSync(join(agentDir, "extensions", "must-not-load.ts"), 'throw new Error("local extensions must not load in node sessions");');
 writeFileSync(join(agentDir, "AGENTS.md"), "LOCAL_CONTEXT_MUST_NOT_LEAK");
@@ -46,12 +47,13 @@ const model = createServer(async (req, res) => {
 	requests++;
 	assert.equal(req.headers.authorization, "Bearer local-only-secret");
 	const latestUser = payload.messages.findLastIndex(message => message.role === "user");
-	const scenario = JSON.stringify(payload.messages[latestUser]?.content).match(/checkpoint (errors|steps|misses|retry)/)?.[1];
+	const scenario = JSON.stringify(payload.messages[latestUser]?.content).match(/sequence (errors|steps|misses|retry)/)?.[1];
 	const completed = payload.messages.slice(latestUser + 1).filter(message => message.role === "tool").length;
 	const threshold = scenario === "steps" ? 4 : scenario === "misses" ? 3 : 2;
 	const reached = !!scenario && completed >= threshold;
-	assert.deepEqual((payload.tools ?? []).map(tool => tool.function.name.replace(/^_/, "")).sort(), reached ? [] : ["remote_command", "remote_read", "remote_write"], JSON.stringify({ request: requests, scenario, completed, roles: payload.messages.map(message => message.role) }));
-	if (reached) assert.match(JSON.stringify(payload.messages.at(-1).content), /SSH diagnosis checkpoint/);
+	assert.deepEqual((payload.tools ?? []).map(tool => tool.function.name.replace(/^_/, "")).sort(), ["remote_command", "remote_read", "remote_write"], JSON.stringify({ request: requests, scenario, completed, roles: payload.messages.map(message => message.role) }));
+	assert(!payload.tools.some(t => t.function.parameters.properties?.diagnosticGoal));
+	assert(!JSON.stringify(payload.messages).includes("SSH diagnosis checkpoint"));
 	assert(!JSON.stringify(payload.messages).includes("LOCAL_CONTEXT_MUST_NOT_LEAK"));
 	assert(!JSON.stringify(payload.messages).includes("LOCAL_APPEND_MUST_NOT_LEAK"));
 	if (scenario === "retry" && reached && retryFailures > 0) {
@@ -71,9 +73,8 @@ const model = createServer(async (req, res) => {
 	if (last.role === "user" && text.includes("blocked read")) tool = { name: "remote_read", arguments: { path: "/srv/ops/blocked" } };
 	if (last.role === "user" && text.includes("long command")) tool = { name: "remote_command", arguments: { command: "wait-until-aborted" } };
 	if (scenario && !reached) {
-		const diagnosticGoal = "request reached the service";
 		tool = scenario === "errors" || scenario === "retry" ? { name: "remote_read", arguments: { path: "/missing" } }
-			: { name: "remote_command", arguments: { diagnosticGoal, command: scenario === "steps" || completed === 1 ? "pwd" : `grep no-match /log${completed}` } };
+			: { name: "remote_command", arguments: { command: scenario === "steps" || completed === 1 ? "pwd" : `grep no-match /log${completed}` } };
 	}
 	if (tool) {
 		send({ tool_calls: [{ index: 0, id: `ssh-tool-${requests}`, type: "function", function: { name: payload.tools.find(t => t.function.name.replace(/^_/, "") === tool.name).function.name, arguments: JSON.stringify(tool.arguments) } }] });
@@ -186,14 +187,14 @@ try {
 	}
 	for (const scenario of ["steps", "misses", "errors"]) {
 		const before = requests;
-		assert.equal((await call("agent_prompt", nodeId, { text: `checkpoint ${scenario}` }, agentId)).event, "result");
+		assert.equal((await call("agent_prompt", nodeId, { text: `sequence ${scenario}` }, agentId)).event, "result");
 		await waitFor(() => !agent.snapshot().running);
 		assert.equal(requests - before, scenario === "steps" ? 5 : scenario === "misses" ? 4 : 3);
 	}
 	const beforeRetry = requests;
-	assert.equal((await call("agent_prompt", nodeId, { text: "checkpoint retry" }, agentId)).event, "result");
+	assert.equal((await call("agent_prompt", nodeId, { text: "sequence retry" }, agentId)).event, "result");
 	await waitFor(() => !agent.snapshot().running);
-	assert.equal(requests - beforeRetry, 4, "the checkpoint and its automatic retry must both have no SSH tools");
+	assert.equal(requests - beforeRetry, 4, "native retry must preserve the restricted inventory and not rerun earlier tools");
 	assert.equal(retryFailures, 0);
 	const beforeRead = wire.length;
 	assert.equal((await call("agent_prompt", nodeId, { text: "remote status" }, agentId)).event, "result");
@@ -217,7 +218,7 @@ try {
 	assert(commands.every(command => !command.includes("pi --mode rpc")));
 	assert.equal((await call("agent_model", nodeId, { provider: "local", modelId: "other" }, agentId)).event, "result");
 	assert.equal(agent.snapshot().model.id, "other");
-	assert.equal(JSON.parse(readFileSync(join(agentDir, "settings.json"))).defaultModel, "test");
+	assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "models.yml"))), models, "SSH switching preserves the ordinary model profile");
 	const second = await call("save", undefined, { name: "Second", host: "127.0.0.1", port, username: "tester", auth: "password", secret: "ssh-only-secret", defaultDir: "/srv/ops" });
 	const secondId = second.data.id;
 	assert.equal((await call("trust", secondId, { fingerprint })).event, "result");
@@ -227,6 +228,8 @@ try {
 	await call("disconnect", secondId);
 	const restored = []; const detach = service.attach("a", m => restored.push(m));
 	assert.equal(restored[0].data.connections[0].agent.id, agentId); detach();
+	// Make the restricted OMP profile authoritative for a new session.
+	writeProfile(sshHome, models, { modelRoles: { default: "local/test" } });
 	assert.equal((await call("agent_new", nodeId, {}, agentId)).event, "result");
 	assert.equal(agent.snapshot().messages.length, 0);
 	// #74: a reopened agent must stay in the new conversation until its first reply is written.
@@ -234,7 +237,7 @@ try {
 	await assert.rejects(reopened.start(), /exclusive OMP session ownership/);
 	assert.equal(reopened.snapshot().messages.length, 0);
 	await reopened.close();
-	assert.equal(agent.snapshot().model.id, "other");
+	assert.equal(agent.snapshot().model.id, "test", "new sessions must use the SSH OMP profile");
 	assert.equal((await call("agent_prompt", nodeId, { text: "slow request" }, agentId)).event, "result");
 	await waitFor(() => agent.snapshot().running);
 	assert.equal(service.activeAgents(), 1);
@@ -271,13 +274,13 @@ try {
 	console.log("PASS local node agent: automatic readiness, model/tool isolation, SSH commands/SFTP, streaming, queue, abort, timeout, reconnect/history");
 	if (process.argv.includes("--browser")) {
 		assert.equal(await portUp(9234), false);
-		web = spawn(process.execPath, [resolve("dist/server/index.js")], { env: { ...testEnv(), PI_WEB_OMP_CACHE_DIR: cache, PORT: "9234", PI_WEB_TOKEN: "", PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data") }, stdio: "ignore" });
+		web = spawn(process.execPath, [resolve("dist/server/index.js")], { env: { ...testEnv(), PI_WEB_OMP_CACHE_DIR: cache, PI_WEB_OMP_HOME: ordinaryHome, PORT: "9234", PI_WEB_TOKEN: "", PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data") }, stdio: "ignore" });
 		for (let i = 0; i < 100 && !await portUp(9234); i++) await new Promise(resolve => setTimeout(resolve, 100));
-		browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
+		browser = await chromium.launch({ executablePath: CHROME_PATH });
 		const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
 		const errors = []; page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
 		await page.goto("http://127.0.0.1:9234");
-		const closeSetup = page.locator(".setup-modal .modal-close");
+		const closeSetup = page.locator(".setup-modal .modal-head > button");
 		await page.addLocatorHandler(closeSetup, () => closeSetup.click());
 		await page.locator('[data-nav-id="nodes"]').click();
 		await page.locator(".node-item", { hasText: "Remote" }).locator("button").first().click();

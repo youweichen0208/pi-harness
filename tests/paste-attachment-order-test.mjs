@@ -1,7 +1,8 @@
+import { profileEnv } from "./lib/omp-profile.mjs";
 // Exercise the clipboard through the browser and inspect the local provider request.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -9,9 +10,9 @@ import { CHROME_PATH } from "./lib/chrome.mjs";
 import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "pi-paste-order-"));
-const agent = join(root, "agent");
 let harness, browser, received;
 const model = createServer(async (req, res) => {
+	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[]}'); return; }
 	let body = "";
 	for await (const chunk of req) body += chunk;
 	received = JSON.parse(body);
@@ -20,13 +21,12 @@ const model = createServer(async (req, res) => {
 });
 try {
 	await listenIsolated(model);
-	mkdirSync(agent);
-	writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { fixture: {
+
+	const models = { providers: { fixture: {
 		api: "openai-completions", apiKey: "fixture", baseUrl: `http://127.0.0.1:${model.address().port}`,
-		models: [{ id: "vision", input: ["text", "image"], contextWindow: 64000, maxTokens: 4096 }],
-	} } }));
-	writeFileSync(join(agent, "settings.json"), JSON.stringify({ defaultProvider: "fixture", defaultModel: "vision" }));
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: agent } });
+		models: [{ id: "vision", reasoning: false, input: ["text", "image"], contextWindow: 64000, maxTokens: 4096 }],
+	} } };
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, ...profileEnv(join(root, "data"), { models }) } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage();
 	await page.addInitScript(() => localStorage.setItem("pi-harness:lang", "en"));
@@ -66,7 +66,10 @@ try {
 		ctx.drawImage(bitmap, 0, 0);
 		return [...ctx.getImageData(0, 0, 1, 1).data];
 	})), images.map(p => p.image_url.url));
-	assert.deepEqual(pixels, [[0, 255, 0, 255], [0, 0, 255, 255]]);
+	// OMP may recompress PNGs. Compare channels with a small codec tolerance.
+	for (const [index, expected] of [[0, 255, 0, 255], [0, 0, 255, 255]].entries()) {
+		assert(expected.every((channel, i) => Math.abs(channel - pixels[index][i]) <= 4), JSON.stringify(pixels));
+	}
 	const text = parts.filter(p => p.type === "text").map(p => p.text).join("\n");
 	assert.match(text, /Compare \[Image #3\] \(attached image 1\) with \[Image #2\], then read \[File #2\] before \[File #1\]/);
 	assert.match(text, /\[File #1\] same\.txt[^\n]*\n`+\ncontents-0/);

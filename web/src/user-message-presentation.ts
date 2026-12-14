@@ -1,5 +1,5 @@
 import type { UiMessage } from "../../server/protocol.js";
-import { isEmptyReply } from "./collapsed-groups.js";
+import { isEmptyReply } from "./assistant-content.js";
 
 /** Text that identifies a user question, ignoring surrounding whitespace. */
 function userText(message: UiMessage): string {

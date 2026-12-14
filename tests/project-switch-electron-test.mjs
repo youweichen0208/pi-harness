@@ -1,6 +1,10 @@
+import { execFileSync } from "node:child_process";
+import { openWorkbenchView, workspaceFixture } from "./lib/workbench-navigation.mjs";
+import { electronWindow } from "./lib/electron-window.mjs";
+import { testEnv } from "./lib/test-env.mjs";
 // Real Electron shell, isolated backend and Chromium profile. No provider calls.
 import { _electron as electron } from "playwright-core";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
@@ -9,27 +13,30 @@ const workspace = join(base, "workspace");
 mkdirSync(workspace);
 let app;
 try {
-	app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env: { ...process.env, PI_WEB_DATA_DIR: join(base, "data"), PI_WEB_CWD: workspace, PI_CODING_AGENT_DIR: join(base, "agent") } });
-	let page;
-	for (let n = 0; n < 200; n++) {
-		page = app.windows().find((w) => w.url().startsWith("http://127.0.0.1:"));
-		if (page) break;
-		await new Promise((r) => setTimeout(r, 100));
-	}
-	assert(page, "main application window must load");
-	page.on("pageerror", (e) => console.error("renderer", e));
-	page.on("console", (m) => { if (m.type() === "error") console.error(m.text()); });
-	try { await page.waitForSelector("textarea"); } catch (error) { console.error(page.url(), await page.locator("body").innerText()); throw error; }
-	await page.locator(".setup-modal .modal-close").waitFor();
-	await page.locator(".setup-modal .modal-close").click();
-	await page.getByRole("tab").nth(1).click();
-	await page.waitForSelector(".xterm-screen");
+	execFileSync("git", ["init", "-q"], { cwd: workspace });
+	app = await electron.launch({ args: [".", `--user-data-dir=${join(base, "profile")}`], env: testEnv(workspaceFixture(join(base, "data"), [workspace])) });
+	const page = await electronWindow(app);
+	const errors = [];
+	page.on("pageerror", error => errors.push(error.message));
+	await page.locator(".project-item.active").waitFor();
+	await openWorkbenchView(page, "terminal");
+	await page.locator(".terminal-view").waitFor();
+	if (!await page.locator(".term-tab").count()) await page.locator(".term-new-row").click();
+	await page.locator(".xterm-screen").waitFor();
+	const terminal = await page.locator(".xterm-screen").elementHandle();
 	for (let n = 0; n < 5; n++) {
-		await page.getByRole("tab").nth(2).click();
-		await page.waitForSelector(".scm-view");
-		await page.getByRole("tab").nth(0).click();
-		await page.getByRole("tab").nth(1).click();
+		await openWorkbenchView(page, "git");
+		await page.locator(".scm-view").waitFor();
+		await openWorkbenchView(page, "chat");
+		await page.locator(".inputbox textarea").waitFor();
+		await openWorkbenchView(page, "terminal");
+		await page.locator(".term-tab-main").waitFor();
+		assert(await page.locator(".xterm-screen").evaluate((screen, original) => screen === original, terminal));
 	}
-	assert.equal(await page.locator(".xterm-screen").count(), 1);
+	assert.equal(await page.locator(".term-tab").count(), 1);
+	assert.deepEqual(errors, []);
 	console.log("PASS Electron: native shell starts, Chat/Git/terminal switch, one retained terminal");
-} finally { await app?.close(); }
+} finally {
+	await app?.close();
+	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
+}

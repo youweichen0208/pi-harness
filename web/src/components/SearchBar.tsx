@@ -106,11 +106,8 @@ export function SearchBar({
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- messages 数组引用稳定（服务端缓存），q/open 为原始值
 		[messages, q, open],
 	);
-	// refs 镜像最新值，供 rAF 回调读取而不重建 effect
-	const hitsRef = useRef(hits);
-	hitsRef.current = hits;
-	const activeRef = useRef(active);
-	activeRef.current = active;
+	const current = Math.min(active, hits.length - 1);
+	const hit = hits[current];
 
 	// 打开时聚焦输入框；若消息区有选中文本则预填
 	useEffect(() => {
@@ -140,24 +137,17 @@ export function SearchBar({
 		return () => window.removeEventListener("keydown", onKey, true);
 	}, [open, onClose]);
 
-	// 关闭/卸载时清理高亮
-	useEffect(() => {
-		if (!open) {
-			setHighlight("msg-search", []);
-			setHighlight("msg-search-active", []);
-		}
-		return () => {
-			setHighlight("msg-search", []);
-			setHighlight("msg-search-active", []);
-		};
-	}, [open]);
+	useEffect(() => () => {
+		setHighlight("msg-search", []);
+		setHighlight("msg-search-active", []);
+	}, []);
 
 	const flashMsg = useCallback(
 		(messageId: string) => {
 			const wrap = containerRef.current;
 			if (!wrap) return;
 			const el = wrap.querySelector<HTMLElement>(
-				`[data-msg-id="${messageId}"]`,
+				`[data-msg-id="${CSS.escape(messageId)}"]`,
 			);
 			if (!el) return;
 			el.classList.remove("msg-flash");
@@ -169,47 +159,38 @@ export function SearchBar({
 
 	// 高亮 + 滚动到当前命中。DOM 可能刚因展开而更新 —— rAF 后再收集。
 	useLayoutEffect(() => {
-		if (!open || !q) return;
+		if (!hit) {
+			setHighlight("msg-search", []);
+			setHighlight("msg-search-active", []);
+			return;
+		}
 		const wrap = containerRef.current;
 		if (!wrap) return;
-		let cancelled = false;
-		let raf = 0;
-		raf = requestAnimationFrame(() => {
-			if (cancelled) return;
-			const list = hitsRef.current;
-			const hit = list[Math.min(activeRef.current, list.length - 1)];
-			if (!hit) { setHighlight("msg-search", []); setHighlight("msg-search-active", []); return; }
+		const raf = requestAnimationFrame(() => {
 			onEnsureExpanded(hit.messageId);
 			const { byMsg, all } = collectRanges(wrap, q);
 			setHighlight("msg-search", all);
 			const range = byMsg.get(hit.messageId)?.[hit.occurrence];
+			setHighlight("msg-search-active", range ? [range] : []);
 			if (range) {
-				setHighlight("msg-search-active", [range]);
 				const startEl =
 					range.startContainer.parentElement ??
-					wrap.querySelector(`[data-msg-id="${hit.messageId}"]`);
+					wrap.querySelector(`[data-msg-id="${CSS.escape(hit.messageId)}"]`);
 				startEl?.scrollIntoView({ block: "center" });
 			} else {
 				// 命中在索引里有、DOM 里没有（如流式更新导致节点重建）——退回消息级跳转
 				flashMsg(hit.messageId);
 			}
 		});
-		return () => {
-			cancelled = true;
-			cancelAnimationFrame(raf);
-		};
-	}, [open, q, hits, containerRef, flashMsg, onEnsureExpanded]);
+		return () => cancelAnimationFrame(raf);
+	}, [q, hit, containerRef, flashMsg, onEnsureExpanded]);
 
 	const step = useCallback(
 		(dir: 1 | -1) => {
-			const list = hitsRef.current;
-			if (list.length === 0) return;
-			const next = (activeRef.current + dir + list.length) % list.length;
-			setActive(next);
-			// 折叠的旧消息先同步展开，下一轮 layout effect 才能在 DOM 中找到它
-			onEnsureExpanded(list[next].messageId);
+			if (!hits.length) return;
+			setActive(index => (Math.min(index, hits.length - 1) + dir + hits.length) % hits.length);
 		},
-		[onEnsureExpanded],
+		[hits.length],
 	);
 
 	if (!open) return null;
@@ -237,7 +218,7 @@ export function SearchBar({
 			<span className={`search-count ${total === 0 ? "empty" : ""}`}>
 				{total === 0
 					? t("searchNoResults")
-					: `${Math.min(active + 1, total)}/${total}`}
+					: `${current + 1}/${total}`}
 			</span>
 			<button
 				type="button"

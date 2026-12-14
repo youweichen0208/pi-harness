@@ -91,7 +91,30 @@ describe("buildSearchHits", () => {
 		expect(buildSearchHits(messages, " abc ")).toHaveLength(1);
 	});
 
-	it("跳过 toolResult 与无内容消息", () => {
+	it("为所有可展开工具输出建立跳转目标", () => {
+		const messages = [
+			msg({ id: "a", role: "assistant", content: [
+				{ type: "toolCall", id: "one", name: "bash" },
+				{ type: "toolCall", id: "two", name: "bash_task" },
+				{ type: "toolCall", id: "three", name: "read" },
+			] }),
+			msg({ id: "old", role: "toolResult", toolCallId: "one", content: [{ type: "text", text: "foo" }] }),
+			...["one", "two", "three", "orphan"].map(toolCallId => msg({
+				id: "result-" + toolCallId, role: "toolResult", toolCallId,
+				content: [{ type: "text", text: "foo FOO" }, { type: "image", text: "foo" }],
+			})),
+		];
+		expect(buildSearchHits(messages, "foo")).toEqual([
+			{ messageId: "result-one", occurrence: 0 },
+			{ messageId: "result-one", occurrence: 1 },
+			{ messageId: "result-two", occurrence: 0 },
+			{ messageId: "result-two", occurrence: 1 },
+			{ messageId: "result-three", occurrence: 0 },
+			{ messageId: "result-three", occurrence: 1 },
+		]);
+	});
+
+	it("跳过无锚点的 toolResult 与无内容消息", () => {
 		const messages = [
 			msg({ id: "t1", role: "toolResult", content: [{ type: "text", text: "abc abc" }] }),
 			msg({ id: "a1", role: "assistant", content: [] }),

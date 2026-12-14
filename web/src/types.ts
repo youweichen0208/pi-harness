@@ -23,20 +23,4 @@ export type FileListing = Omit<Extract<ServerMessage, { type: "files" }>, "type"
 /** Content of a workspace file fetched for the preview panel. */
 export type FileContent = Extract<ServerMessage, { type: "file_content" }>;
 
-/** A tool FINISHED executing (payload of the tool_status ServerMessage). */
-export interface ToolStatus {
-	/** Local receipt of tool_execution_start, for display timing. */
-	startReceivedAt?: number;
-	skill?: { name: string; path: string };
-	conversationId?: string;
-	parentToolCallId?: string;
-	running?: boolean;
-	argumentsText?: string;
-	toolCallId: string;
-	toolName: string;
-	isError: boolean;
-	/** Exit code when the tool result carries one (bash: parsed from error text). */
-	exitCode?: number;
-	/** tool_execution_start → tool_execution_end, in ms. */
-	durationMs?: number;
-}
+export type { ToolStatus } from "./live-tool-output";

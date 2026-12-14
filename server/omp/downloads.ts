@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { redactNativeHtml, redactNativeJsonl } from "../native-export-redaction.js";
 import type { SessionExportResult } from "../protocol.js";
 import type { OmpChat } from "./chat.js";
+import { nativeBranch, nativeEntryMessage, skillUserDraft } from "./native-messages.js";
 import { isRecord } from "./framing.js";
 
 const byteLimit = 64 * 1024 * 1024;
@@ -13,10 +14,12 @@ type Export = { id: string; path: string; name: string; used: boolean; timer: No
 export class OmpDownloads {
 	private records = new Map<string, Export>();
 	private preparing = false;
+	private generation = 0;
 	constructor(private dir: string) {}
 	async prepare(chat: OmpChat, format: "jsonl" | "html", current: () => boolean): Promise<SessionExportResult> {
 		if (this.preparing || chat.busy || !current()) throw Error("Conversation unavailable for export");
 		this.preparing = true;
+		const generation = this.generation;
 		const id = chat.identity.id, token = randomUUID(), path = join(this.dir, token + "." + format);
 		try {
 			const source = chat.identity.file;
@@ -30,20 +33,18 @@ export class OmpDownloads {
 				await writeFile(path, value);
 			} else {
 				const { data } = await chat.command("get_entries");
-				if (!isRecord(data) || !Array.isArray(data.entries)) throw Error("Invalid OMP history");
-				const entries = new Map(data.entries.filter(isRecord).map(e => [e.id, e]));
-				const branch = [];
-				let leaf = data.leafId;
-				while (typeof leaf === "string") {
-					const entry = entries.get(leaf);
-					if (!entry || branch.length >= entries.size) throw Error("Invalid OMP branch");
-					branch.push(entry); leaf = entry.parentId;
-				}
-				const header = (await readFile(source, "utf8")).split("\n", 1)[0];
-				const content = [header, ...branch.reverse().map(e => JSON.stringify(e))].join("\n");
+				const branch = nativeBranch(data);
+				// OMP may reserve a title slot before the session header. get_entries
+				// supplies neither record. Preserve both without copying other branches.
+				const prefix = (await readFile(source, "utf8")).split("\n", 2);
+				const first = JSON.parse(prefix[0]);
+				const hasTitle = isRecord(first) && first.type === "title";
+				const header = hasTitle && prefix[1] ? JSON.parse(prefix[1]) : first;
+				if (!isRecord(header) || header.type !== "session" || header.id !== id) throw Error("Invalid OMP session header");
+				const content = [...prefix.slice(0, hasTitle ? 2 : 1), ...branch.map(e => JSON.stringify(e))].join("\n");
 				await writeFile(path, redactNativeJsonl(content).value, { mode: 0o600, flag: "wx" });
 			}
-			if (!current() || chat.busy) throw Error("Conversation changed during export");
+			if (this.generation !== generation || !current() || chat.busy) throw Error("Conversation changed during export");
 			const name = "omp-session-" + id + "." + format;
 			const timer = setTimeout(() => { void this.finish(token); }, 60_000);
 			timer.unref();
@@ -62,21 +63,43 @@ export class OmpDownloads {
 		const row = this.records.get(token);
 		if (row) { this.records.delete(token); clearTimeout(row.timer); await rm(row.path, { force: true }); }
 	}
-	async close() { await Promise.all([...this.records.keys()].map(token => this.finish(token))); }
+	/** Invalidate even a preparation still in flight if its chat is reselected.
+	 * A transfer that has already started owns its file until HTTP cleanup. */
+	async discardPending() {
+		this.generation++;
+		await Promise.all([...this.records].filter(([, row]) => !row.used).map(([token]) => this.finish(token)));
+	}
+	async close() {
+		this.generation++;
+		await Promise.all([...this.records.keys()].map(token => this.finish(token)));
+	}
 }
 
-export async function nativeToolText(chat: OmpChat, toolCallId: string) {
+/** A download belongs to one rendered result on the selected branch.
+ * A live result can precede its native entry ID. Older URLs with only a
+ * call ID still work when there is a single unambiguous match. */
+export async function nativeToolText(chat: OmpChat, toolCallId: string, resultId?: string) {
 	if (!toolCallId || toolCallId.length > 2000) throw Error("Invalid tool call");
+	const target = resultId && chat.state.messages.find(m => m.role === "toolResult" && m.id === resultId && m.toolCallId === toolCallId);
+	if (resultId && !target) throw Error("Result unavailable");
 	const { data } = await chat.command("get_entries");
-	if (!isRecord(data) || !Array.isArray(data.entries)) throw Error("Invalid OMP history");
-	let declared = false;
-	for (const entry of data.entries) {
-		const message = isRecord(entry) && entry.type === "message" && entry.message;
-		if (!isRecord(message) || !Array.isArray(message.content)) continue;
-		if (message.role === "assistant" && message.content.some(block => isRecord(block) && block.type === "toolCall" && block.id === toolCallId)) declared = true;
-		if (declared && message.role === "toolResult" && message.toolCallId === toolCallId) {
-			return message.content.flatMap(block => isRecord(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n");
+	let declared: string | undefined;
+	let output: string | undefined;
+	for (const entry of nativeBranch(data)) {
+		const message = nativeEntryMessage(entry);
+		if (!isRecord(message)) continue;
+		if (message.role === "user" || skillUserDraft(message) !== undefined) declared = undefined;
+		if (!Array.isArray(message.content)) continue;
+		if (message.role === "assistant") {
+			const call = message.content.find(block => isRecord(block) && block.type === "toolCall" && block.id === toolCallId);
+			if (isRecord(call) && typeof call.name === "string") declared = call.name;
 		}
+		if (!declared || message.role !== "toolResult" || message.toolCallId !== toolCallId) continue;
+		if (message.toolName && message.toolName !== declared) continue;
+		if (target && (target.entryId ? target.entryId !== entry.id : target.timestamp !== message.timestamp)) continue;
+		if (output !== undefined) throw Error("Ambiguous tool result");
+		output = message.content.flatMap(block => isRecord(block) && block.type === "text" && typeof block.text === "string" ? [block.text] : []).join("\n");
 	}
-	throw Error("No output for this tool call");
+	if (output === undefined) throw Error("No output for this tool call");
+	return output;
 }

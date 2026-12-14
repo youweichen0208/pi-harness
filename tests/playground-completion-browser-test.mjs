@@ -13,7 +13,6 @@ try {
 	browser = await chromium.launch({ executablePath: CHROME_PATH || undefined });
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.locator(".setup-modal .modal-close").click();
 	await page.getByRole("button", { name: "Playground", exact: true }).click();
 	const editor = page.locator('.scratch-editor-cm .cm-content');
 	await editor.waitFor();

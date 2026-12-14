@@ -1,3 +1,6 @@
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { openKnowledge } from "./lib/open-knowledge.mjs";
 // #98: empty-line hints must not leak across lines, typing, or editor focus.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -15,14 +18,16 @@ const base = mkdtempSync(join(tmpdir(), 'wiki-placeholder-'));
 writeFileSync(join(base, 'note.md'), '# Placeholder regression\n\n| Column |\n| --- |\n| |\n\nFirst paragraph.\n');
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, 'data'), PI_CODING_AGENT_DIR: join(base, 'agent') }, stdio: 'ignore' });
+	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
 	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	browser = await chromium.launch({ executablePath: CHROME_PATH || chromium.executablePath() });
-	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
+	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator('.setup-modal .modal-close').click();
-	await page.locator('.file-name', { hasText: 'note.md' }).click();
+
+	const popup = page.waitForEvent('popup');
+	await openKnowledge(page, base, 'note.md');
+	page = await popup;
 	const editor = page.locator('.wiki-prose .fp-rich-document');
 	await editor.locator('p').last().waitFor();
 	await editor.locator('td').first().evaluate(el => {
@@ -73,6 +78,6 @@ try {
 	console.log('PASS Wiki empty-line hint: Enter, typing, spaces, IME, blur/refocus, anchored layout, clean save');
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); }
-	rmSync(base, { recursive: true, force: true });
+	await stopFixtureServer(server);
+	rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

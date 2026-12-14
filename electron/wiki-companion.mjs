@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
 import { attachRpc, connectPrivateRpc, listenPrivateRpc } from "./local-rpc.mjs";
 
-export const preferenceKeys = ["pi-harness:theme", "pi-harness:theme-follow", "pi-harness:bubble-color", "pi-harness:lang", "pi-preferred-chat-model"];
+export const preferenceKeys = ["pi-harness:theme", "pi-harness:theme-follow", "pi-harness:bubble-color", "pi-harness:lang"];
 
 export function companionSocket(dataDir) {
 	const key = createHash("sha256").update(dataDir).digest("hex").slice(0, 16);

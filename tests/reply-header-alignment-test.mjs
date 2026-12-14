@@ -1,27 +1,39 @@
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { chromium } from 'playwright-core';
-import { CHROME_PATH } from './lib/chrome.mjs';
+import assert from "node:assert/strict";
+import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { expandWork } from "./lib/chat-actions.mjs";
 
-// Exercise both reply header structures against the actual application stylesheet.
-const browser = await chromium.launch({ executablePath: CHROME_PATH });
-try {
-	const page = await browser.newPage();
-	await page.setContent(`<div class="design-workspace"><main class="main"><button type="button" class="msg-collapsed role-assistant"><span class="msg-collapsed-role role-assistant">pi</span><span class="msg-collapsed-time">11:23</span><span class="msg-collapsed-body">检查 SSH 配置</span></button><div class="msg msg-assistant"><div class="msg-meta"><span class="msg-role">pi</span><span class="msg-time">11:26</span></div></div></main></div>`);
-	await page.addStyleTag({ content: readFileSync('web/src/styles.css', 'utf8') });
+await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot }) => {
+	const text = (id, role, text) => ({ id, role, content: [{ type: "text", text }] });
+	snapshot({ messages: [
+		text("u", "user", "整理检查结果"),
+		text("a", "assistant", "检查工作区配置。"),
+		{ id: "tools", role: "assistant", content: ["first", "second"].map(id => ({
+			type: "toolCall", id, name: "read", argumentsText: JSON.stringify({ path: id + ".ts" }),
+		})) },
+		...["first", "second"].map(toolCallId => ({ id: "r-" + toolCallId, role: "toolResult", toolCallId, toolName: "read",
+			timestamp: 10000, durationMs: 2000, content: [{ type: "text", text: "done" }] })),
+		text("end", "assistant", "检查完毕。"),
+	] });
+	await page.locator(".execution-summary").waitFor();
+	assert.equal(await page.locator(".msg-role, .msg-meta").count(), 0);
+	await expandWork(page);
 	for (const width of [1440, 768, 390]) {
 		await page.setViewportSize({ width, height: 900 });
-		const positions = await page.evaluate(() => ['.msg-collapsed-role', '.msg-role'].map(selector => {
+		const positions = await page.evaluate(() => [
+			".msg-assistant .msg-text p", ".execution-head .execution-summary span", ".execution-branch .execution-summary span",
+			".execution-verb", '[data-msg-id="end"] .msg-text p',
+		].map(selector => {
 			const el = document.querySelector(selector);
 			const range = document.createRange();
 			range.selectNodeContents(el);
-			return { avatarX: el.getBoundingClientRect().x, textX: range.getBoundingClientRect().x, fontSize: getComputedStyle(el).fontSize };
+			return { x: el.getBoundingClientRect().x, textX: range.getBoundingClientRect().x, fontSize: getComputedStyle(el).fontSize };
 		}));
-		assert.equal(positions[0].avatarX, positions[1].avatarX, `avatar alignment at ${width}`);
-		assert.equal(positions[0].textX, positions[1].textX, `pi label alignment at ${width}: ${JSON.stringify(positions)}`);
-		assert.equal(positions[0].fontSize, positions[1].fontSize, `pi label size at ${width}`);
+		const [start, head, branch, row, end] = positions;
+		assert.deepEqual(head, start, "Top-level summary and prose share a left edge and type size at " + width);
+		assert.deepEqual(end, start, "Expansion keeps the following paragraph aligned");
+		assert(branch.x > head.x && row.x > branch.x, "Nested summaries and tools indent in sequence");
+		assert.equal(branch.x - head.x, row.x - branch.x, "Indentation is consistent at " + width);
+		assert.equal(row.fontSize, head.fontSize);
 	}
-	console.log('PASS reply header alignment at 1440/768/390px');
-} finally {
-	await browser.close();
-}
+});
+console.log("PASS reply, disclosure and tool alignment at 1440/768/390px");
