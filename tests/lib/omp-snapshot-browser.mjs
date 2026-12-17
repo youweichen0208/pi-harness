@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import { initialActivity } from "../../dist/server/omp/activity.js";
 import { CHROME_PATH } from "./chrome.mjs";
 import { startIsolatedHarness } from "./isolated-server.mjs";
+import { profileEnv } from "./omp-profile.mjs";
 import { cachedOmp, removeOmpFixture } from "./remove-omp-fixture.mjs";
 import { testEnv } from "./test-env.mjs";
 
@@ -18,7 +19,7 @@ export const shells = [["web", 1400, "zh", "warm"], ["darwin", 900, "zh", "graph
 
 export async function withSnapshotBrowser(layouts, run, setup) {
 	const root = await mkdtemp(join(tmpdir(), "omp-view-"));
-	const env = testEnv({ PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "home") });
+	const env = testEnv({ PI_WEB_CWD: root, ...profileEnv(join(root, "data"), { home: join(root, "home") }) });
 	let browser, harness;
 	try {
 		Object.assign(env, await setup?.(root));
@@ -69,7 +70,9 @@ export async function withSnapshotBrowser(layouts, run, setup) {
 			}, { platform, lang, theme });
 			await page.goto("http://127.0.0.1:" + harness.port);
 			await page.locator(".inputbar textarea").waitFor();
-			const timer = setTimeout(() => ready.reject(Error("Workbench did not open")), 6500);
+			// A cold first connection has the same budget as harness startup.
+			// Keep the shorter interaction timeout for the actual layout checks.
+			const timer = setTimeout(() => ready.reject(Error(`No snapshot for ${platform} at ${width}px`)), 20000);
 			try { await ready.promise; } finally { clearTimeout(timer); }
 			await run({ page, base, snapshot, emit, pin, respond, sent, width, lang, platform, theme });
 			assert.deepEqual(errors, [], "Browser exception or duplicate keys");

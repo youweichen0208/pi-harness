@@ -46,17 +46,18 @@ async function stopFixtureDaemon(dir, executable) {
 }
 
 export async function removeOmpFixture(root, homes, executable) {
-	if (process.platform === "win32") {
-		for (const home of homes) {
-			const rel = relative(root, home);
-			if (rel.startsWith("..") || isAbsolute(rel)) throw Error("OMP home is outside the test fixture");
-			await stopFixtureDaemon(join(home, ".omp", "run", "daemon"), executable);
-		}
+	const daemons = process.platform === "win32" ? homes : [];
+	for (const home of daemons) {
+		const rel = relative(root, home);
+		if (rel.startsWith("..") || isAbsolute(rel)) throw Error("OMP home is outside the test fixture");
 	}
 	// fs.rm's built-in recursive retries apply at each directory level. Retry
 	// the whole tree with one deadline while the acknowledged daemon exits.
 	const deadline = Date.now() + 15000;
 	while (true) {
+		// A daemon can publish its token after the harness has closed and
+		// the first probe has missed it. Recheck on every busy-directory retry.
+		for (const home of daemons) await stopFixtureDaemon(join(home, ".omp", "run", "daemon"), executable);
 		try { await rm(root, { recursive: true, force: true }); return; }
 		catch (error) {
 			if (!["EBUSY", "EPERM", "ENOTEMPTY"].includes(error.code) || Date.now() >= deadline) throw error;
