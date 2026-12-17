@@ -15,32 +15,31 @@
  *
  * 运行：先 npm run build:server，再 node tests/ssh-plugin-test.mjs
  */
-import { spawn } from "node:child_process";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { cachedOmp, removeOmpFixture } from "./lib/remove-omp-fixture.mjs";
+import { profileEnv } from "./lib/omp-profile.mjs";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
-import { setTimeout as sleep } from "node:timers/promises";
 import { startMockSsh, dirs as mDirs, files as mFiles, ensurePluginSsh2Dep } from "./lib/mock-ssh.mjs";
 import WebSocket from "ws";
 import { testEnv } from "./lib/test-env.mjs";
 
-const PORT = 8964;
 const SSH_PORT = 22964;
 const PLUGIN_ID = "vscode-editor";
-const BASE = `http://127.0.0.1:${PORT}`;
 const REPO = fileURLDirname(import.meta.url);
 
 function fileURLDirname(u) {
 	return realpathSync(new globalThis.URL("..", u).pathname.replace(/^\/(?=[A-Za-z]:)/, ""));
 }
 
-const serverPath = realpathSync(process.execPath);
-let proc = null;
+let harness;
 let sshServer = null;
 let shells = [];
 const dataDir = mkdtempSync(join(tmpdir(), "pi-web-ssh-test-"));
 const plugDst = join(dataDir, "plugins", PLUGIN_ID);
+const env = testEnv({ ...profileEnv(dataDir), PI_WEB_CWD: dataDir });
 
 // ---- 种插件目录 + 离线补装 ssh2 --------------------------------------------
 mkdirSync(plugDst, { recursive: true });
@@ -61,7 +60,7 @@ function fail(msg) {
 // ---- WS 工具 ----------------------------------------------------------------
 function connect(clientId = "ssh-test") {
 	return new Promise((resolve, reject) => {
-		const sock = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+		const sock = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
 		const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
 		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", clientId })));
 		sock.on("message", (raw) => {
@@ -141,24 +140,7 @@ async function expectShellText(sock, connId, text, timeoutMs = 15000) {
 try {
 	sshServer = await startMockSsh(plugDst, SSH_PORT);
 
-	proc = spawn(serverPath, [join(REPO, "dist", "server", "index.js")], {
-		env: { ...testEnv(), PORT: String(PORT), PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: dataDir },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	proc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
-
-	await new Promise((resolve, reject) => {
-		const t0 = Date.now();
-		const probe = async () => {
-			try {
-				const r = await fetch(`${BASE}/api/health`);
-				if (r.ok) return resolve();
-			} catch {}
-			if (Date.now() - t0 > 20_000) return reject(new Error("server not ready"));
-			setTimeout(probe, 300);
-		};
-		void probe();
-	});
+	harness = await startIsolatedHarness({ env });
 
 	let sock = await connect();
 
@@ -446,9 +428,9 @@ try {
 	try {
 		for (const s of shells) try { s.end(); } catch {}
 		sshServer?.close();
-		if (proc?.pid) process.kill(proc.pid, "SIGTERM");
-	} catch {}
-	await sleep(500);
-	rmSync(dataDir, { recursive: true, force: true });
+	} finally {
+		await harness?.stop();
+		await removeOmpFixture(dataDir, [env.PI_WEB_OMP_HOME], cachedOmp(env.PI_WEB_OMP_CACHE_DIR));
+	}
 }
 process.exit(process.exitCode ?? 0);
