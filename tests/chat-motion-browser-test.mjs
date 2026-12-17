@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { waitForChatScroll } from "./lib/chat-scroll.mjs";
 import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 
 // Keep the same turn alive across tool_result → idle gap → next thought.
@@ -167,11 +168,9 @@ await withSnapshotBrowser([["web", 1280, "zh"], ["web", 390, "en"]], async ({ pa
 		const viewport = page.locator(".messages");
 		await viewport.evaluate(el => { el.scrollTop = el.scrollHeight; });
 		await viewport.hover();
+		await waitForChatScroll(page, 0);
 		await page.mouse.wheel(0, -90);
-		await page.waitForFunction(() => {
-			const el = document.querySelector(".messages");
-			return el.scrollHeight - el.scrollTop - el.clientHeight > 48;
-		});
+		await waitForChatScroll(page, 48);
 		const parked = await viewport.evaluate(el => el.scrollTop);
 		snapshot({ messages: [...reading, assistant("done", [{ type: "text", text: "Reviewed." }])] });
 		await page.getByText("Reviewed.", { exact: true }).waitFor();

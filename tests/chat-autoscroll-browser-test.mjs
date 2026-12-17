@@ -1,3 +1,4 @@
+import { waitForChatScroll } from "./lib/chat-scroll.mjs";
 import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /**
  * 对话贴底跟随：停在底部时随流式内容一起往下走；一旦用户自己往上翻（滚轮、
@@ -86,16 +87,7 @@ try {
 	// 2) 往上翻：新内容不再拉动视口。
 	await page.locator('.messages').hover();
 	await page.mouse.wheel(0, -900);
-	// Playwright returns before Chromium has applied the wheel input.
-	// Also let rows revealed by virtualization finish their height corrections.
-	await page.waitForFunction(() => {
-		const el = document.querySelector('.messages');
-		if (el.scrollHeight - el.scrollTop - el.clientHeight <= 200) return false;
-		const stable = window.previousChatTop === el.scrollTop;
-		window.previousChatTop = el.scrollTop;
-		window.stableChatFrames = stable ? window.stableChatFrames + 1 : 0;
-		return window.stableChatFrames >= 3;
-	}, null, { timeout: 5000 });
+	await waitForChatScroll(page, 200);
 	const escaped = await scrollState(page);
 	assert(escaped.distance > 200, '滚轮向上后离开底部');
 	await streamFrames(3);
