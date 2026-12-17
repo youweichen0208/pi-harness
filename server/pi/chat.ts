@@ -7,6 +7,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { projectRootKey } from "../terminal-registry.js";
 import type { ModelAccount, OmpActivity, ServerMessage, SlashCommandInfo, UiMessage, UiState } from "../protocol.js";
 import type { ChatIdentity } from "./catalog.js";
+import { childHistory, savedAgents } from "./extensions/agent-history.js";
 import { PlanHost, type PlanBindings } from "./plan-host.js";
 import { RequestRejected } from "./connection.js";
 import { describeError, type PiEvent, type WorkerAction, type WorkerState } from "./ipc.js";
@@ -42,7 +43,7 @@ export class PiChat {
 	}
 
 	private pin() {
-		this.worker?.pin(this.conflict || !!this.dialogs.size || !!this.state.plan?.review || !!this.state.plan?.panel);
+		this.worker?.pin(this.conflict || !!this.dialogs.size || !!this.state.plan?.review || !!this.state.plan?.panel || !!this.state.activity?.pending);
 	}
 	models: Awaited<ReturnType<typeof loadModels>>["models"] = [];
 	accounts: ModelAccount[] = [];
@@ -174,6 +175,7 @@ export class PiChat {
 		this.topology(source);
 		await this.refreshModels();
 		this.plans.cold();
+		this.state.activity!.agents = savedAgents(source.getBranch());
 		if (this.closed || this.worker) return;
 		Object.assign(this.state.runtime!, { ready: true, readOnly: true, runtimeId: undefined });
 		this.stamp = stamp;
@@ -244,6 +246,8 @@ export class PiChat {
 		try { this.plans.cold(); } catch { this.state.plan = undefined; }
 		runtime.bashRunning = false;
 		this.state.activeTools = [];
+		this.state.activity!.pending = false;
+		this.state.activity!.agents = this.state.activity!.agents.map(a => a.status === "running" ? { ...a, status: "interrupted" } : a);
 		this.state.queue = { steering: [], followUp: [] };
 		this.state.streamingMessage = null;
 		this.state.isStreaming = false;
@@ -314,9 +318,12 @@ export class PiChat {
 		for (const key of ["isStreaming", "model", "stats", "thinkingLevel", "availableThinkingLevels", "tools", "runSettings",
 			"queue", "streamingMessage", "activeTools"] as const) Object.assign(state, { [key]: data[key] });
 		this.plans.view(data.plan);
-		this.pin();
 		Object.assign(state.runtime!, { bashRunning: data.bashRunning, needsModel: !data.model });
-		Object.assign(state.activity!, { compacting: data.isCompacting, retrying: data.isRetrying });
+		Object.assign(state.activity!, data.children, {
+			pending: data.children.agents.some(a => a.status === "running"),
+			stream: { subagents: "events", messageUpdates: "delta", omitted: [] },
+			compacting: data.isCompacting, retrying: data.isRetrying });
+		this.pin();
 		if (data.messages) {
 			this.display(data.messages);
 			const last = data.messages.at(-1);
@@ -336,6 +343,19 @@ export class PiChat {
 		const worker = this.worker;
 		if (!worker?.available) throw Error("Pi worker unavailable");
 		return worker.request<T>(action);
+	}
+
+	childPage(id: string, before?: number) {
+		if (this.identity.wiki || !this.state.activity?.agents.some(agent => agent.id === id)) throw Error("Unknown subagent");
+		const manager = childHistory(this.dataDir, this.identity.id, id, this.identity.cwd);
+		const messages = transcript(manager);
+		const end = before ?? messages.length;
+		if (!Number.isSafeInteger(end) || end < 1 || end > messages.length) {
+			if (!messages.length && before === undefined) return { messages: [] };
+			throw Error("Invalid subagent page");
+		}
+		const start = Math.max(0, end - 40);
+		return { before: start || undefined, messages: messages.slice(start, end) };
 	}
 
 	async refresh() {

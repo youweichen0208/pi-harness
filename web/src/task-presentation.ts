@@ -33,7 +33,7 @@ export function taskAssignments(args: Record<string, unknown>, agents: OmpAgent[
 		rows.push({
 			title, instructions, role: field(item.agent), scope: field(item.solutionSpace),
 			tools: Array.isArray(item.tools) ? item.tools.filter((tool: unknown) => typeof tool === "string") : [],
-			agent: agents.find(agent => agent.id === title),
+			agent: agents.find(agent => (agent.title ?? agent.id) === title),
 			job: jobs.find(job => job.type === "task" && (job.agentId ?? job.id) === title),
 		});
 	}
@@ -58,7 +58,7 @@ export function taskShortcuts(tasks: TaskAssignments | undefined, agents: OmpAge
 		if (linked.has(agent.id)) continue;
 		const job = jobs.find(j => j.type === "task" && (j.agentId ?? j.id) === agent.id && remaining.has(j));
 		if (job) remaining.delete(job);
-		rows.push({ title: agent.id || agent.name, role: agent.name, instructions: agent.task, scope: "", tools: [], agent, job });
+		rows.push({ title: agent.title || agent.id || agent.name, role: agent.name, instructions: agent.task, scope: "", tools: [], agent, job });
 	}
 	return { rows, jobs: [...remaining] };
 }

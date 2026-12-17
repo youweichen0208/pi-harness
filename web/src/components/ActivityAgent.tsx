@@ -78,7 +78,7 @@ export function ActivityAgent({ agent, events, focus, transcript, active, connec
 		if (focus) { setOpen(true); setShowLog(true); }
 	}, [focus]);
 	const Icon = statusIcon(agent.status);
-	const title = agent.id || agent.name;
+	const title = agent.title || agent.id || agent.name;
 	const task = taskPreview(agent.task);
 	const duration = agent.durationMs;
 	const role = agent.name !== title ? agent.name : "";

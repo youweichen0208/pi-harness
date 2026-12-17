@@ -201,7 +201,9 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 			</label>}
 		</header>
 		<div className="omp-activity" ref={panel}>
-			<ActivityGroup name="todos" groups={groups} count={a.todos.length} meta={!!a.todos.length && <>
+			{!available.tasks ? <ActivityGroup name="todos" groups={groups} count={0}>
+				<p className="omp-note">{t("previewDisabled")}</p>
+			</ActivityGroup> : <ActivityGroup name="todos" groups={groups} count={a.todos.length} meta={!!a.todos.length && <>
 				<span>{completed}/{a.todos.length}</span>
 				<progress className={completed === a.todos.length ? "complete" : undefined} aria-hidden="true" value={completed} max={a.todos.length} />
 			</>}>
@@ -262,7 +264,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 					</div>
 					{todoBlocker && <p className="omp-note" aria-live="polite">{todoBlocker}</p>}
 				</form>
-			</ActivityGroup>
+			</ActivityGroup>}
 			<OmpActivityThreads id={id} a={a} connected={connected} send={send} groups={groups}
 				focus={active ? target : undefined} historyAgents={history.agents} streaming={state.isStreaming} />
 			<ActivityGroup name="jobs" groups={groups} count={history.jobs.length} meta={history.jobs.length || undefined}>

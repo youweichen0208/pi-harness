@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
 
 await withSnapshotBrowser([["web", 1480, "en"], ["darwin", 1120, "zh", "graphite"]], async ({

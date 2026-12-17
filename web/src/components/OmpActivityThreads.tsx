@@ -47,6 +47,8 @@ export function OmpActivityThreads({ id, a, connected, send, focus, historyAgent
 	}, [focus, id, connected]);
 	return <ActivityGroup name="agents" groups={groups} count={agents.length}
 		meta={running ? t("agentsRunning", { count: running, total: agents.length }) : agents.length || undefined}>
+		{running > 1 && <button type="button" className="btn" disabled={!connected}
+			onClick={() => send({ type: "omp_activity", action: "cancel", conversationId: id })}>{t("stopAllAgents")}</button>}
 		{!agents.length && <p className="omp-note">{t("ompActivityEmpty")}</p>}
 		{activityPreview(agents, groups.full.agents, runningAgent).map(agent => <ActivityAgent key={JSON.stringify([agent.id, agent.parentToolCallId])} agent={agent} connected={connected}
 			active={a.agents.includes(agent) && runningAgent(agent)}

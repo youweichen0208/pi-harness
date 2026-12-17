@@ -5,6 +5,7 @@ import {
 	createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
 	createMcpExtension, SessionManager, ModelRuntime, type AgentSession, type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
+import { Subagents } from "./extensions/subagents.js";
 import { PlanExtension } from "./extensions/plan.js";
 import { executionPrompt } from "./extensions/plan-state.js";
 import { ExtensionUI } from "./extension-ui.js";
@@ -31,6 +32,7 @@ function selected(models: ModelRuntime, value: Selection) {
 export class SessionRuntime {
 	private runtime!: AgentSessionRuntime;
 	private plan!: PlanExtension;
+	private children!: Subagents;
 	private switching?: { key: string; model: Selection; generation: string };
 	private approving = false;
 	private commit?: () => Promise<void>;
@@ -79,6 +81,8 @@ export class SessionRuntime {
 				authPath: piPath(join(agentDir, "auth.json"), dataDir),
 				allowModelNetwork: false,
 			});
+			this.children = new Subagents({ dataDir, agentDir, modelRuntime,
+				changed: () => this.events?.publish(), canLaunch: () => !this.plan.planning && !this.closing && !this.changed });
 			const services = await createAgentSessionServices({
 				cwd, agentDir, modelRuntime,
 				resourceLoaderOptions: {
@@ -86,6 +90,7 @@ export class SessionRuntime {
 					extensionFactories: [
 						{ name: "mcp", factory: createMcpExtension(), builtin: true, replaceable: true },
 						{ name: "harness-plan", factory: this.plan.factory },
+						{ name: "harness-subagents", factory: this.children.factory },
 						pi => {
 							pi.on("before_provider_request", async (_, ctx) => {
 								if (!this.commit) return;
@@ -111,7 +116,7 @@ export class SessionRuntime {
 
 	private async bind(session: AgentSession) {
 		this.changed = false;
-		this.events = new SessionEvents(session, this.guard, this.send, this.plan);
+		this.events = new SessionEvents(session, this.guard, this.send, this.plan, this.children);
 		this.unwatch = watchSession(session.sessionFile!, () => {
 			if (this.guard.changed()) this.conflict();
 		});
@@ -154,6 +159,7 @@ export class SessionRuntime {
 		const s = this.runtime?.session;
 		if (!s) return;
 		this.plan?.cancel();
+		if (this.children?.running) await this.children.control("cancel");
 		this.ui?.dispose();
 		s.abortBash();
 		s.abortCompaction();
@@ -250,6 +256,7 @@ export class SessionRuntime {
 		if (this.guard.changed()) this.conflict();
 		if (action.kind === "checkFile") return this.changed;
 		if (this.changed) throw Error("Pi session changed externally. Reload or save a separate branch first.");
+		if (action.kind === "child") return this.children.control(action.action, action.id, action.text);
 		if (action.kind === "plan") return this.interact(action);
 		if (this.approving) throw Error("Plan handoff in progress");
 		if (this.plan.planning && action.kind === "bash") throw Error("Bash is blocked in read-only plan mode");

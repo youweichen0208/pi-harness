@@ -520,7 +520,18 @@ export class PiWorkbench {
 				}
 				case "omp_activity":
 					if (msg.conversationId !== this.conversationId || this.navigating || this.paused()) throw Error("Conversation changed");
-					if (msg.action === "compact") await chat.request({ kind: "compact", instructions: msg.text });
+					if (msg.action === "transcript" && msg.id) {
+						const base = { type: "omp_subagent_transcript" as const, conversationId: msg.conversationId, subagentId: msg.id, requestId: msg.requestId };
+						const reply = source ?? ((response: ServerMessage) => this.emit(response));
+						try { reply({ ...base, ...chat.childPage(msg.id, msg.before) }); }
+						catch { reply({ ...base, unavailable: true, messages: [] }); }
+						return;
+					}
+					if (msg.action === "steer" || msg.action === "cancel") {
+						if (!chat.isOpen || !chat.state.activity?.agents.some(agent => agent.status === "running" && (!msg.id || msg.id === agent.id))) throw Error("Unknown subagent");
+						await chat.request({ kind: "child", action: msg.action, id: msg.id, text: msg.text });
+					}
+					else if (msg.action === "compact") await chat.request({ kind: "compact", instructions: msg.text });
 					else if (msg.action === "abort_retry" || msg.action === "abort_bash") await chat.abort();
 					else if (msg.action !== "refresh") throw Error("Unavailable in this preview");
 					await chat.refresh();

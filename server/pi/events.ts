@@ -31,7 +31,8 @@ export class SessionEvents {
 	private thinkingStarted = new Map<number, number>();
 	private thinkingDurations: Record<number, number> = {};
 
-	constructor(readonly session: AgentSession, readonly file: ReturnType<typeof guardedSession>, readonly send: (event: PiEvent) => void, private plan: import("./extensions/plan.js").PlanExtension) {
+	constructor(readonly session: AgentSession, readonly file: ReturnType<typeof guardedSession>, readonly send: (event: PiEvent) => void, private plan: import("./extensions/plan.js").PlanExtension,
+		private children: import("./extensions/subagents.js").Subagents) {
 		this.unsubscribe = session.subscribe(event => this.receive(event));
 	}
 
@@ -69,7 +70,7 @@ export class SessionEvents {
 			this.messageIndex = messages.length;
 		}
 		return {
-			plan: this.plan.view(), sessionId: s.sessionId, file: s.sessionFile!, stamp: this.file.stamp, conflict: this.file.detached,
+			children: this.children.view(), plan: this.plan.view(), sessionId: s.sessionId, file: s.sessionFile!, stamp: this.file.stamp, conflict: this.file.detached,
 			idle: this.idle, isStreaming: !this.idle, bashRunning: s.isBashRunning, isCompacting: s.isCompacting,
 			isRetrying: s.isRetrying, streamingMessage: this.live, name: s.sessionName, messages,
 			activeTools: [...this.active.values()], model: projectModel(s.model) ?? null,

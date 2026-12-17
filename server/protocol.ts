@@ -262,6 +262,7 @@ export interface OmpTodo {
 	status: string;
 }
 export interface OmpAgent {
+	title?: string;
 	id: string;
 	name: string;
 	status: string;

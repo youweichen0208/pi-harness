@@ -24,6 +24,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const WIN32_KNOWN_ENV_FAIL = new Set(["terminal-smoke-test", "restart-handoff-test"]);
 
 const ALL = [
+	"pi-subagent-test", "pi-task-control-test", "subagent-tabs-browser-test",
 	"pi-plan-extension-test", "pi-plan-journal-test", "pi-plan-test",
 	"pi-plan-browser-test", "pi-long-ask-browser-test", "pi-plan-review-browser-test",
 	"pi-lifecycle-test", "pi-worker-test", "pi-auth-test", "test-env-test",

@@ -54,7 +54,7 @@ function AgentConversation({ agent, state, visible, connected, send }: Pick<Pane
 	const duration = durationMs !== undefined && (durationMs < 1000 ? durationText(durationMs) : elapsedLabel(durationMs / 1000));
 	const preview = last?.name === "message_update" && last.detail;
 	const ongoingTool = last && ["tool_execution_start", "tool_execution_update"].includes(last.name) && last.detail;
-	const label = t("agentMessageTo", { name: id });
+	const label = t("agentMessageTo", { name: agent.title ?? id });
 	// The first native user message usually repeats the task, with the parent’s
 	// full instructions. Keep it under the assignment without hiding follow-ups.
 	const first = page?.before === undefined ? page?.messages[0] : undefined;
@@ -64,7 +64,7 @@ function AgentConversation({ agent, state, visible, connected, send }: Pick<Pane
 	return <>
 		<div className="subagent-info">
 			<span role="status"><WorkStatus status={agent.status} />{activityStatus(t, agent.status)}</span>
-			{agent.name && agent.name !== id && <span className="subagent-role" title={agent.name}>{agent.name}</span>}
+			{agent.name && agent.name !== (agent.title ?? id) && <span className="subagent-role" title={agent.name}>{agent.name}</span>}
 			{duration && <span>{duration}</span>}
 			<button type="button" className="icon-btn" title={t("refresh")} aria-label={t("refresh")}
 				disabled={!connected || busy} onClick={() => load()}><LuRefreshCw /></button>
@@ -102,7 +102,7 @@ function AgentConversation({ agent, state, visible, connected, send }: Pick<Pane
 						event.preventDefault(); submit();
 					}
 				}} />
-			<button type="button" className="icon-btn" title={t("agentStop", { name: id })} aria-label={t("agentStop", { name: id })}
+			<button type="button" className="icon-btn" title={t("agentStop", { name: agent.title ?? id })} aria-label={t("agentStop", { name: agent.title ?? id })}
 				disabled={!connected} onClick={() => send({ type: "omp_activity", action: "cancel", conversationId: state.conversationId, id })}>
 				<LuSquare aria-hidden="true" />
 			</button>
@@ -124,7 +124,7 @@ export function SubagentPanel({ roster, state, visible, overlay, connected, send
 		tab?.focus({ preventScroll: true });
 		tab?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [current, visible]);
-	const close = selected && t("agentTabClose", { name: selected });
+	const close = selected && t("agentTabClose", { name: roster.byId.get(selected)?.title ?? selected });
 	return <div className="subagent-dock" data-active={!!selected} onKeyDown={event => {
 		if (event.defaultPrevented || event.nativeEvent.isComposing || !selected || event.key !== "Escape") return;
 		if ((event.target as HTMLElement).closest('dialog, [role="dialog"]')?.closest(".subagent-dock")) return;
@@ -147,7 +147,7 @@ export function SubagentPanel({ roster, state, visible, overlay, connected, send
 				<div className="subagent-tabs">
 					{tabs.map(({ id }, index) => <button key={id} type="button" role="tab" id={"agent-tab-" + index}
 						aria-controls={"agent-panel-" + index} aria-selected={selected === id} tabIndex={selected === id ? 0 : -1}
-						onClick={() => select(id)} title={id}>{id}</button>)}
+						onClick={() => select(id)} title={roster.byId.get(id)?.title ?? id}>{roster.byId.get(id)?.title ?? id}</button>)}
 				</div>
 			</div>
 			{selected && (!overlay || tabs.length > 1) && <button type="button" className="icon-btn subagent-close" aria-label={close} title={close}

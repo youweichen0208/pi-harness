@@ -1,8 +1,15 @@
+import { agentIndex } from "./extensions/agent-history.js";
 import type { UiMessage, UiToolDetails } from "../protocol.js";
 
 /** Explicit projection. Tool results can contain arbitrary nested provider
  * metadata, credentials or local paths that are not display fields. */
 export function projectToolResult(out: UiMessage, source: Record<string, unknown>) {
+	if (out.toolName === "task" && Array.isArray(source.agents)) {
+		out.agents = source.agents.slice(0, 4).flatMap(value => {
+			const agent = agentIndex(value);
+			return agent && agent.parentToolCallId === out.toolCallId ? [agent] : [];
+		});
+	}
 	const details: UiToolDetails = {};
 	for (const key of ["exitCode", "durationMs", "lines", "matchCount", "firstChangedLine"] as const) {
 		const value = source[key];

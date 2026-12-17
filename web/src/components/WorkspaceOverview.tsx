@@ -115,7 +115,7 @@ export function TaskOverview({ state, roster, active, send, checked, changed, on
 			action={<button type="button" className="overview-list" title={t("openTasks")} aria-label={t("openTasks")}
 				onClick={() => onTask({ conversationId: state?.conversationId ?? "", section: "todos" })}><LuListChecks aria-hidden="true" /></button>}
 			keep={agent => runningAgent(agent) || agent.id === roster.selected} render={agent => {
-			const title = agent.id || agent.name;
+			const title = agent.title || agent.id || agent.name;
 			const status = activityStatus(t, agent.status);
 			return <button type="button" key={agent.id} className="overview-row" title={title + " · " + status}
 				data-agent-id={agent.id} aria-current={roster.selected === agent.id ? "true" : undefined}
