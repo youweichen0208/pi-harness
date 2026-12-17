@@ -338,7 +338,13 @@ export function App() {
 	useEffect(() => {
 		if (browserOwner && browserOwner !== activeBrowserOwner) setBrowserOwner(undefined);
 	}, [browserOwner, activeBrowserOwner]);
-	const workspaceScm = useWorkspaceScm(chat.state?.cwd ?? "", chat.ready && !switching, chat.scmDirty, chat.scmData, rawSend);
+	const [reviewRevision, setReviewRevision] = useState(0);
+	const scmRevision = chat.scmDirty + reviewRevision;
+	const refreshReview = useCallback(() => {
+		setReviewRevision(value => value + 1);
+		rawSend({ type: "get_git_branch" });
+	}, [rawSend]);
+	const workspaceScm = useWorkspaceScm(chat.state?.cwd ?? "", chat.ready && !switching, scmRevision, chat.scmPanelResults.status ?? null, rawSend);
 	const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
 	const attachmentDrafts = useRef(new Map<string, PendingAttachment[]>());
 	const attachmentKey = useRef(chat.activeConversationId);
@@ -1687,7 +1693,11 @@ export function App() {
 								onRestoreAttachments={restoreAttachments}
 							/>
 						</ChatDock>
-						<ChangesPanel key={conversationState?.conversationId ?? ""} cwd={conversationState?.cwd ?? ""} data={chat.scmDiffData} send={send} ready={chat.ready && !switching} notRepo={!workspaceScm.loaded || workspaceScm.notRepo} branch={workspaceScm.branch} defaultBase={workspaceScm.base} branches={workspaceScm.branches} dirty={chat.scmDirty} />
+						<ChangesPanel key={`${conversationState?.cwd}\0${conversationState?.conversationId}`} cwd={conversationState?.cwd ?? ""}
+							conversationId={conversationState?.conversationId ?? ""} data={chat.scmDiffData} results={chat.scmPanelResults}
+							send={send} ready={chat.ready && !switching && !!conversationState} notRepo={workspaceScm.notRepo}
+							branch={workspaceScm.branch} defaultBase={workspaceScm.base} branches={workspaceScm.branches}
+							dirty={scmRevision} refresh={refreshReview} onTerminal={() => setView("terminal")} />
 						{browserOpen && browserOwner && <><ResizeHandle side="browser" width={browserWidth} onResize={setBrowserWidth} /><BrowserPanel key={browserOwner} owner={browserOwner} close={() => setBrowserOwner(undefined)} /></>}
 					</div>
 

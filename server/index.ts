@@ -5,6 +5,7 @@ import { clientIdleMsFromEnv } from "./client-eviction.js";
 import { configureRemoteConnections } from "./remote-context.js";
 import { installRemoteRoutes } from "./remote-routes.js";
 import { scmOperation } from "./scm-operation.js";
+import { scmReview } from "./scm-review.js";
 import { installNoteAssets } from "./note-assets.js";
 import { installLinkPreview } from "./link-preview.js";
 import { installKnowledgeLibraryRoutes } from "./knowledge-library.js";
@@ -215,14 +216,22 @@ app.get("/api/sqlite", async (req, res) => {
 	}
 });
 
-app.post("/api/scm-operation", async (req, res) => {
+app.post(["/api/scm-operation", "/api/scm-review"], async (req, res) => {
 	if (!originAllowed(req) || !req.is("application/json")) { res.status(403).json({ error: "Forbidden" }); return; }
 	const { clientId, cwd, conversationId, action, branch } = req.body ?? {};
 	if (![clientId, cwd, conversationId, action].every(value => typeof value === "string")) { res.status(400).json({ error: "Invalid request" }); return; }
 	const cs = workspaceClient(clientId);
 	const admit = () => !!cs && !cs.switchingWorkspace && cs.cwd === cwd && cs.conversationId === conversationId && !service.quiesceInfo().quiesced;
 	if (!admit()) { res.status(409).json({ error: "Workspace unavailable" }); return; }
-	try { const text = await scmOperation(cwd, action, branch, admit); res.json({ cwd, conversationId, text }); }
+	try {
+		if (req.path === "/api/scm-review") {
+			const result = await scmReview(cwd, req.body, () => admit() && !res.destroyed && workspaceClient(clientId) === cs);
+			res.status(result.error ? 400 : 200).json({ cwd, conversationId, ...result });
+		} else {
+			const text = await scmOperation(cwd, action, branch, admit);
+			res.json({ cwd, conversationId, text });
+		}
+	}
 	catch (error) { res.status(400).json({ cwd, conversationId, error: (error as Error).message }); }
 });
 

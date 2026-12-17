@@ -3,7 +3,7 @@ import type { ChangedFile } from "../changes";
 
 const marks = new Map(Object.entries({
 	tsx: "TS", ts: "TS", js: "JS", mjs: "JS", jsx: "JS", cjs: "JS", css: "CSS",
-	json: "{}", py: "PY", go: "GO", rs: "RS", md: "MD", sql: "SQL", html: "<>",
+	yaml: "Y", yml: "Y", json: "{}", py: "PY", go: "GO", rs: "RS", md: "MD", sql: "SQL", html: "<>",
 }));
 
 export function FileMark({ path }: { path: string }) {

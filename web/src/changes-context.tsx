@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import type { ChangedFile, ReviewTurn } from "./changes";
 
-export type ChangesScope = "turn" | "branch" | "work";
+export type ChangesScope = "turn" | "branch" | "work" | "history";
 interface ChangesState { open: boolean; list: boolean; scope: ChangesScope; selected: string; base: string; turnId?: string }
 interface ChangesContextValue extends ChangesState {
 	turns: ReviewTurn[];
@@ -32,7 +32,7 @@ export function ChangesProvider({ conversationId, turns, active, onOpenChange, p
 	const load = (): ChangesState => {
 		try {
 			const saved = JSON.parse(sessionStorage.getItem(key) ?? "null");
-			if (saved) return { open: saved.open === true, list: saved.list === true, scope: ["branch", "work"].includes(saved.scope) ? saved.scope : "turn", selected: "", base: "" };
+			if (saved) return { open: saved.open === true, list: saved.list === true, scope: ["branch", "work", "history"].includes(saved.scope) ? saved.scope : "turn", selected: "", base: "" };
 		} catch { /* Optional preference storage. */ }
 		return { open: false, list: true, scope: "turn", selected: "", base: "" };
 	};
@@ -63,11 +63,11 @@ export function ChangesProvider({ conversationId, turns, active, onOpenChange, p
 	}, [panelTarget, conversationId, set]);
 	const show = useCallback((target: ChangedFile[], path?: string) => {
 		const turn = turns.find(item => item.files === target);
-		set({ open: true, scope: "turn", selected: path ?? "", turnId: turn?.id });
+		set({ open: true, list: true, scope: "turn", selected: path ?? "", turnId: turn?.id });
 	}, [turns, set]);
 	const turn = turns.find(item => item.id === state.turnId) ?? turns.at(-1);
 	const files = turn?.files ?? empty;
-	const value = useMemo<ChangesContextValue>(() => ({ ...state, turns, turn, files, focusRequest, set, show }), [state, turns, turn, files, focusRequest, set, show]);
+	const value = useMemo<ChangesContextValue>(() => ({ ...state, open: state.open && active, turns, turn, files, focusRequest, set, show }), [state, active, turns, turn, files, focusRequest, set, show]);
 	const links = useMemo(() => active ? { files: turns.at(-1)?.files ?? empty, show } : null, [active, turns, show]);
 	return <Turns.Provider value={turns}><Links.Provider value={links}><Context.Provider value={value}>{children}</Context.Provider></Links.Provider></Turns.Provider>;
 }

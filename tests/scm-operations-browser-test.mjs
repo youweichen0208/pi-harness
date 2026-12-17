@@ -35,44 +35,50 @@ try {
 				if (msg.type === 'scm_data' && msg.kind === 'status' && msg.reqId > 0) route.send(JSON.stringify({ ...msg, reqId: -999 }));
 			});
 		});
-		await page.goto(`http://127.0.0.1:${server.port}`); await page.locator('.unified-nav button', { hasText: 'Git' }).click();
-		await page.locator('.scm-file').first().waitFor();
-		assert.equal(await page.locator('.scm-worktrees').count(), 0);
-		const search = page.locator('.scm-file-search input');
+		await page.goto(`http://127.0.0.1:${server.port}`);
+		await page.locator('.unified-nav button', { hasText: 'Review' }).click();
+		const review = page.locator('.changes-panel');
+		await review.locator('.changes-file').first().waitFor();
+		assert.equal(await page.locator('.review-worktrees').count(), 0);
+		const openSearch = () => review.getByRole('button', {name: lang === 'zh' ? '在改动里搜索' : 'Search changes', exact:true}).click();
+		await openSearch();
+		const search = review.locator('.changes-search input');
 		await search.fill('SEARCH-example');
-		await page.waitForFunction(() => document.querySelectorAll('.scm-file').length === 1);
-		assert.match(await page.locator('.scm-file-path').innerText(), /Search-Example/);
-		await page.locator('.scm-file').click();
+		assert.equal(await review.locator('.changes-file').count(), 1);
+		assert.match(await review.locator('.changes-file-head').innerText(), /Search-Example/);
+		await review.locator('.changes-file-head button').first().click();
 		await search.fill('no-such-file');
-		await page.getByText(lang === 'zh' ? '没有匹配的更改文件' : 'No matching changed files', {exact:true}).waitFor();
-		assert.match(await page.locator('.scm-diff-header').innerText(), /Search-Example/);
+		await review.getByText(lang === 'zh' ? '没有匹配的更改文件' : 'No matching changed files', {exact:true}).waitFor();
 		await search.press('Escape');
-		await page.waitForFunction(() => document.querySelectorAll('.scm-file').length === 2);
+		assert.equal(await review.locator('.changes-file').count(), 2);
+		assert.equal(await review.locator('[data-change-file="Search-Example.txt"] button').first().getAttribute('aria-expanded'), 'false');
+		await openSearch();
 		await search.fill('nested/');
-		await page.waitForFunction(() => document.querySelectorAll('.scm-file').length === 1);
-		await page.getByRole('button', {name: lang === 'zh' ? '清空搜索' : 'Clear search', exact:true}).click();
+		assert.equal(await review.locator('.changes-file').count(), 1);
+		await review.getByRole('button', {name: lang === 'zh' ? '清空搜索' : 'Clear search', exact:true}).click();
 		assert.equal(await search.inputValue(), '');
 		assert(await search.evaluate(el => el === document.activeElement));
 		for (const appearance of ['light', 'dark']) {
 			await page.evaluate(value => document.documentElement.dataset.appearance = value, appearance);
 			await search.focus();
 			assert.equal(await search.evaluate(el => getComputedStyle(el).outlineStyle), 'none', 'input must not add a second focus ring');
-			assert.equal(await page.locator('.scm-file-search').evaluate(el => getComputedStyle(el).outlineStyle), 'solid', 'search container keeps visible focus');
-			await page.locator('.scm-files').screenshot({path: `/tmp/pi-scm-search-${lang}-${appearance}.png`});
+			assert.equal(await review.locator('.changes-search').evaluate(el => getComputedStyle(el).outlineStyle), 'solid', 'search container keeps visible focus');
 		}
 		await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
-
-		const switchBranch = async branch => { await page.locator('.scm-select').selectOption(branch); await page.getByRole('button', { name: lang === 'zh' ? '切换' : 'Switch', exact: true }).click(); };
-		const done = () => page.locator('.scm-operation strong', { hasText: lang === 'zh' ? '已完成' : 'completed' }).waitFor();
-		await switchBranch('feature'); await done(); await page.locator('.scm-branch-current', { hasText: 'feature' }).waitFor(); assert.equal(git('branch', '--show-current'), 'feature');
-		await switchBranch('main'); await done(); await page.locator('.scm-branch-current', { hasText: 'main' }).waitFor();
-		for (const name of (lang === 'zh' ? ['推送', '拉取'] : ['Push', 'Pull'])) { await page.getByRole('button', { name, exact: true }).click(); await done(); }
-		assert(await page.locator('.unified-nav button[aria-current="page"]', { hasText: 'Git' }).isVisible()); assert.equal(terminalCommands.length, 0);
+		await review.locator('.review-options').click();
+		await review.locator('.review-menu button').first().click();
+		const sheet = review.locator('.review-dialog');
+		const switchBranch = async branch => { await sheet.locator('select').selectOption(branch); await sheet.getByRole('button', { name: lang === 'zh' ? '切换' : 'Switch', exact: true }).click(); };
+		const done = () => sheet.locator('.review-notice[role="status"]').waitFor();
+		await switchBranch('feature'); await done(); await sheet.locator('.review-branch', { hasText: 'feature' }).waitFor(); assert.equal(git('branch', '--show-current'), 'feature');
+		await switchBranch('main'); await done(); await sheet.locator('.review-branch', { hasText: 'main' }).waitFor();
+		for (const name of (lang === 'zh' ? ['推送', '拉取'] : ['Push', 'Pull'])) { await sheet.getByRole('button', { name, exact: true }).click(); await done(); }
+		assert(await page.locator('.unified-nav button[aria-current="page"]', { hasText: 'Review' }).isVisible()); assert.equal(terminalCommands.length, 0);
 		const denied = await page.request.post(`http://127.0.0.1:${server.port}/api/scm-operation`, { data: { ...identity, cwd: root } }); assert.equal(denied.status(), 409);
 		const wrongSession = await page.request.post(`http://127.0.0.1:${server.port}/api/scm-operation`, { data: { ...identity, conversationId: 'stale' } }); assert.equal(wrongSession.status(), 409);
-		await switchBranch('linked'); await page.locator('.scm-operation[role="alert"]').waitFor(); assert.equal(git('branch', '--show-current'), 'main');
-		await page.locator('.scm-operation button').click(); await page.locator('.unified-nav button[aria-current="page"]', { hasText: lang === 'zh' ? '终端' : 'Terminal' }).waitFor(); assert.equal(terminalCommands.length, 0, 'recovery never replays the operation');
-		await page.close(); console.log(`PASS ${lang}: hidden worktrees, file search, switch/push/pull in SCM, failed switch, manual recovery, workspace/session admission`);
+		await switchBranch('linked'); await page.locator('.review-failure [role="alert"]').waitFor(); assert.equal(git('branch', '--show-current'), 'main');
+		await sheet.locator('.review-failure button').first().click(); await page.locator('.unified-nav button[data-nav-id="terminal"][aria-expanded="true"]', { hasText: lang === 'zh' ? '终端' : 'Terminal' }).waitFor(); assert.equal(terminalCommands.length, 0, 'recovery never replays the operation');
+		await page.close(); console.log(`PASS ${lang}: hidden worktrees, file search, switch/push/pull in Review, failed switch, manual recovery, workspace/session admission`);
 	}
 } finally {
 	await browser?.close();

@@ -120,16 +120,25 @@ try {
 	let box = await page.locator('.changes-panel').boundingBox();
 	const chat = await page.locator('.main .messages:visible').boundingBox();
 	assert(Math.abs(box.x - chat.x - chat.width) < 2 && box.width >= 650, 'Review docks beside the chat');
-	assert.equal(Math.round(box.x + box.width), 1440);
+	assert.equal(Math.round(box.x + box.width), 1428, 'Review has a 12px outer gutter');
 	const list = page.locator('.changes-panel').getByRole('button', {name:'文件列表', exact:true});
 	assert.equal(await list.getAttribute('aria-pressed'), 'true');
 	await list.click();
 	assert.equal(await page.locator('.changes-files').count(), 0);
 	await list.click();
 	assert.equal(await page.locator('.changes-files .selected').count(),1);
-	await page.getByRole('button',{name:'整个分支',exact:true}).click();
+	await page.locator('.review-scope select').selectOption('branch');
 	await page.locator('.changes-panel .changes-gap').first().waitFor();
 	assert.equal(await page.locator('.changes-panel .changes-line.add').count(),2);
+	const lines = page.locator('.changes-panel .changes-line');
+	assert.equal(await page.locator('.changes-panel .changes-line.context .changes-line-sign').count(), 0, 'unchanged lines have no sign');
+	for (const [kind, label, sign] of [['add', '新增', '+'], ['del', '删除', '−']]) {
+		const marker = page.locator(`.changes-panel .changes-line.${kind}`).first().getByRole('img', { name: label });
+		assert.equal(await marker.innerText(), sign);
+		assert.equal(await marker.evaluate(el => getComputedStyle(el).userSelect), 'none');
+	}
+	assert(await lines.evaluateAll(rows => new Set(rows.map(row => row.querySelector('code').getBoundingClientRect().left)).size === 1),
+		'context, additions and deletions share the same code column');
 	await page.locator('.changes-panel .changes-gap').first().click();
 	assert((await page.locator('.changes-panel .changes-line.context').count())>10);
 	while (await page.locator('.changes-panel .changes-gap').count()) await page.locator('.changes-panel .changes-gap').first().click();
@@ -137,8 +146,16 @@ try {
 	await page.locator('.changes-panel').focus(); await page.keyboard.press('j'); await page.keyboard.press('j');
 	const afterNext = await page.locator('.changes-diffs').evaluate(el=>el.scrollTop); assert(afterNext > 0);
 	await page.keyboard.press('k'); assert((await page.locator('.changes-diffs').evaluate(el=>el.scrollTop)) < afterNext);
-	await page.getByRole('button',{name:'未提交',exact:true}).click();
+	await page.locator('.review-scope select').selectOption('work');
 	await page.locator('.changes-file-head .chat-file-name',{hasText:'untracked.txt'}).waitFor();
+	await page.setViewportSize({ width: 420, height: 850 });
+	assert(await page.locator('.changes-toolbar').evaluate(toolbar => {
+		const scope = toolbar.querySelector('.review-scope').getBoundingClientRect();
+		const close = toolbar.querySelector(':scope > button:last-child').getBoundingClientRect();
+		const totals = toolbar.querySelector('.review-totals').getBoundingClientRect();
+		return close.top < scope.bottom && totals.top >= scope.bottom && toolbar.scrollWidth <= toolbar.clientWidth;
+	}), 'narrow toolbars keep controls together above the line counts');
+	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.getByRole('button',{name:'在改动里搜索',exact:true}).click();
 	await page.getByRole('textbox',{name:'在改动里搜索',exact:true}).fill('missing-query');
 	assert.equal(await page.locator('.changes-file').count(),0);
@@ -149,7 +166,7 @@ try {
 	await page.keyboard.press('Escape');
 	await page.keyboard.press('Escape');
 	assert(await page.locator('.inputbox textarea').evaluate(el => el === document.activeElement));
-	await page.getByRole('button',{name:'本轮',exact:true}).click();
+	await page.locator('.review-scope select').selectOption('turn');
 	await page.locator('.changes-panel .changes-line.add .hljs-string', { hasText: 'new' }).first().waitFor();
 	assert.equal(await page.locator('.changes-panel .changes-line mark').count(), 0, 'issue #181 uses full-line syntax color without word-level marks');
 	assert.match(await page.locator('.changes-panel .changes-line.add code').first().textContent(), /const value5 = "new";/);
@@ -188,7 +205,23 @@ try {
 	snapshot.state.rev++; socket.send(JSON.stringify(snapshot));
 	await page.locator('.changes-file-head .chat-file-name',{hasText:'large.txt'}).waitFor();
 	assert.equal(await page.locator('[data-change-file="large.txt"] .changes-line').count(),0);
-	await page.locator('[data-change-file="large.txt"] .changes-gap').click();
+	const large = page.locator('[data-change-file="large.txt"]');
+	const scrollBeforeSearch = await page.locator('.changes-diffs').evaluate(el => el.scrollTop);
+	await page.getByRole('button',{name:'在改动里搜索',exact:true}).click();
+	const filter = page.getByRole('textbox',{name:'在改动里搜索',exact:true});
+	await filter.fill('line 399');
+	const hit = large.locator('.search-match');
+	await hit.waitFor();
+	assert.equal(await hit.count(), 1);
+	assert(await hit.evaluate(el => {
+		const view = el.closest('.changes-diffs').getBoundingClientRect();
+		const rect = el.getBoundingClientRect();
+		return rect.top >= view.top && rect.bottom <= view.bottom;
+	}), 'search scrolls to hits in folded files');
+	await filter.press('Escape');
+	assert.equal(await large.locator('.changes-line').count(), 0, 'clearing search restores the original fold');
+	assert(Math.abs((await page.locator('.changes-diffs').evaluate(el => el.scrollTop)) - scrollBeforeSearch) < 2);
+	await large.locator('.changes-gap').click();
 	assert.equal(await page.locator('[data-change-file="large.txt"] .changes-line').count(),401);
 	assert.equal(await page.locator('.change-summary').count(),0, 'turn summary stays hidden while streaming; inline tool diffs remain available');
 	const raw = page.locator('[data-change-file="raw.txt"]');
@@ -256,15 +289,15 @@ try {
 	await page.addInitScript(() => { window.electronAPI = { platform:'win32', windowAction(){}, onWindowState(){return ()=>{};} }; });
 	await page.reload(); await page.locator('.changes-panel').waitFor();
 	const controls = await page.locator('.desktop-window-controls').boundingBox();
-	assert.equal(Math.round(controls.x + controls.width), page.viewportSize().width);
+	assert.deepEqual(controls, { x: 13, y: 10, width: 72, height: 28 });
 	const close = page.locator('.changes-toolbar > button').last();
 	const closeBox = await close.boundingBox();
-	assert(closeBox.y >= controls.y + controls.height || closeBox.x + closeBox.width <= controls.x, 'changes close button clears caption buttons');
+	assert(closeBox.y >= controls.y + controls.height || closeBox.x >= controls.x + controls.width, 'changes close button clears caption buttons');
 	await close.click({trial:true});
 	await page.screenshot({path:join(root, 'windows.png')});
 	// Non-Git workspaces retain tool changes and hide Git scope controls.
 	forceNotRepo = true; await page.reload(); await page.locator('.changes-panel').waitFor();
-	await page.locator('.changes-scopes').waitFor({state:'detached'});
+	await page.locator('.review-scope').waitFor({state:'detached'});
 	assert.equal(await page.locator('.changes-file-head .chat-file-name',{hasText:'app.ts'}).count(),1);
 	assert.deepEqual(errors,[]); console.log('35a changes panel browser checks passed');
 } finally {

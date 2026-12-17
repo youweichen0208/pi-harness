@@ -5,10 +5,15 @@ import { useT } from "../i18n";
 import { FileName } from "./ChatFile";
 import { useDisclosure } from "./ChatDisclosure";
 
+const lineCount = new Intl.NumberFormat("en-US");
+
 export function ChangeCounts({ files }: { files: Pick<ChangedFile, "added" | "removed" | "counted">[] }) {
 	if (!files.length || !files.every(file => file.counted)) return null;
 	const added = files.reduce((n, file) => n + file.added, 0), removed = files.reduce((n, file) => n + file.removed, 0);
-	return <span className="change-counts"><span className="add">+{added}</span><span className="del">−{removed}</span></span>;
+	return <span className="change-counts">
+		<span className="add">+{lineCount.format(added)}</span>
+		<span className="del">−{lineCount.format(removed)}</span>
+	</span>;
 }
 
 export function ChangeSummaryCard({ turn, latest }: { turn: ReviewTurn; latest: boolean }) {

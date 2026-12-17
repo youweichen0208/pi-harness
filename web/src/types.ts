@@ -9,6 +9,7 @@
  * 只放**前端本地**的类型（不属于 wire 协议的 UI 数据结构）在下方。
  */
 export type * from "../../server/protocol";
+export type * from "../../server/scm-review-types";
 
 // 本地类型引用到的协议类型（export type * 不会把名字带进本地作用域）
 import type { FileEntry, ServerMessage } from "../../server/protocol";

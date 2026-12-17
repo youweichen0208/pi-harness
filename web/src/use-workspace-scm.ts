@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { ClientMessage, ScmBranchEntry, ScmFileEntry, ServerMessage } from "./types";
 
-// Shared by the header and file tree; SCMPanel owns positive request IDs.
-let statusId = -100;
+// Keep workspace status in its own response slot, separate from file preview requests.
+let statusId = 0;
 const emptyFiles: ScmFileEntry[] = [];
 export function useWorkspaceScm(cwd: string, ready: boolean, dirty: number, data: ServerMessage | null, send: (message: ClientMessage) => boolean) {
 	const request = useRef(0);
@@ -11,7 +11,7 @@ export function useWorkspaceScm(cwd: string, ready: boolean, dirty: number, data
 		if (!ready || !cwd) return;
 		const refresh = () => {
 			if (document.visibilityState === "hidden") return;
-			request.current = --statusId;
+			request.current = ++statusId;
 			send({ type: "scm_status", reqId: request.current });
 		};
 		refresh();

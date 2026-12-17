@@ -25,7 +25,21 @@ describe("unified diff", () => {
 		expect(html).toContain('changes-line-number">11<');
 		expect(html).toContain("extra");
 		expect(html).not.toContain("<mark");
-		expect(html).not.toContain("changes-line-sign");
+		expect([...html.matchAll(/class="changes-line-sign"[^>]*>([^<]+)</g)].map(cell => cell[1])).toEqual(["−", "+", "+"]);
 		expect([...html.matchAll(/class="changes-line ([^"]+)"/g)].map(cell => cell[1])).toEqual(["context", "del", "add", "add"]);
+	});
+
+	it("groups the exact line counts after summing files and hides incomplete totals", async () => {
+		const componentPath = "../../web/src/components/ChangeSummaryCard.tsx";
+		const { ChangeCounts } = await import(componentPath);
+		const files = [
+			{ added: 12_656, removed: 4_528, counted: true },
+			{ added: 56, removed: 5, counted: true },
+		];
+		const html = renderToStaticMarkup(createElement(ChangeCounts, { files }));
+		expect(html).toContain("+12,712");
+		expect(html).toContain("−4,533");
+		files[1].counted = false;
+		expect(renderToStaticMarkup(createElement(ChangeCounts, { files }))).toBe("");
 	});
 });

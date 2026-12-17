@@ -1,286 +1,163 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
-/* Source-control (Git) panel E2E test.
- * Boots the compiled server against a throwaway git repo and drives the real
- * browser UI: status list, per-file diff, commit through the terminal bridge,
- * clean-tree auto-refresh, and branch switching.
- * Run:  npm run build && node scm-test.mjs */
-import { spawn, execSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync, rmSync } from "node:fs";
+/** Workbench Review. Real commits are confined to a disposable Git repository.
+ * Intercept only the publish request so a test can never contact GitHub. */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { scrubHostEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { openWorkbenchView, workspaceFixture } from "./lib/workbench-navigation.mjs";
 
-scrubHostEnv();
-
-const here = dirname(dirname(fileURLToPath(import.meta.url))); // tests/ → repo root
-const NODE = realpathSync(process.execPath); // fnm shim → real installation
-
-const PORT = 31000 + Math.floor(Math.random() * 10000);
-const workdir = mkdtempSync(join(tmpdir(), "piweb-scm-"));
-const repo = join(workdir, "repo");
-const dataDir = join(workdir, "data");
-process.env.PI_WEB_CWD = repo; // the workspace the panel inspects
-Object.assign(process.env, profileEnv(dataDir));
-const CHROME = CHROME_PATH;
-
-// ---- set up a throwaway git repo with a modification + an untracked file ----
-execSync("mkdir repo", { cwd: workdir, stdio: "ignore" });
-execSync("git init -b main", { cwd: repo, stdio: "ignore" });
-execSync("git config user.name scm-test", { cwd: repo, stdio: "ignore" });
-execSync("git config user.email scm@test.local", { cwd: repo, stdio: "ignore" });
-writeFileSync(join(repo, "hello.txt"), "line one\nline two\n");
-execSync("git add hello.txt", { cwd: repo, stdio: "ignore" });
-execSync("git commit -m init", { cwd: repo, stdio: "ignore" });
-// working-tree change (tracked) + untracked file
-writeFileSync(join(repo, "hello.txt"), "line one\nline two\nline three\n");
-writeFileSync(join(repo, "newfile.txt"), "brand new\n");
-
-process.env.PORT = String(PORT);
-
-const server = spawn(
-	NODE,
-	[join(here, "dist", "server", "index.js")],
-	{
-		cwd: here,
-		stdio: ["ignore", "pipe", "pipe"],
-		detached: true,
-	},
-);
-server.on("error", (e) => console.error("[srv spawn error]", e));
-server.stderr.on("data", (d) => process.stdout.write(`[srv!] ${d}`));
-process.on("exit", () => {
-	try {
-		process.kill(-server.pid, "SIGKILL");
-	} catch {
-		/* gone */
-	}
-	try {
-		rmSync(workdir, { recursive: true, force: true, maxRetries: 6, retryDelay: 300 });
-	} catch {
-		/* files still locked — OS temp cleanup will reclaim them */
-	}
-});
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-let passed = 0;
-const check = (name, cond) => {
-	if (cond) {
-		passed++;
-		console.log(`  ✓ ${name}`);
-	} else {
-		console.log(`  ✗ FAIL: ${name}`);
-		process.exitCode = 1;
-	}
-};
-
-async function waitServer() {
-	for (let i = 0; i < 150; i++) {
-		try {
-			const r = await fetch(`http://localhost:${PORT}/api/health`);
-			if (r.ok) return;
-		} catch {
-			/* not up yet */
-		}
-		await sleep(250);
-	}
-	throw new Error("server did not start");
-}
-
-const termOutput = new Map(); // terminalId -> text
-const notices = [];
-async function watchTerminalOutput() {
-	const ws = new WebSocket(`ws://localhost:${PORT}/ws`);
-	await new Promise((res, rej) => {
-		ws.onopen = res;
-		ws.onerror = rej;
-	});
-	ws.onmessage = (ev) => {
-		let msg;
-		try {
-			msg = JSON.parse(ev.data);
-		} catch {
+const root = mkdtempSync(join(tmpdir(), "pi-review-browser-"));
+const repo = join(root, "repo");
+const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+let server, browser;
+try {
+	mkdirSync(repo);
+	git("init", "-b", "main");
+	git("config", "user.name", "Review Test");
+	git("config", "user.email", "review@example.invalid");
+	git("config", "commit.gpgsign", "false");
+	git("config", "core.hooksPath", join(repo, ".git", "no-hooks"));
+	mkdirSync(join(repo, ".github/workflows"), { recursive: true });
+	const file = join(repo, ".github/workflows/ci.yml");
+	writeFileSync(file, "name: CI\n");
+	git("add", ".");
+	git("commit", "-m", "init");
+	git("switch", "-c", "feature/review");
+	writeFileSync(file, "name: CI\non: push\njobs: {}\n");
+	writeFileSync(join(repo, "newfile.txt"), "brand new\n");
+	server = await startIsolatedHarness({ env: workspaceFixture(join(root, "data"), [repo]) });
+	browser = await chromium.launch({ executablePath: CHROME_PATH });
+	const page = await browser.newPage({ viewport: { width: 1480, height: 940 } });
+	page.setDefaultTimeout(12000);
+	await page.addInitScript(() => localStorage.setItem("pi-harness:lang", "en"));
+	const errors = [], requests = [], published = [];
+	page.on("pageerror", error => errors.push(error.message));
+	await page.route("**/api/scm-review*", async route => {
+		const command = route.request().postDataJSON();
+		requests.push(command);
+		if (command.action !== "create-pr") return route.continue();
+		const { cwd, conversationId } = command;
+		if (command.base === "old-base") {
+			await route.fulfill({ status: 400, json: { cwd, conversationId, error: "BASE_UNAVAILABLE" } });
 			return;
 		}
-		if (msg.type === "terminal_output") {
-			termOutput.set(
-				msg.terminalId,
-				(termOutput.get(msg.terminalId) ?? "") + msg.data,
-			);
-		}
-		if (msg.type === "notice") notices.push(msg.text);
-	};
-	ws.send(JSON.stringify({ type: "hello", clientId: "scm-test-ws" }));
-	return ws;
-}
-
-async function waitFor(fn, timeoutMs, what) {
-	const t0 = Date.now();
-	for (;;) {
-		const v = await fn();
-		if (v) return v;
-		if (Date.now() - t0 > timeoutMs) throw new Error(`timeout waiting: ${what}`);
-		await sleep(150);
-	}
-}
-
-async function main() {
-	await waitServer();
-	console.log("server up");
-	const ws = await watchTerminalOutput();
-
-	const browser = await chromium.launch({
-		executablePath: CHROME,
-		headless: true,
-		args: ["--no-sandbox"],
+		published.push(command);
+		await route.fulfill({ json: { cwd, conversationId, url: "https://github.com/example/repo/pull/7", pushed: true } });
 	});
-	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
-	page.on("pageerror", (e) => console.log("[pageerror]", e.message));
-	await page.goto(`http://localhost:${PORT}/`);
-	await page.waitForSelector(".topbar", { timeout: 20000 });
-	await sleep(800);
+	await page.goto(`http://127.0.0.1:${server.port}`);
+	const editor = page.locator(".inputbox textarea");
+	await editor.fill("keep my draft");
+	await openWorkbenchView(page, "review");
+	const panel = page.locator(".changes-panel");
+	const sheet = panel.locator(".review-dialog");
+	const action = panel.locator(".review-main-action");
+	const scope = panel.locator(".review-scope select");
+	await panel.locator("[data-change-file='newfile.txt']").waitFor();
+	assert.equal(await scope.inputValue(), "work");
+	assert(await editor.isVisible());
+	assert.equal(await page.locator(".scm-view").count(), 0);
+	assert.equal(await panel.locator(".changes-files").count(), 0);
+	assert.equal(await panel.locator(".review-totals .add").textContent(), "+3");
+	const workflow = panel.locator("[data-change-file='.github/workflows/ci.yml']");
+	assert.equal(await workflow.locator(".changes-file-head .add").textContent(), "+2");
+	assert.equal(await workflow.locator(".change-directory").textContent(), ".github/workflows");
+	assert.equal(await workflow.locator(".changes-line.add").count(), 2);
+	assert.match(await panel.locator("[data-change-file='newfile.txt'] .changes-line.add code").innerText(), /brand new/);
+	await panel.getByRole("button", { name: "File list" }).click();
+	await panel.locator(".changes-files button", { hasText: "ci.yml" }).click();
+	await panel.locator(".review-options").click();
+	await panel.getByRole("button", { name: "Collapse all" }).click();
+	assert.equal(await panel.locator(".changes-file-lines").count(), 0);
+	await panel.locator(".review-options").click();
+	await panel.getByRole("button", { name: "Expand all" }).click();
+	assert.equal(await panel.locator(".changes-file-lines").count(), 2);
+	await action.click();
+	await sheet.locator(".review-branch", { hasText: "feature/review" }).waitFor();
+	await sheet.locator(".review-selection-row", { hasText: "newfile.txt" }).locator("button").first().click();
+	await sheet.locator(".review-staged-diff", { hasText: "brand new" }).waitFor();
+	await sheet.locator(".review-selection-row", { hasText: "ci.yml" }).locator(".review-icon").click();
+	await sheet.getByRole("button", { name: /Commit staged/ }).waitFor();
+	assert.equal(git("diff", "--cached", "--name-only"), ".github/workflows/ci.yml");
+	await sheet.locator(".review-selection-row", { hasText: "ci.yml" }).locator(".review-icon").click();
+	await sheet.getByRole("button", { name: /Commit all/ }).waitFor();
+	assert.equal(git("diff", "--cached", "--name-only"), "");
+	await sheet.locator("textarea").fill("Add CI and a new file");
+	await sheet.getByRole("button", { name: /Commit all/ }).click();
+	await sheet.getByText(/Committed locally/).waitFor();
+	assert.equal(git("log", "-1", "--format=%s"), "Add CI and a new file");
+	assert.equal(git("status", "--porcelain"), "");
+	assert.equal(await page.locator(".term-tab").count(), 0);
+	assert.equal(published.length, 0);
+	await sheet.getByRole("button", { name: "Create PR" }).click();
+	await sheet.getByText(/GitHub origin/).waitFor();
+	await page.keyboard.press("Escape");
+	await panel.locator(".changes-file").first().waitFor({ state: "detached" });
+	await action.getByText("Create PR").waitFor();
+	await scope.selectOption("history");
+	await panel.locator(".changes-history select").waitFor();
+	await panel.locator("[data-change-file='newfile.txt']").waitFor();
+	assert.equal(await panel.locator(".changes-history option").count(), 2);
+	await panel.locator(".changes-history select").selectOption({ index: 1 });
+	await panel.locator("[data-change-file='newfile.txt']").waitFor({ state: "detached" });
+	await workflow.waitFor();
 
-	await page.locator(".unified-nav").waitFor();
-	page.setDefaultTimeout(8500);
-
-	// -- open the Git view ----------------------------------------------------
-	await openWorkbenchView(page, "git");
-	await page.waitForSelector(".scm-view", { timeout: 5000 });
-	console.log("git view opened");
-
-	// -- status list shows the modified + untracked files ---------------------
-	let fileRows = null;
-	try {
-		fileRows = await waitFor(
-			async () => {
-				const paths = await page.locator(".scm-file-path").allTextContents();
-				return paths.length >= 2 ? paths : null;
-			},
-			30000,
-			"status file list",
-		);
-	} catch (err) {
-		console.log("[debug] status timeout — panel error:", await page.locator(".scm-error").allTextContents());
-		console.log("[debug] notices:", notices);
-		console.log("[debug] query-terminal output:", JSON.stringify((termOutput.get("scm-git-query") ?? "").slice(0, 800)));
-		throw err;
+	// Only the browser intercept sees a publish operation. Git has no remote during the POST.
+	git("remote", "add", "origin", "https://github.com/example/repo.git");
+	await scope.selectOption("work");
+	await panel.locator(".review-split .chip").click();
+	await panel.locator(".review-menu").getByRole("button", { name: "Create PR" }).click();
+	await sheet.getByLabel("Title", { exact: true }).waitFor();
+	assert.equal(await sheet.getByLabel("Title", { exact: true }).inputValue(), "Add CI and a new file");
+	assert.equal(await sheet.getByLabel("Head branch").inputValue(), "feature/review");
+	await sheet.getByLabel("Base branch").fill("feature/review");
+	const publish = sheet.getByRole("button", { name: "Push and create PR" });
+	assert(await publish.isDisabled());
+	const title = sheet.getByLabel("Title", { exact: true });
+	await sheet.getByLabel("Base branch").fill("old-base");
+	await title.fill("Test the review workflow");
+	await sheet.getByLabel("Description").fill("Ready for review.");
+	await sheet.getByLabel("Create as draft").check();
+	await title.press("Enter");
+	assert.equal(await sheet.locator("form").evaluate(form => form.checkValidity()), true);
+	assert.equal(requests.filter(request => request.action === "create-pr").length, 0);
+	git("remote", "remove", "origin");
+	await publish.click();
+	await sheet.getByRole("alert").filter({ hasText: /base branch does not exist/ }).waitFor();
+	git("remote", "add", "origin", "https://github.com/example/repo.git");
+	const refreshed = page.waitForResponse(response => response.url().includes("/api/scm-review") && response.request().postDataJSON()?.action === "info");
+	await sheet.getByRole("button", { name: "Refresh" }).click();
+	await refreshed;
+	await title.waitFor();
+	assert.equal(await title.inputValue(), "Test the review workflow");
+	assert.equal(await sheet.getByLabel("Description").inputValue(), "Ready for review.");
+	assert.equal(await sheet.getByLabel("Base branch").inputValue(), "old-base");
+	assert(await sheet.getByLabel("Create as draft").isChecked());
+	await sheet.getByLabel("Base branch").fill("main");
+	assert.equal(published.length, 0);
+	git("remote", "remove", "origin");
+	await publish.click();
+	await sheet.getByRole("link", { name: "Open on GitHub" }).waitFor();
+	assert.equal(published.length, 1);
+	assert.equal(published[0].title, "Test the review workflow");
+	assert.deepEqual([published[0].push, published[0].draft, published[0].repository, published[0].base, published[0].body, published[0].head],
+		[true, true, "example/repo", "main", "Ready for review.", git("rev-parse", "HEAD")]);
+	await sheet.getByRole("button", { name: "Done" }).click();
+	const identity = requests[0];
+	for (const wrong of [{ conversationId: "stale" }, { cwd: root }]) {
+		const denied = await page.request.post(`http://127.0.0.1:${server.port}/api/scm-review`, { data: { ...identity, ...wrong } });
+		assert.equal(denied.status(), 409);
 	}
-	check(
-		"status lists hello.txt + newfile.txt",
-		fileRows.includes("hello.txt") && fileRows.includes("newfile.txt"),
-	);
-
-	// branch chip shows the current branch
-	const branchText = await page.locator(".scm-branch-current").textContent();
-	check("branch chip shows main", branchText?.includes("main"));
-
-	// -- per-file diff --------------------------------------------------------
-	await page.locator(".scm-file-path", { hasText: "hello.txt" }).click();
-	const diffText = await waitFor(
-		async () => {
-			const t = await page.locator(".scm-diff-body").textContent();
-			return t && t.includes("line three") ? t : null;
-		},
-		20000,
-		"file diff",
-	);
-	check("diff shows added line", diffText.includes("line three") && await page.locator('.scm-diff-body .changes-line.add code').filter({ hasText: 'line three' }).count() === 1);
-	const addLines = await page.locator(".scm-diff-body .changes-line.add").count();
-	check("diff renders + lines", addLines >= 1);
-	check("diff header shows file name", await page.locator(".scm-diff-header").textContent().then((s) => s?.includes("hello.txt")));
-
-	// untracked file click → bounded content preview
-	await page.locator(".scm-file-path", { hasText: "newfile.txt" }).click();
-	const untrackedText = await waitFor(
-		async () => {
-			const text = await page.locator(".scm-untracked-content").textContent();
-			return text?.includes("brand new") ? text : null;
-		},
-		10000,
-		"untracked content",
-	);
-	check("untracked file shows content", untrackedText.includes("brand new"));
-
-	// -- commit through the terminal bridge -----------------------------------
-	await page.locator(".scm-commit-input").fill("my first commit");
-	await page.click('.scm-header button.btn.primary');
-	await page.waitForSelector('.unified-nav [data-nav-id=terminal][aria-current="page"]', {
-		timeout: 5000,
-	});
-	check("view auto-switched to terminal", true);
-	await page.waitForSelector('.term-tab:has-text("git commit")', { timeout: 8000 });
-	check("terminal tab 'git commit' created", true);
-
-	// the commit must actually land (git add -A && git commit in the PTY)
-	await waitFor(() => {
-		try {
-			const log = execSync("git log -1 --format=%s", { cwd: repo }).toString().trim();
-			return log === "my first commit" ? log : null;
-		} catch {
-			return null;
-		}
-	}, 30000, "commit lands on disk");
-	check("commit landed with the right message", true);
-	// the commit ran through the terminal bridge — the tab shows the command
-	const tabTitle = await page.locator('.term-tab:has-text("git commit")').textContent();
-	check("commit tab shows the command", !!tabTitle);
-
-	// -- back to git view: auto-refresh → clean tree --------------------------
-	await openWorkbenchView(page, "git");
-	await waitFor(
-		async () => (await page.locator(".scm-empty").allTextContents()).some((s) => s.includes("干净") || s.includes("clean")),
-		25000,
-		"clean tree after commit",
-	);
-	check("status auto-refreshed to clean", true);
-	check("newfile.txt committed too (git add -A)", execSync("git status --porcelain", { cwd: repo }).toString().trim() === "");
-
-	// -- branch switching ------------------------------------------------------
-	execSync("git branch feature-x", { cwd: repo, stdio: "ignore" });
-	await page.click(".scm-title-row .panel-refresh");
-	await waitFor(
-		async () => (await page.locator(".scm-select option").allTextContents()).some((s) => s.includes("feature-x")),
-		20000,
-		"branch appears in select",
-	);
-	await page.selectOption(".scm-select", "feature-x");
-	await page.click('.scm-row button:has-text("切换")');
-	await waitFor(
-		async () => execSync("git rev-parse --abbrev-ref HEAD", { cwd: repo }).toString().trim() === "feature-x",
-		20000,
-		"branch switched on disk",
-	);
-	check("branch switched to feature-x", true);
-
-	// Successful switching stays in SCM and reports completion.
-	await page.waitForSelector('.scm-operation[role="status"]', { timeout: 8000 });
-	check("branch switch stays in SCM", await page.locator('.unified-nav [data-nav-id=git][aria-current="page"]').isVisible());
-
-	// switch back and verify the panel shows the new branch
-	await openWorkbenchView(page, "git");
-	await page.click(".scm-title-row .panel-refresh");
-	await waitFor(
-		async () => (await page.locator(".scm-branch-current").textContent())?.includes("feature-x"),
-		20000,
-		"panel shows switched branch",
-	);
-	check("panel branch updated to feature-x", true);
-
-	console.log(`\n${passed} checks passed`);
-	await browser.close();
-	ws.close();
-	try {
-		process.kill(-server.pid, "SIGKILL");
-	} catch {
-		/* gone */
-	}
-	process.exit(process.exitCode ?? 0);
+	await openWorkbenchView(page, "review");
+	await panel.waitFor({ state: "detached" });
+	assert.equal(await editor.inputValue(), "keep my draft");
+	assert.deepEqual(errors, []);
+	console.log("PASS Review: docked changes, staging, local commit, clean state, history, explicit draft PR, workspace binding, draft retained");
+} finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 }
-
-main().catch((err) => {
-	console.error("E2E FAILED:", err);
-	process.exit(1);
-});
