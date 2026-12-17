@@ -5,6 +5,8 @@ import {
 	createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
 	createMcpExtension, SessionManager, ModelRuntime, type AgentSession, type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
+import { PlanExtension } from "./extensions/plan.js";
+import { executionPrompt } from "./extensions/plan-state.js";
 import { ExtensionUI } from "./extension-ui.js";
 import { SessionEvents } from "./events.js";
 import { describeError, type PiEvent, type Selection, type WorkerAction, type WorkerBoot } from "./ipc.js";
@@ -28,6 +30,10 @@ function selected(models: ModelRuntime, value: Selection) {
 
 export class SessionRuntime {
 	private runtime!: AgentSessionRuntime;
+	private plan!: PlanExtension;
+	private switching?: { key: string; model: Selection; generation: string };
+	private approving = false;
+	private commit?: () => Promise<void>;
 	private events!: SessionEvents;
 	private ui?: ExtensionUI;
 	private guard!: ReturnType<typeof guardedSession>;
@@ -35,7 +41,11 @@ export class SessionRuntime {
 	private closing = false;
 	private changed = false;
 
-	constructor(private boot: WorkerBoot, private send: Send, private host: HostCall) {}
+	constructor(private boot: WorkerBoot, private output: Send, private host: HostCall) {}
+	private send: Send = event => {
+		// A candidate has no public identity until the index transaction commits.
+		if (!this.switching) this.output(event);
+	};
 
 	private conflict() {
 		if (this.changed) return;
@@ -57,7 +67,13 @@ export class SessionRuntime {
 		const manager = file ? SessionManager.open(file, dir) : SessionManager.create(cwd, dir, { id });
 		if (manager.getSessionId() !== id || (!file && fingerprint(manager.getSessionFile()!))) throw Error("Session identity changed");
 		this.runtime = await createAgentSessionRuntime(async ({ sessionManager, sessionStartEvent }) => {
+			const switchTo = this.switching;
+			if (switchTo) {
+				await this.host("plan.candidate", { key: switchTo.key, id: sessionManager.getSessionId(), file: sessionManager.getSessionFile() });
+			}
 			this.guard = guardedSession(sessionManager, () => this.conflict());
+			this.plan = new PlanExtension(switchTo?.generation ?? this.boot.runtimeId, () => this.events?.publish());
+			const selection = switchTo?.model ?? model;
 			const modelRuntime = await ModelRuntime.create({
 				modelsPath: piPath(join(agentDir, "models.json"), dataDir),
 				authPath: piPath(join(agentDir, "auth.json"), dataDir),
@@ -67,13 +83,23 @@ export class SessionRuntime {
 				cwd, agentDir, modelRuntime,
 				resourceLoaderOptions: {
 					// The SDK provides the factory. Only its CLI registers it automatically.
-					extensionFactories: [{ name: "mcp", factory: createMcpExtension(), builtin: true, replaceable: true }],
+					extensionFactories: [
+						{ name: "mcp", factory: createMcpExtension(), builtin: true, replaceable: true },
+						{ name: "harness-plan", factory: this.plan.factory },
+						pi => {
+							pi.on("before_provider_request", async (_, ctx) => {
+								if (!this.commit) return;
+								try { await this.commit(); }
+								catch { ctx.abort(); }
+							});
+						},
+					],
 				},
 			});
 			const result = await createAgentSessionFromServices({
 				services, sessionStartEvent, sessionManager: this.guard.manager,
-				model: model ? selected(modelRuntime, model) : undefined,
-				thinkingLevel: model?.thinkingLevel as Level | undefined,
+				model: selection ? selected(modelRuntime, selection) : undefined,
+				thinkingLevel: selection?.thinkingLevel as Level | undefined,
 			});
 			return { ...result, services, diagnostics: services.diagnostics };
 		}, { cwd, agentDir, sessionManager: manager });
@@ -85,7 +111,7 @@ export class SessionRuntime {
 
 	private async bind(session: AgentSession) {
 		this.changed = false;
-		this.events = new SessionEvents(session, this.guard, this.send);
+		this.events = new SessionEvents(session, this.guard, this.send, this.plan);
 		this.unwatch = watchSession(session.sessionFile!, () => {
 			if (this.guard.changed()) this.conflict();
 		});
@@ -127,12 +153,85 @@ export class SessionRuntime {
 	private async abort() {
 		const s = this.runtime?.session;
 		if (!s) return;
+		this.plan?.cancel();
 		this.ui?.dispose();
 		s.abortBash();
 		s.abortCompaction();
 		s.abortBranchSummary();
 		s.abortRetry();
 		await s.abort();
+	}
+
+	private async interact(request: Extract<WorkerAction, { kind: "plan" }>) {
+		const { generation, action, key, nextRuntimeId } = request;
+		if (this.approving || generation !== this.boot.runtimeId) throw Error("Expired plan request");
+		if (action.kind === "control") return this.plan.answer(action);
+		if (!this.events.idle) throw Error("Wait for the current turn to finish");
+		if (action.kind === "mode") {
+			if (action.mode !== "plan" || !["enter", "exit"].includes(action.action)) throw Error("Invalid planning mode");
+			this.plan.mode(action.action === "enter");
+			return;
+		}
+		if (action.kind !== "review") throw Error("Unknown plan action");
+		const draft = this.plan.inspect(action);
+		if (!key) {
+			const feedback = this.plan.edit(action);
+			if (feedback) await this.prompt({ kind: "prompt", text: feedback });
+			return;
+		}
+		if (!action.execution || !["execute", "compact", "keep"].includes(action.action)) throw Error("Invalid plan approval");
+		const s = this.runtime.session;
+		const model = selected(s.modelRuntime, action.execution);
+		const text = executionPrompt(draft);
+		this.approving = true;
+		try {
+			if (action.action === "compact") {
+				await this.events.admitting(() => s.compact());
+			}
+			if (this.guard.changed() || this.closing) throw Error("The plan changed before execution");
+			if (action.action !== "execute") {
+				await s.setModel(model);
+				thinking(s, action.execution.thinkingLevel);
+			} else if (!s.sessionFile || !nextRuntimeId) throw Error("Missing plan handoff target");
+			this.plan.approve(action);
+			if (action.action === "execute") {
+				this.switching = { key, generation: nextRuntimeId!, model: action.execution };
+				const result = await this.runtime.newSession({ parentSession: s.sessionFile });
+				if (result.cancelled) throw Error("New conversation cancelled");
+				thinking(this.runtime.session, action.execution.thinkingLevel);
+			}
+			await this.execute(key, text);
+		} finally { this.approving = false; }
+	}
+
+	/** The user message is not durable yet at message_end. This extension hook
+	 * waits for host verification and the index commit before the first HTTP
+	 * request. On failure the SDK must be aborted, not merely notified. */
+	private execute(key: string, text: string) {
+		const session = this.runtime.session;
+		return new Promise<void>((resolve, reject) => {
+			let committed = false;
+			this.commit = async () => {
+				try {
+					if (this.guard.changed() || this.closing) throw Error("The session changed before execution");
+					await this.host("plan.commit", { key, id: session.sessionId });
+					if (this.switching) {
+						this.boot = { ...this.boot, id: session.sessionId, file: session.sessionFile, runtimeId: this.switching.generation };
+						this.switching = undefined;
+					}
+					this.commit = undefined;
+					committed = true;
+					this.send({ type: "state", state: this.events.snapshot(true, true) });
+					resolve();
+				} catch (error) { reject(error); throw error; }
+			};
+			void this.events.admitting(() => session.prompt(text, { expandPromptTemplates: false })).then(() => {
+				if (!committed) reject(Error("Execution stopped before the first request"));
+			}, error => {
+				if (committed) this.send({ type: "error", message: describeError(error) });
+				else reject(error);
+			});
+		});
 	}
 
 	async action(action: WorkerAction): Promise<unknown> {
@@ -151,7 +250,14 @@ export class SessionRuntime {
 		if (this.guard.changed()) this.conflict();
 		if (action.kind === "checkFile") return this.changed;
 		if (this.changed) throw Error("Pi session changed externally. Reload or save a separate branch first.");
-		if (action.kind === "prompt") return this.prompt(action);
+		if (action.kind === "plan") return this.interact(action);
+		if (this.approving) throw Error("Plan handoff in progress");
+		if (this.plan.planning && action.kind === "bash") throw Error("Bash is blocked in read-only plan mode");
+		if (action.kind === "prompt") {
+			if (this.plan.reviewing || this.plan.asking) throw Error("Finish the current question or review");
+			if (this.plan.planning && /^\s*\/(?!plan(?:-review)?(?:\s|$))/.test(action.text)) throw Error("Command unavailable in read-only plan mode");
+			return this.prompt(action);
+		}
 		if (!this.events.idle) throw Error("Pi session is busy");
 		return this.events.admitting(async () => {
 			switch (action.kind) {

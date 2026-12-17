@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FiCheck, FiChevronDown, FiChevronUp, FiClipboard, FiCpu, FiEdit3, FiList, FiMessageSquare, FiSave, FiX } from "react-icons/fi";
-import type { OmpInteraction, OmpPlanChoice, OmpPlanReview } from "../types";
+import type { ExecutionModel, OmpInteraction, OmpPlanChoice, OmpPlanReview } from "../types";
 import { useT } from "../i18n";
 import { Dropdown } from "./Dropdown";
 import { Markdown, ReplyDocument } from "./Markdown";
@@ -155,7 +155,16 @@ function PlanContext({ options, choice, choose, busy }: {
 export function OmpPlanCard(props: OmpControlsProps & { review: OmpPlanReview }) {
 	const { review } = props;
 	const t = useT();
-	const { act, error, busy } = useInteraction(props);
+	const { act, error, busy: sending } = useInteraction(props);
+	const busy = sending || !!props.session?.cold;
+	const [selectedModel, setModel] = useState<ExecutionModel>();
+	const models = (review.models ?? []).flatMap(model => model.levels.map(thinkingLevel => ({
+		label: model.provider + "/" + model.modelId + " · " + thinkingLevel,
+		value: { provider: model.provider, modelId: model.modelId, thinkingLevel },
+	})));
+	const execution = selectedModel ?? review.execution;
+	const selected = models.findIndex(m => m.value.provider === execution?.provider && m.value.modelId === execution.modelId
+		&& m.value.thinkingLevel === execution.thinkingLevel);
 	const [draft, setDraft] = useState<{ revision: number; text: string }>();
 	const [feedback, setFeedback] = useState("");
 	const [selection, setSelection] = useState<Selection>();
@@ -181,16 +190,17 @@ export function OmpPlanCard(props: OmpControlsProps & { review: OmpPlanReview })
 	const apply = () => {
 		if (selection) send("comment", { ...selection, text: feedback.trim() }, () => { setFeedback(""); setSelection(undefined); });
 		else if (changes) send("refine", feedback.trim() ? { text: feedback.trim() } : undefined);
-		else if (approve) send(approve.id, { role: review.selectedTier });
+		else if (approve && execution && selected >= 0) send(approve.id, { execution });
 	};
 	const actionLabel = selection ? t("ompAddComment") : changes ? t("ompRequestChanges") : t("ompApprove");
-	const tiers = review.tiers.map(tier => ({ label: tier.role + " · " + tier.model, current: tier.role === review.selectedTier }));
 	return <section className="omp-native-card omp-plan-card" aria-label={t("ompReviewPlan")}>
 		<header>
 			<div className="omp-native-head">
 				<FiClipboard aria-hidden="true" />
 				<h3>{review.title || t("ompReviewPlan")}</h3>
-				{!draft && <>
+				{props.session?.cold && <button className="btn" type="button" disabled={sending}
+						onClick={() => act({ kind: "mode", mode: "plan", action: "enter" })}>{t("resumePlan")}</button>}
+				{!draft && !props.session?.cold && <>
 					{review.editable && <button type="button" disabled={busy} className="icon-btn" aria-label={t("ompEditPlan")} title={t("ompEditPlan")}
 						onClick={() => { setDraft({ revision: review.revision, text: review.text }); setSelection(undefined); }}><FiEdit3 aria-hidden="true" /></button>}
 					<button type="button" disabled={busy} className="icon-btn" aria-label={t("ompSavePlan")} title={t("ompSavePlan")}
@@ -242,12 +252,12 @@ export function OmpPlanCard(props: OmpControlsProps & { review: OmpPlanReview })
 				<div className="omp-native-actions">
 					{!changes && !selection && <>
 						<PlanContext options={approval} choice={approve?.id} choose={setChoice} busy={busy} />
-						{tiers.length > 1 && <PlanPicker label={t("ompExecutionModel")} icon={<FiCpu aria-hidden="true" />} up disabled={busy}
-							value={tiers.find(tier => tier.current)?.label ?? t("ompExecutionModel")} items={tiers} select={i => {
-								if (!tiers[i].current) send("tier", { role: review.tiers[i].role });
-							}} />}
+						{models.length > 0 && <PlanPicker label={t("ompExecutionModel")} icon={<FiCpu aria-hidden="true" />} up disabled={busy}
+							value={models[selected]?.label ?? t("ompExecutionModel")}
+							items={models.map(({ label }, i) => ({ label, current: i === selected }))}
+							select={i => setModel(models[i].value)} />}
 					</>}
-					<button className="btn primary omp-plan-submit" type="button" disabled={busy || (selection ? !feedback.trim() : !changes && !approve)}
+					<button className="btn primary omp-plan-submit" type="button" disabled={busy || (selection ? !feedback.trim() : !changes && (!approve || selected < 0))}
 						onClick={apply}>{changes || selection ? <FiMessageSquare aria-hidden="true" /> : <FiCheck aria-hidden="true" />}{actionLabel}</button>
 				</div>
 			</footer>

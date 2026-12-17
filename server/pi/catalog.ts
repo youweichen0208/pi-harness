@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { PlanJournal } from "./plan-journal.js";
 import { DatabaseSync } from "node:sqlite";
 import { officialDirectory, readSession, sameWorkspace, validSessionId } from "./session-file.js";
 
@@ -34,6 +35,7 @@ function fromRow(row: Record<string, unknown>): ChatIdentity {
  * contents and model choices. The index and any handoff share one database. */
 export class ConversationIndex {
 	readonly db: DatabaseSync;
+	readonly plans: PlanJournal;
 	constructor(dir: string) {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		this.db = new DatabaseSync(join(dir, "workbench.sqlite"), { allowExtension: false, timeout: 2000 });
@@ -48,6 +50,7 @@ export class ConversationIndex {
 				owner TEXT NOT NULL, cwd TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (owner, cwd)
 			);
 		`);
+		this.plans = new PlanJournal(this, dir);
 	}
 	noteLegacy(owner: string) {
 		return this.db.prepare("INSERT OR IGNORE INTO legacy_notice(owner) VALUES (?)").run(owner).changes === 1;
@@ -87,6 +90,7 @@ export class ConversationIndex {
 		const dir = officialDirectory(cwd);
 		if (!existsSync(dir)) return [];
 		const foreign = this.db.prepare("SELECT 1 FROM conversations WHERE id=? AND owner<>? LIMIT 1");
+		const pending = this.db.prepare("SELECT 1 FROM plan_handoff_intents WHERE new_id=? AND phase='candidate'");
 		const result: ChatIdentity[] = [];
 		for (const file of readdirSync(dir, { withFileTypes: true })) {
 			if (!file.isFile() || !file.name.endsWith(".jsonl")) continue;
@@ -94,7 +98,7 @@ export class ConversationIndex {
 			try {
 				const session = readSession(path, cwd, undefined, dir);
 				const { id, timestamp } = session.getHeader()!;
-				if (foreign.get(id, owner)) continue;
+				if (pending.get(id) || foreign.get(id, owner)) continue;
 				const messages = session.getBranch().filter(e => e.type === "message" && e.message.role !== "system");
 				const first = messages.find(e => e.type === "message" && e.message.role === "user");
 				const content = first?.type === "message" && first.message.role === "user" ? first.message.content : undefined;

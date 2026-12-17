@@ -1,0 +1,109 @@
+import { randomUUID } from "node:crypto";
+import type { SessionEntry } from "@earendil-works/pi-coding-agent";
+import type { OmpInteraction, OmpPlanReview, OmpInteractiveState } from "../../protocol.js";
+
+export const planEntry = "harness:plan";
+export const planTools = ["read", "grep", "find", "ls", "submit_plan", "ask"] as const;
+export const canPlan = (name: string) => planTools.some(tool => name === tool);
+export type ReviewAction = Extract<OmpInteraction, { kind: "review" }>;
+export type PlanDraft = Pick<OmpPlanReview, "id" | "revision" | "title" | "text" | "comments">;
+export type PlanRecord = { mode: "normal" | "planning" | "review" | "approved"; draft?: PlanDraft };
+export const initialPlan = (): PlanRecord => ({ mode: "normal" });
+export const isPlanning = (state: PlanRecord) => state.mode === "planning" || state.mode === "review";
+export const executionPrompt = (draft: PlanDraft) => "Implement the approved plan below.\n\n" + draft.text;
+
+function required(value: unknown, max = 256000): string {
+	if (typeof value !== "string" || !value.trim() || value.length > max) throw Error("Missing or invalid plan text");
+	return value;
+}
+
+export function fromPlanBranch(branch: readonly SessionEntry[]): PlanRecord {
+	const entry = branch.findLast(e => e.type === "custom" && e.customType === planEntry);
+	if (!entry || entry.type !== "custom") return initialPlan();
+	const { mode, draft } = entry.data as PlanRecord;
+	if (!["normal", "planning", "review", "approved"].includes(mode) || mode === "review" && !draft) throw Error("Invalid stored planning mode");
+	if (draft) {
+		required(draft.id, 200);
+		required(draft.title, 250);
+		required(draft.text);
+		if (!Number.isSafeInteger(draft.revision) || draft.revision < 1 || !Array.isArray(draft.comments) || draft.comments.length > 100) {
+			throw Error("Invalid stored plan");
+		}
+		for (const c of draft.comments) {
+			required(c.id, 200);
+			required(c.note, 16000);
+			required(c.quote);
+			if (!Number.isSafeInteger(c.at) || !draft.text.startsWith(c.quote, c.at)) throw Error("Invalid stored plan comment");
+		}
+	}
+	return { mode, draft };
+}
+
+export function planView(state: PlanRecord, generation: string): OmpInteractiveState | undefined {
+	if (!isPlanning(state)) return;
+	const draft = state.draft;
+	return {
+		generation, phase: "ready", modes: { plan: "active" }, cold: !generation,
+		review: state.mode === "review" && draft ? {
+			...draft, editable: true, commentable: true, tiers: [],
+			options: (["execute", "compact", "keep"] as const).map(id => ({ id, label: id, disabled: false })),
+		} : undefined,
+	};
+}
+
+export function submitPlan(state: PlanRecord, text: string, title?: string): PlanRecord {
+	if (state.mode !== "planning") throw Error("Enter plan mode before submitting a plan");
+	const draft = state.draft;
+	return { mode: "review", draft: {
+		id: draft?.id ?? randomUUID(), revision: (draft?.revision ?? 0) + 1,
+		title: required(title?.trim() || text.split("\n")[0].replace(/^#+\s*/, "").trim().slice(0, 150) || "Plan", 250),
+		text: required(text), comments: [],
+	} };
+}
+
+export function reviewDraft(state: PlanRecord, action: ReviewAction) {
+	const draft = state.draft;
+	if (!draft || state.mode !== "review" || draft.id !== action.reviewId || draft.revision !== action.revision) {
+		throw Error("This plan revision is no longer open");
+	}
+	return draft;
+}
+
+export function updateReview(state: PlanRecord, action: ReviewAction): { state: PlanRecord; prompt?: string } {
+	const previous = reviewDraft(state, action);
+	const draft = { ...previous, revision: previous.revision + 1 };
+	switch (action.action) {
+		case "edit": {
+			draft.text = required(action.text);
+			draft.comments = draft.comments.map(c => {
+				if (draft.text.startsWith(c.quote, c.at)) return c;
+				const at = draft.text.indexOf(c.quote);
+				if (at < 0 || at !== draft.text.lastIndexOf(c.quote)) throw Error("Remove comments on changed passages before editing");
+				return { ...c, at };
+			});
+			break;
+		}
+		case "comment": {
+			const quote = required(action.quote), at = action.at;
+			if (typeof at !== "number" || !Number.isSafeInteger(at) || at < 0 || !draft.text.startsWith(quote, at)) throw Error("Plan selection has changed");
+			if (draft.comments.length >= 100) throw Error("Too many plan comments");
+			draft.comments = [...draft.comments, { id: randomUUID(), quote, at, note: required(action.text, 16000) }];
+			break;
+		}
+		case "uncomment":
+			draft.comments = previous.comments.filter(c => c.id !== action.commentId);
+			if (draft.comments.length === previous.comments.length) throw Error("Unknown comment");
+			break;
+		case "save": return { state };
+		case "cancel": return { state: { mode: "planning", draft } };
+		case "refine": {
+			const notes = draft.comments.map(c => JSON.stringify({ quote: c.quote, comment: c.note }));
+			if (action.text) notes.push(required(action.text, 16000));
+			if (!notes.length) throw Error("Missing feedback");
+			return { state: { mode: "planning", draft },
+				prompt: "Revise the following plan and submit it again.\n\n" + draft.text + "\n\nFeedback\n" + notes.join("\n") };
+		}
+		default: throw Error("Invalid plan operation");
+	}
+	return { state: { mode: "review", draft } };
+}

@@ -29,6 +29,7 @@ import type { ClientMessage, ServerMessage, UiState } from "../protocol.js";
 import { projectRootKey, TerminalRegistry } from "../terminal-registry.js";
 import { loadCommands, saveCommandsFile } from "../terminals.js";
 import { composePiPrompt, resolvePiAttachments } from "./attachments.js";
+import { transcript } from "./presentation.js";
 import { PiChat } from "./chat.js";
 import { ProviderAuthService } from "./provider-auth.js";
 import type { WikiService } from "../wiki-service.js";
@@ -62,7 +63,7 @@ export class PiWorkbench {
 	private staleCatalogs = new WeakSet<PiChat>();
 	onSharedModelsSaved?: () => void;
 	private revision = 0;
-	private base?: { id: string; rev: number; count: number; first?: UiState["messages"][number]; hadError: boolean };
+	private base?: { plan: boolean; id: string; rev: number; count: number; first?: UiState["messages"][number]; hadError: boolean };
 	private timer?: ReturnType<typeof setTimeout>;
 	private index: ConversationIndex;
 	private auth?: ProviderAuthService;
@@ -84,6 +85,7 @@ export class PiWorkbench {
 
 		const dir = piPath(join(store.dataDir, "pi"), store.dataDir);
 		this.index = new ConversationIndex(dir);
+		this.index.plans.recover(clientId);
 		this.downloads = new PiDownloads(join(dir, "exports"));
 		for (const item of this.index.list(clientId)) {
 			if (item.activeRun) {
@@ -134,15 +136,25 @@ export class PiWorkbench {
 	}
 	private chat(identity: ChatIdentity) {
 		const previous = this.chats.get(identity.id); if (previous) return previous;
-		const chat = new PiChat(identity, this.store.dataDir, msg => this.emit(msg), (save, checkpoint) => {
+		const chat: PiChat = new PiChat(identity, this.store.dataDir, msg => this.emit(msg), (save, checkpoint) => {
 			if (this.disposed) return;
-			if (save) { identity.updated = Date.now(); this.index.save(identity); }
-			if (checkpoint && this.active?.identity.id === identity.id) {
+			if (save) { chat.identity.updated = Date.now(); this.index.save(chat.identity); }
+			if (checkpoint && this.active === chat) {
 				clearTimeout(this.timer);
 				this.timer = undefined;
 				this.flushSnapshot();
 			} else this.timer ??= setTimeout(() => { this.timer = undefined; this.flushSnapshot(); }, 60);
-		}, () => this.active?.identity.id === identity.id);
+		}, () => this.active === chat, {
+			journal: this.index.plans,
+			replace: (previous, next) => {
+				this.identities.set(previous.id, previous);
+				this.identities.set(next.id, next);
+				this.chats.delete(previous.id);
+				this.chats.set(next.id, chat);
+				this.catalogs();
+				this.flushSnapshot(true);
+			},
+		});
 		this.chats.set(identity.id, chat);
 		return chat;
 	}
@@ -190,7 +202,7 @@ export class PiWorkbench {
 		const closing = this.retiring.get(sessionId);
 		if (closing) { await closing; return true; }
 		const chat = this.chats.get(sessionId);
-		if (!chat || chat.running) return false;
+		if (!chat || chat.busy) return false;
 		await this.retire(chat);
 		return true;
 	}
@@ -244,6 +256,7 @@ export class PiWorkbench {
 		const state = this.store.get(this.clientId);
 		const groups = new Map<string, { path: string; lastUsed: number; firstAdded: number; conversationCount: number }>();
 		for (const item of this.identities.values()) {
+			if (item.foldedUnder) continue;
 			const group = groups.get(item.cwd) ?? { path: item.cwd, lastUsed: 0, firstAdded: item.created, conversationCount: 0 };
 			group.lastUsed = Math.max(group.lastUsed, item.updated); group.firstAdded = Math.min(group.firstAdded, item.created); group.conversationCount++;
 			groups.set(item.cwd, group);
@@ -255,6 +268,7 @@ export class PiWorkbench {
 		const rows = new Map<string, ChatIdentity>();
 		this.discovered.clear();
 		if (!this.wikiWindow) for (const entry of this.index.discover(this.clientId, this.cwd)) {
+			if (this.identities.get(entry.id)?.foldedUnder) continue;
 			if (!this.identities.has(entry.id)) this.discovered.set(entry.id, entry);
 			rows.set(entry.id, entry);
 		}
@@ -285,15 +299,16 @@ export class PiWorkbench {
 		if (this.disposed) return;
 		if (this.dirty) this.save();
 		const state = this.active.state;
+		state.planParent = this.active.identity.planParent;
 		const { messages, ...light } = state;
 		const rev = ++this.revision;
 		const before = this.base;
 		// An omitted optional field survives a delta merge. Clear a previous
 		// provider error with a full frame before streaming the next answer.
-		if (!force && before?.id === this.conversationId && !(before.hadError && !state.errorMessage) && before.first === messages[0] && before.count <= messages.length)
+		if (!force && before?.id === this.conversationId && before.plan === !!state.plan && !(before.hadError && !state.errorMessage) && before.first === messages[0] && before.count <= messages.length)
 			this.emit({ type: "snapshot_delta", conversationId: this.conversationId, rev, baseRev: before.rev, appended: messages.slice(before.count), state: { ...light, rev, version: rev } });
 		else this.emit({ type: "snapshot", state: { ...state, rev, version: rev, messages: [...messages] } });
-		this.base = { id: this.conversationId, rev, count: messages.length, first: messages[0], hadError: !!state.errorMessage };
+		this.base = { plan: !!state.plan, id: this.conversationId, rev, count: messages.length, first: messages[0], hadError: !!state.errorMessage };
 		this.emit({ type: "conversations", activeId: this.conversationId, conversations: [...this.chats.values()].filter(c => c.identity.cwd === this.cwd).map(c => ({
 			id: c.identity.id, cwd: c.identity.cwd, title: c.identity.title ?? "新对话", createdAt: c.identity.created, messageCount: c.identity.count, isStreaming: c.state.isStreaming, sessionFile: c.identity.file,
 		})) });
@@ -304,7 +319,7 @@ export class PiWorkbench {
 		for (const item of manager?.replay() ?? []) this.emit({ type: "terminal_output", workspaceId: key, ...item, reset: true });
 	}
 	private async select(identity: ChatIdentity, openInBackground = false) {
-		if (this.paused() || this.navigating) throw Error("Conversation navigation unavailable");
+		if (this.paused() || this.navigating || this.active.plans.busy || identity.foldedUnder) throw Error("Conversation navigation unavailable");
 		this.navigating = true;
 		this.switchingDir = identity.cwd !== this.active.identity.cwd;
 		try {
@@ -369,6 +384,7 @@ export class PiWorkbench {
 			await chat.open();
 			check();
 			if (this.active !== chat || this.paused() || this.navigating || chat.state.runtime?.tui) throw Error("Conversation changed");
+			if (chat.plans.busy) throw Error("Plan handoff in progress");
 			if (chat.state.runtime?.bashRunning) throw Error("A Bash command is still running");
 			const { input, command, action, template, retain, args } = routeInput(chat, msg.text);
 			const pending = retain ? undefined : msg.attachments;
@@ -438,6 +454,39 @@ export class PiWorkbench {
 			if ((msg.type === "set_model" || msg.type === "set_thinking" || msg.type === "set_cache_warming" || msg.type === "get_cache_warming")
 				&& (this.navigating || msg.conversationId !== undefined && msg.conversationId !== this.conversationId)) throw Error("Conversation changed");
 			switch (msg.type) {
+				case "omp_interaction": {
+					const result = { type: "omp_interaction_result" as const, requestId: msg.requestId, conversationId: msg.conversationId };
+					const reply = source ?? ((response: ServerMessage) => this.emit(response));
+					try {
+						if (!msg.requestId || this.paused() || this.navigating || msg.conversationId !== this.conversationId) throw Error("Conversation changed");
+						await chat.plans.interact(msg);
+						this.flushSnapshot(true);
+						reply({ ...result, ok: true });
+					} catch (error) {
+						this.flushSnapshot(true);
+						reply({ ...result, ok: false, error: describeError(error) });
+					}
+					return;
+				}
+				case "plan_history": {
+					const result = { type: "plan_history_result" as const, requestId: msg.requestId, conversationId: msg.conversationId };
+					const reply = source ?? ((response: ServerMessage) => this.emit(response));
+					try {
+						if (msg.conversationId !== this.conversationId || this.navigating) throw Error("Conversation changed");
+						const histories: UiState["messages"][] = [];
+						let current = chat.identity;
+						const seen = new Set([current.id]);
+						while (current.planParent) {
+							const old = this.identities.get(current.planParent);
+							if (!old?.file || old.foldedUnder !== current.id || seen.has(old.id) || old.cwd !== chat.identity.cwd) throw Error("Invalid plan history");
+							histories.unshift(transcript(readSession(old.file, old.cwd, old.id)));
+							seen.add(old.id);
+							current = old;
+						}
+						reply({ ...result, messages: histories.flat() });
+					} catch (error) { reply({ ...result, error: describeError(error) }); }
+					return;
+				}
 				case "dialog_response": if (msg.conversationId === chat.identity.id) await chat.answer(msg.id, msg.value); return;
 				case "prompt": await this.prompt(msg); return;
 				case "query_prompt_receipt": this.emit(promptReceiptsFor(join(this.store.dataDir, "pi")).query(this.clientId, msg.requestId)); return;

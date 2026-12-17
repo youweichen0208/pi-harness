@@ -20,6 +20,7 @@ export class WorkerCapacityError extends Error {
 export interface WorkerLease {
 	readonly closing: boolean;
 	setBusy(value: boolean): void;
+	rebind(sessionId: string): void;
 	release(): void;
 }
 
@@ -80,6 +81,7 @@ export class WorkerPool {
 		}
 		return {
 			get closing() { return slot.closing; },
+			rebind: sessionId => { slot.owner = { ...slot.owner, sessionId }; },
 			setBusy: value => {
 				if (slot.closing) return;
 				clearTimeout(slot.timer);

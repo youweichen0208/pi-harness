@@ -1,3 +1,4 @@
+import { PlanHistory } from "./PlanHistory";
 import { OmpInteractive } from "./OmpInteractive";
 import { ChatDisclosure, ChatFollowing, SearchReveal } from "./ChatDisclosure";
 import { TurnLinks, useReviewTurns } from "../changes-context";
@@ -186,6 +187,7 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 		<ChatDisclosure.Provider value={choices}><SearchReveal.Provider value={reveal}><ChatFollowing.Provider value={following}>
 		<div className="messages-wrap">
 			<div className="messages normal-chat-tools" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
+				{state.planParent && <PlanHistory key={state.conversationId} connected={connected} conversationId={state.conversationId} />}
 				{timeline.length === 0 && !state.streamingMessage && !state.plan && <ChatWelcome key={welcomeKey} />}
 				{visibleTimeline.map((item) => {
 					if (item.kind === "reload") return <ReloadEvent key={`reload-${item.event.requestId}`} event={item.event} />;

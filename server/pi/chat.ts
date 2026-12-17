@@ -7,6 +7,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { projectRootKey } from "../terminal-registry.js";
 import type { ModelAccount, OmpActivity, ServerMessage, SlashCommandInfo, UiMessage, UiState } from "../protocol.js";
 import type { ChatIdentity } from "./catalog.js";
+import { PlanHost, type PlanBindings } from "./plan-host.js";
 import { RequestRejected } from "./connection.js";
 import { describeError, type PiEvent, type WorkerAction, type WorkerState } from "./ipc.js";
 import { ManagedSession } from "./managed-session.js";
@@ -26,6 +27,23 @@ const builtins: SlashCommandInfo[] = ["tree", "fork", "compact", "export", "relo
 
 export class PiChat {
 	readonly state: UiState;
+	readonly plans: PlanHost;
+	get selected() { return this.active() && !this.closed; }
+
+	replaceSession(next: ChatIdentity, runtimeId: string) {
+		this.epoch++;
+		this.identity = next;
+		this.dialogs.clear();
+		this.surfaces.clear();
+		this.stamp = undefined;
+		Object.assign(this.state, { conversationId: next.id, sessionId: next.id, sessionFile: next.file, messages: [],
+			plan: undefined, activity: initialActivity(), tree: undefined, errorMessage: undefined, activeTools: [], isStreaming: true });
+		Object.assign(this.state.runtime!, { runtimeId, interrupted: false });
+	}
+
+	private pin() {
+		this.worker?.pin(this.conflict || !!this.dialogs.size || !!this.state.plan?.review || !!this.state.plan?.panel);
+	}
 	models: Awaited<ReturnType<typeof loadModels>>["models"] = [];
 	accounts: ModelAccount[] = [];
 	commands = builtins;
@@ -63,12 +81,13 @@ export class PiChat {
 			this.dialogs.clear();
 			this.surfaces.clear();
 		} else if (frame.type !== "notice" && frame.type !== "extension_editor") this.surfaces.set(frame.type, frame);
-		this.worker?.pin(this.conflict || !!this.dialogs.size);
+		this.pin();
 		if (this.active() || frame.type === "notice") this.emit(frame);
 	}
 
-	constructor(readonly identity: ChatIdentity, private dataDir: string, private emit: Emit,
-		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean) {
+	constructor(public identity: ChatIdentity, private dataDir: string, private emit: Emit,
+		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, plans: PlanBindings) {
+		this.plans = new PlanHost(this, () => this.worker, plans);
 		const { id, cwd, owner } = identity;
 		this.state = {
 			clientId: owner, cwd, workspaceId: projectRootKey(cwd) ?? cwd, conversationId: id, sessionId: id,
@@ -82,7 +101,7 @@ export class PiChat {
 	}
 
 	get running() { return this.admissions > 0 || this.state.isStreaming; }
-	get busy() { return this.running || !!this.opening || this.conflict || this.dialogs.size > 0; }
+	get busy() { return this.running || this.plans.busy || !!this.state.plan?.review && !!this.worker || !!this.opening || this.conflict || this.dialogs.size > 0; }
 	get initializing() { return this.opening ?? this.viewing; }
 	get isOpen() { return !!this.worker?.available; }
 	get reusableBlank() { return !this.identity.wiki && !this.busy && !this.identity.count && !this.identity.file; }
@@ -154,6 +173,7 @@ export class PiChat {
 		this.display(transcript(source));
 		this.topology(source);
 		await this.refreshModels();
+		this.plans.cold();
 		if (this.closed || this.worker) return;
 		Object.assign(this.state.runtime!, { ready: true, readOnly: true, runtimeId: undefined });
 		this.stamp = stamp;
@@ -198,12 +218,12 @@ export class PiChat {
 		const { id, cwd, file, owner, model } = this.identity;
 		const { session, state } = await ManagedSession.open({
 			id, cwd, file, clientId: owner, dataDir: this.dataDir, entry: this.identity.wiki ? "wiki" : "chat",
-			model: file ? undefined : model,
+			model: file ? undefined : model, operations: this.identity.wiki ? undefined : this.plans.operations,
 			onEvent: event => this.event(event), onExit: error => this.exited(error),
 		});
 		if (this.closed) { await session.close(); throw Error("Conversation closed"); }
 		this.worker = session;
-		session.pin(this.conflict || !!this.dialogs.size);
+		this.pin();
 		Object.assign(this.state.runtime!, { runtimeId: session.runtimeId, ready: true, readOnly: false, startupMs: Math.round(performance.now() - started) });
 		this.sync(state);
 	}
@@ -221,6 +241,7 @@ export class PiChat {
 		const runtime = this.state.runtime!;
 		runtime.runtimeId = undefined;
 		runtime.readOnly = true;
+		try { this.plans.cold(); } catch { this.state.plan = undefined; }
 		runtime.bashRunning = false;
 		this.state.activeTools = [];
 		this.state.queue = { steering: [], followUp: [] };
@@ -292,6 +313,8 @@ export class PiChat {
 		identity.activeRun = !data.idle;
 		for (const key of ["isStreaming", "model", "stats", "thinkingLevel", "availableThinkingLevels", "tools", "runSettings",
 			"queue", "streamingMessage", "activeTools"] as const) Object.assign(state, { [key]: data[key] });
+		this.plans.view(data.plan);
+		this.pin();
 		Object.assign(state.runtime!, { bashRunning: data.bashRunning, needsModel: !data.model });
 		Object.assign(state.activity!, { compacting: data.isCompacting, retrying: data.isRetrying });
 		if (data.messages) {

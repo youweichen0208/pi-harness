@@ -16,7 +16,7 @@ export interface WorkerBoot {
 	expected?: FileFingerprint;
 	model?: Selection;
 }
-export interface WorkerState extends Pick<UiState, "isStreaming" | "stats" | "model" | "thinkingLevel" | "availableThinkingLevels" |
+export interface WorkerState extends Pick<UiState, "plan" | "isStreaming" | "stats" | "model" | "thinkingLevel" | "availableThinkingLevels" |
 	"runSettings" | "tools" | "queue" | "activeTools" | "streamingMessage"> {
 	sessionId: string;
 	file: string;
@@ -35,6 +35,7 @@ export type WorkerAction =
 	| { kind: "state" | "systemPrompt" | "cycleModel" | "cycleThinking" | "close" | "abort" | "clearQueue" | "reload" | "checkFile" }
 	| { kind: "prompt"; text: string; images?: ImageContent[]; mode?: "steer" | "followUp" }
 	| { kind: "bash"; command: string; excludeFromContext: boolean }
+	| { kind: "plan"; generation: string; action: import("../protocol.js").OmpInteraction; key?: string; nextRuntimeId?: string }
 	| { kind: "name"; name: string }
 	| { kind: "model"; model: Selection }
 	| { kind: "thinking"; level: string }

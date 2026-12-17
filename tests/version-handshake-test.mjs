@@ -19,6 +19,7 @@ try {
 	const health = await (await fetch(origin + "/api/health")).json();
 	assert.equal(health.piVersion, "1.10.0");
 	assert.equal(health.ompVersion, undefined);
+	assert(!existsSync(join(data, "pi", "workbench.sqlite")), "cold start without a journal must not create an index");
 	for (const path of ["/", "/index.html", "/workspace"]) {
 		const response = await fetch(origin + path);
 		assert.equal(response.status, 200);

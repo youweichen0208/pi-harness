@@ -3,7 +3,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { WorkerConnection } from "./connection.js";
-import type { EntryType, HostIdentity, HostOperation } from "./identity.js";
+import { RebindHost, type EntryType, type HostIdentity, type HostOperation } from "./identity.js";
 import type { PiEvent, Selection, WorkerAction, WorkerState } from "./ipc.js";
 import { acquireSessionOwnership } from "./ownership.js";
 import { WorkerPool, type WorkerLease } from "./pool.js";
@@ -33,7 +33,28 @@ export class ManagedSession {
 	private calls = 0;
 	private idle = false;
 	private pinned = false;
-	readonly runtimeId = randomUUID();
+	private generation: string = randomUUID();
+	private candidate?: { id: string; lock: ReturnType<typeof acquireSessionOwnership> };
+	get runtimeId() { return this.generation; }
+
+	lockCandidate(id: string) {
+		if (!this.available || !this.pid || this.candidate) throw Error("Invalid Pi session transition");
+		const lock = acquireSessionOwnership(join(this.options.dataDir, "pi"), id);
+		try { lock.bind(this.pid); }
+		catch (error) { lock.release(); throw error; }
+		this.candidate = { id, lock };
+	}
+
+	transfer(id: string, runtimeId: string, model?: Selection) {
+		if (!this.candidate || this.candidate.id !== id || !this.available) throw Error("Pi ownership changed");
+		const previous = this.lock;
+		this.lock = this.candidate.lock;
+		this.candidate = undefined;
+		this.generation = runtimeId;
+		this.lease?.rebind(id);
+		previous?.release();
+		return new RebindHost(id, runtimeId, model);
+	}
 
 	private constructor(private options: ManagedOptions) {}
 
@@ -108,6 +129,10 @@ export class ManagedSession {
 		if (action.kind === "prompt") this.idle = false;
 		try {
 			const result = await this.child.request<T>(action);
+			// An idle snapshot emitted during extension initialization can
+			// arrive between dispatch and preflight. A later "started" or
+			// "queued" receipt is authoritative until the next worker state.
+			if (action.kind === "prompt" && result !== "handled") this.idle = false;
 			if (action.kind === "state") this.idle = (result as WorkerState).idle;
 			return result;
 		} catch (error) {
@@ -119,7 +144,10 @@ export class ManagedSession {
 	private release(error?: Error) {
 		if (this.spent) return;
 		this.spent = true;
-		try { this.lock?.release(); }
+		try {
+			try { this.lock?.release(); }
+			finally { this.candidate?.lock.release(); }
+		}
 		finally {
 			this.lease?.release();
 			if (this.child) this.options.onExit(error);

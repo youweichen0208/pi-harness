@@ -1,5 +1,7 @@
 import { VERSION as piVersion } from "@earendil-works/pi-coding-agent";
 import { closeModels, type ChatModelSource } from "./pi/models.js";
+import { ConversationIndex } from "./pi/catalog.js";
+import { piPath } from "./pi/session-file.js";
 import { PiWorkbench } from "./pi/workbench.js";
 import { ClientStateStore } from "./client-state.js";
 import { clientIdleMsFromEnv } from "./client-eviction.js";
@@ -513,6 +515,10 @@ function takeWikiModel(clientId: string) {
 // Only reconnects for the same client need to wait for that shutdown.
 const closingClients = new Map<string, Promise<void>>();
 let shuttingDown = false;
+if (existsSync(join(DATA_DIR, "pi", "workbench.sqlite"))) {
+	const index = new ConversationIndex(piPath(join(DATA_DIR, "pi"), DATA_DIR));
+	try { index.plans.recover(); } finally { index.close(); }
+}
 const clientPreferences = new ClientStateStore(join(DATA_DIR, "client-state.json"));
 const clientIdleMs = clientIdleMsFromEnv(process.env.PI_WEB_CLIENT_IDLE_MINUTES);
 const clientReaper = setInterval(() => {

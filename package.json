@@ -87,7 +87,7 @@
     "test:omp-live": "node tests/omp-live-workbench-test.mjs",
     "test:omp-web-live": "node tests/omp-web-live-test.mjs",
     "test:pi-contract": "node --test tests/pi-contract-test.mjs",
-    "test:pi-browser": "node tests/pi-version-browser-test.mjs && node tests/model-config-ui-test.mjs && node tests/model-protocol-browser-test.mjs && node tests/wiki-history-browser-test.mjs && node tests/wiki-links-browser-test.mjs && node tests/thinking-layout-stability-test.mjs && node tests/current-file-protocol-test.mjs --browser && node tests/extension-ui-test.mjs --browser && node tests/project-new-chat-test.mjs && node tests/project-switch-test.mjs && node tests/long-history-browser-test.mjs"
+    "test:pi-browser": "node tests/pi-plan-browser-test.mjs && node tests/pi-long-ask-browser-test.mjs && node tests/pi-plan-review-browser-test.mjs && node tests/pi-version-browser-test.mjs && node tests/model-config-ui-test.mjs && node tests/model-protocol-browser-test.mjs && node tests/wiki-history-browser-test.mjs && node tests/wiki-links-browser-test.mjs && node tests/thinking-layout-stability-test.mjs && node tests/current-file-protocol-test.mjs --browser && node tests/extension-ui-test.mjs --browser && node tests/project-new-chat-test.mjs && node tests/project-switch-test.mjs && node tests/long-history-browser-test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",

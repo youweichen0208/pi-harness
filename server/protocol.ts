@@ -386,7 +386,20 @@ export interface OmpActivity {
 export type OmpMode = "plan" | "precise" | "vibe" | "loop" | "goal";
 export type OmpPlanChoice = "execute" | "compact" | "keep" | "refine" | "save";
 
+export interface ExecutionModel { provider: string; modelId: string; thinkingLevel: string }
+export interface PlanModel { provider: string; modelId: string; name: string; levels: string[] }
+export interface QuestionForm {
+	id: string;
+	index: number;
+	questions: { title: string; context?: string; multi?: boolean; options: string[]; selected: number[]; notes: Record<number, string>; other?: string }[];
+	note?: number;
+	custom?: boolean;
+	draftNote?: string;
+}
+
 export interface OmpPlanReview {
+	models?: PlanModel[];
+	execution?: ExecutionModel;
 	id: string;
 	revision: number;
 	title: string;
@@ -400,6 +413,7 @@ export interface OmpPlanReview {
 }
 
 export interface OmpPanel {
+	form?: QuestionForm;
 	revision: number;
 	title: string;
 	text: string;
@@ -409,6 +423,7 @@ export interface OmpPanel {
 }
 
 export interface OmpInteractiveState {
+	cold?: boolean;
 	generation: string;
 	phase: "opening" | "ready" | "returning";
 	modes: Partial<Record<OmpMode, "active" | "paused">>;
@@ -422,7 +437,7 @@ export interface OmpInteractiveState {
 export type OmpInteraction =
 	| { kind: "mode"; mode: OmpMode; action: "enter" | "exit" }
 	| { kind: "review"; reviewId: string; revision: number; action: OmpPlanChoice | "cancel" | "edit" | "comment" | "uncomment" | "tier";
-		text?: string; quote?: string; at?: number; commentId?: string; role?: string }
+		text?: string; quote?: string; at?: number; commentId?: string; role?: string; execution?: ExecutionModel }
 	| { kind: "control"; revision: number; id: string; value?: string }
 	| { kind: "return" };
 
@@ -447,6 +462,7 @@ export interface UiState {
 	runtime?: PiRuntime;
 	activity?: OmpActivity;
 	plan?: OmpInteractiveState;
+	planParent?: string;
 	omp?: { interactive?: OmpInteractiveState; continueShortcuts?: string[]; bashRunning?: boolean; needsModel?: boolean; wikiUsesChatModel?: boolean; startupMs?: number; activity?: OmpActivity; desktopAudio?: boolean; webRtcAudio?: boolean; version: string; profile: string; executable?: string; permissions?: { browserGlobal: boolean; desktop: boolean; version: string }; ready: boolean; tui?: "opening" | "active"; tokensPerSecond?: number | null; usageLimit?: OmpUsageLimit | null };
 	/** In-flight native tools, also available to clients reconnecting mid-turn. */
 	activeTools?: { toolCallId: string; toolName: string; startedAt: number }[];
@@ -702,6 +718,7 @@ export type ClientMessage =
 		type: "omp_configure_model"; profile?: "all" | "chat" | "wiki" | "ssh" | "playground"; conversationId: string;
 		provider: string; apiKey?: string;
 	} & OmpModelEndpoint & ({ modelId: string; modelIds?: never } | { modelIds: string[]; modelId?: never }))
+	| { type: "plan_history"; conversationId: string; requestId: string }
 	| { type: "omp_interaction"; conversationId: string; requestId: string; generation?: string; action: OmpInteraction }
 	| { type: "omp_tui"; conversationId: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
 	| { type: "query_prompt_receipt"; requestId: string }
@@ -1265,6 +1282,7 @@ export type ServerMessage =
 	| { type: "omp_session_preview_result"; conversationId: string; requestId: string; files?: string[]; name?: string; text?: string; link?: string; unavailable?: boolean }
 	| { type: "omp_prediction_result"; conversationId: string; requestId: string; suffix: string }
 	| { type: "omp_audio_event"; conversationId: string; captureId: string; event: string; text: string; phase?: string; error?: string; role?: string; turn?: number; final?: boolean; inputLevel?: number; outputLevel?: number; sdpAnswer?: string; voice?: string; muted?: boolean }
+	| { type: "plan_history_result"; conversationId: string; requestId: string; messages?: UiMessage[]; error?: string }
 	| { type: "omp_interaction_result"; conversationId: string; requestId: string; ok: boolean; error?: string }
 	| { type: "omp_tui_output"; conversationId: string; data: string; reset?: boolean }
 	| { type: "logout_accounts"; conversationId: string; requestId: string; error?: string; provider: string; accounts: { credentialId: number; provider: string; label: string; detail?: string; type: "api_key" | "oauth"; active: boolean }[] }

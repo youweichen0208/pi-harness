@@ -15388,6 +15388,14 @@ main.main, .wiki-assistant .main {
 .omp-native-actions .btn { display: inline-flex; gap: 6px; align-items: center; justify-content: center; min-height: 32px; }
 .omp-native-actions .btn.primary { margin-inline-start: auto; background: var(--chat-ink); color: var(--chat-panel); }
 /* Native plan review. The reader scrolls while the actions stay in view. */
+.plan-history {
+	min-width: 0;
+	color: var(--chat-ink);
+	font: 500 13px/20px var(--sans);
+	border-block-end: 1px solid var(--border);
+}
+.plan-history > summary { padding-block: 10px; cursor: pointer; }
+.plan-history-list { overflow: auto; max-height: min(50vh, 540px); overscroll-behavior: contain; }
 .normal-chat-tools:has(> .omp-interaction > .omp-plan-card) {
 	container: plan-space / size;
 	padding-block: 10px;

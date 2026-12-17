@@ -1,68 +1,21 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { scrubHostEnv, testEnv } from "./lib/test-env.mjs";
-import { scriptedProvider } from "./lib/pi-contract-provider.mjs";
+import { testEnv } from "./lib/test-env.mjs";
+import { fixture, ok, tool, call } from "./lib/pi-session-fixture.mjs";
 import { writeProfile } from "./lib/pi-profile.mjs";
 
-scrubHostEnv();
-const root = mkdtempSync(join(tmpdir(), "pi-contract-"));
-Object.assign(process.env, { HOME: root, USERPROFILE: root, PI_CODING_AGENT_DIR: join(root, "agent") });
-after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
 const {
-	createAgentSessionRuntime, createAgentSessionFromServices, createAgentSessionServices,
 	createCodemodeExtension, SessionManager, ModelRuntime, parseSessionEntries, readStoredCredential, VERSION,
 } = await import("@earendil-works/pi-coding-agent");
 assert.equal(VERSION, "1.10.0");
 assert.equal((await import("@earendil-works/pi-ai")).PI_AI_VERSION, "1.10.0");
 
 const readEntries = path => parseSessionEntries(readFileSync(path, "utf8"));
-const isolated = {
-	noExtensions: true, noSkills: true, noThemes: true, noContextFiles: true, noPromptTemplates: true,
-	disabledBuiltinExtensions: ["mcp", "codemode", "tool-search"],
-};
-const tool = (name, execute) => ({
-	name, label: name, description: name,
-	parameters: { type: "object", properties: { action: { type: "string" } } }, execute,
-});
-const ok = text => ({ content: [{ type: "text", text }] });
-const call = (name, input = {}) => ({ name, id: "tool_" + name, input });
-
-async function fixture(t) {
-	const work = mkdtempSync(join(root, "test-"));
-	const cwd = join(work, "project"), agentDir = join(work, "agent"), sessions = join(work, "sessions");
-	mkdirSync(cwd);
-	const http = await scriptedProvider();
-	t.after(() => http.close());
-	writeProfile(agentDir, http.models);
-	async function open({ tools, customTools, factories = [], dir = sessions, vision = false, credentials, rebind } = {}) {
-		const runtime = await createAgentSessionRuntime(async ({ sessionManager, sessionStartEvent }) => {
-			const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false, modelsPath: join(agentDir, "models.json"),
-				...(credentials ? { credentials } : { authPath: join(agentDir, "auth.json") }) });
-			const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
-				resourceLoaderOptions: { ...isolated, extensionFactories: factories } });
-			const model = vision ? modelRuntime.getModel("vision", "qwen-4-max") : modelRuntime.getModel("fixture", "fixture-chat");
-			assert(model);
-			const result = await createAgentSessionFromServices({ sessionManager, sessionStartEvent, services, model, tools, customTools });
-			return { ...result, services, diagnostics: services.diagnostics };
-		}, { cwd, agentDir, sessionManager: SessionManager.create(cwd, dir) });
-		t.after(() => runtime.dispose());
-		const bind = async session => {
-			await session.bindExtensions({});
-			rebind?.(session);
-		};
-		runtime.setRebindSession(bind);
-		await bind(runtime.session);
-		return runtime;
-	}
-	return { cwd, agentDir, work, sessions, http, open };
-}
-
 test("tool activation and the tool_call hook independently restrict execution", async t => {
 	const { cwd, open, http } = await fixture(t);
 	const allowed = ["read", "grep", "find", "ls", "submit_plan", "ask"];

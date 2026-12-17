@@ -2,10 +2,40 @@ import type { OmpPanel } from "../../server/protocol.js";
 
 type Control = OmpPanel["controls"][number];
 
+function questionPanel(form: NonNullable<OmpPanel["form"]>) {
+	const { questions, index, note } = form;
+	const q = questions[index];
+	function control(command: string, label: string, kind: Control["kind"] = "button", disabled = false): Control {
+		return { id: form.id + "/" + command, label, kind, disabled };
+	}
+	const steps = questions.map((question, i) => ({
+		label: question.title, control: i === index ? undefined : control("step:" + i, question.title, "item"),
+	}));
+	const options = [...q.options, q.other ? "Other: " + q.other : "Other…"].map((label, i) => ({
+		...control("option:" + i, label, q.multi ? "toggle" : "item"), selected: q.selected.includes(i), value: q.notes[i],
+	}));
+	const n = questions.filter(question => question.selected.length > 0).length;
+	const editing = note !== undefined;
+	const showInput = editing || form.custom || !q.options.length;
+	const input = showInput ? { ...control("input", q.options.length ? "type your own" : "Ask", "input"),
+		value: editing ? form.draftNote : q.other } : undefined;
+	const actions = editing ? [control("keep", "Keep"), control("save", "Save")] : [
+		...(q.selected.length ? [control("note", "Note")] : []), control("cancel", "Cancel"),
+		control("submit", "Submit", "button", n < questions.length),
+	];
+	return {
+		title: q.title, context: q.context ?? "", steps, index, progress: questions.length > 1 ? { n, total: questions.length } : undefined,
+		options: q.options.length ? options : [], input, note: editing, actions,
+		noteFor: editing ? q.options[note] ?? q.other : undefined, draftNote: false, timeout: undefined,
+	};
+}
+
+
 /** OMP sends the open field in place among its folded siblings. Only
  * choices carry a selected flag (including false). Keep the native ids
  * for every action, including switching to another question. */
 export function askPanel(panel: OmpPanel) {
+	if (panel.form) return questionPanel(panel.form);
 	if (panel.title !== "Ask" || panel.controls.some(c => c.guarded)) return;
 	const actions = panel.controls.filter(c => c.kind === "button");
 	// Put the note affordance beside the answers, separate from the final decision.

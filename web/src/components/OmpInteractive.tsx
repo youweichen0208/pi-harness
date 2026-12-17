@@ -70,9 +70,10 @@ export function OmpInteractive({ session, conversationId, connected }: { session
 	}, [hasPanel, session.review?.id]);
 	return <div ref={anchor} className="omp-interaction">
 		{session.phase !== "ready" ? <div className="omp-native-hint" role="status">{t("ompSwitchingMode")}</div>
-			: session.panel ? <Panel {...props} key={session.generation + session.panel.title} panel={session.panel} />
+			: session.panel ? <Panel {...props} key={session.generation + (session.panel.form?.id ?? session.panel.title)} panel={session.panel} />
 			: session.review ? <OmpPlanCard {...props} key={session.review.id} review={session.review} />
 			: <div className="omp-native-hint" role="status">
+				{session.modes.plan && <span>{t("planReadOnly")}</span>}
 				{session.status && <span>{session.status}</span>}
 				{session.canReturn && <button type="button" disabled={busy} className="btn" onClick={() => {
 					if (!session.keepOpen || window.confirm(t("ompNormalExit"))) act({ kind: "return" });
