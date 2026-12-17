@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
-import { leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { offlineCase } from "./lib/omp-suite.mjs";
 import { nonce } from "./lib/omp-case-utils.mjs";
-import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { openSessionControls } from "./lib/workbench-navigation.mjs";
 
 await offlineCase("operator-ui", async c => {
 	const proof = nonce(), side = nonce(), draft = nonce(), replacement = nonce(), first = nonce(), next = nonce();
@@ -20,11 +19,11 @@ await offlineCase("operator-ui", async c => {
 	};
 	const wire = await c.start({ cycleModels: true, settings: { input: { continueShortcuts: ["."] } } });
 	const page = c.browser.page;
-	const activity = page.locator(".omp-activity");
+	const activity = page.locator(".activity-dialog:visible");
 	const input = page.locator("textarea.chat-prompt-field");
 	const action = name => activity.getByRole("button", { name, exact: true });
-	const open = async () => { await openWorkbenchView(page, "trace"); await page.locator(".activity-panel header select").selectOption("session"); };
-	const close = () => leaveTaskPanel(page);
+	const open = () => openSessionControls(page);
+	const close = () => page.keyboard.press("Escape");
 	const waitEmpty = () => page.waitForFunction(() => document.querySelector("textarea.chat-prompt-field")?.value === "");
 	await open();
 	const resume = action("Resume run");
@@ -95,7 +94,8 @@ await offlineCase("operator-ui", async c => {
 	await activity.evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 	assert(await activity.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "Activity panel overflows on narrow screens");
 	await history.getByRole("button", { name: "Append to composer" }).click();
-	await activity.waitFor({ state: "detached" });
+	await activity.waitFor({ state: "hidden" });
+	assert.equal(await page.locator(".drawer-tasks.open").count(), 0);
 	assert.equal(await input.inputValue(), "Keep my draft\n\n" + draft);
 	assert.equal(c.requests.length, 6);
 	assert(!wire.sent.some(m => m.type === "prompt" && m.text.includes(draft)));

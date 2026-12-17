@@ -83,7 +83,7 @@ try {
 	});
 	await page.goto(`http://127.0.0.1:${port}`);
 	// Dismiss first-run model setup without configuring or invoking a model.
-	await page.waitForSelector("textarea");
+	await page.waitForSelector(".inputbox textarea");
 	await page.keyboard.press("Escape");
 	if (await page.locator(".setup-modal .modal-head > button").isVisible()) await page.locator(".setup-modal .modal-head > button").click();
 	await page.waitForSelector(`.project-item[title="${projects[1]}"]`);
@@ -105,7 +105,7 @@ try {
 		return elapsed;
 	};
 	console.log(`First visit content: ${(await select(1)).toFixed(1)}ms`); await select(0);
-	const input = page.locator("textarea").first();
+	const input = page.locator(".inputbox textarea");
 	await input.fill("draft-a"); await select(1); await input.fill("draft-b"); await select(0);
 	assert.equal(await input.inputValue(), "draft-a");
 	const times = [];
@@ -114,7 +114,13 @@ try {
 	console.log(`Cached project content first-frame P95 (${times.length} samples): ${times[Math.ceil(times.length * .95) - 1].toFixed(1)}ms`);
 	await select(2); await select(0); const long = await select(2);
 	console.log(`Long conversation cached first-frame: ${long.toFixed(1)}ms`);
-	await page.locator(".messages").evaluate((el) => { el.scrollTop = 200; el.dispatchEvent(new Event("scroll")); });
+	// A synthetic scroll alone is a layout change. Wheel away from the end to pause following.
+	await page.locator(".messages").hover();
+	await page.mouse.wheel(0, -650);
+	await page.waitForFunction(() => {
+		const el = document.querySelector(".messages");
+		return el.scrollHeight - el.clientHeight - el.scrollTop > 300;
+	});
 	await page.waitForTimeout(100);
 	const scrollBefore = await page.locator(".messages").evaluate((el) => el.scrollTop);
 	await select(0); await select(2);
@@ -123,8 +129,8 @@ try {
 	// Repeated view switches must preserve the terminal instance and render content.
 	await page.locator('[data-nav-id="terminal"]').click();
 	await page.waitForSelector(".xterm-screen");
-	await page.locator('[data-nav-id="git"]').click();
-	await page.waitForSelector(".scm-view");
+	await page.locator('[data-nav-id="review"]').click();
+	await page.waitForSelector(".changes-panel");
 	const viewTimes = [];
 	for (let n = 0; n < 20; n++) {
 		viewTimes.push(await page.evaluate(async (view) => {
@@ -133,10 +139,10 @@ try {
 			if (!tab) throw new Error(`Missing ${view} tab`);
 			tab.click();
 			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-			const content = document.querySelector(view === "terminal" ? ".xterm-screen" : ".scm-view");
+			const content = document.querySelector(view === "terminal" ? ".xterm-screen" : ".changes-panel");
 			if (!content?.getBoundingClientRect().height) throw new Error("view content is hidden");
 			return performance.now() - start;
-		}, n % 2 ? "git" : "terminal"));
+		}, n % 2 ? "review" : "terminal"));
 	}
 	viewTimes.sort((a, b) => a - b);
 	assert.equal(outgoing.filter((m) => m.type === "terminal_create").length, 1);
@@ -146,7 +152,7 @@ try {
 	await input.fill("reconnect draft");
 	browserSocket.close();
 	await page.waitForTimeout(1800);
-	await page.waitForFunction(() => !document.querySelector("textarea").disabled);
+	await page.waitForFunction(() => !document.querySelector(".inputbox textarea").disabled);
 	assert.equal(await input.inputValue(), "reconnect draft");
 	assert(outgoing.filter((m) => m.type === "hello").length >= 2);
 	console.log("PASS browser: delayed synchronization, actual content, drafts, scroll restoration, retained views, reconnect");

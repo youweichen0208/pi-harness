@@ -10,8 +10,7 @@ import { createPortal } from "react-dom";
 import { estimateMessageHeight } from "../lazy-window";
 import { questionTitle } from "../question-markers";
 import { isEmptyReply } from "../assistant-content";
-import { BrandWordmark } from "./BrandWordmark";
-import { WelcomeMotto } from "./WelcomeMotto";
+import { ChatWelcome } from "./ChatWelcome";
 import { UiIcon } from "./UiIcon";
 import { ReplyActions } from "./ReplyActions";
 import { turnChangeSummaries } from "../changes";
@@ -42,6 +41,7 @@ const NO_RELOADS: ReloadStatus[] = [];
 
 interface MessageListProps {
 	active?: boolean;
+	welcomeKey: number;
 	connected?: boolean;
 	silenceNotified?: boolean;
 	state: UiState;
@@ -98,7 +98,7 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
 	return Object.keys(next).every((key) => prev[key as keyof MessageListProps] === next[key as keyof MessageListProps]);
 });
 
-function Conversation({ state, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = NO_RELOADS }: MessageListProps) {
+function Conversation({ state, welcomeKey, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = NO_RELOADS }: MessageListProps) {
 	const t = useT();
 	const projectedMessages = useMemo(() => withoutRetiredPlans(state.messages), [state.messages]);
 	state = { ...state, messages: projectedMessages };
@@ -134,8 +134,8 @@ function Conversation({ state, connected = true, silenceNotified = false, liveOu
 	const history = useMemo(() => {
 		const barriers = new Set(timeGaps.keys());
 		for (const [i, item] of timeline.entries()) if (item.kind === "message" && timeline[i - 1]?.kind !== "message") barriers.add(item.index);
-		return buildTranscript(state.messages, barriers);
-	}, [state.messages, timeGaps, timeline]);
+		return buildTranscript(state.messages, barriers, state.omp?.activity?.agents);
+	}, [state.messages, timeGaps, timeline, state.omp?.activity?.agents]);
 	const model = useMemo(() => streamTranscript(history, state.streamingMessage), [history, state.streamingMessage]);
 	const turns = useReviewTurns();
 	const turnById = useMemo(() => new Map(turns.map(turn => [turn.id, turn])), [turns]);
@@ -186,12 +186,7 @@ function Conversation({ state, connected = true, silenceNotified = false, liveOu
 		<ChatDisclosure.Provider value={choices}><SearchReveal.Provider value={reveal}><ChatFollowing.Provider value={following}>
 		<div className="messages-wrap">
 			<div className="messages normal-chat-tools" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
-				{timeline.length === 0 && !state.streamingMessage && !state.omp?.interactive && (
-					<div className="empty-state">
-						<div className="empty-logo-wrap"><BrandWordmark /></div>
-						<WelcomeMotto />
-					</div>
-				)}
+				{timeline.length === 0 && !state.streamingMessage && !state.omp?.interactive && <ChatWelcome key={welcomeKey} />}
 				{visibleTimeline.map((item) => {
 					if (item.kind === "reload") return <ReloadEvent key={`reload-${item.event.requestId}`} event={item.event} />;
 					if (item.kind === "cwd") return <div key={`cwd-${item.event.timestamp}`} className="goal-event cwd-event" role="status"><UiIcon name="turn" /><span>{t("cwdSwitchEvent", { path: item.event.cwd.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~") })}</span></div>;

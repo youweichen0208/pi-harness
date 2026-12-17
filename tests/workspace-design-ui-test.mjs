@@ -63,6 +63,7 @@ await page.locator('.cwd-event').waitFor();
 assert((await page.locator('.cwd-event').textContent()).includes(cwd));
 assert.equal(await page.locator('.notice',{hasText:'已切换到工作目录'}).count(),0);
 assert.equal(await page.locator('.project-item.active .project-name').textContent(),'youwei-trading-agent');
+await page.locator(".workspace-files-toggle").click();
 await page.locator(".tree-hidden-summary").click();
 await page.locator('[data-tree-node=".scratch"]').click();
 await page.locator('.file-dir-main',{hasText:'us-stock-research'}).waitFor();
@@ -84,8 +85,8 @@ assert.equal(await page.locator('.bash-output-line').count(),17);
 const copied = await captureClipboard(page);
 await commandRow.getByRole('button',{name:'复制命令',exact:true}).click();
 assert.equal(await copied(),command);
-await page.locator('#sidebar-settings-slot .chip').click();
-await page.locator('#sidebar-settings-slot .dd-menu').waitFor();
+await page.locator('.unified-nav .nav-settings').click();
+await page.locator('.unified-nav .workspace-settings-menu').waitFor();
 await page.keyboard.press('Escape');
 const geometry=await page.evaluate(()=>{
 	const box=s=>{const r=document.querySelector(s).getBoundingClientRect();return {x:r.x,y:r.y,w:r.width,h:r.height}};
@@ -136,9 +137,9 @@ for(const width of [1100,900,390]){
 }
 assert(!sent.some(message=>message.type==='prompt'));
 assert.deepEqual(errors,[]);
-console.log('PASS classic workspace: project groups, file tree, command output/copy, footer, document docking and responsive composer');
+console.log('PASS classic workspace: project groups, file tree, command output/copy, top-right settings, document docking and responsive composer');
 }finally{
 	await browser?.close();
 	await server?.stop();
-	rmSync(root,{recursive:true,force:true});
+	rmSync(root,{recursive:true,force:true,maxRetries:5});
 }

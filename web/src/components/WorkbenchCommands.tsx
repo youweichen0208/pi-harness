@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiX } from "react-icons/fi";
 import type { ServerMessage, SlashCommandInfo, SlashSubcommand } from "../types";
@@ -71,14 +71,22 @@ export function useWorkbenchCommands(props: Props) {
 		window.addEventListener("omp_session_preview_result", onPreview);
 		return () => window.removeEventListener("omp_session_preview_result", onPreview);
 	}, [conversationId, ready]);
-	const showPreview = (kind: "link" | "local", name?: string) => {
+	const showPreview = useCallback((kind: "link" | "local", name?: string) => {
 		const requestId = randomUuid();
 		if (!send({ type: "omp_session_preview", conversationId, requestId, kind, name })) return false;
 		pending.current = requestId;
 		setPreview(undefined);
 		setDialog(kind);
 		return true;
-	};
+	}, [send, conversationId]);
+	useEffect(() => {
+		const open = (event: Event) => {
+			const detail = (event as CustomEvent<{ conversationId: string; name: string }>).detail;
+			if (ready && detail.conversationId === conversationId) showPreview("local", detail.name);
+		};
+		window.addEventListener("pi:preview-session-file", open);
+		return () => window.removeEventListener("pi:preview-session-file", open);
+	}, [ready, conversationId, showPreview]);
 
 	function run(command: SlashCommandInfo, args: string): "keep" | "clear" | "pass" | "debug" {
 		const name = command.canonical ?? command.name;
@@ -106,7 +114,7 @@ export function useWorkbenchCommands(props: Props) {
 			case "branch": emitTreeResponse({ type: "tree_open", conversationId, mode: "fork" }); return "clear";
 			case "git":
 				if (!changes) return warn(t("slashLimit_inactive"));
-				changes.set({ open: true, list: true, scope: "work" }); return "clear";
+				changes.set({ open: true, list: false, scope: "work", selected: "" }); return "clear";
 			case "login":
 				if (!args) { setDialog("login"); return "clear"; }
 				if (!accounts?.some(a => a.enabled && a.provider === args)) return usage();

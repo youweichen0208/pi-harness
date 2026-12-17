@@ -1,10 +1,9 @@
+import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
 /**
- * The file column belongs to the workbench, not to the conversation: Terminal,
- * Git and Nodes keep it docked, and the top bar keeps its toggle. The column is
- * a sibling of the panes (`.layout > .drawer-right`) so switching views never
- * unmounts the tree.
+ * Chat and Terminal start with a clear work area. Files and Tasks share an
+ * optional column without discarding expanded directories or task drafts.
  */
 import assert from 'node:assert/strict';
 import { spawn, execFileSync } from 'node:child_process';
@@ -56,62 +55,113 @@ try {
 	const drawer = page.locator('.layout > .drawer-right');
 	const toggle = page.locator('.workspace-files-toggle');
 	const width = async () => Math.round((await drawer.boundingBox())?.width ?? 0);
-	const state = async () => ({ visible: await drawer.isVisible(), width: await width(), expanded: await toggle.getAttribute('aria-expanded') });
+	const state = async () => ({ visible: await drawer.isVisible(), width: await width(), expanded: await drawer.locator('.pane-toggle').getAttribute('aria-expanded') });
 
 	// The column is owned by the workbench, not by a view pane.
 	assert.equal(await drawer.count(), 1, 'file column renders as a layout-row child');
 	assert.equal(await page.locator('.view-pane .drawer-right').count(), 0, 'file column is not nested in a view pane');
+	const tasks = page.locator('.workspace-tasks-toggle');
+	const activity = page.locator('.activity-panel');
+	const handle = page.locator('.layout > .resize-right');
+	const closed = async () => {
+		assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+		assert.equal(await tasks.getAttribute('aria-expanded'), 'false');
+		assert(await drawer.isHidden() && await activity.isHidden() && await handle.isHidden());
+		assert(await page.locator('.layout').evaluate(el => {
+			const view = el.querySelector('.view-pane:not(.hidden)');
+			return Math.abs(view.getBoundingClientRect().width - el.getBoundingClientRect().width) < 1;
+		}), 'no invisible column or splitter takes up space');
+	};
+	await closed();
+	await toggle.click();
 	const chat = await state();
-	assert.equal(chat.visible, true, 'chat docks the file column');
-	assert.equal(chat.expanded, 'true', 'top bar reports the file column as open');
-	assert(chat.width >= 200, `chat file column keeps a usable width (got ${chat.width})`);
+	assert.equal(chat.visible, true);
+	assert.equal(chat.expanded, 'true');
+	assert(chat.width >= 200, 'the file column keeps a usable width');
+	const nestedFile = page.locator('[data-tree-node="src/app.ts"]');
+	await page.locator('[data-tree-node="src"]').click();
+	await nestedFile.waitFor();
 
-	for (const name of ['terminal', 'git', 'nodes']) {
-		const button = page.locator('[data-nav-id="' + name + '"]');
-		if (await button.isVisible()) await button.click();
-		else {
-			await page.locator('.unified-nav .dropdown .chip').click();
-			await page.locator('.dd-menu').getByText(await button.getAttribute('aria-label'), { exact: true }).click();
-		}
-		await page.locator('[data-nav-id="' + name + '"][aria-current="page"]').waitFor({ state: 'attached' });
-		await sleep(350);
-		const result = await state();
-		assert.equal(result.visible, true, `${name}: file column stays docked`);
-		assert.equal(result.expanded, 'true', `${name}: file toggle stays available`);
-		assert.equal(result.width, chat.width, `${name}: file column keeps its width`);
-		assert.equal(await page.locator('.layout > .resize-right').count(), 1, `${name}: column stays resizable`);
-		// The tree is live, not a stale snapshot from the conversation view.
-		assert.equal(await page.locator('.right-files-pane').isVisible(), true, `${name}: file tree is visible`);
-	}
+	await openWorkbenchView(page, 'terminal');
+	const terminal = page.locator('.terminal-view');
+	await terminal.waitFor();
+	assert(await drawer.isHidden() && await activity.isHidden() && await handle.isVisible());
+	assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+	assert(await page.locator('.layout .workspace-tools.open .terminal-view').isVisible());
+	assert(await page.locator('[data-nav-id=terminal][aria-expanded=true]').isVisible());
+	await toggle.click();
+	assert(await terminal.isHidden());
+	await nestedFile.waitFor();
+	assert.deepEqual(await state(), chat, 'Files replaces Terminal with the previously expanded tree');
+	assert(await handle.isVisible());
+	await tasks.click();
+	await activity.locator('[data-section=todos]:focus').waitFor();
+	assert(await drawer.isHidden());
+	assert.equal(await tasks.getAttribute('aria-expanded'), 'true');
+	assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+	assert.equal(await page.locator('.task-backdrop').count(), 0);
+	assert.equal((await page.locator('.workspace-tasks').boundingBox()).width, chat.width);
+	assert(await page.locator('[data-nav-id=terminal][aria-expanded=false]').isVisible());
+	assert(await page.locator('[data-nav-id=chat][aria-current=page]').isVisible());
+	assert(await terminal.isHidden());
+	await activity.locator('.activity-new-task').click();
+	const draft = activity.locator('.omp-inline-form input').first();
+	await draft.fill('Keep my local draft');
+	await toggle.click();
+	assert(await activity.isHidden() && await nestedFile.isVisible());
+	await tasks.click();
+	await draft.waitFor();
+	assert.equal(await draft.inputValue(), 'Keep my local draft');
+	await tasks.click();
+	await closed();
+	await toggle.click();
+	await toggle.click();
+	await closed();
+	await toggle.click();
+	await openWorkbenchView(page, 'review');
+	await page.locator('.changes-panel').waitFor();
+	assert.equal(await drawer.isVisible(), false, 'Review borrows the file column while it is open');
+	assert(await page.locator('.inputbox textarea').isVisible());
 
-	// A shortcut focuses its pane without leaving the current workbench view.
-	for (const shortcut of ['.workspace-tasks-toggle', '.workspace-files-toggle']) {
-		await page.locator(shortcut).click();
-		await page.locator(shortcut.includes('tasks') ? '.activity-panel [data-section=todos]:focus' : '.tree-root:focus').waitFor();
-		assert(await page.locator('[data-nav-id=nodes][aria-current=page]').isVisible());
-		assert(await page.locator('.right-files-pane').isVisible());
-		assert(await page.locator('.activity-panel').isVisible());
-	}
+	await openWorkbenchView(page, 'nodes');
+	await page.locator('.node-workbench').waitFor();
+	assert.equal(await drawer.isVisible(), false, 'Nodes hides the project file column');
+	assert.equal(await page.locator('.layout > .resize-right').isVisible(), false, 'Nodes hides the resize handle');
+	assert.equal(await toggle.count(), 0, 'Nodes has no file drawer shortcut');
+	await page.locator('.unified-nav .nav-settings').click();
+	await page.locator('.workspace-settings-menu [data-action="tasks"]').waitFor();
+	assert.equal(await page.locator('.workspace-settings-menu [data-action="files"]').count(), 0, 'Nodes omits the file action from Settings');
+	await page.keyboard.press('Escape');
+	await openPanelShortcut(page, 'tasks');
+	await page.locator('.drawer-tasks.open .activity-panel').waitFor();
+	assert(await page.locator('.node-workbench').isVisible());
+	assert.equal(await drawer.isVisible(), false, 'opening tasks in Nodes does not restore files');
 
-	await page.locator('[data-nav-id="chat"]').click();
-	await sleep(300);
-	assert.equal(await drawer.isVisible(), true, 'conversation keeps the file column after the round trip');
+	await openWorkbenchView(page, 'chat');
+	await closed();
+	await toggle.click();
+	await nestedFile.waitFor();
+	assert.deepEqual(await state(), chat, 'the conversation restores the original file column');
 
-	// Narrow desktop keeps the same contract: a dock when it fits, otherwise the
-	// usual overlay drawer that the same toggle opens.
+	// The same tree becomes a drawer on narrow screens. Nodes still owns the full width.
 	await page.setViewportSize({ width: 1100, height: 900 });
-	await sleep(300);
-	assert.equal(await drawer.isVisible(), true, '1100px: file column stays docked');
+	await page.locator('.layout > .resize-right').waitFor();
+	assert(await drawer.isVisible(), '1100px: file column stays docked');
 	await page.setViewportSize({ width: 900, height: 900 });
-	await sleep(300);
-	if (!await drawer.getAttribute('role')) {
-		await toggle.click();
-		await sleep(400);
-		assert.equal(await drawer.getAttribute('role'), 'dialog', '900px: toggle opens the file drawer');
-	}
+	await drawer.locator('.fluid-drawer-close').waitFor();
+	await nestedFile.waitFor();
+	assert.equal(await drawer.getAttribute('role'), 'dialog', '900px: toggle opens the file drawer');
+	await drawer.locator('.fluid-drawer-close').click();
+	await openWorkbenchView(page, 'nodes');
+	await page.locator('.node-workbench').waitFor();
+	assert.equal(await toggle.count(), 0, 'the file shortcut disappears on narrow screens too');
+	assert.equal(await page.locator('.drawer-backdrop:visible').count(), 0, 'no leftover drawer blocks Nodes');
+	await openWorkbenchView(page, 'chat');
+	await toggle.click();
+	await nestedFile.waitFor();
 
 	assert.deepEqual(errors, []);
-	console.log('PASS file column and its toggle persist across terminal, git and nodes views');
+	console.log('PASS optional Files and Tasks switch independently of views, keep drafts and leave no empty column');
 } finally {
 	await browser?.close().catch(() => {});
 	await stopFixtureServer(server);

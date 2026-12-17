@@ -4,15 +4,15 @@ import { drawerDestination, rubberband, springStep } from "../fluid-motion";
 import { useT } from "../i18n";
 
 /** Overlay motion is imperative; streaming React renders never restart a spring. */
-export function FluidDrawer({ side, open, overlay, className, label, onClose, onOpen, children }: {
+export function FluidDrawer({ side, open, overlay, className, label, onClose, onOpen, focusOnOpen = true, children }: {
 	side: "left" | "right"; open: boolean; overlay: boolean; className: string;
-	label: string; onClose: () => void; onOpen: () => void; children: ReactNode;
+	label: string; onClose: () => void; onOpen?: () => void; focusOnOpen?: boolean; children: ReactNode;
 }) {
 	const t = useT();
 	const root = useRef<HTMLDivElement>(null);
 	const grip = useRef<HTMLDivElement>(null);
-	const state = useRef({ open, onClose, onOpen });
-	state.current = { open, onClose, onOpen };
+	const state = useRef({ open, onClose, onOpen, focusOnOpen });
+	state.current = { open, onClose, onOpen, focusOnOpen };
 	const retarget = useRef<() => void>(() => {});
 	useLayoutEffect(() => {
 		const el = root.current!;
@@ -44,7 +44,7 @@ export function FluidDrawer({ side, open, overlay, className, label, onClose, on
 			if (state.current.open) { el.inert = false; el.style.visibility = "visible"; }
 			if (state.current.open && !restore) {
 				restore = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-				el.querySelector<HTMLButtonElement>(".fluid-drawer-close")?.focus({ preventScroll: true });
+				if (state.current.focusOnOpen) el.querySelector<HTMLButtonElement>(".fluid-drawer-close")?.focus({ preventScroll: true });
 			} else if (!state.current.open && restore) {
 				if (el.contains(document.activeElement)) restore.focus({ preventScroll: true });
 				restore = null;
@@ -79,7 +79,7 @@ export function FluidDrawer({ side, open, overlay, className, label, onClose, on
 			pointer = null;
 			if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
 			target = cancelled ? (state.current.open ? 0 : width) : close ? width : 0;
-			settle(); if (close) state.current.onClose(); else if (!cancelled) state.current.onOpen();
+			settle(); if (close) state.current.onClose(); else if (!cancelled) state.current.onOpen?.();
 		};
 		const resize = new ResizeObserver(() => { width = el.getBoundingClientRect().width * 1.05; update(); });
 		resize.observe(el);
@@ -95,10 +95,14 @@ export function FluidDrawer({ side, open, overlay, className, label, onClose, on
 		};
 	}, [overlay, side]);
 	useLayoutEffect(() => { retarget.current(); }, [open]);
+	// A closed drawer stays mounted for its contents and animation. Only an
+	// open dialog should occlude the desktop browser's native view.
 	return <div ref={root} className={className} data-fluid-drawer={overlay ? "overlay" : undefined}
-		role={overlay ? "dialog" : undefined} aria-label={overlay ? label : undefined}
+		role={overlay && open ? "dialog" : undefined} aria-label={overlay && open ? label : undefined}
 		onKeyDown={event => {
-			if (!overlay || !open || event.defaultPrevented) return;
+			if (!overlay || !open || event.defaultPrevented || event.nativeEvent.isComposing) return;
+			// Nested dialogs own Escape and Tab while they have focus.
+			if (event.target instanceof Element && event.target.closest('[role="dialog"]') !== event.currentTarget) return;
 			if (event.key === "Escape") { event.stopPropagation(); onClose(); }
 			if (event.key === "Tab") {
 				const items = [...root.current!.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"], a[href]')].filter(el => el.getClientRects().length && !el.closest('[inert]'));

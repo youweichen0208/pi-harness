@@ -27,18 +27,39 @@ await offlineCase("background", async c => {
 	turn.catch(() => {});
 	try {
 		await wire.wait(() => wire.activity.pending && wire.state.isStreaming && parent === 2, "native job pending after parent yield", 65000);
+		await page.locator(".waiting-label").getByText("Waiting for background work", { exact: true }).waitFor();
 		const running = page.locator('.execution-tool[data-tool-state="background"]');
 		await running.locator(".execution-agent").filter({ hasText: "Running" }).waitFor();
+		await page.locator(".workspace-tasks-toggle").click();
+		await page.locator('.activity-job[data-status="running"] .job-name').filter({ hasText: "Probe" }).waitFor();
+		await page.locator(".workspace-tasks .overview-back").click();
+		const overview = page.locator(".pane-overview");
+		await overview.locator('[data-group="agents"] .overview-row').filter({ hasText: "Running" }).waitFor();
+		const jobs = overview.locator('[data-group="jobs"]');
+		await jobs.locator(".overview-count").filter({ hasText: "1" }).waitFor();
+		assert.equal(await jobs.locator(".overview-heading").getAttribute("aria-expanded"), "false");
 		await running.locator(".execution-job").click();
 		await page.locator(".activity-job:focus").filter({ hasText: "Running in background" }).waitFor();
 		await leaveTaskPanel(page);
 		await page.locator(".msg-assistant").filter({ hasText: "Waiting for job" }).waitFor();
+		await page.locator(".workspace-tasks-toggle").click();
+		await page.locator(".workspace-tasks .overview-back").click();
+		await overview.locator('[data-group="agents"] .overview-row').filter({ hasText: "Running" }).click();
+		const activeChild = page.locator(".subagent-conversation[data-agent-id=Probe]");
+		await activeChild.getByRole("textbox").waitFor();
+		await activeChild.locator(".subagent-info button:enabled").waitFor();
+		assert(await overview.isHidden());
 	} finally {
 		gate.resolve();
 	}
 	assert.equal(await turn, "Done");
 	assert.equal(parent, 3);
 	assert.equal(wire.activity.pending, false);
+	const finished = page.locator(".subagent-conversation[data-agent-id=Probe]");
+	await finished.getByRole("status").filter({ hasText: "Completed" }).waitFor();
+	await finished.locator(".msg-assistant").filter({ hasText: proof }).waitFor();
+	assert.equal(await finished.getByRole("textbox").count(), 0);
+	await page.locator(".subagent-close").click();
 	c.evidence.push("live child, independent job focus, waiting parent and one native wake-up");
 
 	async function verify(page, wire) {
@@ -47,13 +68,23 @@ await offlineCase("background", async c => {
 		assert.equal(await delivery.count(), 1);
 		assert.equal(await delivery.locator(".execution-output").count(), 0);
 		assert.equal(wire.messages.find(m => m.customType === "async-result")?.content[0]?.text, proof);
+		const back = page.locator(".workspace-tasks .overview-back");
+		const button = page.locator(".workspace-tasks-toggle");
+		if (await button.getAttribute("aria-expanded") === "false") await button.click();
+		if (await back.isVisible()) await back.click();
+		const overview = page.locator(".pane-overview");
+		await overview.locator('[data-group="agents"] .overview-row').filter({ hasText: "Completed" }).waitFor();
+		const jobs = overview.locator('[data-group="jobs"]');
+		await jobs.locator(".overview-heading").click();
+		await jobs.locator(".overview-row").filter({ hasText: "Completed" }).waitFor();
 		const action = page.locator(".execution-tool[data-tool-name=task]");
 		await action.locator(".execution-agent").filter({ hasText: "Completed" }).click();
-		const child = page.locator(".activity-child").filter({ hasText: "Probe" });
+		const child = page.locator(".subagent-conversation[data-agent-id=Probe]");
 		await child.filter({ hasText: "Completed" }).waitFor();
 		assert.equal(await child.getByRole("button", { name: "Steer agent" }).count(), 0);
-		await child.locator(".omp-subagent-msg").filter({ hasText: proof }).waitFor({ timeout: 4500 });
-		await leaveTaskPanel(page);
+		await child.locator(".msg-assistant").filter({ hasText: proof }).waitFor({ timeout: 4500 });
+		await page.locator(".subagent-close").click();
+		await child.waitFor({ state: "detached" });
 		await action.locator(".execution-job").filter({ hasText: "Completed" }).click();
 		const job = page.locator(".activity-job:focus").filter({ hasText: "Completed" });
 		await job.getByRole("button", { name: "Back to chat" }).click();

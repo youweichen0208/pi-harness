@@ -31,6 +31,7 @@ try {
 				{ path: cwd, lastUsed: modified, lastConversationAt: modified, conversationCount: 2 },
 				{ path: "/Users/sidebar-test", lastUsed: modified - 1000, conversationCount: 3 },
 				{ path: "/", lastUsed: modified - 2000, conversationCount: 1 },
+				{ path: "/work/projects/empty", lastUsed: modified - 3000, conversationCount: 0 },
 			];
 			if (message.type === "sessions") message.sessions = [
 				{ path: sessionPath, firstMessage: "hello", messageCount: 2, modified },
@@ -38,15 +39,26 @@ try {
 			];
 			if (message.type === "conversations") message.conversations = [{ id: message.activeId, title: "hello", cwd, messageCount: 2, isStreaming: false, sessionFile: sessionPath, createdAt: modified }];
 			// 空目录不再自动发明默认分组：注入一个包含全部项目的分组。
-			if (message.type === "project_workspaces") message.catalog = { revision: 1, workspaces: [{ id: "ws-test", name: "测试分组", paths: [cwd, "/Users/sidebar-test", "/"] }] };
+			if (message.type === "project_workspaces") message.catalog = { revision: 1, workspaces: [{
+				id: "ws-test", name: "测试分组",
+				paths: [cwd, "/Users/sidebar-test", "/", "/work/projects/empty", "/work/projects/archived"],
+				projectNames: { "/work/projects/archived": "归档项目" },
+			}] };
 			route.send(JSON.stringify(message));
 		});
 	});
 	page.setDefaultTimeout(10000);
 	await page.goto(`http://127.0.0.1:${server.port}`);
-	// 紧凑导航里计数不再可见（display:none），但仍须在 DOM 中携带正确数字。
-	await page.locator(".project-item.active .project-count", { hasText: "2" }).waitFor({ state: "attached" });
-	assert.equal(await page.locator(".project-path").count(), 0);
+	await page.locator(".project-item.active .project-count", { hasText: "2" }).waitFor();
+	assert.equal(await page.locator(".project-path:visible").count(), 5);
+	assert.equal(await page.locator('.project-item[title="/"] .project-path').innerText(), "/");
+	assert.equal(await page.locator('.project-item[title="/Users/sidebar-test"] .project-path').innerText(), "/Users/sidebar-test");
+	assert.equal(await page.locator('.project-item[title="/"] .project-count').getAttribute("aria-label"), "1 个对话");
+	assert.equal(await page.locator('.project-item[title="/work/projects/empty"] .project-count').innerText(), "0");
+	const archived = page.locator('.project-item[title="/work/projects/archived"]');
+	assert.equal(await archived.locator(".project-name").innerText(), "归档项目");
+	assert.equal(await archived.locator(".project-path").innerText(), "projects/archived");
+	assert.equal(await archived.locator(".project-count").count(), 0, "unknown counts stay distinct from empty projects");
 	assert.equal(await page.locator(".project-name", { hasText: "根目录" }).count(), 1);
 	assert.equal(await page.locator(".project-name", { hasText: "~" }).count(), 1);
 	const activeProject = page.locator(".project-item.active");

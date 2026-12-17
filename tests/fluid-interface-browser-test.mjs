@@ -24,12 +24,12 @@ try {
 	const workspaceDialog=page.getByRole('dialog',{name:'新建 Workspace',exact:true});
 	await workspaceDialog.getByRole('textbox').fill('Engineering');
 	await workspaceDialog.getByRole('button',{name:'创建 Workspace',exact:true}).click();
-	await page.locator('.panel-section-title').hover();
-	await page.locator('.lp-add-project').click();
+	await page.locator('.project-welcome .workspace-start-create').click();
 	await page.locator('.fpk-modal-foot input').fill(cwd);
 	await page.locator('.fpk-open-btn').click();
 	await page.locator('.fpk-modal').waitFor({state:'detached'});
 	await page.locator('.project-item.active').waitFor();
+	assert((await page.locator('.project-item.active').boundingBox()).height >= 44, 'touch project row');
 	await page.locator('.compact-workspace-trigger').click();
 	for(const theme of ['warm','mist','sage','oat','graphite']) {
 		await page.evaluate(value=>{document.documentElement.dataset.theme=value;document.documentElement.dataset.appearance=value==='graphite'?'dark':'light';},theme);
@@ -109,6 +109,12 @@ try {
 	assert(await files.locator('.fluid-drawer-grip > span:first-child').isVisible());
 	assert.equal(await files.locator('.panel-title > span:first-child').isVisible(),false);
 	assert(await files.locator('.panel-title .tree-menu-trigger').first().isVisible());
+	for (const selector of ['.tree-search', '.tree-root', '[data-tree-node="README.md"]', '.file-attach.inline']) {
+		const target = files.locator(selector).first();
+		await target.waitFor();
+		const box = await target.boundingBox();
+		assert(box.height >= 44 && box.width >= 44, 'touch file target ' + selector);
+	}
 	const closeBox=await files.locator('.fluid-drawer-close').boundingBox();assert(closeBox.width>=44&&closeBox.height>=44);
 	await files.locator('.fluid-drawer-close').click();
 	await page.waitForFunction(()=>document.querySelector('.drawer-right').inert);
@@ -124,8 +130,8 @@ try {
 		const controls=desktop.locator('.desktop-window-controls');
 		if(platform==='win32') {
 			const c=await controls.boundingBox(), a=await desktop.locator('.topbar-actions').boundingBox();
-			assert.equal(Math.round(c.x+c.width),1100,'Windows caption buttons align right');
-			assert(a.x+a.width<=c.x+1,'header clears caption buttons');
+			assert.deepEqual(c,{x:13,y:10,width:72,height:28});
+			assert(a.x>=c.x+c.width,'header clears caption buttons');
 		}
 		await desktop.screenshot({path:`tests/scratch/fluid-desktop-${platform}.png`});
 		await desktop.close();

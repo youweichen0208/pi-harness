@@ -14,8 +14,7 @@ await withSnapshotBrowser(shells.slice(0, 3), async ({ page, lang, snapshot, bas
 	const panel = page.locator(".activity-panel:visible [data-section=todos]");
 	const empty = panel.getByText(lang === "zh" ? "暂无任务" : "No tasks to show", { exact: true });
 	await empty.waitFor();
-	await page.locator(".activity-panel > header select").focus();
-	await page.keyboard.press("Escape");
+	await panel.locator("h3 > button").press("Escape");
 	const card = page.locator('[data-tool-call-id="js"][data-tool-state]');
 	const toggle = card.locator("button[aria-expanded]").first();
 	await page.locator('[data-tool-call-id="js"][data-tool-state="running"]').waitFor();

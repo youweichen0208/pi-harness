@@ -26,6 +26,7 @@ await offlineCase("left-panel", async c => {
 	for (const [target, file, other] of [[b, "b.txt", "a.txt"], [a, "a.txt", "b.txt"]]) {
 		await panel.locator(".project-item[title=" + JSON.stringify(target) + "]").click();
 		await wire.wait(() => wire.state.cwd === target && wire.state.omp.ready, "workspace switch");
+		await page.locator(".workspace-files-toggle").click();
 		await page.locator(".panel-right .file-name", { hasText: file }).waitFor();
 		assert.equal(await page.locator(".panel-right .file-name", { hasText: other }).count(), 0);
 		assert.equal(await panel.locator(".project-item.active").getAttribute("title"), target);

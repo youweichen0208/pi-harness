@@ -26,17 +26,22 @@ try {
 	await page.goto(`http://127.0.0.1:${server.port}`);
 
 	await page.locator('.project-item.active').waitFor();
-	for(const [label,selector] of [['终端','.terminal-view'],['节点','.node-workbench'],['Git','.scm-view']]) {
-		await openWorkbenchView(page, { "终端": "terminal", "节点": "nodes", Git: "git" }[label]);
+	for(const [label,selector] of [['终端','.terminal-view'],['节点','.node-workbench'],['Review','.changes-panel']]) {
+		await openWorkbenchView(page, { "终端": "terminal", "节点": "nodes", Review: "review" }[label]);
 		await page.locator(selector).waitFor();
-		if(label==='Git') { await page.locator('.scm-file').first().click();await page.locator(".scm-diff-body").getByText("export const ready = false;", { exact: false }).first().waitFor(); }
+		if(label==='Review') { await page.locator('.changes-toolbar').getByRole('button', {name:/^(文件列表|File list)$/}).click();await page.locator(".changes-diffs").getByText("export const ready = false;", { exact: false }).first().waitFor(); }
 		await sleep(500);
 		for(const width of [1440,1024,768,375]) {
 			await page.setViewportSize({width,height:900});
 			for(const theme of ['light','dark']) {
 				await page.evaluate(theme=>document.documentElement.dataset.appearance=theme,theme);await sleep(350);
-				if(label==='Git' && width===375) {
-					const list=await page.locator('.scm-files').boundingBox(),diff=await page.locator('.scm-diff').boundingBox();
+				if(label==='节点') {
+					const layout=await page.locator('.layout').boundingBox(),nodes=await page.locator(selector).boundingBox();
+					assert(Math.abs(nodes.width-layout.width)<=1, 'Nodes uses the entire workspace width');
+					assert.equal(await page.locator('.layout > .drawer-right:visible, .layout > .resize-right:visible, .workspace-files-toggle:visible').count(),0,'Nodes has no project files');
+				}
+				if(label==='Review' && width===375) {
+					const list=await page.locator('.changes-files').boundingBox(),diff=await page.locator('.changes-diffs').boundingBox();
 					assert(diff.y>=list.y+list.height-1,'mobile diff follows file list');assert(diff.width>=width-4,'diff uses available width');
 				}
 				await page.screenshot({path:`tests/scratch/workbench-${label}-${width}-${theme}.png`});
@@ -46,6 +51,7 @@ try {
 		await page.setViewportSize({width:1440,height:900});
 	}
 	await openWorkbenchView(page, "chat");
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('[data-tree-node="README.md"]').click();
 	await page.locator('.wiki-document').waitFor();
 	for(const width of [1440,1024,768,375]) {

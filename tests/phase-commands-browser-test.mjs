@@ -35,7 +35,7 @@ try {
 	page.setDefaultTimeout(6500);
 	await page.locator(".execution").first().waitFor();
 	const files = page.locator(".workspace-files-toggle");
-	if (await files.getAttribute("aria-expanded") === "false") await files.click();
+	if (await files.isVisible() && await files.getAttribute("aria-expanded") === "false") await files.click();
 	const hidden = page.locator(".tree-hidden-summary");
 	await hidden.waitFor();
 	const file = page.locator('[data-tree-node=".flow-hidden"]');

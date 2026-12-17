@@ -75,6 +75,8 @@ export function Dropdown({
 			ref={ref}
 			onKeyDown={event => {
 				if (!keyboardNavigation || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+				// Leave embedded controls such as the sound volume slider their native keys.
+				if (!(event.target as Element).closest(".chip, .dd-item")) return;
 				event.preventDefault();
 				if (!open) { onOpenChange(true); return; }
 				const items = Array.from(ref.current?.querySelectorAll<HTMLButtonElement>(".dd-item:not(:disabled)") ?? []);

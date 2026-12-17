@@ -1,4 +1,6 @@
 import { useT } from "../i18n";
+import { LuPuzzle } from "react-icons/lu";
+import { FiRefreshCw } from "react-icons/fi";
 import { useEffect, useRef, useState } from "react";
 import {
 	makePluginContext,
@@ -46,5 +48,12 @@ export function PluginView({ entry, send }: PluginViewProps) {
 			el.textContent = "";
 		};
 	}, [entry, send, attempt]);
-	return <div className="plugin-view-host">{failed && <div className="plugin-view-error" role="alert"><p>{t("pluginViewFailed", { name: entry.info.name })}</p><button type="button" className="btn" onClick={() => setAttempt(value => value + 1)}>{t("retry")}</button></div>}<div className="plugin-view" ref={ref} hidden={failed} /></div>;
+	return <section className="plugin-view-host" aria-label={entry.info.name}>
+		{failed && <div className="plugin-view-error" role="alert">
+			<LuPuzzle aria-hidden="true" />
+			<p>{t("pluginViewFailed", { name: entry.info.name })}</p>
+			<button type="button" className="btn" onClick={() => setAttempt(value => value + 1)}><FiRefreshCw aria-hidden="true" />{t("retry")}</button>
+		</div>}
+		<div className="plugin-view" ref={ref} hidden={failed} />
+	</section>;
 }

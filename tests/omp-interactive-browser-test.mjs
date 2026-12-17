@@ -7,7 +7,13 @@ import { textOf } from "./lib/omp-workbench.mjs";
 import { planFixture, settings } from "./lib/omp-interactive.mjs";
 
 await offlineCase("native-plan-browser", async c => {
-	c.reply = planFixture;
+	let listed = false;
+	c.reply = body => {
+		const reply = planFixture(body);
+		if (listed || reply !== "execution-complete") return reply;
+		listed = true;
+		return { name: "todo", input: { op: "init", list: [{ phase: "Execute", items: ["Run regression checks"] }] } };
+	};
 	const w = await c.start({ settings });
 	const { page } = c.browser;
 	const input = page.locator(".inputbar textarea");
@@ -43,7 +49,11 @@ await offlineCase("native-plan-browser", async c => {
 	await plan.getByText("Include regression tests").waitFor();
 	await page.setViewportSize({ width: 410, height: 820 });
 	assert(await plan.evaluate(node => node.scrollWidth <= node.clientWidth + 1), "plan must fit the narrow viewport");
+	assert.equal(await page.locator(".workspace-tasks-toggle").getAttribute("aria-expanded"), "false", "the plan draft does not open Tasks");
 	await plan.getByRole("button", { name: "Approve and execute" }).click();
+	const drawer = page.locator(".drawer-tasks.open");
+	await drawer.locator(".omp-todo-list").getByText("Run regression checks", { exact: true }).waitFor();
+	await drawer.locator(".fluid-drawer-close").click();
 	await page.locator(".msg-assistant").filter({ hasText: "execution-complete" }).last().waitFor();
 	await w.wait(() => !w.state.omp.interactive, "rebind");
 	const approvals = w.sent.filter(m => m.type === "omp_interaction" && m.action.action === "execute");

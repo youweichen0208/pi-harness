@@ -25,8 +25,8 @@ try {
 	await page.locator(".xterm-screen").waitFor();
 	const terminal = await page.locator(".xterm-screen").elementHandle();
 	for (let n = 0; n < 5; n++) {
-		await openWorkbenchView(page, "git");
-		await page.locator(".scm-view").waitFor();
+		await openWorkbenchView(page, "review");
+		await page.locator(".changes-panel").waitFor();
 		await openWorkbenchView(page, "chat");
 		await page.locator(".inputbox textarea").waitFor();
 		await openWorkbenchView(page, "terminal");
@@ -35,7 +35,7 @@ try {
 	}
 	assert.equal(await page.locator(".term-tab").count(), 1);
 	assert.deepEqual(errors, []);
-	console.log("PASS Electron: native shell starts, Chat/Git/terminal switch, one retained terminal");
+	console.log("PASS Electron: native shell starts, Chat/Review/terminal switch, one retained terminal");
 } finally {
 	await app?.close();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });

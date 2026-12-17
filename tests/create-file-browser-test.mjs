@@ -1,3 +1,4 @@
+import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
 import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
@@ -58,6 +59,7 @@ try {
 	});
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator(".inputbar textarea").waitFor();
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('[data-tree-node="vanishing"]').click();
 	await page.locator('.tree-directory-error').waitFor();
 	assert.match(await page.locator('.tree-directory-error').textContent(), /目录已移动或删除/);
@@ -88,7 +90,7 @@ try {
 	const wiki = await waiting;
 	wiki.on("pageerror", error => errors.push(String(error)));
 	const wikiForm = wiki.locator(".wiki-tree-create-form input");
-	await wiki.locator('.wiki-tree-main[title="docs"]').locator("..").locator(".wiki-create-in-folder").hover();
+	await wiki.locator('.wiki-tree-main[title="docs"]').locator("..").locator(".wiki-entry-menu").click();
 	await wiki.locator('.wiki-new-list').getByRole('button',{name:/Markdown/}).click();
 	await wikiForm.fill('second');
 	await wikiForm.press('Enter');
@@ -103,7 +105,6 @@ try {
 
 } finally {
 	await browser?.close();
-	server.kill("SIGTERM");
-	await new Promise(resolve => { if (server.exitCode !== null) resolve(); else server.once("exit", resolve); });
-	rmSync(data, { recursive: true, force: true });
+	await stopFixtureServer(server);
+	rmSync(data, { recursive: true, force: true, maxRetries: 10 });
 }

@@ -27,6 +27,10 @@ await offlineCase("sound-settings", async c => {
 	await master.check();
 	await toggle.check();
 	await volume.fill("30");
+	await volume.press("ArrowUp");
+	assert.equal(await volume.inputValue(), "35", "menu navigation leaves arrow keys to the volume slider");
+	await volume.press("ArrowDown");
+	assert.equal(await volume.inputValue(), "30");
 	assert.match(await menu.locator(".sound-vol-num").innerText(), /30/);
 	await start.locator(".sound-preview").click();
 	await page.reload();

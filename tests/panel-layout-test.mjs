@@ -27,7 +27,8 @@ try {
 	const rows = panel.locator(".session-item");
 	await rows.last().waitFor({ state: "attached" });
 	assert.equal(await rows.count(), 48);
-	const header = panel.locator(".panel-section-title");
+	const header = page.locator(".compact-workspace-trigger");
+	assert.equal(await panel.locator(".panel-section-title").count(), 0);
 	const before = await header.boundingBox();
 	assert(before && before.height > 0);
 	const list = panel.locator(".projects-scroll");
@@ -37,12 +38,11 @@ try {
 	});
 	assert(amount > 200, "history causes the project list to scroll");
 	assert.deepEqual(await header.boundingBox(), before);
-	assert.equal(await list.locator(".panel-section-title").count(), 0);
 	assert(await rows.last().evaluate(row => {
 		const parent = row.closest(".projects-scroll");
 		return row.getBoundingClientRect().bottom <= parent.getBoundingClientRect().bottom + 1;
 	}));
-	console.log("PASS 48 OMP sessions scroll below the fixed projects header");
+	console.log("PASS 48 OMP sessions scroll below the fixed workspace switcher");
 } finally {
 	await browser?.close();
 	await harness?.stop();

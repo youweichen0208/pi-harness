@@ -41,7 +41,7 @@ try {
 	await page.locator('.workspace-start-create').click();
 	await page.locator('.workspace-name-field input').fill('Studio');
 	await page.locator('.workspace-name-actions button').last().click();
-	await page.locator('.lp-add-project').click();
+	await page.locator('.project-welcome .workspace-start-create').click();
 	await page.locator('.fpk-open-btn').click();
 	await page.locator('.project-item.active').waitFor();
 	assert(await page.locator('.inputbar textarea').isVisible());
@@ -51,20 +51,23 @@ try {
 	assert.deepEqual(tokens, {'--bg':'#ffffff','--accent':'#008ac4','--r-sm':'6px','--r-md':'8px','--r-lg':'12px'});
 	assert(await page.locator('.statusbar').isVisible());
 	assert.equal(Math.round((await page.locator('.statusbar').boundingBox()).height), 26);
-	assert.deepEqual(await page.locator('.unified-nav [data-nav-id]').evaluateAll(items => items.map(el => el.dataset.navId)), ['chat','knowledge','playground','notes','terminal','git','nodes','trace']);
+	assert.deepEqual(await page.locator('.unified-nav [data-nav-id]').evaluateAll(items => items.map(el => el.dataset.navId)), ['chat','knowledge','plugins','skills','playground','notes','terminal','review','nodes','trace']);
 	assert((await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'));
 	assert.equal(await page.locator('.panel-left').evaluate(el => getComputedStyle(el).borderTopLeftRadius), '0px');
 	assert.equal(Math.round((await page.locator('.drawer-left').boundingBox()).x), 0);
-	assert(await page.locator('.panel-right .tree-root').isVisible());
-	assert(await page.locator('.workspace-splitter').isVisible());
+	assert(await page.locator('.panel-right .tree-root').isHidden());
+	assert(await page.locator('.activity-panel').isHidden());
+	assert.equal(await page.locator('.drawer-right .activity-panel, .workspace-splitter').count(), 0);
 	await page.locator('.inputbar textarea').fill('Review this workspace');
 	await page.screenshot({path:'tests/scratch/classic-chat.png'});
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.file-name',{hasText:'README.md'}).first().click();
 	await page.locator('.wiki-prose .fp-rich-document').waitFor();
 	assert.equal(await page.locator('.wiki-document-heading h1').evaluate(el => getComputedStyle(el).fontFamily.split(',')[0].replaceAll('"','')), 'Inter');
 	await page.screenshot({path:'tests/scratch/classic-wiki.png'});
 	await page.keyboard.press('Escape');
 	await page.locator('.wiki-document-dialog[open]').waitFor({ state: 'hidden' });
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.topbar-more .chip').click();
 	await page.locator('.dd-menu').getByRole('button',{name:'所有设置',exact:true}).click();
 	await page.locator('.settings-modal').waitFor();
@@ -79,7 +82,7 @@ try {
 	await page.emulateMedia({reducedMotion:'reduce'});
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 	await page.screenshot({path:'tests/scratch/classic-mobile.png'});
-	await page.locator('.project-panel-toggle').click();
+	await page.locator('.topbar .brand .panel-toggle').click();
 	await page.locator('.drawer-left.open .panel-left').waitFor();
 	await page.screenshot({path:'tests/scratch/classic-mobile-sidebar.png'});
 	await page.setViewportSize({width:1440,height:1000});
@@ -101,14 +104,15 @@ try {
 	await page.screenshot({path:'tests/scratch/classic-conversation.png'});
 	await openTaskPanel(page, 'zh');
 	await page.locator('.activity-panel .omp-todo-list li[data-step=completed]').filter({ hasText: 'Review the workspace' }).waitFor();
-	assert(await page.locator('.right-files-pane [role=tree]').isVisible(), 'file tree stays visible alongside tasks');
+	assert(await page.locator('.right-files-pane [role=tree]').isHidden(), 'Tasks replaces Files');
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.tree-root').waitFor();
 	assert.equal(await page.locator('.inputbar textarea').inputValue(),'Review this workspace');
 	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,isStreaming:true,streamingMessage:null,messages:[{id:'classic-wait',role:'user',content:[{type:'text',text:'Analyze this workspace'}]}]}}));
 	await page.locator('.waiting-indicator').waitFor();
 	assert.equal(await page.locator('.waiting-brand').count(), 0);
 	assert.deepEqual(errors, []); assert.deepEqual(external, []);
-	console.log('PASS classic UI: tokens, fixed panels, footer, flat transcript, same-chat Wiki, settings, dark and mobile');
+	console.log('PASS classic UI: tokens, optional panels, footer, flat transcript, same-chat Wiki, settings, dark and mobile');
 } finally {
 	await browser?.close();
 	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit',r)); }

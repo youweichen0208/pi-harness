@@ -51,19 +51,24 @@ try {
 		await page.locator('.msg-assistant').waitFor();
 		const boldLink = page.locator('.msg-assistant strong a[href="http://localhost:5173"]');
 		await boldLink.waitFor();
-		await page.locator('.workspace-directory-label').waitFor();
+		await page.locator('.compact-workspace-trigger > span').waitFor();
 		assert.equal(await boldLink.textContent(), 'http://localhost:5173');
 		assert.equal(await boldLink.evaluate(el => el.parentElement?.textContent), 'http://localhost:5173');
 		for (const theme of ['warm', 'mist', 'sage', 'oat', 'graphite']) {
-			await page.evaluate(value => { document.documentElement.dataset.theme = value; document.documentElement.dataset.appearance = value === 'graphite' ? 'dark' : 'light'; }, theme);
-			for (const selector of ['.msg-assistant strong a', '.workspace-directory-label']) {
+			await page.evaluate(async value => {
+				document.documentElement.dataset.theme = value;
+				document.documentElement.dataset.appearance = value === 'graphite' ? 'dark' : 'light';
+				const switcher = document.querySelector('.compact-workspace-trigger');
+				await Promise.all(switcher.getAnimations().map(animation => animation.finished));
+			}, theme);
+			for (const selector of ['.msg-assistant strong a', '.compact-workspace-trigger > span']) {
 				for (const result of await contrastRatios(page, selector)) assert(result.ratio >= 4.5, `${platform} ${theme} ${selector}: ${JSON.stringify(result)}`);
 			}
 		}
 		await page.evaluate(() => { document.documentElement.dataset.theme = 'warm'; document.documentElement.dataset.appearance = 'light'; });
 		const input = page.locator('.inputbox textarea:visible');
 		assert.equal((await input.boundingBox()).height, 44, "Two lines of space above the toolbar");
-		assert(await page.locator('.panel-lower').isVisible() && await page.locator('.right-files-pane').isVisible());
+		assert(await page.locator('.workspace-tasks .activity-panel').isHidden() && await page.locator('.right-files-pane').isHidden());
 		await input.fill('保留这份草稿');
 		// The packaged desktop window has an 800px minimum. Web also supports phones.
 		for (const width of [1440, 1280, 1181, 1180, 1100, 1024, 901, 900, 800, ...(platform === 'web' ? [768, 390] : [])]) {
@@ -76,19 +81,19 @@ try {
 			await page.locator('.unified-nav [data-nav-id=nodes]').waitFor({ state: 'attached' });
 			assert.equal(await page.locator('.unified-nav [data-nav-id=chat]').getAttribute('aria-current'), 'page');
 			assert.equal(await input.inputValue(), '保留这份草稿');
-			const geometry = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, buttons: [...document.querySelectorAll('.unified-nav .workspace-files-toggle, .desktop-window-controls')].filter(el => el.getClientRects().length).map(el => ({ x: el.getBoundingClientRect().x, right: el.getBoundingClientRect().right })) }));
+			const geometry = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, buttons: [...document.querySelectorAll('.unified-nav .nav-settings, .unified-nav .workspace-files-toggle, .desktop-window-controls')].filter(el => el.getClientRects().length).map(el => ({ x: el.getBoundingClientRect().x, right: el.getBoundingClientRect().right })) }));
 			assert(geometry.scroll <= width, JSON.stringify(geometry));
 			assert(geometry.buttons.every(rect => rect.x >= 0 && rect.right <= width + 1), JSON.stringify(geometry));
 			if (platform === 'win32') {
 				const controls = await page.locator('.desktop-window-controls').boundingBox();
 				const actions = await page.locator('.topbar-actions').boundingBox();
-				assert.equal(Math.round(controls.x + controls.width), width, 'Windows buttons align right');
-				assert.equal(Math.round(controls.y), 0);
-				assert(actions.x + actions.width <= controls.x + 1, `Windows toolbar clears caption buttons at ${width}px`);
+				assert.deepEqual(controls, { x: 13, y: 10, width: 72, height: 28 });
+				assert(actions.x >= controls.x + controls.width, `Windows toolbar clears caption buttons at ${width}px`);
 			}
-			const filesToggle = page.locator('.unified-nav .workspace-files-toggle');
-			await filesToggle.waitFor();
-			const hit = await filesToggle.evaluate(el => {
+			assert(await page.locator('.unified-nav .workspace-files-toggle').isVisible());
+			const settings = page.locator('.unified-nav .nav-settings');
+			await settings.waitFor();
+			const hit = await settings.evaluate(el => {
 				const box = el.getBoundingClientRect();
 				const target = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
 				return { clickable: el.contains(target), target: target?.outerHTML.slice(0, 125) };
@@ -142,21 +147,22 @@ try {
 		await openWorkbenchView(page, "terminal");
 		await openWorkbenchView(page, "chat");
 		assert.equal(await input.inputValue(), '保留这份草稿');
+		await page.locator('.workspace-files-toggle').click();
 		const handle = page.locator('.resize-right:visible');
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 340);
 		const drag = await handle.boundingBox();
 		await page.mouse.move(drag.x + drag.width / 2, drag.y + drag.height / 2);
 		await page.mouse.down();
 		await page.mouse.move(drag.x + drag.width / 2 - 40, drag.y + drag.height / 2);
 		await page.mouse.up();
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), Math.round(1440 * .21));
-		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '320');
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), Math.round(1440 * .25));
+		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '380');
 		await handle.dblclick();
 		await handle.focus();
 		await page.keyboard.press('ArrowLeft');
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 296);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 356);
 		await handle.dblclick();
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 340);
 		// Make space for the full 520px preference before shrinking to the compact desktop cap.
 		await page.setViewportSize({ width: 2560, height: 900 });
 		await page.waitForFunction(() => innerWidth === 2560);
@@ -164,12 +170,12 @@ try {
 		for (let index = 0; index < 16; index++) await page.keyboard.press('ArrowLeft');
 		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '520');
 		await page.setViewportSize({ width: 1280, height: 900 });
-		await page.waitForFunction(() => Math.round(document.querySelector('.drawer-right').getBoundingClientRect().width) === Math.round(1280 * .21));
+		await page.waitForFunction(() => Math.round(document.querySelector('.drawer-right').getBoundingClientRect().width) === Math.round(1280 * .25));
 		await page.setViewportSize({ width: 1440, height: 900 });
-		await page.waitForFunction(() => Math.round(document.querySelector('.drawer-right').getBoundingClientRect().width) === Math.round(1440 * .21));
+		await page.waitForFunction(() => Math.round(document.querySelector('.drawer-right').getBoundingClientRect().width) === Math.round(1440 * .25));
 		assert.equal(await page.evaluate(() => localStorage.getItem('pi-harness:right-panel-width')), '520');
 		await handle.dblclick();
-		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 280);
+		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 340);
 		assert.equal(await page.locator('.panel-right .tree-search').evaluate(el => el.getBoundingClientRect().height), 32);
 		await openTaskPanel(page, 'zh');
 		snapshot.state.omp = projectedOmp(snapshot.state, { todos: [{ phase: '检查布局', text: '验证任务进度', status: 'in_progress' }] });
@@ -180,7 +186,8 @@ try {
 		snapshot.state.rev += 1;
 		socket.send(JSON.stringify(snapshot));
 		await page.locator('.activity-panel .omp-todo-list li[data-step=completed]').filter({ hasText: '验证任务进度' }).waitFor();
-		assert(await page.locator('.right-files-pane [role=tree]').isVisible(), 'file tree stays visible alongside tasks');
+		assert(await page.locator('.right-files-pane [role=tree]').isHidden(), 'Tasks replaces Files');
+		await page.locator('.workspace-files-toggle').click();
 		const file = page.locator('.file-item.file', { hasText: 'example.txt' });
 		assert.equal(await page.locator('.panel-right .file-attach.download, .panel-right .file-attach.ref').count(), 0);
 		await file.hover();

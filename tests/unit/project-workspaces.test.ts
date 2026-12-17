@@ -3,7 +3,17 @@ import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { ProjectWorkspaceStore } from "../../server/project-workspaces.js";
-import { workspaceProjects, selectedProjectWorkspace, selectProjectWorkspace } from "../../web/src/project-workspaces.js";
+import { projectPathHint, workspaceProjects, selectedProjectWorkspace, selectProjectWorkspace } from "../../web/src/project-workspaces.js";
+
+it("shows only the parent and project for deep paths and preserves short paths and roots", () => {
+	expect(projectPathHint("/Users/me/projects/pi-harness")).toBe("projects/pi-harness");
+	expect(projectPathHint("C:\\Users\\me\\工作\\代码\\")).toBe("工作/代码");
+	expect(projectPathHint("//server/share/folder/app/")).toBe("folder/app");
+	expect(projectPathHint("/opt/demo")).toBe("/opt/demo");
+	expect(projectPathHint("demo")).toBe("demo");
+	expect(projectPathHint("/")).toBe("/");
+	expect(projectPathHint("C:\\")).toBe("C:\\");
+});
 
 const roots: string[] = [];
 function fixture() {

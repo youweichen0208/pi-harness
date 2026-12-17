@@ -23,7 +23,9 @@ await withSnapshotBrowser([["web", 1440, "en"]], async ({ page, snapshot, sent }
 			content: [{ type: "text", text: "Closed Item " + (n - 1) }] });
 		snapshot({ messages }, { todos: tasks(n) });
 		await panel.locator("li[data-step=completed]").getByText("Item " + (n - 1), { exact: true }).waitFor();
-		await page.locator(".execution-progress").filter({ hasText: n + "/4 steps" }).waitFor();
+		const progress = page.locator(".execution-progress").filter({ hasText: n + "/4 steps" });
+		await progress.waitFor();
+		assert.equal(await progress.locator(".progress-complete").count(), n === 4 ? 1 : 0, "only completed checklists get a checkmark");
 		await expandWork(page);
 		assert.equal(await rows.count(), 4);
 		assert.equal(await row.count(), 1);

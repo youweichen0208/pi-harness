@@ -1,37 +1,22 @@
-import { memo, useId, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FiCheck, FiEyeOff, FiChevronRight, FiFolder, FiFile, FiSearch, FiMaximize2, FiMoreHorizontal, FiPlus, FiRefreshCw, FiX } from "react-icons/fi";
-import type { UiState, PromptResult, ClientMessage, FileEntry, FileListing, ScmFileEntry, UiMessage } from "../types";
+import type { ClientMessage, FileEntry, FileListing, ScmFileEntry, UiMessage } from "../types";
 import { useT } from "../i18n";
+import { fileIconCategory } from "../file-icon";
+import { workspaceFilePath } from "../workspace-file-path";
 import { mentionedHiddenDirs } from "../conversation-files";
 import { CreateFileForm } from "./CreateFileForm";
-import type { ActivityTarget } from "../activity-links";
-import { WorkspacePanes } from "./WorkspacePanes";
-import { ActivityPanel, EmptyTaskPanel } from "./ActivityPanel";
-
-// Icon accents are file categories; filenames and Git status retain their own styling.
-function fileIconCategory(name: string): string {
-	const lower = name.toLowerCase();
-	const extension = lower.split(".").pop() ?? "";
-	if (["md", "mdx", "txt", "rst", "pdf"].includes(extension)) return "document";
-	if (["json", "jsonc", "yaml", "yml", "toml", "ini", "xml", "env", "lock"].includes(extension) || lower.startsWith(".env.") || ["dockerfile", "makefile", ".gitignore", ".npmrc", ".editorconfig"].includes(lower)) return "config";
-	if (["ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "go", "rs", "java", "c", "h", "cpp", "cs", "rb", "php", "sh", "bash", "zsh", "sql", "html", "css", "scss", "vue", "svelte"].includes(extension)) return "code";
-	if (["png", "jpg", "jpeg", "gif", "webp", "svg", "ico", "avif", "mp3", "wav", "mp4", "mov", "webm"].includes(extension)) return "media";
-	return "default";
-}
+import { FileReview } from "./WorkspaceOverview";
+import { PaneTitle, WorkspaceCard, type Pane } from "./WorkspacePanes";
 
 type AttachMode = "inline";
 interface RightPanelProps {
-	filesOnly?: boolean;
-	docked?: boolean;
+	codeWorkspace?: boolean;
+	pane?: Pane;
+	onReview?: () => void;
 	inlineFilePaths?: ReadonlySet<string>;
 	onRemoveInlineFiles?: (path?: string) => void;
 	selectedPath?: string;
-	activityTarget?: ActivityTarget;
-	onTabChange?: (tab: "files" | "task") => void;
-	onCloseActivity?: () => void;
-	activityState?: UiState | null;
-	connected?: boolean;
-	promptResult?: PromptResult | null;
 	active: boolean;
 	onSearchFiles: () => void;
 	files: FileListing | null;
@@ -49,22 +34,17 @@ interface RightPanelProps {
 	onPreview: (path: string, name: string) => void;
 }
 
-export const RightPanel = memo(function RightPanel({ filesOnly = false, docked = false, inlineFilePaths, onRemoveInlineFiles, selectedPath, activityTarget, onTabChange, activityState, onCloseActivity, connected = false, promptResult = null, onSearchFiles, active, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
+export const RightPanel = memo(function RightPanel({ codeWorkspace = false, pane, onReview, inlineFilePaths, onRemoveInlineFiles, selectedPath, onSearchFiles, active: panelActive, files, fileChanged, changed, notRepo, widgets, messages, streamingMessage, isStreaming, conversationId, cwd, send, onAttach, onPreview }: RightPanelProps) {
 	const t = useT();
-	const tabId = useId();
 	const [selection, setSelection] = useState<{ cwd: string; path: string }>();
-	const currentPath = selectedPath ?? (selection?.cwd === cwd ? selection.path : undefined);
-	const split = docked && !filesOnly;
-	const tab = !filesOnly && activityTarget ? "task" : "files";
-	const showTasks = split || tab === "task";
-	const closeActivity = useCallback(() => {
-		onTabChange?.("files");
-		onCloseActivity?.();
-	}, [onCloseActivity, onTabChange]);
+	const location = codeWorkspace && selectedPath ? workspaceFilePath(cwd, selectedPath) : null;
+	const currentPath = location?.outside ? undefined : location?.relativePath ?? selectedPath ?? (selection?.cwd === cwd ? selection.path : undefined);
+	const showFiles = !pane || pane.mode === "detail";
+	const active = panelActive && showFiles;
 	const [rootOpen, setRootOpen] = useState(true);
 	useEffect(() => setRootOpen(true), [cwd]);
 	const [creating, setCreating] = useState(false);
-	useEffect(() => setCreating(false), [cwd, conversationId, active]);
+	useEffect(() => setCreating(false), [cwd, conversationId, panelActive]);
 	const [expandedWidget, setExpandedWidget] = useState<string | null>(null);
 	const [directories, setDirectories] = useState<Record<string, FileListing>>({});
 	const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -88,11 +68,16 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, docked =
 	useEffect(() => {
 		if (!controlsOpen) return;
 		const closeOutside = (event: PointerEvent) => { if (!controlsRef.current?.contains(event.target as Node)) setControlsOpen(false); };
-		const closeEscape = (event: KeyboardEvent) => { if (event.key === "Escape") setControlsOpen(false); };
+		const closeEscape = (event: KeyboardEvent) => {
+			if (event.key !== "Escape") return;
+			if (codeWorkspace) event.preventDefault();
+			setControlsOpen(false);
+			if (controlsRef.current?.contains(document.activeElement)) controlsRef.current.querySelector("button")?.focus();
+		};
 		document.addEventListener("pointerdown", closeOutside, true);
 		document.addEventListener("keydown", closeEscape);
 		return () => { document.removeEventListener("pointerdown", closeOutside, true); document.removeEventListener("keydown", closeEscape); };
-	}, [controlsOpen]);
+	}, [controlsOpen, codeWorkspace]);
 	const allMessages = streamingMessage ? [...messages, streamingMessage] : messages;
 	const hiddenMentioned = mentionedHiddenDirs(allMessages);
 	const owner = useRef(cwd);
@@ -142,6 +127,21 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, docked =
 	useEffect(() => {
 		if (active && fileChanged) request(fileChanged.path);
 	}, [active, fileChanged, request]);
+	// Tabs and search can open a deeply nested file before its folder has been visited.
+	useEffect(() => {
+		if (!active || !codeWorkspace || !currentPath) return;
+		const parts = currentPath.split("/");
+		setRootOpen(true);
+		if (parts.some(part => part.startsWith("."))) setShowHidden(true);
+		const parents = parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
+		const missing = parents.filter(path => !expandedRef.current.has(path));
+		if (!missing.length) return;
+		setExpanded(previous => new Set([...previous, ...missing]));
+		for (const path of missing) request(path);
+	}, [active, codeWorkspace, currentPath, request]);
+	const reveal = useCallback((node: HTMLButtonElement | null) => {
+		node?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, []);
 	const refreshFiles = () => {
 		pending.current = null;
 		request("");
@@ -155,7 +155,7 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, docked =
 		});
 		if (!expanded.has(path)) request(path);
 	};
-	// Git decorates the workspace listing. Deleted paths belong in the Git view.
+	// Git decorates the workspace listing. Review shows deleted paths.
 	const directoryEntries = (path: string) => directories[path]?.entries ?? [];
 	const renderEntry = (entry: FileEntry, depth: number) => {
 		const dir = entry.type === "dir";
@@ -166,8 +166,10 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, docked =
 		const mentioned = dir && entry.name.startsWith(".") && hiddenMentioned.has(entry.name);
 		if ((!showHidden && entry.name.startsWith(".")) && !mentioned) return null;
 		return <div key={entry.path} role="treeitem" aria-selected={entry.path === currentPath} aria-expanded={dir ? open : undefined}>
-			<div className={`file-item ${dir ? "dir" : "file"}`} style={{ paddingLeft: filesOnly ? 26 + depth * 18 : 4 + depth * 14 }}>
-				<button type="button" aria-current={entry.path === currentPath ? "page" : undefined} data-tree-node={entry.path} className={dir ? "file-dir-main" : "file-name"} title={entry.path} onClick={() => {
+			<div className={`file-item ${dir ? "dir" : "file"}`} style={{ paddingLeft: (codeWorkspace ? 14 : 4) + depth * 14 }}>
+				<button type="button" ref={codeWorkspace && entry.path === currentPath ? reveal : undefined}
+					aria-current={entry.path === currentPath ? "page" : undefined} data-tree-node={entry.path} className={dir ? "file-dir-main" : "file-name"} title={entry.path} onClick={() => {
+					if (codeWorkspace && entry.path === currentPath) return;
 					setSelection({ cwd, path: entry.path });
 					if (dir) toggle(entry.path);
 					else onPreview(entry.path, entry.name);
@@ -193,11 +195,27 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, docked =
 	const hiddenRootEntries = directoryEntries("").filter(entry => entry.name.startsWith(".") && !(entry.type === "dir" && hiddenMentioned.has(entry.name)));
 	const otherDirectories = compactTree ? directoryEntries("").filter(entry => entry.type === "dir" && !changedTopLevel.has(entry.path) && (showHidden || !entry.name.startsWith("."))).length : 0;
 	const filesPane = (
-		<div className="right-files-pane" id={`${tabId}-files`} hidden={!split && tab !== "files"}
-			role={filesOnly ? undefined : split ? "region" : "tabpanel"}
-			aria-label={split ? t("workspaceFiles") : undefined}
-			aria-labelledby={filesOnly || split ? undefined : `${tabId}-files-tab`}>
-		<div className="panel-title"><span>{t(filesOnly ? "codeWorkspaceExplorer" : "workspaceFiles")}</span><button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")} disabled={isStreaming || !cwd} onClick={() => setCreating(value => !value)}><FiPlus /></button><button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")} onClick={refreshFiles}><FiRefreshCw /></button><div className="tree-controls" ref={controlsRef}><button type="button" className="tree-menu-trigger" aria-label={t("more")} aria-expanded={controlsOpen} onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>{controlsOpen && <div className="tree-controls-menu"><button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}><span>{t("showHiddenFiles")}</span><span className="tree-switch-track" /></button>{onRemoveInlineFiles && <button type="button" className="tree-clear-context" disabled={!inlineFilePaths?.size} onClick={() => { onRemoveInlineFiles(); setControlsOpen(false); controlsRef.current?.querySelector("button")?.focus(); }}>{t("clearFileSelection")}</button>}</div>}</div></div>
+		<div className="right-files-pane" hidden={!showFiles} role={codeWorkspace ? undefined : "region"}
+			aria-label={codeWorkspace ? undefined : t("workspaceFiles")}>
+		<div className="panel-title">
+			{pane && showFiles ? <PaneTitle pane={pane} name="files" /> : <span>{t(codeWorkspace ? "codeWorkspaceExplorer" : "workspaceFiles")}</span>}
+			<button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")}
+				disabled={isStreaming || !cwd} onClick={() => setCreating(value => !value)}><FiPlus /></button>
+			<button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")}
+				onClick={refreshFiles}><FiRefreshCw /></button>
+			<div className="tree-controls" ref={controlsRef}>
+				<button type="button" className="tree-menu-trigger" aria-label={t("more")} aria-expanded={controlsOpen}
+					onClick={() => setControlsOpen(value => !value)}><FiMoreHorizontal /></button>
+				{controlsOpen && <div className="tree-controls-menu">
+					{onReview && <FileReview notRepo={notRepo} onOpen={() => { setControlsOpen(false); onReview(); }} />}
+					<button type="button" className="tree-hidden-toggle" role="switch" aria-checked={showHidden} onClick={() => setShowHidden(value => !value)}>
+						<span>{t("showHiddenFiles")}</span><span className="tree-switch-track" />
+					</button>
+					{onRemoveInlineFiles && <button type="button" className="tree-clear-context" disabled={!inlineFilePaths?.size}
+						onClick={() => { onRemoveInlineFiles(); setControlsOpen(false); controlsRef.current?.querySelector("button")?.focus(); }}>{t("clearFileSelection")}</button>}
+				</div>}
+			</div>
+		</div>
 		{creating && <CreateFileForm key={`${cwd}:${conversationId}`} cwd={cwd} conversationId={conversationId} disabled={isStreaming} onCancel={() => setCreating(false)} onCreated={path => { setCreating(false); refreshFiles(); onPreview(path, path.split("/").at(-1)!); }} />}
 		<button type="button" className="tree-search" onClick={onSearchFiles}><FiSearch aria-hidden="true" /><span>{t("treeSearchFiles")}</span><kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘ P" : "Ctrl+P"}</kbd></button>
 		<div className="panel-body" role="tree" aria-label={t("workspaceFiles")} onKeyDown={(event) => {
@@ -236,26 +254,8 @@ export const RightPanel = memo(function RightPanel({ filesOnly = false, docked =
 		</div>
 		</div>
 	);
-	const tasksPane = !filesOnly && (
-		<div className="panel-lower" role={split ? undefined : "tabpanel"} id={`${tabId}-task`}
-			onFocusCapture={() => { if (split && !activityTarget) onTabChange?.("task"); }}
-			aria-labelledby={split ? undefined : `${tabId}-task-tab`} hidden={!showTasks}>
-			{showTasks && (activityState && !activityState.wiki
-				? <ActivityPanel key={activityState.conversationId + ":" + activityState.sessionId} state={activityState} active={active} docked={split}
-					connected={connected} promptResult={promptResult} target={activityTarget} send={send} close={closeActivity} />
-				: <EmptyTaskPanel docked={split} />)}
-		</div>
-	);
-	return <aside className={`panel panel-right${filesOnly ? "" : " workspace-file-panel"}`}>
-		{!filesOnly && !split && <div className="right-panel-tabs" role="tablist" aria-label={t("rightPanelTabs")} onKeyDown={event => {
-			if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
-			event.preventDefault();
-			const next = event.key === "Home" ? "files" : event.key === "End" ? "task" : tab === "files" ? "task" : "files";
-			onTabChange?.(next); document.getElementById(`${tabId}-${next}-tab`)?.focus();
-		}}>
-			{(["files", "task"] as const).map(value => <button type="button" key={value} id={`${tabId}-${value}-tab`} role="tab" aria-selected={tab === value} aria-controls={`${tabId}-${value}`} tabIndex={tab === value ? 0 : -1} onClick={() => onTabChange?.(value)}>{t(value === "files" ? "workspaceFiles" : "rightPanelTask")}</button>)}
-		</div>}
-		<WorkspacePanes split={split} filesId={`${tabId}-files`} files={filesPane} tasks={tasksPane} />
+	return <aside className="panel panel-right workspace-file-panel">
+		<WorkspaceCard name="files" pane={pane}>{filesPane}</WorkspaceCard>
 			{widgets.filter((w) => w.lines.length > 0).length > 0 && (
 				<div className="panel-widgets">
 					{widgets

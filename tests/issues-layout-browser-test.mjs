@@ -29,6 +29,7 @@ try {
 	const check = (name, condition, details) => { if (!condition) failures.push(`${name}: ${JSON.stringify(details)}`); };
 	await page.setViewportSize({ width: 1079, height: 869 });
 	await page.emulateMedia({ reducedMotion: "reduce" });
+	await page.locator(".workspace-files-toggle").click();
 	await page.screenshot({ path: "tests/scratch/issues-124-narrow.png" });
 	const narrow = await page.evaluate(() => {
 		const box = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width }; };

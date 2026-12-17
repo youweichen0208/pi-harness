@@ -22,14 +22,23 @@ await offlineCase("session-draft", async c => {
 	assert.equal(await input.inputValue(), "/export invalid");
 	assert.equal(wire.id, firstId);
 	const newChat = () => page.keyboard.press(process.platform === "darwin" ? "Meta+n" : "Control+n");
+	await page.emulateMedia({ reducedMotion: "no-preference" });
+	await page.evaluate(() => {
+		window.welcomeStarts = 0;
+		document.addEventListener("animationstart", event => {
+			if (event.animationName === "welcome-fall" && event.target.matches(".welcome-base")) window.welcomeStarts++;
+		});
+	});
 	await input.fill("Draft for the first conversation");
 	await newChat();
 	await wire.wait(() => wire.id !== firstId && wire.state.omp?.ready, "new chat binding");
 	await welcome.waitFor();
+	await page.waitForFunction(() => window.welcomeStarts === 1);
 	const nextId = wire.id;
 	await page.waitForFunction(() => document.querySelector(".inputbar textarea")?.value === "");
 	// Both /new and the shortcut reuse an existing empty chat.
 	async function reuseBlank(action) {
+		const previousStarts = await page.evaluate(() => window.welcomeStarts);
 		const after = wire.events.length;
 		const sent = wire.sent.length;
 		await action();
@@ -37,6 +46,7 @@ await offlineCase("session-draft", async c => {
 			wire.events.slice(after).some(m => m.type === "snapshot" && m.state.omp?.ready), "blank chat reuse");
 		assert.equal(wire.id, nextId);
 		await welcome.waitFor();
+		await page.waitForFunction(previous => window.welcomeStarts === previous + 1, previousStarts);
 	}
 	await input.fill("/new");
 	await reuseBlank(() => input.press("Enter"));
@@ -45,6 +55,7 @@ await offlineCase("session-draft", async c => {
 	await input.fill("Draft for the second conversation");
 	await reuseBlank(newChat);
 	assert.equal(await input.inputValue(), "Draft for the second conversation");
+	assert.equal(await page.evaluate(() => window.welcomeStarts), 3, "only the three explicit opens replay the welcome");
 	assert.equal(c.requests.length, 1);
 	c.evidence.push("rejected command retained input, shortcut isolated drafts, /new reused the welcome page");
 }, { browser: true });

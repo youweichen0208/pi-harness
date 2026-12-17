@@ -46,9 +46,10 @@ try {
 		});
 	});
 	await page.goto(`http://localhost:${port}`);
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.panel-right .panel-title').waitFor();
 	await page.locator('.tree-filter').waitFor({state:'detached'});
-	assert.equal(await page.locator('.panel-right .panel-title').textContent(),'文件');
+	assert.equal(await page.locator('.right-files-pane .panel-title h2').textContent(),'文件');
 	assert.equal(await page.locator('.tree-filter').count(),0);
 	await page.locator('.time-gap').first().waitFor();
 	assert.equal(await page.locator('.time-gap').count(),18);
@@ -75,17 +76,11 @@ try {
 	await page.locator('.inputbox textarea').evaluate(el=>el.blur());
 	await page.waitForTimeout(250);
 	const idleBorder=await page.locator('.inputbox').evaluate(el=>getComputedStyle(el).borderColor);
-	const borderDifference=await page.evaluate(([a,b])=>{
-		const canvas=document.createElement('canvas');canvas.width=canvas.height=1;
-		const context=canvas.getContext('2d');
-		const rgb=color=>{context.fillStyle=color;context.fillRect(0,0,1,1);return [...context.getImageData(0,0,1,1).data].slice(0,3)};
-		return Math.max(...rgb(a).map((value,index)=>Math.abs(value-rgb(b)[index])));
-	},[emptyFocusBorder,idleBorder]);
-	assert(borderDifference>0 && borderDifference<80,`empty focus changed the border by ${borderDifference}`);
+	assert.equal(emptyFocusBorder,idleBorder,'focusing an empty prompt keeps the same border');
 	await page.locator('.inputbox textarea').focus();
 	await page.locator('.inputbox textarea').fill('test');
 	await page.waitForTimeout(250);
-	assert.notEqual(await page.locator('.inputbox').evaluate(el=>getComputedStyle(el).borderColor),idleBorder);
+	assert.equal(await page.locator('.inputbox').evaluate(el=>getComputedStyle(el).borderColor),idleBorder,'typing keeps the same border');
 	const grep = await openTool(page, "b");
 	assert.equal(await grep.locator(".bash-output-line").count(), 2);
 	assert.deepEqual(await grep.locator(".bash-line-number").allInnerTexts(), ["15", "27"]);

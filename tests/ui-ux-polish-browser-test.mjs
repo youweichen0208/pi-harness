@@ -4,19 +4,54 @@ import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, emit, sent, respond }) => {
 	await page.locator(".empty-state .welcome-motto").waitFor();
 	await page.evaluate(() => document.fonts.ready);
+	const welcome = page.locator(".chat-home .empty-state");
+	assert.equal(await welcome.evaluate(el => el.getAnimations({ subtree: true }).length), 0, "reduced motion skips the entire welcome");
+	assert(await welcome.locator(".welcome-blocks").isHidden());
+	assert.equal(await welcome.getByRole("img", { name: "pi-harness" }).count(), 1);
 	for (const [width, height] of [[1728, 940], [844, 390], [320, 568], [1440, 950]]) {
 		await page.setViewportSize({ width, height });
 		const gaps = await page.locator(".messages").evaluate(list => {
 			const area = list.getBoundingClientRect();
 			const logo = list.querySelector(".empty-logo-wrap .brand-wordmark").getBoundingClientRect();
-			const motto = list.querySelector(".welcome-motto").getBoundingClientRect();
+			const text = list.querySelector(".welcome-motto");
+			const motto = text.getBoundingClientRect();
 			const main = list.closest(".main");
 			const composer = main.querySelector(".inputbar").getBoundingClientRect();
-			return { above: logo.top - area.top, below: area.bottom - motto.bottom, bottom: main.getBoundingClientRect().bottom - composer.bottom };
+			return {
+				above: logo.top - area.top, below: area.bottom - motto.bottom, bottom: main.getBoundingClientRect().bottom - composer.bottom,
+				logo: logo.width, lines: Math.round(motto.height / parseFloat(getComputedStyle(text).lineHeight)),
+				overflow: text.scrollWidth - text.clientWidth,
+			};
 		});
 		assert(gaps.above > 0 && Math.abs(gaps.above - gaps.below) <= 3, `Welcome centered at ${width}×${height}: ${JSON.stringify(gaps)}`);
 		assert(Math.abs(gaps.bottom) <= 1, "Composer stays at the bottom of an empty chat");
+		assert(gaps.logo <= 256 && gaps.lines === 2 && gaps.overflow <= 1, `Compact welcome at ${width}×${height}: ${JSON.stringify(gaps)}`);
 	}
+	await page.emulateMedia({ reducedMotion: "no-preference" });
+	const motion = await welcome.evaluate(el => {
+		const animations = el.getAnimations({ subtree: true });
+		const drops = animations.filter(a => a.animationName === "welcome-fall");
+		for (const animation of animations) { animation.pause(); animation.currentTime = 0; }
+		const mark = el.querySelector(".brand-wordmark");
+		const blocks = el.querySelector(".welcome-blocks");
+		const composer = document.querySelector(".inputbar");
+		const start = composer.getBoundingClientRect().top;
+		const center = node => { const r = node.getBoundingClientRect(); return r.left + r.width / 2; };
+		const offset = center(blocks) - center(el);
+		const hidden = getComputedStyle(mark).opacity === "0";
+		for (const animation of animations) animation.finish();
+		return {
+			stagger: drops.map(a => a.effect.getTiming().delay),
+			once: animations.every(a => a.effect.getTiming().iterations === 1),
+			centered: Math.abs(offset) < 1 && Math.abs(center(mark) - center(el)) < 1,
+			revealed: hidden && getComputedStyle(mark).opacity === "1" && getComputedStyle(blocks).opacity === "0",
+			shift: composer.getBoundingClientRect().top - start,
+		};
+	});
+	assert.equal(motion.stagger.length, 4);
+	assert(motion.stagger.every((delay, i, list) => !i || delay > list[i - 1]), "the four pieces land in sequence");
+	assert(motion.once && motion.centered && motion.revealed && !motion.shift, JSON.stringify(motion));
+	await page.emulateMedia({ reducedMotion: "reduce" });
 	const settings = page.locator(".topbar-more .chip");
 	await settings.click();
 	await page.locator(".workspace-settings-menu").getByRole("button", { name: "所有设置" }).click();
@@ -59,7 +94,7 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, emit, sent
 	await modal.locator('.modal-head button').click();
 	assert(await settings.evaluate(el=>document.activeElement===el), 'closing restores opener focus');
 	const toggle = page.locator('.workspace-files-toggle');
-	if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
+	if (await toggle.isVisible() && await toggle.getAttribute('aria-expanded') === 'false') await toggle.click();
 	await page.locator('.tree-search').click();
 	await page.locator('.cs-head input').waitFor();
 	await page.keyboard.press('Shift+Tab');

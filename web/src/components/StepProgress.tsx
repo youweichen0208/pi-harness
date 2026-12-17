@@ -1,8 +1,8 @@
-import { FiArrowUpRight, FiCheck, FiChevronRight, FiMinus } from "react-icons/fi";
+import { FiArrowUpRight, FiCheck, FiCheckCircle, FiChevronRight, FiMinus } from "react-icons/fi";
 import { useState } from "react";
 import { openActivity } from "../activity-links";
 import { stepStatus } from "../activity-labels";
-import { useT } from "../i18n";
+import { executionText, useT } from "../i18n";
 import type { OmpTodo } from "../types";
 import { useDisclosure } from "./ChatDisclosure";
 
@@ -24,7 +24,7 @@ export function ToolSteps({ todos, requested, full }: { todos: OmpTodo[]; reques
 	const limit = 5;
 	const done = todos.filter(item => item.status === "completed").length;
 	return <section className="tool-steps">
-		<div className="tool-steps-label">{requested ? t("toolRequestedSteps") : t("stepsProgress", { done, total: todos.length })}</div>
+		<div className="tool-steps-label">{requested ? executionText("toolRequestedSteps") : executionText("stepsProgress", { done, total: todos.length })}</div>
 		<StepRows todos={full || showAll ? todos : todos.slice(0, limit)} />
 		{!full && todos.length > limit && <button type="button" className="tool-fields-more" aria-expanded={showAll} onClick={() => setShowAll(!showAll)}>
 			{showAll ? t("collapseCode") : t("toolMoreFields", { count: todos.length - limit })}
@@ -41,10 +41,10 @@ export function StepProgress({ id, todos, conversationId }: { id: string; todos:
 	return <>
 		<button type="button" className="execution-disclosure execution-progress" aria-expanded={open} onClick={toggle}
 			aria-label={t("stepsProgress", { done, total })}>
-			<svg viewBox="0 0 18 18" aria-hidden="true" width="17" height="17" fill="none" strokeWidth="2.25" stroke="currentColor">
+			{done === total ? <FiCheckCircle className="progress-complete" aria-hidden="true" /> : <svg viewBox="0 0 18 18" aria-hidden="true" width="17" height="17" fill="none" strokeWidth="2.25" stroke="currentColor">
 				<circle cx="9" cy="9" r="7" opacity=".23" />
 				<circle cx="9" cy="9" r="7" pathLength="100" strokeDasharray={String(done / total * 100) + " 100"} transform="rotate(-90 9 9)" />
-			</svg>
+			</svg>}
 			<span>{done}/{total} {total === 1 ? "step" : "steps"}</span><FiChevronRight className="execution-chevron" />
 		</button>
 		{open && <section className="execution-checklist" aria-label={t("ompTodos")}>

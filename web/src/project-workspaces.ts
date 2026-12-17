@@ -15,6 +15,12 @@ export function selectProjectWorkspace(id: string): void {
 	if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(PROJECT_WORKSPACE_SELECTION_EVENT, { detail: id }));
 }
 
+/** Show the containing folder alongside the project in both navigation trees. */
+export function projectPathHint(path: string): string {
+	const parts = path.split(/[\\/]/).filter(Boolean);
+	return parts.length > 2 ? parts.slice(-2).join("/") : path;
+}
+
 /** Catalog membership survives eviction from the recent-project list. */
 export function workspaceProjects(projects: ProjectSummary[], catalog: ProjectWorkspaceCatalog | null, selectedId: string, query: string): ProjectSummary[] {
 	const all = new Map(projects.map((project) => [project.path, project]));

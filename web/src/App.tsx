@@ -16,6 +16,7 @@ import { randomUuid } from "./uuid";
 import { PROJECT_WORKSPACE_SELECTION_EVENT } from "./project-workspaces";
 import { SessionTreeWorkbench } from "./components/SessionTreeWorkbench";
 import { openActivity, type ActivityTarget } from "./activity-links";
+import { startsTaskList } from "./task-list";
 import { activityStatus } from "./activity-labels";
 import { LinkedText } from "./components/LinkedText";
 import { WikiWorkbench } from "./components/WikiWorkbench";
@@ -26,7 +27,8 @@ import { ChatDock } from "./components/ChatDock";
 import { WikiDocumentModal } from "./components/WikiDocumentModal";
 import { useWikiPanelWidth } from "./components/WikiResizeHandle";
 import { wikiRequest } from "./wiki-api";
-import { isWikiDocumentPath } from "./wiki-document";
+import type { WikiLocation } from "./wiki-location";
+import { isWikiDocumentPath, wikiRestrictedPath } from "./wiki-document";
 import { isKnowledgeLibraryWindow, openKnowledgeLibrary, isWikiWindow, wikiWindowClient, wikiWindowParams } from "./wiki-window";
 import type { ChatReferenceRequest } from "./chat-reference";
 
@@ -40,6 +42,7 @@ import {
 	useMemo,
 	useRef,
 	useState,
+	useSyncExternalStore,
 	type CSSProperties,
 	type PointerEvent as ReactPointerEvent,
 } from "react";
@@ -56,20 +59,19 @@ import { PlaygroundScratch } from "./components/PlaygroundScratch";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
 import { LeftPanel } from "./components/LeftPanel";
 import { RightPanel } from "./components/RightPanel";
+import { TaskOverview } from "./components/WorkspaceOverview";
+import { SubagentPanel } from "./components/SubagentPanel";
+import { useSubagentTabs } from "./use-subagents";
+import { ActivityDialog, GoalActions, type ActivityControl } from "./components/ActivityDialog";
+import { usePanelHost, useWorkspacePane, WorkspaceTasks } from "./components/WorkspacePanes";
 import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "./current-file";
 
 import { FooterBar } from "./components/FooterBar";
-import { TerminalViewBoundary } from "./components/TerminalViewBoundary";
+import { WorkspaceTools, type ToolKind } from "./components/WorkspaceTools";
 import { Dialog } from "./components/Dialog";
-// 终端视图懒加载：xterm.js 体积大且只在切到终端时才需要，拆出主包
-const TerminalPanel = lazy(() =>
-	import("./components/TerminalPanel").then((m) => ({ default: m.TerminalPanel })),
-);
 const NodeWorkbench = lazy(() => import("./components/NodeWorkbench").then((m) => ({ default: m.NodeWorkbench })));
-import { ScmPanel } from "./components/SCMPanel";
-import { PluginView } from "./components/PluginView";
 import {
 	syncPluginViews,
 	subscribeLoadedPluginViews,
@@ -82,9 +84,8 @@ import { SettingsModal } from "./components/SettingsModal";
 import { GlobalSearchModal } from "./components/GlobalSearchModal";
 import { CodeSearchModal } from "./components/CodeSearchModal";
 import { FilePreviewContent, type FileNavigationGuard, type PreviewFile } from "./components/FilePreview";
-import { useChat } from "./use-chat";
+import { useChat, type ChatAction } from "./use-chat";
 import type {
-	ClientMessage,
 	CommandDef,
 	PromptAttachment,
 } from "./types";
@@ -209,12 +210,25 @@ const PANEL_MIN = 180;
 const LEFT_PANEL_MIN = 220;
 const PANEL_MAX = 520;
 const PANEL_DEFAULT = 232;
-const FILE_PANEL_DEFAULT = 280;
+const FILE_PANEL_DEFAULT = 340;
+const AGENT_PANEL_MIN = 300;
+const AGENT_PANEL_MAX = 760;
 // Keep the file tree docked on compact desktop windows (e.g. 960px).
 const MIN_WORKSPACE_CHAT_WIDTH = 360;
 const browserDefaultWidth = () => Math.round(Math.min(720, Math.max(320, window.innerWidth * 0.38)));
-type PanelSide = "browser" | "left" | "right" | "editor";
+const TOOL_PANEL_MIN = 320;
+const CATALOG_MIN = 280;
+type PanelSide = "browser" | "left" | "right" | "editor" | "agent" | "tools";
 const panelWidthKey = (side: PanelSide) => `pi-harness:${side}-panel-width`;
+
+// CSS zoom can change layout width without a window resize. Read the latest
+// width during keyboard resizing too, before the next observer notification.
+function observeWorkspaceWidth(onChange: () => void) {
+	const observer = new ResizeObserver(onChange);
+	observer.observe(document.body);
+	return () => observer.disconnect();
+}
+
 function readPanelWidth(side: PanelSide): number {
 	let v = Number(localStorage.getItem(panelWidthKey(side)));
 	if (side === "left" && !localStorage.getItem("pi-harness:balanced-sidebar-width-v1")) {
@@ -226,6 +240,8 @@ function readPanelWidth(side: PanelSide): number {
 		localStorage.setItem("pi-harness:balanced-sidebar-width-v1", "1");
 	}
 	if (side === "left" && Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX) return Math.max(LEFT_PANEL_MIN, v);
+	if (side === "agent") return v >= AGENT_PANEL_MIN && v <= AGENT_PANEL_MAX ? v : 0;
+	if (side === "tools") return Number.isFinite(v) && v >= TOOL_PANEL_MIN ? v : 0;
 	if (side === "browser") return Number.isFinite(v) && v >= PANEL_MIN ? v : browserDefaultWidth();
 	return Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX ? v : side === "editor" ? 480 : side === "right" ? FILE_PANEL_DEFAULT : PANEL_DEFAULT;
 }
@@ -234,15 +250,18 @@ function readPanelWidth(side: PanelSide): number {
 function ResizeHandle({
 	side,
 	width,
+	minWidth,
 	onResize,
 	onReset,
 }: {
 	side: PanelSide;
 	width: number;
+	minWidth?: number;
 	onResize: (w: number) => void;
 	onReset?: () => void;
 }) {
 	const t = useT();
+	const minimum = minWidth ?? (side === "left" ? LEFT_PANEL_MIN : side === "agent" ? AGENT_PANEL_MIN : side === "tools" ? TOOL_PANEL_MIN : PANEL_MIN);
 	const cleanup = useRef<() => void>(() => {});
 	useEffect(() => () => cleanup.current(), []);
 	function dimensions(handle: HTMLDivElement) {
@@ -253,6 +272,8 @@ function ResizeHandle({
 			return { current, maximum: Math.max(PANEL_MIN, current + (chat?.getBoundingClientRect().width ?? 0) - 180) };
 		}
 		if (side === "browser") return { current, maximum: Math.floor((handle.parentElement?.clientWidth ?? window.innerWidth) * 0.85) };
+		if (side === "tools") return { current, maximum: Math.max(minimum, (handle.parentElement?.clientWidth ?? window.innerWidth) - MIN_WORKSPACE_CHAT_WIDTH - 12) };
+		if (side === "agent") return { current, maximum: Math.min(AGENT_PANEL_MAX, Math.max(minimum, (handle.parentElement?.clientWidth ?? window.innerWidth) - MIN_WORKSPACE_CHAT_WIDTH - 12)) };
 		return { current, maximum: PANEL_MAX };
 	}
 	const onPointerDown = useCallback(
@@ -269,7 +290,7 @@ function ResizeHandle({
 				if (ev.pointerId !== e.pointerId) return;
 				// 左侧手柄向右拖变宽，右侧相反
 				const delta = side === "left" ? ev.clientX - startX : startX - ev.clientX;
-				last = Math.min(maxWidth, Math.max(side === "left" ? LEFT_PANEL_MIN : PANEL_MIN, Math.round(startW + delta)));
+				last = Math.min(maxWidth, Math.max(minimum, Math.round(startW + delta)));
 				onResize(last);
 			};
 			const up = (event?: PointerEvent) => {
@@ -290,26 +311,26 @@ function ResizeHandle({
 			cleanup.current = up;
 			document.body.classList.add("panel-resizing");
 		},
-		[side, width, onResize],
+		[side, width, onResize, minimum],
 	);
 	return (
 		<div
-			className={`resize-handle resize-${side === "editor" ? "right" : side}`}
+			className={`resize-handle resize-${side === "editor" || side === "agent" || side === "tools" ? "right" : side}`}
 			title={t("dragToResize")}
 			role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t("dragToResize")}
-			aria-valuenow={width} aria-valuemin={side === "left" ? LEFT_PANEL_MIN : PANEL_MIN}
+			aria-valuenow={width} aria-valuemin={minimum}
 			onKeyDown={event => {
 				if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
 				event.preventDefault();
 				const { current, maximum } = dimensions(event.currentTarget);
 				const delta = (event.key === "ArrowRight" ? 16 : -16) * (side === "left" ? 1 : -1);
-				const next = Math.max(side === "left" ? LEFT_PANEL_MIN : PANEL_MIN, Math.min(maximum, current + delta));
+				const next = Math.max(minimum, Math.min(maximum, current + delta));
 				onResize(next); localStorage.setItem(panelWidthKey(side), String(next));
 			}}
 			onPointerDown={onPointerDown}
 			onDoubleClick={() => {
 				if (onReset) { onReset(); return; }
-				const value = side === "browser" ? browserDefaultWidth() : side === "editor" ? 480 : side === "right" ? FILE_PANEL_DEFAULT : PANEL_DEFAULT;
+				const value = side === "browser" ? browserDefaultWidth() : side === "agent" || side === "tools" ? 0 : side === "editor" ? 480 : side === "right" ? FILE_PANEL_DEFAULT : PANEL_DEFAULT;
 				onResize(value);
 				localStorage.setItem(panelWidthKey(side), String(value));
 			}}
@@ -317,8 +338,9 @@ function ResizeHandle({
 	);
 }
 
-/** 顶栏视图：内置三个 + 每个已装插件一个 `plugin:<id>`。 */
-type ViewName = "chat" | "wiki" | "terminal" | "git" | "nodes" | `plugin:${string}`;
+
+type ViewName = "chat" | "wiki" | "nodes";
+type Drawer = "left" | "files" | "tasks" | "agent" | ToolKind | null;
 
 /** Wiki 聊天展开状态（随标签页）。 */
 const WIKI_CHAT_KEY = "pi-wiki-chat-open";
@@ -348,6 +370,7 @@ export function App() {
 	const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
 	const attachmentDrafts = useRef(new Map<string, PendingAttachment[]>());
 	const attachmentKey = useRef(chat.activeConversationId);
+	const skillInputRef = useRef<((command: string) => boolean) | null>(null);
 	const browserInputRef = useRef<((owner: string, screenshot?: File) => boolean) | null>(null);
 	useLayoutEffect(() => {
 		if (attachmentKey.current !== chat.activeConversationId) {
@@ -398,18 +421,22 @@ export function App() {
 	const { coordinator: wikiCoordinator, busy: wikiBusy } = useWikiCoordinator(chat.state?.conversationId ?? "", !!chat.state?.isStreaming, chat.ready && !switching, chat.state?.sessionId);
 	const guardWiki = () => new Promise<boolean>(resolve => { if (wikiGuard.current) wikiGuard.current(() => resolve(true), () => resolve(false)); else resolve(true); });
 	const wikiSave = useRef<(() => Promise<boolean>) | null>(null);
-	const send = useCallback((message: ClientMessage) => {
+	const [welcomeKey, setWelcomeKey] = useState(0);
+	const send = useCallback((message: ChatAction) => {
 		const navigation = message.type === "switch_conversation" || message.type === "new_chat" || message.type === "set_cwd" || message.type === "switch_session" ||
 			(message.type === "prompt" && /^\/cwd(?:\s|$)/.test(message.text));
 		if (navigation && message.type !== "prompt" && wikiCoordinator.busy()) return false;
 		if (navigation && wikiGuard.current) { const operation = wikiCoordinator.begin(); if (operation) void guardWiki().then(ok => { if (ok) rawSend(message); }).finally(operation.release); return false; }
 		if (navigation && fileGuard.current) {
 			setView("chat");
-			setDrawer("right");
 			fileGuard.current(() => { if (rawSend(message) && message.type !== "switch_session") setPreviewFile(null); });
 			return false;
 		}
-		return rawSend(message);
+		const sent = rawSend(message);
+		// New Chat can reuse the same empty session. Replay only the welcome,
+		// without remounting the composer or discarding its draft.
+		if (sent && message.type === "new_chat") setWelcomeKey(key => key + 1);
+		return sent;
 	}, [rawSend]);
 	/** Full-window file drag in progress (issue #19) — shows the app-wide
 	 *  drop overlay; drop anywhere attaches, the input bar keeps priority via
@@ -433,21 +460,38 @@ export function App() {
 	const [contentMode, setContentMode] = useState<"workspace" | "notes" | "playground">("workspace");
 	const notesOpen = contentMode === "notes";
 	const scratchOpen = contentMode === "playground";
+	const [manageModelsOpen, setManageModelsOpen] = useState(false);
+	const [manageProvider, setManageProvider] = useState<string>();
+	const openManageModels = useCallback((provider?: string) => {
+		setManageProvider(provider);
+		setManageModelsOpen(true);
+	}, []);
+	const manageModels = chat.ready && chat.state?.omp ? openManageModels : undefined;
 	const notes = useNotes(notesOpen, chat.status === "open");
 	// Where execution is allowed is a server answer, so it is fetched once and
 	// refreshed on focus/online/reconnect rather than derived from local state.
 	const playground = usePlayground(chat.status === "open");
 	const sendToPi = useCallback((text: string) => appendComposerText(chat.activeConversationId, text), [chat.activeConversationId]);
-	const playgroundHost = useMemo(() => ({ status: playground.status, thinkingWrap: chat.settings?.thinkingWrap ?? false, conversationId: chat.activeConversationId, sendToPi }), [playground.status, chat.settings?.thinkingWrap, chat.activeConversationId, sendToPi]);
+	const playgroundHost = useMemo(() => ({
+		status: playground.status, thinkingWrap: chat.settings?.thinkingWrap ?? false,
+		conversationId: chat.activeConversationId, sendToPi, manageModels,
+	}), [playground.status, chat.settings?.thinkingWrap, chat.activeConversationId, sendToPi, manageModels]);
 	const [view, setView] = useState<ViewName>(isWikiWindow ? "wiki" : "chat");
 	const browserOpen = !!browserOwner && browserOwner === activeBrowserOwner && view === "chat" && !switching && chat.ready;
-	const [wikiFileRequest, setWikiFileRequest] = useState<{cwd:string;conversationId:string;path:string;token:string} | null>(null);
+	const [wikiFileRequest, setWikiFileRequest] = useState<{ cwd: string; conversationId: string; path: string; token: string; location?: WikiLocation; previewOnly?: boolean } | null>(null);
 	// 媒体/代码预览（issue #119）：无文本上下文、不产生当前文件 chip，但不禁用聊天输入。
 	const wikiMediaPreview = !!wikiFileRequest?.path && !isWikiDocumentPath(wikiFileRequest.path);
 	const [wikiCurrentIncluded, setWikiCurrentIncluded] = useState(false);
 	const [wikiReferences, setWikiReferences] = useState<string[]>([]);
-	const [wikiContextSession, setWikiContextSession] = useState("");
-	const [wikiProject, setWikiProject] = useState<WikiProjectReference | null>(null);
+	const [wikiContext, setWikiContext] = useState<{ sessionId: string; documentPath?: string } | null>(null);
+	const wikiContextSession = wikiContext?.sessionId;
+	const wikiBoundPath = wikiContextSession === chat.state?.sessionId ? wikiContext?.documentPath : undefined;
+	const [wikiContextFailed, setWikiContextFailed] = useState(false);
+	const [wikiContextAttempt, setWikiContextAttempt] = useState(0);
+	const [wikiSelection, setWikiSelection] = useState<{ token: string; sessionId: string; project: WikiProjectReference } | null>(null);
+	const wikiProject = wikiSelection && wikiSelection.token === wikiFileRequest?.token && wikiSelection.sessionId === chat.state?.sessionId ? wikiSelection.project : null;
+	const wikiProjectRef = useRef(wikiProject);
+	wikiProjectRef.current = wikiProject;
 	const [wikiChatHost, setWikiChatHost] = useState<HTMLElement | null>(null);
 	const [wikiChatOpen, setWikiChatOpen] = useState(() => {
 		try { return sessionStorage.getItem(WIKI_CHAT_KEY) === "true"; } catch { return false; }
@@ -512,7 +556,7 @@ export function App() {
 	const libraryReady = library.ready, librarySaving = library.saving;
 	/** 进入时恢复当前文档的独立 Wiki 历史，
 	 * 携带当前文档的当前文件 chip。调用方已处理运行中任务的确认。 */
-	const enterWiki = useCallback(async (path: string | null, reuseInitial = false, held?: WikiOperation) => {
+	const enterWiki = useCallback(async (path: string | null, reuseInitial = false, held?: WikiOperation, location?: WikiLocation) => {
 		const current = wikiCurrent.current;
 		// Destructured locals keep the non-undefined narrowing inside the closure below.
 		const wikiCwd = current.cwd, activeId = current.conversationId;
@@ -521,6 +565,7 @@ export function App() {
 		if (!operation) return false;
 		// 媒体/代码等只读预览不绑定文档会话（issue #119）：沿用当前 Wiki 会话，
 		// 仅切换正文预览；当前不是 Wiki 会话时（如刷新后直接打开媒体）先建空白会话。
+		const restricted = !!path && wikiRestrictedPath(path);
 		const media = path !== null && !isWikiDocumentPath(path);
 		const create = (conversationId: string) => wikiRequest<{ conversationId: string }>(wikiCwd, path && !media ? "chat-document" : "new-conversation", { path: media ? undefined : (path ?? undefined), conversationId });
 		try {
@@ -529,7 +574,7 @@ export function App() {
 			// (by then settled) current id covers that race.
 			let result: { conversationId: string; sessionId?: string };
 			try {
-				result = (wikiFileRequest?.cwd === wikiCwd && wikiFileRequest.conversationId === activeId && wikiFileRequest.path === (path ?? "")) || (media && chat.state?.wiki === true)
+				result = restricted || (!wikiFileRequest?.previewOnly && wikiFileRequest?.cwd === wikiCwd && wikiFileRequest.conversationId === activeId && wikiFileRequest.path === (path ?? "")) || (media && chat.state?.wiki === true)
 					? { conversationId: activeId, sessionId: chat.state?.sessionId }
 					: media
 						? await create(activeId)
@@ -549,7 +594,7 @@ export function App() {
 			const anchor = isWikiWindow ? null : view === "wiki" && wikiFileRequest ? wikiNormalAnchor.current : { cwd: wikiCwd, conversationId: activeId };
 			wikiNormalAnchor.current = anchor;
 			try { localStorage.setItem(WIKI_WORKSPACE_KEY, JSON.stringify({ cwd: wikiCwd, path })); } catch { /* best effort */ }
-			if (!media && (wikiFileRequest?.path !== (path ?? "") || wikiFileRequest?.cwd !== wikiCwd)) setWikiProject(null);
+			setWikiSelection(null);
 			setDrawer(null);
 			// URL 即窗口契约（ADR-0003）：Wiki 独立窗口内切换文档时同步 doc 参数，
 			// 刷新的自举与恢复据此判断是否同一文档，复用窗口导航也以它为准。
@@ -561,22 +606,34 @@ export function App() {
 					window.history.replaceState(null, "", url);
 				} catch { /* replaceState 不可用（异常 origin 等）时跳过，仅影响刷新恢复 */ }
 			}
-			setWikiFileRequest({ cwd: wikiCwd, conversationId: result.conversationId, path: path ?? "", token: randomUuid() });
-			wikiPersist({ client: wikiWindowClient(), cwd: wikiCwd, conversationId: result.conversationId, sessionId: result.sessionId, path, anchor });
+			setWikiFileRequest({ cwd: wikiCwd, conversationId: result.conversationId, path: path ?? "", token: randomUuid(), location, previewOnly: restricted });
+			if (!restricted) wikiPersist({ client: wikiWindowClient(), cwd: wikiCwd, conversationId: result.conversationId, sessionId: result.sessionId, path, anchor });
 			setView("wiki");
 			return true;
-		} catch (e) { pushNotice("error", (e as Error).message); return false; }
+		} catch (e) {
+			// File reads have separate workspace authorization. No assistant, draft attachment or
+			// persisted session may use the unrelated conversation while the binding is unavailable.
+			if (isWikiWindow && (!wikiFileRequest || wikiFileRequest.previewOnly) && operation.accepts(wikiCurrent.current, current)) {
+				setWikiFileRequest({ cwd: wikiCwd, conversationId: activeId, path: path ?? "", token: randomUuid(), previewOnly: true });
+				setView("wiki");
+			} else pushNotice("error", (e as Error).message);
+			return false;
+		}
 		finally { if (!held) operation.release(); }
 	}, [switching, view, wikiFileRequest, pushNotice, wikiPersist, chat.state?.sessionId, wikiCoordinator]);
 	useEffect(() => {
-		if (!wikiFileRequest || !chat.state?.wiki || chat.activeConversationId !== wikiFileRequest.conversationId) return;
-		let alive = true;
-		setWikiContextSession(""); setWikiReferences([]);
-		void wikiRequest<{ sessionId: string; references: string[] }>(wikiFileRequest.cwd, "chat-context", { conversationId: wikiFileRequest.conversationId }).then(result => {
-			if (alive) { setWikiReferences(result.references); setWikiContextSession(result.sessionId); }
-		}).catch(error => { if (alive) pushNotice("error", error.message); });
-		return () => { alive = false; };
-	}, [wikiFileRequest?.cwd, wikiFileRequest?.conversationId, chat.state?.sessionId, chat.activeConversationId]);
+		setWikiContext(null); setWikiContextFailed(false); setWikiReferences([]);
+		if (!chat.ready || !wikiFileRequest || wikiFileRequest.previewOnly || !chat.state?.wiki || chat.activeConversationId !== wikiFileRequest.conversationId) return;
+		const controller = new AbortController();
+		void wikiRequest<{ sessionId: string; references: string[]; documentPath?: string }>(wikiFileRequest.cwd, "chat-context", { conversationId: wikiFileRequest.conversationId },
+			AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])).then(result => {
+			if (controller.signal.aborted) return;
+			if (result.sessionId !== chat.state?.sessionId) { setWikiContextFailed(true); return; }
+			setWikiReferences(result.references);
+			setWikiContext({ sessionId: result.sessionId, documentPath: result.documentPath });
+		}).catch(() => { if (!controller.signal.aborted) setWikiContextFailed(true); });
+		return () => controller.abort();
+	}, [wikiFileRequest?.cwd, wikiFileRequest?.conversationId, wikiFileRequest?.previewOnly, chat.ready, chat.state?.wiki, chat.state?.sessionId, chat.activeConversationId, wikiContextAttempt]);
 	const updateWikiReferences = async (references: string[]) => {
 		const current = wikiRequestRef.current;
 		if (!current) return;
@@ -586,22 +643,26 @@ export function App() {
 	const wikiChatAction = (action: string, id?: string) => {
 		const current = wikiRequestRef.current;
 		const source = wikiCurrent.current;
-		if (!current) return;
+		if (!current || current.previewOnly || wikiContextSession !== source.sessionId || (wikiMediaPreview && !wikiBoundPath)) return;
 		runWikiOperation(async operation => {
 			if (wikiRequestRef.current?.token !== current.token || !await wikiSave.current?.()) return;
 			if (!operation.current() || wikiRequestRef.current?.token !== current.token) return;
-			const result = await wikiRequest<{ conversationId: string; sessionId: string }>(current.cwd, action, { conversationId: current.conversationId, id, path: current.path });
+			const result = await wikiRequest<{ conversationId: string; sessionId: string }>(current.cwd, action, { conversationId: current.conversationId, id, path: wikiBoundPath });
 			if (!operation.accepts(wikiCurrent.current, source, { cwd: current.cwd, conversationId: result.conversationId, sessionId: result.sessionId })) return;
+			setWikiSelection(null);
+			if (action === "chat-new") setWikiChatOpen(true);
 			setWikiFileRequest({ ...current, conversationId: result.conversationId, token: randomUuid() });
 			wikiPersist({ client: wikiWindowClient(), cwd: current.cwd, conversationId: result.conversationId, sessionId: result.sessionId, path: current.path, anchor: wikiNormalAnchor.current });
 		}, true);
 	};
-	const openWikiDocument = async (path: string | null) => {
+	const wikiAction = useRef(wikiChatAction);
+	wikiAction.current = wikiChatAction;
+	const openWikiDocument = async (path: string | null, location?: WikiLocation) => {
 		if (switching) return;
 		const source = wikiCurrent.current;
 		runWikiOperation(async operation => {
-			if (await guardWiki() && operation.accepts(wikiCurrent.current, source)) await enterWiki(path, false, operation);
-		}, path === null || isWikiDocumentPath(path));
+			if (await guardWiki() && operation.accepts(wikiCurrent.current, source)) await enterWiki(path, false, operation, location);
+		}, path === null || (!wikiRestrictedPath(path) && isWikiDocumentPath(path)));
 	};
 	const pickWikiFolder = (path: string) => {
 		if (!chat.ready || switching || wikiFolderPending) return;
@@ -719,10 +780,12 @@ export function App() {
 	};
 	const enterWikiMode = useCallback(() => {
 		if (view === "wiki") return;
-		openKnowledgeLibrary();
-	}, [view]);
+		const wikiClientId = randomUuid();
+		if (chat.activeConversationId) send({ type: "prepare_wiki", conversationId: chat.activeConversationId, wikiClientId });
+		openKnowledgeLibrary(wikiClientId);
+	}, [view, send, chat.activeConversationId]);
 	useEffect(() => {
-		if (!wikiFileRequest || wikiFileRequest.conversationId !== chat.activeConversationId || wikiFileRequest.cwd !== chat.state?.cwd || !chat.state.sessionId) return;
+		if (!wikiFileRequest || wikiFileRequest.previewOnly || wikiFileRequest.conversationId !== chat.activeConversationId || wikiFileRequest.cwd !== chat.state?.cwd || !chat.state.sessionId) return;
 		library.session.documentOpened({ client: wikiWindowClient(), cwd: wikiFileRequest.cwd, conversationId: wikiFileRequest.conversationId, sessionId: chat.state.sessionId, path: wikiFileRequest.path, anchor: wikiNormalAnchor.current });
 	}, [wikiFileRequest, chat.activeConversationId, chat.state?.cwd, chat.state?.sessionId, wikiPersist]);
 	const receiveWikiReference = useCallback((request: ChatReferenceRequest) => {
@@ -747,18 +810,28 @@ export function App() {
 		const saved = await wikiSave.current?.();
 		return !!saved && wikiRequestRef.current?.token === request.token && wikiCurrent.current.cwd === request.cwd && wikiCurrent.current.conversationId === request.conversationId;
 	}, [wikiFileRequest, documentPreview]);
+	const selectWikiProject = (project: WikiProjectReference | null) => {
+		const current = wikiCurrent.current;
+		if (!wikiFileRequest || wikiRequestRef.current?.token !== wikiFileRequest.token || current.cwd !== wikiFileRequest.cwd ||
+			current.conversationId !== wikiFileRequest.conversationId || !current.sessionId || current.sessionId !== chat.state?.sessionId) return;
+		wikiProjectRef.current = project;
+		setWikiSelection(project ? { token: wikiFileRequest.token, sessionId: current.sessionId, project } : null);
+	};
 	const prepareChatPrompt = async (project?: WikiProjectReference | null) => {
 		const current = wikiCurrent.current;
 		if (!(await saveWikiBeforePrompt())) return false;
 		if (wikiFileRequest) {
+			const validSelection = () => wikiRequestRef.current?.token === wikiFileRequest.token && wikiProjectRef.current === (project ?? null) && current.sessionId === wikiCurrent.current.sessionId;
+			if (!validSelection()) return false;
 			if (project) await wikiRequest(wikiFileRequest.cwd, "chat-validate-project", { conversationId: current.conversationId, workspaceId: project.workspaceId, path: project.path });
+			if (!validSelection()) return false;
 			if (wikiContextSession !== chat.state?.sessionId) { pushNotice("warning", t("loadingSession")); return false; }
 		}
 		return current.cwd === wikiCurrent.current.cwd && current.conversationId === wikiCurrent.current.conversationId && (!wikiFileRequest || wikiRequestRef.current?.token === wikiFileRequest.token);
 	};
 	const visited = useRef(new Set<ViewName>(["chat"]));
 	visited.current.add(view);
-	// 已安装且未在设置面板禁用的插件（决定 tab 与视图加载）。
+	// 已安装且未在设置面板禁用的插件（决定顶部菜单与视图加载）。
 	const enabledPlugins = useMemo(
 		() =>
 			chat.plugins.filter(
@@ -768,6 +841,10 @@ export function App() {
 	);
 	// 已加载的插件视图（bundle 动态 import 完成后出现）。
 	const [pluginViews, setPluginViews] = useState<LoadedPluginView[]>([]);
+	const menuPlugins = useMemo(() => enabledPlugins.map(plugin => {
+		if (plugin.error || pluginViews.some(entry => entry.info.id === plugin.id)) return plugin;
+		return { ...plugin, error: t(plugin.hasClient ? "pluginViewUnavailable" : "pluginWithoutView") };
+	}), [enabledPlugins, pluginViews, t]);
 	useEffect(
 		() => subscribeLoadedPluginViews(setPluginViews),
 		[],
@@ -778,9 +855,7 @@ export function App() {
 		void syncPluginViews(enabledPlugins, chat.pluginsEpoch);
 	}, [enabledPlugins, chat.pluginsEpoch]);
 	// 左右面板可拖拽宽度（桌面端）：localStorage 持久化，双击手柄复位。
-	const [leftCollapsedPreference, setLeftCollapsed] = useState(false);
-	const navigationLocked = view === "terminal" || view === "git";
-	const leftCollapsed = navigationLocked || leftCollapsedPreference;
+	const [leftCollapsed, setLeftCollapsed] = useState(false);
 	useLayoutEffect(() => {
 		setLeftCollapsed(view !== "chat");
 		setDrawer(null);
@@ -789,6 +864,7 @@ export function App() {
 	const changesLeftRestore = useRef<boolean | null>(null);
 	const onChangesOpen = useCallback((open: boolean) => {
 		setChangesOpen(open);
+		if (open) setDrawer(null);
 		if (open) setLeftCollapsed(previous => { changesLeftRestore.current = previous; return true; });
 		else if (changesLeftRestore.current !== null) { setLeftCollapsed(changesLeftRestore.current); changesLeftRestore.current = null; }
 	}, []);
@@ -820,15 +896,32 @@ export function App() {
 			localStorage.setItem("pi-harness:editor-share", String(share));
 		}
 	}, []);
-	// The desktop dock is permanent. Only overlays need an open/closed state.
-	const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
+	// All workbench tools use a single optional column. Only the selected
+	// tool owns the width and the splitter, including across width changes.
+	const [drawer, setDrawer] = useState<Drawer>(null);
+	const tool = drawer === "plugins" || drawer === "skills" || drawer === "terminal" ? drawer : null;
+	const [pluginId, setPluginId] = useState<string>();
+	const plugin = tool === "plugins" ? menuPlugins.find(item => item.id === pluginId && !item.error) : undefined;
+	const [toolWidth, setToolWidth] = useState(() => readPanelWidth("tools"));
+	const [expandedTool, setExpandedTool] = useState(false);
+	const largeTool = tool === "terminal" || !!plugin;
+	useLayoutEffect(() => {
+		if (!plugin) setPluginId(undefined);
+		setExpandedTool(false);
+	}, [tool, plugin?.id]);
+	const closeTool = useCallback(() => {
+		setDrawer(null);
+		const trigger = document.querySelector<HTMLButtonElement>(`.unified-nav [data-nav-id="${tool}"]`);
+		const restore = trigger?.getClientRects().length ? trigger : document.querySelector<HTMLButtonElement>(".unified-nav .nav-more");
+		restore?.focus({ preventScroll: true });
+	}, [tool]);
 	const [isMobile, setIsMobile] = useState(
 		() => window.matchMedia("(max-width: 768px)").matches,
 	);
 	const [isNarrow, setIsNarrow] = useState(
 		() => window.matchMedia("(max-width: 900px)").matches,
 	);
-	const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+	const viewportWidth = useSyncExternalStore(observeWorkspaceWidth, () => document.body.clientWidth);
 	useEffect(() => {
 		const mq = window.matchMedia("(max-width: 900px)");
 		const onChange = (e: MediaQueryListEvent) => {
@@ -844,54 +937,101 @@ export function App() {
 		mq.addEventListener("change", onChange);
 		return () => mq.removeEventListener("change", onChange);
 	}, []);
-	useEffect(() => {
-		const onResize = () => setViewportWidth(window.innerWidth);
-		window.addEventListener("resize", onResize);
-		return () => window.removeEventListener("resize", onResize);
-	}, []);
 	// Preserve readable navigation; the file column becomes an overlay when space runs out.
 	const visibleLeftWidth = leftWidth;
-	// Every view now docks the file column, so every view yields width to it the
-	// same way the conversation does.
+	const roster = useSubagentTabs(conversationState);
+	const [agentWidth, setAgentWidth] = useState(() => readPanelWidth("agent"));
+	const showAgentTabs = !!roster.tabs.length && view === "chat" && !notesOpen && !scratchOpen && !browserOpen;
+	const agentHere = showAgentTabs && !!roster.selected && drawer !== "tasks" && !tool;
+	const workspaceWidth = viewportWidth - (leftCollapsed ? 56 : visibleLeftWidth);
+	const dockSpace = workspaceWidth - MIN_WORKSPACE_CHAT_WIDTH;
+	const agentOverlay = isNarrow || dockSpace < AGENT_PANEL_MIN + 12;
+	const nodesOpen = view === "nodes";
+	const modelProfile = nodesOpen ? "ssh" : scratchOpen ? "playground" : undefined;
 	const compactRight = !inlinePreview && !isNarrow;
-	const visibleRightWidth = compactRight ? Math.min(rightWidth, Math.max(220, viewportWidth * 0.21)) : rightWidth;
-	const filesOverlayForChat = isNarrow || viewportWidth - (leftCollapsed ? 56 : visibleLeftWidth) - visibleRightWidth <= MIN_WORKSPACE_CHAT_WIDTH;
-	// The inline file editor belongs to the conversation view. Terminal, Git and
-	// Nodes keep the file tree docked instead of the editor split.
-	const inlinePreviewHere = inlinePreview && view === "chat";
-	const filesOverlay = !inlinePreviewHere && filesOverlayForChat;
+	const treeWidth = compactRight ? Math.min(rightWidth, Math.max(220, viewportWidth * 0.25)) : rightWidth;
+	const visibleRightWidth = agentHere ? Math.min(agentWidth || Math.round(workspaceWidth * .46),
+		AGENT_PANEL_MAX, Math.max(AGENT_PANEL_MIN, dockSpace - 12)) : treeWidth;
+	const panelOverlay = isNarrow || dockSpace <= treeWidth;
+	// A preview or agent tab owns its own space and never implicitly opens Files.
+	const inlinePreviewHere = inlinePreview && view === "chat" && !agentHere && !changesOpen;
+	const filesOverlay = !nodesOpen && !inlinePreviewHere && (agentHere ? agentOverlay : panelOverlay);
 	type PanelTarget = ActivityTarget | { conversationId: string; section: "files" };
 	const [panelTarget, setPanelTarget] = useState<PanelTarget>();
+	const [control, setControl] = useState<ActivityControl>();
+	const filesPane = useWorkspacePane("files");
+	const tasksPane = useWorkspacePane("tasks", () => setPanelTarget(current => current?.section === "files" ? current : undefined));
+	const showFiles = filesPane.show, showTasks = tasksPane.show;
 	const activityId = conversationState?.conversationId;
-	const activeTask = panelTarget?.conversationId === activityId && panelTarget?.section !== "files" ? panelTarget : undefined;
-	const panelVisible = !notesOpen && !scratchOpen && !browserOpen && !inlinePreviewHere && !changesOpen && (!filesOverlay || drawer === "right");
-	const selectRightTab = useCallback((tab: "files" | "task") => {
-		setPanelTarget(tab === "task" && activityId ? { conversationId: activityId } : undefined);
-	}, [activityId]);
-	const closeTaskDrawer = useCallback(() => { if (filesOverlay) setDrawer(null); }, [filesOverlay]);
-	const wasOverlay = useRef(filesOverlayForChat);
+	const activeTask = panelTarget?.conversationId === activityId && panelTarget?.section !== "files" && !panelTarget?.agentId ? panelTarget : undefined;
+	const panelVisible = drawer === "files" && !nodesOpen && !agentHere && !notesOpen && !scratchOpen && !browserOpen && !inlinePreviewHere && !changesOpen;
+	const rightOpen = agentHere ? !agentOverlay || drawer === "agent" : inlinePreviewHere || panelVisible;
+	const panelHost = usePanelHost();
+	const tasksOverlay = panelOverlay || nodesOpen || notesOpen || scratchOpen || browserOpen || inlinePreviewHere;
+	const minToolWidth = largeTool ? TOOL_PANEL_MIN : CATALOG_MIN;
+	const toolsOverlay = !!tool && (tasksOverlay || changesOpen || dockSpace < minToolWidth + 12);
+	const toolExpanded = largeTool && expandedTool && !toolsOverlay;
+	const chatPane = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
-		if (wasOverlay.current === filesOverlayForChat) return;
-		wasOverlay.current = filesOverlayForChat;
-		// Preserve an explicit task visit across the breakpoint; the passive
-		// desktop dock must not open a drawer over the conversation on resize.
-		const keepTask = activeTask && !notesOpen && !scratchOpen && !inlinePreviewHere && !changesOpen && !browserOpen;
-		setDrawer(current => filesOverlayForChat && keepTask ? "right" : current === "right" ? null : current);
-	}, [filesOverlayForChat, activeTask, notesOpen, scratchOpen, inlinePreviewHere, changesOpen, browserOpen]);
+		if (chatPane.current) chatPane.current.inert = toolExpanded;
+	}, [toolExpanded]);
+	const preferredToolWidth = largeTool ? toolWidth || Math.round(workspaceWidth * 0.5) : rightWidth;
+	const visibleToolWidth = Math.max(minToolWidth, Math.min(preferredToolWidth, dockSpace - 12));
+	const tasksVisible = drawer === "tasks";
+	const closeTasks = useCallback(() => {
+		setPanelTarget(current => current?.section === "files" ? current : undefined);
+		setDrawer(current => current === "tasks" ? null : current);
+	}, []);
+	useLayoutEffect(() => {
+		if (agentHere && agentOverlay) setDrawer("agent");
+		else if (!agentHere) setDrawer(current => current === "agent" ? null : current);
+	}, [agentHere, agentOverlay]);
 	useEffect(() => {
 		setPanelTarget(undefined);
+		setControl(undefined);
 	}, [activityId]);
+	const closeAgent = (id: string) => {
+		roster.close(id);
+		if (roster.tabs.length === 1) {
+			const returnToTasks = roster.tabs[0].opener?.closest('[data-pane="tasks"]');
+			setDrawer(returnToTasks ? "tasks" : null);
+		}
+	};
 	const visitPanel = useCallback((target: PanelTarget) => {
+		if (target.section === "goal" || target.section === "questions" || target.section === "session") {
+			setControl(target.section);
+			return;
+		}
+		if (target.section === "agents" && target.agentId) {
+			const agent = roster.byId.get(target.agentId);
+			if (!agent) return;
+			setContentMode("workspace");
+			setView("chat");
+			setBrowserOwner(undefined);
+			setPanelTarget(target);
+			setDrawer("agent");
+			roster.open(agent);
+			return;
+		}
+		if (target.section !== "files") {
+			// A task visit must not navigate away from the file currently being edited.
+			showTasks();
+			setDrawer("tasks");
+			setPanelTarget(target);
+			return;
+		}
 		const show = () => {
+			roster.select(undefined);
 			setContentMode("workspace");
 			setBrowserOwner(undefined);
 			if (view === "chat") setPreviewFile(null);
-			setDrawer(filesOverlayForChat ? "right" : null);
+			setDrawer("files");
+			showFiles();
 			setPanelTarget(target);
 		};
 		if (view === "chat" && fileGuard.current) fileGuard.current(show);
 		else show();
-	}, [filesOverlayForChat, view]);
+	}, [showFiles, showTasks, view, roster.open, roster.select, roster.byId]);
 	useEffect(() => {
 		if (switching || !activityId || conversationState?.wiki || isWikiWindow || view === "wiki") return;
 		const showActivity = (event: Event) => {
@@ -905,7 +1045,11 @@ export function App() {
 	useLayoutEffect(() => {
 		if (panelTarget?.section !== "files" || panelTarget.conversationId !== activityId || !panelVisible || filesOverlay) return;
 		const tree = document.querySelector(".workspace-file-panel [role=tree]");
-		const row = tree?.querySelector<HTMLButtonElement>('[aria-current="page"]') ?? tree?.querySelector<HTMLButtonElement>(".tree-root");
+		const top = tree?.getBoundingClientRect().top ?? 0;
+		// Focusing the root after every visit would reset a scrolled file list.
+		const row = tree?.querySelector<HTMLButtonElement>('[aria-current="page"]') ??
+			(tree?.scrollTop ? Array.from(tree.querySelectorAll<HTMLButtonElement>("button[data-tree-node]"))
+				.find(item => item.getBoundingClientRect().top >= top) : tree?.querySelector<HTMLButtonElement>(".tree-root"));
 		row?.focus({ preventScroll: true });
 		row?.scrollIntoView({ block: "nearest" });
 		setPanelTarget(undefined);
@@ -934,6 +1078,7 @@ export function App() {
 		if (switching || !chat.state?.cwd) return;
 		const cwd = chat.state.cwd;
 		const open = () => {
+			roster.select(undefined);
 			setBrowserOwner(undefined);
 			if (/\.(md|markdown)$/i.test(path)) {
 				// Wiki 内部切文档；普通模式使用单文件弹窗和原聊天。
@@ -946,9 +1091,8 @@ export function App() {
 				}
 			} else {
 				// The inline editor lives in the conversation layout, so a file opened
-				// from Terminal/Git/Nodes brings the conversation back.
+				// from Review/Nodes brings the conversation back.
 				setView("chat");
-				setDrawer("right");
 				setPreviewFile({ path, name, cwd });
 			}
 		};
@@ -956,10 +1100,9 @@ export function App() {
 		if (fileGuard.current) {
 			// Reveal the existing draft before asking whether to leave it.
 			setView("chat");
-			setDrawer("right");
 			fileGuard.current(open);
 		} else open();
-	}, [switching, chat.state?.cwd, chat.state?.model?.provider, chat.state?.model?.id, chat.state?.thinkingLevel, view, openWikiDocument]);
+	}, [switching, chat.state?.cwd, chat.state?.model?.provider, chat.state?.model?.id, chat.state?.thinkingLevel, view, openWikiDocument, roster.select]);
 	useEffect(() => {
 		const onEvidence = (event: Event) => {
 			const { id, line } = (event as CustomEvent<{ id?: unknown; line?: unknown }>).detail ?? {};
@@ -968,7 +1111,6 @@ export function App() {
 			const { cwd, conversationId, sessionId } = conversationState;
 			const open = () => {
 				setBrowserOwner(undefined);
-				setDrawer("right");
 				setPreviewFile({ cwd, path: "", name: "", evidence: { id, line, conversationId, sessionId, openId: randomUuid() } });
 			};
 			if (fileGuard.current) fileGuard.current(open);
@@ -1019,9 +1161,6 @@ export function App() {
 	}, [openPreview, openWikiDocument, view, chat.state?.cwd]);
 	// Setup modal: one-time prompt when the pi agent config is missing.
 	const [setupDismissed, setSetupDismissed] = useState(false);
-	// Custom model config panel (model dropdown → 管理模型).
-	const [manageModelsOpen, setManageModelsOpen] = useState(false);
-	const [manageProvider, setManageProvider] = useState<string>();
 	// Settings panel (system prompt / skills / extensions / presets).
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [settingsInitialTab, setSettingsInitialTab] = useState<"prompt" | "runtime" | "appearance">("runtime");
@@ -1029,60 +1168,65 @@ export function App() {
 	// Global search panel (sessions / projects / workspace files).
 	const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 	const [globalSearchFilesOnly, setGlobalSearchFilesOnly] = useState(false);
+	// Seed from the first snapshot after navigation or reconnect. A live plan
+	// gets one reveal, without moving focus from the prompt or the terminal.
+	const previousTasks = useRef<typeof conversationState>(null);
+	useEffect(() => {
+		const current = chat.ready && !switching && !conversationState?.wiki ? conversationState : null;
+		const previous = previousTasks.current;
+		previousTasks.current = current;
+		if (!current || !previous || !startsTaskList(previous, current)) return;
+		if (view !== "chat" || notesOpen || scratchOpen || browserOpen || agentHere || previewFile || changesOpen) return;
+		if ((drawer && drawer !== "files" && drawer !== "terminal") || settingsOpen || globalSearchOpen) return;
+		if (drawer === "terminal" && document.querySelector(".terminal-view:focus-within")) return;
+		if (drawer === "files" && document.querySelector(".file-list-host :is(.create-file-form, .tree-controls-menu)")) return;
+		visitPanel({ conversationId: current.conversationId, section: "todos", revealOnly: true });
+	}, [chat.ready, switching, conversationState, view, notesOpen, scratchOpen, browserOpen, agentHere, previewFile, changesOpen, drawer, settingsOpen, globalSearchOpen, visitPanel]);
+	const openGlobalSearch = useCallback(() => { setGlobalSearchFilesOnly(false); setGlobalSearchOpen(true); }, []);
 	const openFileSearch = useCallback(() => { setGlobalSearchFilesOnly(true); setGlobalSearchOpen(true); }, []);
 
 	const [terminalFocus, setTerminalFocus] = useState<{ id: string }>();
 	// 插件视图桥：插件无 chat 上下文，通过窗口事件请求在可见终端执行命令
-	// （与 SCM 面板同款：已有同名 tab 原地重跑，否则新建并自动切到终端视图）。
+	// 已有同名 tab 原地重跑，否则新建并自动切到终端视图。
 	useEffect(() => {
 		const onPluginRunCommand = (e: Event) => {
 			const detail = (e as CustomEvent<{ title?: string; command?: string }>).detail;
 			const title = detail?.title || "插件命令";
 			const command = detail?.command;
-			if (!command || !chat.ready) return;
+			const workspace = chat.state;
+			if (!command || !chat.ready || switching || !workspace?.workspaceId || workspace.conversationId !== chat.activeConversationId) return;
 			const def: CommandDef = { name: title, command, cwd: "${pwd}" };
-			const existing = chat.terminals.find((tm) => tm.title === title);
-			if (existing) {
-				terminal.restart(existing.id);
-				send({
-					type: "run_command",
-					terminalId: existing.id,
-					workspaceId: existing.workspaceId,
-					command: def,
-					cols: 80,
-					rows: 24,
-				});
-			} else {
-				const id = randomUuid();
-				terminal.create({
-					id,
-					workspaceId: chat.state?.workspaceId ?? "",
-					title,
-					cwd: chat.state?.cwd ?? "",
-					cols: 80,
-					rows: 24,
-					running: true,
-					exitCode: null,
-					command: def,
-				});
-			}
-			setView("terminal");
+			// Only an explicit plugin request can run (or restart) a command. The
+			// server publishes the tab and its output even if xterm is still loading.
+			const existing = chat.terminals.find(tm => tm.command && tm.title === title);
+			const id = existing?.id ?? randomUuid();
+			if (!send({
+				type: "run_command", workspaceId: workspace.workspaceId, terminalId: id,
+				command: def, cols: existing?.cols ?? 80, rows: existing?.rows ?? 24,
+			})) return;
+			if (existing) terminal.restart(existing.id);
+			else terminal.create({
+				id, workspaceId: workspace.workspaceId, title, cwd: workspace.cwd,
+				cols: 80, rows: 24, running: true, exitCode: null, command: def,
+			});
+			setTerminalFocus({ id });
+			setDrawer("terminal");
 		};
 		window.addEventListener("pi-harness:plugin-run-command", onPluginRunCommand);
 		return () => window.removeEventListener("pi-harness:plugin-run-command", onPluginRunCommand);
-	}, [chat, terminal, send]);
+	}, [chat, terminal, send, switching]);
 
 	// Ctrl+K / Cmd+K opens global search (also reachable via the topbar button).
 	useEffect(() => {
 		const onKey = (e: KeyboardEvent) => {
 			if (wikiFileRequest || documentPreview || !(e.ctrlKey || e.metaKey) || !["k", "p"].includes(e.key.toLowerCase())) return;
 			e.preventDefault();
-			setGlobalSearchFilesOnly(e.key.toLowerCase() === "p");
-			setGlobalSearchOpen(true);
+			if (e.key.toLowerCase() === "p") openFileSearch();
+			else openGlobalSearch();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [wikiFileRequest, documentPreview]);
+	}, [wikiFileRequest, documentPreview, openFileSearch, openGlobalSearch]);
 
 	// -- sound notifications --------------------------------------------------
 	const [sound, setSound] = useState<SoundSettings>(loadSoundSettings);
@@ -1171,7 +1315,7 @@ export function App() {
 	// switch, cwd change, file list…) should close the drawer. Stable wrapper
 	// so RightPanel's polling effect doesn't churn (send is stable).
 	const panelSend = useCallback(
-		(msg: ClientMessage) => {
+		(msg: ChatAction) => {
 			// Only close the mobile drawer on an explicit navigation/action. Mounting
 			// LeftPanel fires read-only list_* probes that must NOT collapse the
 			// freshly-opened drawer (they run through panelSend too). Otherwise the
@@ -1180,27 +1324,47 @@ export function App() {
 				!msg.type.startsWith("list_") &&
 				!msg.type.startsWith("get_") && msg.type !== "project_workspace_action" && msg.type !== "browse_dirs"
 			) {
-				setDrawer(null);
+				// The docked terminal follows the main project picker. On mobile
+				// the picker owns the left drawer and still closes on navigation.
+				const navigateProject = msg.type === "set_cwd" || msg.type === "switch_conversation" || msg.type === "switch_session";
+				setDrawer(current => current === "terminal" && navigateProject ? current : null);
 			}
 			return send(msg);
 		},
 		[send],
 	);
 
+	const [newChatFocus, setNewChatFocus] = useState<string>();
+	const startNewChat = useCallback((projectPath?: string) => {
+		setContentMode("workspace");
+		setView("chat");
+		if (!panelSend(projectPath ? { type: "new_chat", projectPath } : { type: "new_chat" })) return;
+		setNewChatFocus(projectPath ?? chat.state?.cwd);
+	}, [panelSend, chat.state?.cwd]);
+	// During a project change the cached composer is disabled. Focus only the
+	// destination after the mobile drawer and the switch have both settled.
+	useLayoutEffect(() => {
+		if (!newChatFocus || switching === newChatFocus) return;
+		if (!switching && chat.ready && conversationState?.cwd === newChatFocus && view === "chat") {
+			document.querySelector<HTMLTextAreaElement>(".chat-home .chat-prompt-field")?.focus({ preventScroll: true });
+		}
+		setNewChatFocus(undefined);
+	}, [newChatFocus, switching, chat.ready, conversationState?.cwd, view]);
+
 	useEffect(() => {
 		const onNewChat = (event: KeyboardEvent) => {
-			if (document.querySelector(".wiki-document-dialog[open]")) return;
+			if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open], [aria-modal=true][role=dialog]")) return;
 			if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "n") {
 				event.preventDefault();
+				if (isWikiWindow || wikiRequestRef.current) { wikiAction.current("chat-new"); return; }
 				if (notesOpen || scratchOpen) return;
 				if (wikiGuard.current) { wikiGuard.current(() => { setView("chat"); rawSend({ type: "new_chat" }); }); return; }
-				setView("chat");
-				panelSend({ type: "new_chat" });
+				startNewChat();
 			}
 		};
 		window.addEventListener("keydown", onNewChat);
 		return () => window.removeEventListener("keydown", onNewChat);
-	}, [panelSend, rawSend, notesOpen, scratchOpen]);
+	}, [startNewChat, rawSend, notesOpen, scratchOpen]);
 
 	// -- pasted / dropped / uploaded images (no workspace path) ---------------
 	const pasteImageId = useRef(0);
@@ -1318,10 +1482,6 @@ export function App() {
 	// Stable callbacks for memoized panels (LeftPanel/RightPanel/ChatInput/
 	// GoalBar skip re-render while tokens stream in — inline closures here
 	// would break their shallow prop comparison every render).
-	const openManageModels = useCallback((provider?: string) => {
-		const open = () => { setWikiFileRequest(null); setManageProvider(provider); setManageModelsOpen(true); };
-		if (wikiGuard.current) wikiGuard.current(open); else open();
-	}, []);
 	const clearAttachments = useCallback((conversationId: string, sent: PendingAttachment[]) => {
 		const remaining = (items: PendingAttachment[]) => items.filter((item) => !sent.includes(item));
 		if (attachmentKey.current === conversationId) setAttachments(remaining);
@@ -1358,7 +1518,7 @@ export function App() {
 	const terminalWorkspaceId = conversationState?.workspaceId;
 	const terminalCwd = conversationState?.cwd;
 	const createShell = useCallback(() => {
-		if (!chat.ready || !terminalWorkspaceId || chat.terminals.length !== 0) return false;
+		if (switching || !chat.ready || !terminalWorkspaceId || !terminalCwd || chat.terminals.length !== 0) return false;
 		terminal.create({
 			id: randomUuid(),
 			workspaceId: terminalWorkspaceId,
@@ -1370,21 +1530,48 @@ export function App() {
 			exitCode: null,
 		});
 		return true;
-	}, [chat.ready, terminalWorkspaceId, terminalCwd, chat.terminals.length, t, terminal]);
+	}, [chat.ready, switching, terminalWorkspaceId, terminalCwd, chat.terminals.length, t, terminal]);
 
 	// If the user clicked Terminal while the initial connection was still
 	// loading, complete that request as soon as the session becomes ready.
 	useEffect(() => {
 		if (!terminalOpenRequested.current) return;
-		if (view !== "terminal" || chat.terminals.length !== 0) {
+		if (tool !== "terminal" || chat.terminals.length !== 0) {
 			terminalOpenRequested.current = false;
 			return;
 		}
 		if (createShell()) terminalOpenRequested.current = false;
-	}, [chat.terminals.length, createShell, view]);
+	}, [chat.terminals.length, createShell, tool]);
+
+	const openTool = (next: ToolKind) => {
+		if (tool === next) { closeTool(); return; }
+		setBrowserOwner(undefined);
+		if (changesOpen) setPanelTarget({ conversationId: activityId ?? "" });
+		terminalOpenRequested.current = next === "terminal" && !chat.terminals.length && !createShell();
+		setDrawer(next);
+	};
+
+	const changeWorkspaceView = (v: ViewName) => {
+		collapseNavigationForTab();
+		setLeftCollapsed(v !== "chat");
+		if (v === "chat") setBrowserOwner(undefined);
+		setContentMode("workspace");
+		if (v === "wiki") { enterWikiMode(); return; }
+		setView(v);
+		setDrawer(null);
+	};
+
+	const overviewReady = tasksVisible && chat.ready && !switching && !conversationState?.wiki;
+	const showTaskChat = () => { if (view !== "chat") changeWorkspaceView("chat"); };
+	const taskOverview = <TaskOverview key={roster.scope} roster={roster}
+		state={conversationState} send={send} checked={chat.conversationFilesChecked} changed={chat.fileChanged}
+		active={overviewReady && tasksPane.mode === "overview"}
+		onShowChat={showTaskChat}
+		onTask={visitPanel} onPreview={openPreview} />;
 
 	const filePreview = previewFile && <FilePreviewContent autoSave={documentPreview}
 		dialog={documentPreview}
+		codeWorkspace={codePreview}
 		onOpenTarget={path => { if (documentPreview) setPreviewFile({ path, name: path.split("/").at(-1) ?? path, cwd: previewFile.cwd }); }}
 		key={previewFile.evidence?.openId ?? `${previewFile.cwd}:${previewFile.path}`}
 		file={previewFile}
@@ -1424,10 +1611,10 @@ export function App() {
 					fileSearch={chat.fileSearch}
 					onClose={() => setGlobalSearchOpen(false)}
 					onSwitchSession={(path) => {
-						void send({ type: "switch_session", path });
+						panelSend({ type: "switch_session", path });
 					}}
 					onSwitchProject={(path) => {
-						void send({ type: "set_cwd", path, source: "ui" });
+						panelSend({ type: "set_cwd", path, source: "ui" });
 					}}
 					onPreviewFile={openPreview}
 				/>
@@ -1438,8 +1625,8 @@ export function App() {
 		// drop attaches. The plain preventDefault used to merely stop the browser
 		// navigating away; children with their own handlers (input bar / edit
 		// composer) call stopPropagation and keep priority.
-		<ChangesProvider panelTarget={panelTarget} conversationId={conversationState?.conversationId ?? ""} turns={turns} active={view === "chat"} onOpenChange={onChangesOpen}><PlaygroundProvider value={playgroundHost}><div
-			className={`app design-workspace dual-navigation ${notesOpen || scratchOpen ? "notes-open" : ""} ${view === "wiki" ? "wiki-mode" : ""} ${changesOpen && view === "chat" ? "changes-open" : ""} ${leftCollapsed ? "left-collapsed" : ""} ${inlinePreview && view === "chat" ? "document-open" : ""}`}
+		<ChangesProvider panelTarget={panelTarget} conversationId={conversationState?.conversationId ?? ""} turns={turns} active={view === "chat" && contentMode === "workspace" && !browserOpen} onOpenChange={onChangesOpen}><PlaygroundProvider value={playgroundHost}><div
+			className={`app design-workspace dual-navigation ${notesOpen || scratchOpen ? "notes-open" : ""} ${view === "wiki" ? "wiki-mode" : ""} ${isWikiWindow ? "is-wiki-window" : ""} ${nodesOpen ? "nodes-open" : ""} ${changesOpen && view === "chat" ? "changes-open" : ""} ${leftCollapsed ? "left-collapsed" : ""} ${inlinePreviewHere ? "document-open" : ""}`}
 			style={{ "--left-w": `${visibleLeftWidth}px`, "--right-w": `${visibleRightWidth}px` } as CSSProperties}
 			onDragOver={(e) => {
 				if (notesOpen || scratchOpen) { e.preventDefault(); return; }
@@ -1474,21 +1661,45 @@ export function App() {
 					<span><UiIcon name="paperclip" /> {t("dropHereToAttach")}</span>
 				</div>
 			)}
-			{view !== "nodes" && view !== "wiki" && <FluidDrawer side="left" onOpen={() => { if (!navigationLocked) setDrawer("left"); }} open={!navigationLocked && drawer === "left"} overlay={isNarrow} label={t("workspaceProjects")} onClose={() => setDrawer(null)}
+			<WorkspaceTools host={panelHost.host} tool={tool} plugin={plugin} plugins={menuPlugins} views={pluginViews}
+				chat={chat} send={send} terminal={terminal} focusRequest={terminalFocus} switching={!!switching}
+				overlay={toolsOverlay} expanded={toolExpanded} width={visibleToolWidth}
+				close={closeTool} onExpand={() => setExpandedTool(value => !value)} onPlugin={setPluginId}
+				onSkill={command => {
+					setDrawer(null);
+					if (switching || !skillInputRef.current?.(command)) {
+						pushNotice("warning", t("skillDraftUnavailable"));
+						return;
+					}
+					if (view !== "chat" || contentMode !== "workspace") changeWorkspaceView("chat");
+				}} />
+			{view !== "wiki" && <>
+				{tasksOverlay && panelHost.slot}
+				{tool && toolsOverlay && <div className="drawer-backdrop tool-backdrop" onClick={closeTool} />}
+				{isNarrow && tasksVisible && <div className="drawer-backdrop task-backdrop" onClick={closeTasks} />}
+				<WorkspaceTasks host={panelHost.host} pane={tasksPane} overview={taskOverview}
+					overlay={tasksOverlay} open={tasksVisible} active={tasksVisible && !switching}
+					connected={chat.ready && !switching} state={conversationState} target={activeTask}
+					send={send} close={closeTasks} onShowChat={showTaskChat} />
+				{conversationState && !conversationState.wiki && <ActivityDialog key={conversationState.conversationId + ":" + conversationState.sessionId}
+					state={conversationState} section={control} select={setControl} connected={chat.ready && !switching}
+					promptResult={chat.promptResult} send={send} />}
+			</>}
+			{!nodesOpen && view !== "wiki" && <FluidDrawer side="left" onOpen={() => setDrawer("left")} open={drawer === "left"} overlay={isNarrow} label={t("workspaceProjects")} onClose={() => setDrawer(null)}
 				className={`panel-drawer drawer-left ${drawer === "left" ? "open" : ""}`}
 			>
 				<LeftPanel
 					directoryCollapsed={leftCollapsed}
-					onToggleDirectory={() => { if (!navigationLocked) setLeftCollapsed(value => !value); }}
+					onToggleDirectory={() => setLeftCollapsed(value => !value)}
 					notesOpen={notesOpen}
 					scratchOpen={scratchOpen}
 					notesList={<NotesList notes={notes} />}
 					onNavigate={target => { if (target === "knowledge") { enterWikiMode(); return; } setContentMode(target === "notes" ? "notes" : target === "playground" ? "playground" : "workspace"); setLeftCollapsed(false); setView("chat"); }}
-					onOpenSettings={() => { setSettingsInitialTab("prompt"); setSettingsOpen(true); }}
-					onNewChat={() => { setContentMode("workspace"); setView("chat"); panelSend({ type: "new_chat" }); }}
+					onNewChat={startNewChat}
+					pendingCwd={switching}
 					send={panelSend}
 					active={!isMobile || drawer === "left"}
-					ready={chat.ready && !!conversationState && (!wikiFileRequest?.path || wikiMediaPreview || (wikiCurrentFile?.id === wikiFileRequest.token && wikiContextSession === chat.state?.sessionId))}
+					ready={chat.ready && !!conversationState && (!wikiFileRequest || (!wikiFileRequest.previewOnly && wikiContextSession === chat.state?.sessionId && (!wikiFileRequest.path || wikiMediaPreview || wikiCurrentFile?.id === wikiFileRequest.token)))}
 					status={chat.status}
 					cwd={chat.state?.cwd ?? ""}
 					sessionFile={conversationState?.sessionFile ?? null}
@@ -1501,7 +1712,7 @@ export function App() {
 					activeConversationId={chat.activeConversationId}
 				/>
 			</FluidDrawer>}
-			{view !== "nodes" && view !== "wiki" && !isMobile && !leftCollapsed && (
+			{!nodesOpen && view !== "wiki" && !isMobile && !leftCollapsed && (
 				<ResizeHandle side="left" width={visibleLeftWidth} onResize={resizeLeft} />
 			)}
 
@@ -1521,52 +1732,40 @@ export function App() {
 							setBrowserOwner(activeBrowserOwner);
 						};
 						if (inlinePreview && fileGuard.current) {
-							setDrawer("right");
 							fileGuard.current(open);
 						} else open();
 					} : undefined}
 					leftCollapsed={leftCollapsed}
-					hideSettingsFallback={navigationLocked && !isMobile}
 					browserOpen={browserOpen}
-					filesOpen={panelVisible && (!filesOverlay || !activeTask)}
-					tasksOpen={panelVisible && (!filesOverlay || !!activeTask)}
+					filesOpen={panelVisible}
+					tasksOpen={tasksVisible}
 					gitChangeCount={workspaceScm.files.length}
 					chat={chat}
 					send={send}
-					terminal={terminal}
 					view={view}
-					plugins={enabledPlugins}
-					onViewChange={(v: ViewName) => {
-						collapseNavigationForTab();
-						setLeftCollapsed(v !== "chat");
-						setContentMode("workspace");
-						// The terminal panel stays mounted while hidden. Create the first
-						// shell on the user's terminal-view click, not on initial mount.
-						terminalOpenRequested.current =
-							v === "terminal" && chat.terminals.length === 0;
-						if (terminalOpenRequested.current && createShell()) {
-							terminalOpenRequested.current = false;
-						}
-						if (v === "wiki") { enterWikiMode(); return; }
-						const changeView = () => { setView(v); setDrawer(null); };
-						changeView();
-					}}
-					onOpenPanel={side => {
-						if (side !== "left") {
-							visitPanel({ conversationId: activityId ?? "", section: side === "tasks" ? "todos" : "files" });
+					tool={tool}
+					onViewChange={changeWorkspaceView}
+					onOpenPanel={(side, action) => {
+						if (side === "tasks") {
+							if (tasksVisible && action !== "open") closeTasks();
+							else visitPanel({ conversationId: activityId ?? "", section: "todos" });
 							return;
 						}
-						if (navigationLocked) return;
+						if (side === "right") {
+							if (panelVisible && action !== "open") setDrawer(null);
+							else visitPanel({ conversationId: activityId ?? "", section: "files" });
+							return;
+						}
+						if (side !== "left") { openTool(side); return; }
 						if (isNarrow) setDrawer(value => value === "left" ? null : "left");
 						else {
-							setDrawer(null);
 							changesLeftRestore.current = null;
 							setLeftCollapsed(value => { localStorage.setItem("pi-left-collapsed", String(!value)); return !value; });
 						}
 					}}
-					onManageModels={() => setManageModelsOpen(true)}
+					onManageModels={openManageModels}
 					onOpenSettings={() => { setSettingsInitialTab("prompt"); setSettingsOpen(true); }}
-					onOpenGlobalSearch={() => { setGlobalSearchFilesOnly(false); setGlobalSearchOpen(true); }}
+					onOpenGlobalSearch={openGlobalSearch}
 					sound={sound}
 					onSoundChange={setSound}
 					onSoundPreview={(kind: SoundKind) => playSound(kind, sound)}
@@ -1585,23 +1784,23 @@ export function App() {
 				{view !== "chat" && view !== "wiki" && chat.notices.length > 0 && <div className="notices notices-overlay">
 					{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
 				</div>}
-				{notesOpen && drawer && isNarrow && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />}
-				{scratchOpen && drawer && isNarrow && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />}
+				{(notesOpen || scratchOpen) && drawer === "left" && isNarrow && <div className="drawer-backdrop" onClick={() => setDrawer(null)} />}
 				{notesOpen && <PaneErrorBoundary name={t("notesTitle")}><NotesEditor notes={notes} /></PaneErrorBoundary>}
 				{scratchOpen && <PaneErrorBoundary name="Playground"><PlaygroundScratch /></PaneErrorBoundary>}
 				<div
 					className={`layout ${notesOpen || scratchOpen ? "notes-chat-hidden" : ""}`}
 					style={{ "--left-w": `${visibleLeftWidth}px`, "--right-w": `${visibleRightWidth}px`, "--browser-w": `${browserWidth}px`, "--editor-share": editorShare } as CSSProperties}
 				>
-					{drawer && ((drawer === "left" && (isNarrow || !!previewFile)) || (drawer === "right" && filesOverlay)) && (
+					{drawer && ((drawer === "left" && (isNarrow || !!previewFile)) || (rightOpen && filesOverlay)) && (
 						<div className="drawer-backdrop" onClick={() => setDrawer(null)} />
 					)}
-					<div className={`view-pane ${inlinePreview ? "preview-open" : ""} ${view === "chat" ? "" : "hidden"}`}>
+					<div ref={chatPane} className={`view-pane ${inlinePreviewHere ? "preview-open" : ""} ${view === "chat" ? "" : "hidden"}`}>
 						<ChatDock target={wikiFileRequest || documentPreview ? wikiChatHost : null}>
 							{conversationState ? (
 								<WorkspacePathContext.Provider value={conversationState.cwd}>
 									<ChatTransportContext.Provider value={send}>
 										<MessageList
+											welcomeKey={welcomeKey}
 											active={!notesOpen && !scratchOpen && (view === "chat" || view === "wiki")}
 											connected={chat.ready}
 											key={conversationState.conversationId}
@@ -1628,13 +1827,14 @@ export function App() {
 							</div>}
 							{view === "chat" && conversationState && !conversationState.wiki && conversationState.omp?.activity?.goal && <div className="omp-goal-banner" role="status">
 								<button type="button" className="omp-goal-badge" onClick={() => openActivity(conversationState.conversationId, "goal")}>{t("ompGoal")} · {activityStatus(t, conversationState.omp.activity.goal.status)}</button>
-								<span className="omp-goal-text">{conversationState.omp.activity.goal.objective}</span>
-								<button type="button" className="queue-item-action" disabled={!chat.ready} onClick={() => send({ type: "omp_goal", conversationId: conversationState.conversationId, op: conversationState.omp!.activity!.goal!.status === "active" ? "pause" : "resume" })}>{t(conversationState.omp.activity.goal.status === "active" ? "ompGoalPause" : "ompGoalResume")}</button>
-								<button type="button" className="queue-item-action" disabled={!chat.ready} onClick={() => send({ type: "omp_goal", conversationId: conversationState.conversationId, op: "drop" })}>{t("ompGoalDrop")}</button>
+								<span className="omp-goal-text" title={conversationState.omp.activity.goal.objective}>{conversationState.omp.activity.goal.objective}</span>
+								<GoalActions className="queue-item-action" status={conversationState.omp.activity.goal.status} connected={chat.ready}
+									onAction={op => send({ type: "omp_goal", conversationId: conversationState.conversationId, op })} />
 							</div>}
 							{/* 扩展问卷：非模态内联面板，插在输入框上方，对话内容保持可见 */}
 							{chat.dialog && <Dialog dialog={chat.dialog} send={send} />}
 							<ChatInput
+								skillInputRef={skillInputRef}
 								browserInputRef={browserInputRef}
 								sessions={chat.sessions}
 								sessionFile={conversationState?.sessionFile}
@@ -1643,6 +1843,7 @@ export function App() {
 								continueShortcuts={!conversationState?.omp?.interactive ? conversationState?.omp?.continueShortcuts?.join("") : undefined}
 								bashRunning={conversationState?.omp?.bashRunning}
 								ompReady={!!conversationState?.omp?.ready && !conversationState.omp.tui && !switching}
+								wikiNeedsModel={!!conversationState?.wiki && !!conversationState.omp?.needsModel}
 								desktopAudio={conversationState?.omp?.desktopAudio}
 								webRtcAudio={conversationState?.omp?.webRtcAudio}
 								tokensPerSecond={conversationState?.omp?.tokensPerSecond}
@@ -1651,12 +1852,13 @@ export function App() {
 									&& chat.state?.omp?.ready && !chat.state.omp.tui && !chat.state.omp.interactive && chat.state.conversationId === chat.activeConversationId
 									&& conversationState?.sessionId === chat.state.sessionId ? {
 										revision: chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp,
-										onOpenWorkbench: () => setView("nodes"),
+										onOpenWorkbench: () => changeWorkspaceView("nodes"),
 									} : undefined}
 								key={wikiFileRequest ? chat.state?.sessionId : "main"}
+								draftOnly={!!wikiFileRequest && wikiContextFailed}
 								wikiReferences={wikiFileRequest ? [] : undefined}
 								wikiProject={wikiFileRequest ? wikiProject : null}
-								onRemoveWikiProject={() => setWikiProject(null)}
+								onRemoveWikiProject={() => selectWikiProject(null)}
 								onCurrentFileIncluded={wikiFileRequest ? setWikiCurrentIncluded : undefined}
 								onRemoveWikiReference={path => void updateWikiReferences(wikiReferences.filter(item => item !== path)).catch(error => pushNotice("error", error.message))}
 								draftStorageKey={wikiFileRequest && chat.state?.sessionId ? `pi-wiki-draft:${wikiFileRequest.cwd}:${chat.state.sessionId}` : undefined}
@@ -1675,7 +1877,7 @@ export function App() {
 								queue={conversationState?.queue}
 								pendingCount={(conversationState?.queue.steering.length ?? 0) + (conversationState?.queue.followUp.length ?? 0)}
 								send={send}
-								ready={chat.ready && !!conversationState && (!wikiFileRequest?.path || wikiMediaPreview || (wikiCurrentFile?.id === wikiFileRequest.token && wikiContextSession === chat.state?.sessionId))}
+								ready={chat.ready && !!conversationState && (!wikiFileRequest || (!wikiFileRequest.previewOnly && wikiContextSession === chat.state?.sessionId && (!wikiFileRequest.path || wikiMediaPreview || wikiCurrentFile?.id === wikiFileRequest.token)))}
 								streaming={!!conversationState?.isStreaming}
 								slashCommands={chat.slashCommands}
 								modelState={modelState}
@@ -1699,7 +1901,7 @@ export function App() {
 							conversationId={conversationState?.conversationId ?? ""} data={chat.scmDiffData} results={chat.scmPanelResults}
 							send={send} ready={chat.ready && !switching && !!conversationState} notRepo={workspaceScm.notRepo}
 							branch={workspaceScm.branch} defaultBase={workspaceScm.base} branches={workspaceScm.branches}
-							dirty={scmRevision} refresh={refreshReview} onTerminal={() => setView("terminal")} />
+							dirty={scmRevision} refresh={refreshReview} onTerminal={() => openTool("terminal")} />
 						{browserOpen && browserOwner && <>
 							<ResizeHandle side="browser" width={browserWidth} onResize={setBrowserWidth} />
 							<BrowserPanel key={browserOwner} owner={browserOwner} close={() => setBrowserOwner(undefined)}
@@ -1713,8 +1915,11 @@ export function App() {
 					<div className={`view-pane wiki-view ${view === "wiki" ? "" : "hidden"}`}>
 						{visited.current.has("wiki") && (wikiFileRequest ? <WikiWindowShell
 							documentPath={wikiFileRequest.path}
+							boundPath={wikiBoundPath}
+							contextReady={!!wikiContextSession && wikiContextSession === chat.state?.sessionId}
+							onBackToDocument={wikiMediaPreview && wikiBoundPath ? () => void openWikiDocument(wikiBoundPath) : undefined}
 							project={wikiProject}
-							onProject={setWikiProject}
+							onProject={selectWikiProject}
 							cwd={wikiFileRequest.cwd}
 							conversationId={wikiFileRequest.conversationId}
 							references={wikiReferences}
@@ -1723,58 +1928,56 @@ export function App() {
 							onChatAction={wikiChatAction}
 							empty={!conversationState?.messages.some(message => message.role === "user") && !conversationState?.isStreaming}
 							notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>}
-							chatOpen={wikiChatOpen}
+							assistantDisabled={wikiFileRequest.previewOnly}
+							onRetryContext={wikiContextFailed ? () => setWikiContextAttempt(n => n + 1) : undefined}
+							chatOpen={wikiChatOpen && !wikiFileRequest.previewOnly}
 							chatWidth={wikiChatWidth}
 							onChatOpen={setWikiChatOpen}
 							onChatResize={resizeWikiChat}
 							onClose={exitWiki}
 							chatHost={setWikiChatHost}
 						>
-							{wikiFileRequest.cwd === chat.state?.cwd && wikiFileRequest.conversationId === chat.activeConversationId ? <WikiWorkbench coordinator={wikiCoordinator} navigating={wikiBusy} key={wikiFileRequest.cwd} cwd={wikiFileRequest.cwd} conversationId={wikiFileRequest.conversationId} fileRequest={wikiFileRequest} streaming={!!conversationState?.isStreaming} active={view === "wiki"} ready={chat.ready && !switching} writingBlocked={!!switching || !!conversationState?.isStreaming} openDocument={openWikiDocument} onOpenFolder={() => { setWikiFolderError(undefined); setWikiFolderPicker(true); }} folderBusy={!chat.ready || !!switching || !!wikiFolderPending || wikiBusy} connected={chat.ready} guard={wikiGuard} saveBeforePrompt={wikiSave} contextReader={wikiContextReader} contextSaver={wikiContextSaver} onContextChange={setWikiCurrentFile} onReference={receiveWikiReference} /> : <div className="boot-wait"><LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} /></div>}
+							{wikiFileRequest.cwd === chat.state?.cwd && wikiFileRequest.conversationId === chat.activeConversationId ? <WikiWorkbench coordinator={wikiCoordinator} navigating={wikiBusy} key={wikiFileRequest.cwd} cwd={wikiFileRequest.cwd} conversationId={wikiFileRequest.conversationId} fileRequest={wikiFileRequest} streaming={!!conversationState?.isStreaming} active={view === "wiki"} ready={chat.ready && !switching} writingBlocked={!!switching || !!conversationState?.isStreaming || !!wikiFileRequest.previewOnly} onRetryOpen={wikiFileRequest.previewOnly ? () => void enterWiki(wikiFileRequest.path || null) : undefined} openDocument={openWikiDocument} onOpenFolder={() => { setWikiFolderError(undefined); setWikiFolderPicker(true); }} folderBusy={!chat.ready || !!switching || !!wikiFolderPending || wikiBusy} connected={chat.ready} guard={wikiGuard} saveBeforePrompt={wikiSave} contextReader={wikiContextReader} contextSaver={wikiContextSaver} onContextChange={setWikiCurrentFile} onReference={receiveWikiReference} /> : <div className="boot-wait"><LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} /></div>}
 						</WikiWindowShell> : <WikiWindowShell notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>} documentPath={wikiWindowParams().doc ?? ""} loading chatOpen={false} chatWidth={wikiChatWidth} onChatOpen={setWikiChatOpen} onChatResize={resizeWikiChat} onClose={exitWiki} chatHost={setWikiChatHost}><div className="boot-wait"><LoadingIndicator label={chat.ready ? t("loadingSession") : t("connectingServer")} /></div></WikiWindowShell>)}
 					</div>
-					<div className={`view-pane ${view === "terminal" ? "" : "hidden"}`}>
-						<TerminalViewBoundary onBack={() => setView("chat")}>
-						<Suspense fallback={<div className="boot-wait"><LoadingIndicator /></div>}>
-							{visited.current.has("terminal") && <TerminalPanel actions={null} focusRequest={terminalFocus} active={view === "terminal" && !switching} chat={chat} send={send} terminal={terminal} />}
-						</Suspense>
-						</TerminalViewBoundary>
+					<div className={`view-pane ${nodesOpen ? "" : "hidden"}`}>
+						<Suspense fallback={null}>{visited.current.has("nodes") && <NodeWorkbench active={nodesOpen} send={send} dirBrowse={chat.dirBrowse} thinkingWrap={chat.settings?.thinkingWrap ?? false} manageModels={manageModels} />}</Suspense>
 					</div>
-					<div className={`view-pane ${view === "nodes" ? "" : "hidden"}`}>
-						<Suspense fallback={null}>{visited.current.has("nodes") && <NodeWorkbench active={view === "nodes"} send={send} dirBrowse={chat.dirBrowse} thinkingWrap={chat.settings?.thinkingWrap ?? false} />}</Suspense>
-					</div>
-					<div className={`view-pane ${view === "git" ? "" : "hidden"}`}>
-						{visited.current.has("git") && <ScmPanel
-							chat={chat}
-							send={send}
-							terminal={terminal}
-							active={view === "git"}
-							onSwitchToTerminal={() => setView("terminal")}
-						/>}
-					</div>
-					{pluginViews.map((entry) => {
-						const name = `plugin:${entry.info.id}` as ViewName;
-						return (
-							<div key={entry.info.id} className={`view-pane ${view === name ? "" : "hidden"}`}>
-								{visited.current.has(name) && <PluginView entry={entry} send={send} />}
-							</div>
-						);
-					})}
-					{/* The file column is a sibling of the view panes so Terminal, Git and
-					    Nodes keep it. The inline editor split stays conversation-only. */}
+					{/* Keep the tree and editor mounted while Nodes or Review hides the column
+					    so expanded folders, draft text, selection and undo history survive. */}
 					{view !== "wiki" && !(browserOpen && browserOwner) && <>
-						{!isMobile && !filesOverlay && (
-							<ResizeHandle side={inlinePreviewHere ? "editor" : "right"} width={inlinePreviewHere ? 480 : visibleRightWidth} onResize={inlinePreviewHere ? resizeEditor : resizeRight} onReset={inlinePreviewHere ? () => { setEditorShare(0.45); localStorage.setItem("pi-harness:editor-share", "0.45"); } : undefined} />
+						{!isMobile && !filesOverlay && (rightOpen || (tasksVisible && !tasksOverlay)) && (
+							<ResizeHandle side={agentHere ? "agent" : inlinePreviewHere ? "editor" : "right"} width={inlinePreviewHere ? 480 : visibleRightWidth} onResize={agentHere ? setAgentWidth : inlinePreviewHere ? resizeEditor : resizeRight} onReset={inlinePreviewHere ? () => { setEditorShare(0.45); localStorage.setItem("pi-harness:editor-share", "0.45"); } : undefined} />
 						)}
-						<FluidDrawer side="right" onOpen={() => setDrawer("right")} open={drawer === "right"} overlay={filesOverlay} label={t(activeTask ? "rightPanelTask" : "workspaceFiles")} onClose={() => setDrawer(null)}
-							className={`panel-drawer drawer-right ${inlinePreviewHere ? "preview-open" : ""} ${drawer === "right" ? "open" : ""}`}
+						{tool && !toolsOverlay && !toolExpanded && <ResizeHandle side={largeTool ? "tools" : "right"}
+							width={visibleToolWidth} minWidth={minToolWidth} onResize={largeTool ? setToolWidth : setRightWidth} />}
+						{!tasksOverlay && panelHost.slot}
+						<FluidDrawer side="right" onOpen={() => setDrawer(agentHere ? "agent" : "files")} open={rightOpen} overlay={filesOverlay} label={t(agentHere ? "agentTabs" : "workspaceFiles")}
+							onClose={() => {
+								if (agentHere && roster.selected && roster.tabs.length === 1) return closeAgent(roster.selected);
+								roster.select(undefined);
+								setDrawer(null);
+							}}
+							className={`panel-drawer drawer-right ${showAgentTabs ? "has-agent-tabs" : ""} ${agentHere ? "has-agent" : ""} ${!filesOverlay && !inlinePreviewHere && !agentHere ? "has-file-tree" : ""} ${inlinePreviewHere ? "preview-open" : ""} ${rightOpen ? "open" : ""}`}
 						>
-							<div className="file-list-host" hidden={inlinePreviewHere}>
+							{!!roster.tabs.length && conversationState && <SubagentPanel key={roster.scope} roster={roster} overlay={filesOverlay}
+								state={conversationState} send={send} connected={chat.ready && !switching && !conversationState.omp?.tui}
+								visible={agentHere && !changesOpen && !codePreview && !documentPreview && rightOpen}
+								onFiles={() => visitPanel({ conversationId: activityId ?? "", section: "files" })} onClose={closeAgent} />}
+							<div className="file-list-host" id="agent-files-pane" hidden={inlinePreviewHere || agentHere}
+								onKeyDown={event => {
+									if (filesOverlay || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
+									if (event.currentTarget.querySelector(".tree-controls-menu, .create-file-form")) return;
+									setDrawer(null);
+									document.querySelector<HTMLButtonElement>(".workspace-files-toggle")?.focus({ preventScroll: true });
+								}}
+								role={showAgentTabs ? "tabpanel" : undefined} aria-labelledby={showAgentTabs ? "agent-files-tab" : undefined}>
 								<RightPanel
 									inlineFilePaths={inlineFilePaths}
 									onRemoveInlineFiles={removeInlineFiles}
 									onSearchFiles={openFileSearch}
-									docked={!filesOverlay}
+									pane={filesOverlay ? undefined : filesPane}
+									onReview={filesOverlay ? undefined : () => { if (view !== "chat") changeWorkspaceView("chat"); }}
 									active={!codePreview && panelVisible && !switching}
 									send={send}
 									files={chat.files}
@@ -1784,24 +1987,16 @@ export function App() {
 									widgets={chat.widgets}
 									messages={conversationState?.messages ?? []}
 									streamingMessage={conversationState?.streamingMessage ?? null}
-									activityState={conversationState}
-									activityTarget={activeTask}
-									onTabChange={selectRightTab}
-									onCloseActivity={closeTaskDrawer}
-									connected={chat.ready && !switching}
-									promptResult={chat.promptResult}
 									isStreaming={conversationState?.isStreaming}
 									conversationId={chat.activeConversationId}
 									cwd={chat.state?.cwd ?? ""}
 									onAttach={(path, name, mode, isDir) => {
-										setDrawer(null);
+										if (filesOverlay) setDrawer(null);
 										attach(path, name, mode, isDir);
 									}}
 									onPreview={openPreview}
 								/>
 							</div>
-							{/* The other views show the file tree. Keep the editor's draft,
-							    selection, undo stack and navigation guard alive behind it. */}
 							{inlinePreview && <div className="inline-editor-host" hidden={!inlinePreviewHere}>{filePreview}</div>}
 						</FluidDrawer>
 					</>}
@@ -1810,11 +2005,11 @@ export function App() {
 			{view !== "wiki" && <FooterBar chat={chat} send={send} />}
 			{codePreview && previewFile && <CodeWorkspace key={previewFile.cwd} file={previewFile} search={globalSearchOpen ? searchOverlay : null} onPick={openPreview}
 				onClose={() => { if (fileGuard.current) fileGuard.current(closePreview); else closePreview(); }}
-				navigation={<RightPanel filesOnly selectedPath={previewFile.path} active={!switching && chat.ready} onSearchFiles={openFileSearch} send={send} files={chat.files} fileChanged={chat.fileChanged} changed={workspaceScm.files} notRepo={!workspaceScm.loaded || workspaceScm.notRepo} widgets={[]} messages={[]} streamingMessage={null} conversationId={chat.activeConversationId} cwd={previewFile.cwd} onAttach={attach} onPreview={openPreview} />}>
+				navigation={<RightPanel codeWorkspace selectedPath={previewFile.path} active={!switching && chat.ready} onSearchFiles={openFileSearch} send={send} files={chat.files} fileChanged={chat.fileChanged} changed={workspaceScm.files} notRepo={!workspaceScm.loaded || workspaceScm.notRepo} widgets={[]} messages={[]} streamingMessage={null} conversationId={chat.activeConversationId} cwd={previewFile.cwd} onAttach={attach} onPreview={openPreview} />}>
 				{filePreview}
 			</CodeWorkspace>}
 			{documentPreview && previewFile && <WikiDocumentModal title={previewFile.name} onClose={() => { if (fileGuard.current) fileGuard.current(closePreview); else closePreview(); }} chatHost={setWikiChatHost} chatOpen={wikiChatOpen} onChatOpen={setWikiChatOpen}>
-				<div className="single-document-editor">{filePreview}</div>
+				{filePreview}
 			</WikiDocumentModal>}
 			{cwdNoticePicker !== null && <FolderPickerModal dirBrowse={chat.dirBrowse}
 				onBrowse={path => { rawSend({ type: "browse_dirs", path }); }}
@@ -1834,13 +2029,15 @@ export function App() {
 			</section></div>}
 
 			{chat.state?.omp?.tui === "active" && <OmpTui id={chat.state.conversationId} send={send} />}
-			{chat.ready && chat.state?.omp && (manageModelsOpen || chat.state.omp.needsModel && !setupDismissed) &&
-				<OmpSetupModal key={chat.state.conversationId} state={chat.state} models={chat.models} notices={chat.notices} initialProvider={manageProvider} accounts={chat.accounts} send={send} close={() => { setSetupDismissed(true); setManageProvider(undefined); setManageModelsOpen(false); }} />}
+			{chat.ready && chat.state?.omp && (manageModelsOpen || !isWikiWindow && !chat.state.wiki && chat.state.omp.needsModel && !setupDismissed) &&
+				<OmpSetupModal key={chat.state.conversationId} state={chat.state} models={chat.models} notices={chat.notices} initialProvider={manageProvider}
+					initialProfile={manageModelsOpen && !manageProvider ? modelProfile : undefined}
+					accounts={chat.accounts} send={send} close={() => { setSetupDismissed(true); setManageProvider(undefined); setManageModelsOpen(false); }} />}
 			<SessionTreeWorkbench state={conversationState} connected={chat.ready} send={send} />
 			{settingsOpen && (
 				<SettingsModal
 					initialTab={settingsInitialTab}
-					onModels={() => { setSettingsOpen(false); setManageModelsOpen(true); }}
+					onModels={() => { setSettingsOpen(false); openManageModels(); }}
 					chat={chat}
 					send={send}
 					onClose={() => setSettingsOpen(false)}

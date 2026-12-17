@@ -39,6 +39,7 @@ try {
 	await page.goto(`http://127.0.0.1:${server.port}`);
 
 	await page.locator('.project-item.active').waitFor();
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('[data-tree-node="sample.ts"]').click();
 	const editor=page.locator('.fp-editor');await editor.waitFor();
 	await editor.fill('export const ready = false;\n');
@@ -88,9 +89,13 @@ try {
 	await page.keyboard.press('Control+k');await page.locator('.gs-input-row input').fill('clip.webm');
 	await page.locator('.gs-item',{hasText:'clip.webm'}).click();
 	const video=page.locator('video.fp-media');await video.waitFor();
-	await page.waitForFunction(()=>document.querySelector('video.fp-media')?.readyState>=2);
+	// FilePreview preloads metadata only. Request playback before expecting decoded frames.
+	await page.waitForFunction(()=>document.querySelector('video.fp-media')?.readyState>=HTMLMediaElement.HAVE_METADATA);
 	assert(await video.evaluate(async el=>{el.muted=true;await el.play();return !el.paused&&el.videoWidth===640&&el.controls;}));
-	await page.waitForFunction(()=>document.querySelector('video.fp-media')?.currentTime>0);
+	await page.waitForFunction(()=>{
+		const el = document.querySelector('video.fp-media');
+		return el?.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && el.currentTime > 0;
+	});
 	await video.evaluate(el=>el.pause());
 	for(const width of [1440,1024,768,375]) {
 		await page.setViewportSize({width,height:900});await sleep(350);

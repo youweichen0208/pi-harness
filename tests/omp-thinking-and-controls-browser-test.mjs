@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { openSessionControls, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { chromium } from "playwright-core";
 import { ensureOmp } from "#omp-runtime";
 import { writeProfile } from "./lib/omp-profile.mjs";
@@ -151,22 +151,22 @@ try {
 	await page.locator(".execution-thinking:not([data-live]) .execution-reasoning").filter({ hasText: wrappedText }).waitFor();
 
 	// 3. Activity panel: Goal create/pause/drop + Todo add/toggle/remove
-	await openWorkbenchView(page, "trace");
-	const activity = page.locator(".omp-activity");
-	await activity.waitFor();
-
-	await activity.locator('[data-section="goal"] > h3 button').click();
-	const goalInput = activity.locator('input[placeholder*="目标"], input[placeholder*="Goal objective"]');
+	const controls = await openSessionControls(page);
+	await controls.locator('[data-control="goal"]').click();
+	const goalInput = controls.locator('[data-section="goal"] textarea');
 	await goalInput.fill(`Goal for ${tag}`);
-	await activity.locator("button").filter({ hasText: /设定目标|Set goal/ }).click();
+	await controls.locator("button").filter({ hasText: /设定目标|Set goal/ }).click();
 	const banner = page.locator(".omp-goal-banner");
 	await banner.filter({ hasText: `Goal for ${tag}` }).waitFor();
 
-	await activity.locator("button").filter({ hasText: /暂停|Pause/ }).click();
+	await controls.locator("button").filter({ hasText: /暂停|Pause/ }).click();
 	await banner.filter({ hasText: /已暂停|Paused/ }).waitFor();
-	await activity.locator("button").filter({ hasText: /取消目标|Drop goal/ }).click();
+	await controls.locator("button").filter({ hasText: /取消目标|Drop goal/ }).click();
 	await banner.waitFor({ state: "detached" });
 
+	await page.keyboard.press("Escape");
+	await openWorkbenchView(page, "trace");
+	const activity = page.locator(".activity-panel .omp-activity");
 	await page.locator(".activity-panel .activity-new-task").click();
 	const todoInput = activity.locator('input[placeholder*="待办"], input[placeholder*="New todo"]');
 	await todoInput.fill(`Task ${tag}`);
@@ -175,7 +175,9 @@ try {
 	await todoItem.waitFor();
 	await todoItem.locator("button.step-check").click();
 	await todoItem.locator('button.step-check[title="In progress"], button.step-check[title="进行中"]').waitFor();
-	await todoItem.locator("button.icon-btn").click();
+	assert(await todoItem.locator(".todo-remove").isHidden());
+	await todoItem.locator("summary").press("Enter");
+	await todoItem.locator("button.todo-remove").click();
 	await todoItem.waitFor({ state: "detached" });
 
 	// 4. UsagePopover renders tokensPerSecond + usageLimit

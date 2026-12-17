@@ -1,10 +1,9 @@
 import { BrandWordmark } from "./BrandWordmark";
 import { openSessionTree } from "../tree-events";
 
-import { createPortal } from "react-dom";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-	FiBookOpen, FiCode, FiFeather,
+	FiBookOpen, FiCode, FiFeather, FiCpu,
 	FiSidebar,
 	FiFolder,
 	FiMoreHorizontal,
@@ -17,16 +16,20 @@ import {
 	FiSearch,
 	FiPlus,
 	FiSettings,
+	FiSliders,
 	FiTerminal,
 	FiCheckSquare,
 } from "react-icons/fi";
-import { LuPuzzle } from "react-icons/lu";
+import { useChanges } from "../changes-context";
+import { LuFileDiff, LuPuzzle, LuSparkles } from "react-icons/lu";
 import { desktopAPI } from "../desktop";
 import type { ChatState } from "../use-chat";
-import type { ClientMessage, CommandDef } from "../types";
+import type { ClientMessage } from "../types";
 import { Dropdown, DropdownItem } from "./Dropdown";
+import type { ToolKind } from "./WorkspaceTools";
 import { ModelPicker } from "./ModelPicker";
 import { SoundSettingsPanel } from "./SoundSettings";
+import { openActivity } from "../activity-links";
 import { DesktopWindowControls } from "./DesktopWindowControls";
 import type { SoundKind, SoundSettings } from "../sounds";
 import { useI18n, type Locale } from "../i18n";
@@ -37,34 +40,15 @@ interface TopBarProps {
 	onBrowser?: () => void;
 	browserOpen?: boolean;
 	leftCollapsed?: boolean;
-	/** Desktop navigation-locked views (terminal/git): suppress the inline settings
-	 *  dropdown fallback so it doesn't read as an extra tab. Mobile keeps its ⋯. */
-	hideSettingsFallback?: boolean;
-	filesOpen?: boolean;
-	tasksOpen?: boolean;
+	filesOpen: boolean;
+	tasksOpen: boolean;
 	gitChangeCount: number;
 	chat: ChatState;
 	send: (msg: ClientMessage) => boolean;
-	/** Minimal terminal-tab bridge (same shape SCMPanel uses) — updates run there. */
-	terminal: {
-		create: (meta: {
-			id: string;
-			workspaceId: string;
-			title: string;
-			cwd: string;
-			cols: number;
-			rows: number;
-			running: boolean;
-			exitCode: number | null;
-			command?: CommandDef;
-		}) => void;
-		restart: (id: string) => void;
-	};
-	view: "chat" | "wiki" | "terminal" | "git" | "nodes" | `plugin:${string}`;
-	onViewChange: (view: "chat" | "wiki" | "terminal" | "git" | "nodes" | `plugin:${string}`) => void;
-	/** Installed optional plugins (<dataDir>/plugins) — one view tab each. */
-	plugins: { id: string; name: string; icon?: string; description?: string; error?: string }[];
-	onOpenPanel: (side: "left" | "right" | "tasks") => void;
+	view: "chat" | "wiki" | "nodes";
+	onViewChange: (view: "chat" | "wiki" | "nodes") => void;
+	tool: ToolKind | null;
+	onOpenPanel: (side: "left" | "right" | "tasks" | ToolKind, action?: "open") => void;
 	/** Open the custom model config panel. */
 	onManageModels: () => void;
 	/** Open the settings panel (system prompt / skills / extensions / presets). */
@@ -82,14 +66,13 @@ export function TopBar({
 	onBrowser,
 	browserOpen = false,
 	leftCollapsed = false,
-	hideSettingsFallback = false,
-	filesOpen = false,
-	tasksOpen = false,
+	filesOpen,
+	tasksOpen,
 	gitChangeCount,
 	chat,
 	send,
 	view,
-	plugins,
+	tool,
 	onViewChange,
 	onOpenPanel,
 	onManageModels,
@@ -101,12 +84,9 @@ export function TopBar({
 }: TopBarProps) {
 	const { locale, setLocale, t } = useI18n();
 	const [langOpen, setLangOpen] = useState(false);
-	const [moreOpen, setMoreOpen] = useState(false);
-	const [menuHost, setMenuHost] = useState<HTMLElement | null>(null);
-	useEffect(() => {
-		setMenuHost(!leftCollapsed ? document.getElementById("sidebar-settings-slot") : null);
-		if (view === "nodes") setMoreOpen(false);
-	}, [view, leftCollapsed]);
+	const [settingsOpen, setSettingsOpen] = useState(false);
+	const showFileActions = view !== "nodes";
+	useEffect(() => setSettingsOpen(false), [view, contentMode]);
 	const projectName = chat.state?.cwd?.split(/[\\/]/).filter(Boolean).at(-1);
 	const notGitRepo = chat.gitBranch?.cwd === chat.state?.cwd && !!chat.gitBranch?.notRepo;
 	const LANGUAGES: { value: Locale; label: string }[] = [
@@ -124,21 +104,31 @@ export function TopBar({
 	const [navOpen, setNavOpen] = useState(false);
 	const [hidden, setHidden] = useState<string[]>([]);
 	const navRef = useRef<HTMLElement>(null);
+	const session = chat.state?.conversationId === chat.activeConversationId ? chat.state : null;
+	const changes = useChanges();
+	const reviewing = !!changes?.open && contentMode === "workspace" && view === "chat" && !browserOpen;
+	const reviewUnavailable = !reviewing && (notGitRepo || !chat.ready || !session);
 	const gitDescriptionId = useId();
 	const gitDescription = notGitRepo ? t("notGitRepoShort") : gitChangeCount > 0 ? t("fileChangesCount", { n: gitChangeCount }) : "";
 	const hasBrowser = !!onBrowser;
 	const destinations = [
-		{ id: "chat", label: t("chat"), icon: <FiMessageSquare />, active: contentMode === "workspace" && view === "chat" && !browserOpen, action: () => onViewChange("chat") },
+		{ id: "chat", label: t("chat"), icon: <FiMessageSquare />, active: contentMode === "workspace" && view === "chat" && !browserOpen && !reviewing, action: () => { changes?.set({ open: false }); onViewChange("chat"); } },
 		{ id: "knowledge", label: t("knowledgeLibrary"), icon: <FiBookOpen />, active: false, action: () => onNavigate("knowledge") },
+		{ id: "plugins", label: t("navPlugins"), icon: <LuPuzzle />, active: false, action: () => onOpenPanel("plugins") },
+		{ id: "skills", label: "Skills", icon: <LuSparkles />, active: false, action: () => onOpenPanel("skills") },
 		{ id: "playground", label: t("notesPlayground"), icon: <FiCode />, active: contentMode === "playground", action: () => onNavigate("playground") },
 		{ id: "notes", label: t("notesTitle"), icon: <FiFeather />, active: contentMode === "notes", action: () => onNavigate("notes") },
 	];
 	const tools = [
-		{ id: "terminal", label: t("terminal"), icon: <FiTerminal />, active: contentMode === "workspace" && view === "terminal", action: () => onViewChange("terminal") },
-		{ id: "git", label: t("scmTab"), icon: <FiGitBranch />, active: contentMode === "workspace" && view === "git", action: () => { if (!notGitRepo) onViewChange("git"); } },
+		{ id: "terminal", label: t("terminal"), icon: <FiTerminal />, active: false, action: () => onOpenPanel("terminal") },
+		{ id: "review", label: t("scmTab"), icon: <LuFileDiff />, active: reviewing, action: () => {
+			if (reviewing) { changes?.set({ open: false }); return; }
+			if (reviewUnavailable) return;
+			if (view !== "chat" || contentMode !== "workspace" || browserOpen) onViewChange("chat");
+			changes?.set({ open: true, scope: "work", list: false, selected: "" });
+		} },
 		{ id: "nodes", label: t("nodes"), icon: <FiShare2 />, active: contentMode === "workspace" && view === "nodes", action: () => onViewChange("nodes") },
 		...(onBrowser ? [{ id: "browser", label: t("embeddedBrowser"), icon: <FiGlobe />, active: contentMode === "workspace" && browserOpen, action: onBrowser }] : []),
-		...plugins.map(p => ({ id: `plugin:${p.id}`, label: p.name, icon: p.icon ? <span className="nav-plugin-icon" aria-hidden="true">{p.icon}</span> : <LuPuzzle />, active: contentMode === "workspace" && view === `plugin:${p.id}`, action: () => onViewChange(`plugin:${p.id}`) })),
 	];
 	const entries = [...destinations, ...tools];
 	useLayoutEffect(() => {
@@ -164,8 +154,8 @@ export function TopBar({
 			}
 			const removed: string[] = [];
 			if (total - moreWidth > available) {
-				const priority = ["chat", "terminal", "git", "knowledge", "playground", "notes", "browser", "nodes"];
-				const candidates = Array.from(nav.querySelectorAll<HTMLButtonElement>(":scope > [data-nav-id]:not([aria-current], [aria-expanded])"));
+				const priority = ["chat", "browser", "terminal", "review", "knowledge", "skills", "plugins", "playground", "notes", "nodes"];
+				const candidates = Array.from(nav.querySelectorAll<HTMLButtonElement>(":scope > [data-nav-id]:not([aria-current], .workspace-tasks-toggle)"));
 				const rank = (button: HTMLButtonElement) => {
 					if (button === document.activeElement) return -1;
 					const index = priority.indexOf(button.dataset.navId!);
@@ -196,7 +186,7 @@ export function TopBar({
 			observer.disconnect();
 			document.fonts.removeEventListener("loadingdone", measure);
 		};
-	}, [locale, view, contentMode, gitChangeCount, notGitRepo, plugins, hasBrowser, browserOpen]);
+	}, [locale, view, contentMode, gitChangeCount, notGitRepo, hasBrowser, browserOpen, tasksOpen, filesOpen, tool]);
 	const gitCount = !notGitRepo && gitChangeCount > 0 && <em className="tab-change-count" aria-hidden="true">{gitChangeCount}</em>;
 	const navButton = (entry: typeof entries[number]) => (
 		<button
@@ -205,69 +195,81 @@ export function TopBar({
 			hidden={hidden.includes(entry.id)}
 			type="button"
 			aria-label={entry.label}
-			aria-describedby={entry.id === "git" && gitDescription ? gitDescriptionId : undefined}
-			data-tip={entry.id === "git" && gitDescription ? `${entry.label} · ${gitDescription}` : entry.label}
-			aria-disabled={entry.id === "git" && notGitRepo ? true : undefined}
+			aria-controls={entry.id === tool ? "workspace-tool-panel" : undefined}
+			aria-expanded={entry.id === "review" ? reviewing : ["plugins", "skills", "terminal"].includes(entry.id) ? tool === entry.id : undefined}
+			aria-describedby={entry.id === "review" && gitDescription ? gitDescriptionId : undefined}
+			data-tip={entry.id === "review" && gitDescription ? `${entry.label} · ${gitDescription}` : entry.label}
+			aria-disabled={entry.id === "review" && reviewUnavailable ? true : undefined}
 			aria-current={entry.active ? "page" : undefined}
 			className={`${destinations.includes(entry) ? "nav-destination" : "nav-tool"}${entry.active ? " active" : ""}`}
 			onClick={entry.action}
 		>
 			{entry.icon}
 			<span className="nav-label">{entry.label}</span>
-			{entry.id === "git" && gitCount}
+			{entry.id === "review" && gitCount}
 		</button>
 	);
 	const openOmpTui = () => { if (chat.state) send({ type: "omp_tui", conversationId: chat.state.conversationId, action: "open" }); };
 	const settingsMenu = (
-				<div className="topbar-more">
-					<Dropdown
-						trigger={
-							<>
-								<FiSettings aria-hidden="true" />
-								<span className="chip-sub">{t("settings")}</span>
-							</>
-						}
-						open={moreOpen}
-						onOpenChange={setMoreOpen}
-						menuClassName="workspace-settings-menu"
+		<div className="topbar-more">
+			<Dropdown
+				trigger={
+					<>
+						<FiSettings aria-hidden="true" />
+						<span className="nav-label">{t("settings")}</span>
+					</>
+				}
+				keyboardNavigation
+				triggerClassName="nav-settings"
+				triggerTitle={t("settings")}
+				open={settingsOpen}
+				onOpenChange={setSettingsOpen}
+				menuClassName="workspace-settings-menu"
+			>
+				<DropdownItem
+					onClick={() => {
+						setSettingsOpen(false);
+						onOpenSettings();
+					}}
+				>
+					<FiSettings aria-hidden="true" /><span className="workspace-menu-label">{t("allSettings")}</span>
+				</DropdownItem>
+				{chat.ready && chat.state?.omp && <DropdownItem onClick={() => { setSettingsOpen(false); onManageModels(); }}>
+					<FiCpu aria-hidden="true" /><span className="workspace-menu-label" data-action="models">{t("modelSetup")}</span>
+				</DropdownItem>}
+				<div className="dd-header workspace-menu-section">{t("quickActions")}</div>
+				{chat.state?.omp?.ready && !chat.state.wiki && <DropdownItem onClick={() => { setSettingsOpen(false); openOmpTui(); }}><FiTerminal aria-hidden="true" /><span className="workspace-menu-label">OMP TUI</span></DropdownItem>}
+				{session?.omp?.activity && !session.wiki && <DropdownItem onClick={() => { setSettingsOpen(false); openActivity(session.conversationId, "session"); }}>
+					<FiSliders aria-hidden="true" /><span className="workspace-menu-label" data-action="session">{t("activitySession")}</span>
+				</DropdownItem>}
+				<DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("tasks", "open"); }}><FiCheckSquare aria-hidden="true" /><span className="workspace-menu-label" data-action="tasks">{t("openTasks")}</span></DropdownItem>
+				{showFileActions && <DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("right", "open"); }}><FiFolder aria-hidden="true" /><span className="workspace-menu-label" data-action="files">{t("openFiles")}</span></DropdownItem>}
+				<DropdownItem onClick={() => { setSettingsOpen(false); openSessionTree(); }}><FiGitBranch aria-hidden="true" /><span className="workspace-menu-label">{t("treeTitle")}</span></DropdownItem>
+				<DropdownItem
+					onClick={() => {
+						setSettingsOpen(false);
+						onOpenGlobalSearch();
+					}}
+				>
+					<FiSearch aria-hidden="true" /><span className="workspace-menu-label">{t("searchGlobal")}</span>
+				</DropdownItem>
+				<SoundSettingsPanel
+					settings={sound}
+					onChange={onSoundChange}
+					onPreview={onSoundPreview}
+				/>
+				<div className="dd-header">{t("language")}</div>
+				{LANGUAGES.map((l) => (
+					<DropdownItem
+						key={l.value}
+						active={locale === l.value}
+						onClick={() => setLocale(l.value)}
 					>
-						<DropdownItem
-							onClick={() => {
-								setMoreOpen(false);
-								onOpenSettings();
-							}}
-						>
-							<FiSettings aria-hidden="true" /><span className="workspace-menu-label">{t("allSettings")}</span>
-						</DropdownItem>
-						<div className="dd-header workspace-menu-section">{t("quickActions")}</div>
-						{chat.state?.omp?.ready && !chat.state.wiki && <DropdownItem onClick={() => { setMoreOpen(false); openOmpTui(); }}><FiTerminal aria-hidden="true" /><span className="workspace-menu-label">OMP TUI</span></DropdownItem>}
-						<DropdownItem onClick={() => { setMoreOpen(false); onOpenPanel("right"); }}><FiFolder aria-hidden="true" /><span className="workspace-menu-label">{t("openFiles")}</span></DropdownItem>
-						<DropdownItem onClick={() => { setMoreOpen(false); openSessionTree(); }}><FiGitBranch aria-hidden="true" /><span className="workspace-menu-label">{t("treeTitle")}</span></DropdownItem>
-						<DropdownItem
-							onClick={() => {
-								setMoreOpen(false);
-								onOpenGlobalSearch();
-							}}
-						>
-							<FiSearch aria-hidden="true" /><span className="workspace-menu-label">{t("searchGlobal")}</span>
-						</DropdownItem>
-						<SoundSettingsPanel
-							settings={sound}
-							onChange={onSoundChange}
-							onPreview={onSoundPreview}
-						/>
-						<div className="dd-header">{t("language")}</div>
-						{LANGUAGES.map((l) => (
-							<DropdownItem
-								key={l.value}
-								active={locale === l.value}
-								onClick={() => setLocale(l.value)}
-							>
-								{l.label}
-							</DropdownItem>
-						))}
-					</Dropdown>
-				</div>
+						{l.label}
+					</DropdownItem>
+				))}
+			</Dropdown>
+		</div>
 	);
 	return (
 		<header className="topbar" >
@@ -290,7 +292,7 @@ export function TopBar({
 				<span className="conn-label">{connLabel}</span>
 			</div>
 
-			{view !== "nodes" && view !== "terminal" && view !== "git" && <button type="button" className="project-panel-toggle" title={t(leftCollapsed ? "expandProjects" : "collapseProjects")} aria-label={t(leftCollapsed ? "expandProjects" : "collapseProjects")} aria-expanded={!leftCollapsed} onClick={() => onOpenPanel("left")}><FiSidebar /></button>}
+			{view !== "nodes" && <button type="button" className="project-panel-toggle" title={t(leftCollapsed ? "expandProjects" : "collapseProjects")} aria-label={t(leftCollapsed ? "expandProjects" : "collapseProjects")} aria-expanded={!leftCollapsed} onClick={() => onOpenPanel("left")}><FiSidebar /></button>}
 			<div className="header-location">{contentMode === "workspace" && view === "chat" ? <button type="button" className="conversation-title-button" title={t("treeTitle")} aria-label={`${t("currentConversation")} · ${t("treeTitle")}`} onClick={() => openSessionTree()}><strong>{t("currentConversation")}</strong><FiChevronDown className="conversation-title-chevron" aria-hidden="true" /></button> : <strong>{entries.find(e => e.active)?.label}</strong>}</div>
 			<div className="topbar-actions">
 				<div className="panel-tab-bar">
@@ -301,12 +303,13 @@ export function TopBar({
 						data-overflow={hidden.length > 0 || undefined}
 						onBlur={event => {
 							const menu = event.target.closest(".dropdown");
-							if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) setNavOpen(false);
+							if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) {
+								if (menu.closest(".topbar-more")) setSettingsOpen(false);
+								else setNavOpen(false);
+							}
 						}}
 					>
-						{destinations.map(navButton)}
-						<span className="nav-divider" aria-hidden="true" />
-						{tools.map(navButton)}
+						{entries.map(navButton)}
 						<Dropdown
 							keyboardNavigation
 							trigger={<><FiMoreHorizontal aria-hidden="true" /><span className="visually-hidden">{t("more")}</span></>}
@@ -318,8 +321,8 @@ export function TopBar({
 							{entries.filter(entry => hidden.includes(entry.id)).map(entry => (
 								<DropdownItem
 									key={entry.id}
-									disabled={entry.id === "git" && notGitRepo}
-									title={entry.id === "git" ? gitDescription : entry.id.startsWith("plugin:") ? entry.label : undefined}
+									disabled={entry.id === "review" && reviewUnavailable}
+									title={entry.id === "review" ? gitDescription : undefined}
 									onClick={() => {
 										navRef.current?.querySelector<HTMLButtonElement>(".nav-more")?.focus();
 										setNavOpen(false);
@@ -328,25 +331,23 @@ export function TopBar({
 								>
 									{entry.icon}
 									<span className="nav-menu-label" data-entry={entry.id}>{entry.label}</span>
-									{entry.id === "git" && gitCount}
+									{entry.id === "review" && gitCount}
 								</DropdownItem>
 							))}
 						</Dropdown>
-						<button type="button" className="workspace-tasks-toggle" data-nav-id="trace" aria-label={t("rightPanelTask")} data-tip={t("rightPanelTask")} aria-expanded={tasksOpen} onClick={() => onOpenPanel("tasks")}>
+						<button type="button" className="workspace-tasks-toggle" data-nav-id="trace" aria-label={t("workspaceTasks")} data-tip={t("workspaceTasks")} aria-controls="workspace-task-details" aria-expanded={tasksOpen} onClick={() => onOpenPanel("tasks")}>
 							<FiCheckSquare aria-hidden="true" />
-							<span className="nav-label">{t("rightPanelTask")}</span>
+							<span className="nav-label">{t("workspaceTasks")}</span>
 						</button>
-						<button type="button" className="workspace-files-toggle" aria-label={t("workspaceFiles")} data-tip={t("workspaceFiles")} aria-expanded={filesOpen} onClick={() => onOpenPanel("right")}>
+						{showFileActions && <button type="button" className="workspace-files-toggle" aria-label={t("workspaceFiles")} data-tip={t("workspaceFiles")} aria-controls="agent-files-pane" aria-expanded={filesOpen} onClick={() => onOpenPanel("right")}>
 							<FiFolder aria-hidden="true" />
 							<span className="nav-label">{t("workspaceFiles")}</span>
-						</button>
+						</button>}
+						{settingsMenu}
 					</nav>
 					{gitDescription && <span id={gitDescriptionId} hidden>{gitDescription}</span>}
 				</div>
-				{/* Desktop toolbar — hidden on mobile (model controls move into the
-				    input row; sound/lang fold into "⋯" below). Update-check and
-				    GitHub link live only inside the "⋯" panel now, on both
-				    desktop and mobile — no separate top-level chips for them. */}
+				{/* Legacy desktop controls are hidden in the unified workspace. */}
 				<div className="topbar-desktop">
 					{chat.state?.omp?.ready && !chat.state.wiki && <button type="button" className="chip" onClick={openOmpTui} title="OMP TUI"><FiTerminal /><span>OMP TUI</span></button>}
 					<ModelPicker
@@ -405,13 +406,6 @@ export function TopBar({
 					<FiPlus />
 					<span>{t("newChat")}</span>
 				</button>
-
-				{/* Mobile "⋯" panel — folds sound / language. On navigation-locked
-				    views (terminal/git) the sidebar is gone; do NOT fall back to rendering
-				    the labeled settings dropdown into the view-switch row (it reads as an
-				    extra tab). Settings stays in the sidebar on chat. */}
-				{view !== "nodes" && (menuHost ? createPortal(settingsMenu, menuHost) : hideSettingsFallback ? null : settingsMenu)}
-
 			</div>
 			<DesktopWindowControls />
 		</header>
