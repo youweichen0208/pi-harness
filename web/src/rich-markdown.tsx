@@ -416,10 +416,10 @@ function stripEditorDisclosure(markdown: string): string {
 	return markdown.replace(/<details data-rich-collapse(="")?([^>]*)>/gi, "<details$2>");
 }
 
-/** Untouched blocks round-trip byte-for-byte. Only edited blocks go through HTML → Markdown. */
-export function readRichDocument(root: HTMLElement, document: RichDocument): string {
-	// Editor-only controls must never affect source preservation or saved Markdown.
-	root = root.cloneNode(true) as HTMLElement;
+/** Only edit the serialization clone, never the live editing DOM. */
+function removeEditorMarkup(root: HTMLElement) {
+	root.querySelectorAll("pre > code[tabindex]").forEach(code => code.removeAttribute("tabindex"));
+	root.querySelectorAll("[data-code-selected]").forEach(pre => pre.removeAttribute("data-code-selected"));
 	root.querySelectorAll("[data-rich-math]").forEach(element => { for (const attribute of ["tabindex", "role", "aria-label"]) element.removeAttribute(attribute); });
 	root.querySelectorAll("[data-table-selected]").forEach(table => table.removeAttribute("data-table-selected"));
 	// Table targeting is editor state: the highlight must never reach saved Markdown.
@@ -453,6 +453,19 @@ export function readRichDocument(root: HTMLElement, document: RichDocument): str
 		img.setAttribute("src", img.dataset.richImageSrc!);
 		img.removeAttribute("data-rich-image-src");
 	});
+}
+
+function sourceForChild(child: Node, block: SourceBlock | undefined, root: HTMLElement): string {
+	if (!block && child instanceof HTMLElement && child.hasAttribute("data-rich-toc")) return TOC_START + "\n" + TOC_END;
+	if (block?.protected || (block && child instanceof HTMLElement && child.tagName === "DIV" && child.innerHTML === block.html)) return block.raw;
+	const text = serializeElement(child, root);
+	return block?.bare ? stripEditorDisclosure(text) : text;
+}
+
+/** Untouched blocks round-trip byte-for-byte. Only edited blocks go through HTML → Markdown. */
+export function readRichDocument(root: HTMLElement, document: RichDocument): string {
+	root = root.cloneNode(true) as HTMLElement;
+	removeEditorMarkup(root);
 	// Hidden metadata/title are outside the editable reading surface. A select-all
 	// replacement must not delete them along with the visible body.
 	for (let index = document.blocks.length - 1; index >= 0; index--) {
@@ -468,19 +481,78 @@ export function readRichDocument(root: HTMLElement, document: RichDocument): str
 	for (const child of Array.from(root.childNodes)) {
 		const id = child instanceof HTMLElement ? child.dataset.richBlock : undefined;
 		const index = id === undefined ? -1 : Number(id);
-		const block = document.blocks[index];
-		if (block && !seen.has(index)) {
-			seen.add(index);
-			const unchanged = child instanceof HTMLElement && child.tagName === "DIV" && child.innerHTML === block.html;
-			const text = unchanged || block.protected ? block.raw : block.bare ? stripEditorDisclosure(serializeElement(child, root)) : serializeElement(child, root);
-			parts.push((parts.length ? block.prefix || "\n\n" : block.prefix) + text);
-		} else if (child instanceof HTMLElement && child.hasAttribute("data-rich-toc")) {
-			// Newly inserted block: markers only, the list is generated below.
-			parts.push((parts.length ? "\n\n" : "") + `${TOC_START}\n${TOC_END}`);
-		} else {
-			const text = serializeElement(child, root);
-			if (text) parts.push((parts.length ? "\n\n" : "") + text);
-		}
+		const block = seen.has(index) ? undefined : document.blocks[index];
+		if (block) seen.add(index);
+		const text = sourceForChild(child, block, root);
+		if (block || text) parts.push((block?.prefix || (parts.length ? "\n\n" : "")) + text);
 	}
 	return updateToc(parts.join("") + (parts.length ? document.suffix : ""));
+}
+
+/**
+ * Wiki documents retain the source and current line range per live block. takeRecords() includes
+ * this very input, even when the observer callback has not run yet (IME, undo).
+ * When the browser moves or duplicates block IDs, use the full recovery path.
+ */
+export function trackRichBlocks(root: HTMLElement, document: RichDocument) {
+	const parts = new WeakMap<Node, { text: string; breaks: number }>();
+	const lineBreaks = (s: string) => s.split("\n").length - 1;
+	const prefixes = document.blocks.map(block => lineBreaks(block.prefix));
+	const hidden = new Set<number>();
+	document.blocks.forEach((block, i) => { if (block.hidden) hidden.add(i); });
+	for (const child of root.children) {
+		const block = document.blocks[Number((child as HTMLElement).dataset.richBlock)];
+		if (block) parts.set(child, { text: block.raw, breaks: lineBreaks(block.raw) });
+	}
+	let structural = false;
+	const invalidate = (records: MutationRecord[]) => {
+		for (const record of records) {
+			const target = record.target instanceof Element ? record.target : record.target.parentElement;
+			if (!target || target.closest("[data-rich-ui]")) continue;
+			if (record.type === "attributes" && ["data-source-start", "data-source-end", "data-wiki-hit", "data-code-selected", "data-table-selected", "tabindex"].includes(record.attributeName!)) continue;
+			if (record.type === "childList" && [...record.addedNodes, ...record.removedNodes].every(node => node instanceof Element && node.hasAttribute("data-rich-ui"))) continue;
+			if (record.type !== "characterData" || !target.closest("p,h1,h2,h3,h4,h5,h6,li") || target.closest("pre,table,code")) structural = true;
+			let node = record.target;
+			while (node.parentNode && node.parentNode !== root) node = node.parentNode;
+			if (node.parentNode === root) parts.delete(node);
+			if (record.target === root) for (const added of record.addedNodes) parts.delete(added);
+		}
+	};
+	const observer = new MutationObserver(invalidate);
+	observer.observe(root, { subtree: true, childList: true, characterData: true, attributes: true });
+	function read() {
+		invalidate(observer.takeRecords());
+		const redecorate = structural;
+		structural = false;
+		const seen = new Set<number>(), output: string[] = [];
+		const recover = () => ({ text: readRichDocument(root, document), redecorate: true });
+		let line = 1;
+		for (const child of root.childNodes) {
+			const index = child instanceof HTMLElement ? Number(child.dataset.richBlock) : -1;
+			const block = document.blocks[index];
+			if (block && seen.has(index)) return recover();
+			if (block) seen.add(index);
+			let part = parts.get(child);
+			if (!part) {
+				const holder = root.ownerDocument.createElement("div");
+				holder.append(child.cloneNode(true));
+				removeEditorMarkup(holder);
+				const text = holder.firstChild ? sourceForChild(holder.firstChild, block, holder) : "";
+				part = { text, breaks: lineBreaks(text) };
+				parts.set(child, part);
+			}
+			if (!block && !part.text) continue;
+			const prefix = block?.prefix || (output.length ? "\n\n" : "");
+			line += block?.prefix ? prefixes[index] : prefix.length;
+			output.push(prefix, part.text);
+			if (child instanceof HTMLElement) {
+				if (Number(child.dataset.sourceStart) !== line) child.dataset.sourceStart = String(line);
+				if (Number(child.dataset.sourceEnd) !== line + part.breaks) child.dataset.sourceEnd = String(line + part.breaks);
+			}
+			line += part.breaks;
+		}
+		for (const index of hidden) if (!seen.has(index)) return recover();
+		return { text: updateToc(output.join("") + (output.length ? document.suffix : "")), redecorate };
+	}
+	return { read, disconnect: () => observer.disconnect() };
 }

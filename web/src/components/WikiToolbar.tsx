@@ -22,8 +22,8 @@ export function WikiInsertPopover({ popup, onClose, children }: { popup: WikiIns
 	return createPortal(<div ref={ref} className={`wiki-insert-popover wiki-${popup.kind}-popover`} role="dialog" onKeyDown={e => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } }} style={{ left: popup.x, top: popup.y }}>{children}</div>, document.querySelector(".wiki-document-dialog") ?? document.body);
 }
 type Action = { label: string; icon?: ReactNode; command?: RichCommand; value?: string; id?: string; options?: Action[]; disabled?: boolean; hint?: string };
-export function WikiToolbar({ readOnly, focused, onWidth, items, commands, editor, painter, painterDisabled, onPaint }: {
-	readOnly: boolean; focused: boolean; onWidth: () => void; items: WikiInsertItem[];
+export function WikiToolbar({ workspace, readOnly, focused, onWidth, items, commands, editor, painter, painterDisabled, onPaint }: {
+	workspace: boolean; readOnly: boolean; focused: boolean; onWidth: () => void; items: WikiInsertItem[];
 	commands: RichCommands; editor: HTMLElement | null;
 	painter: boolean; painterDisabled: boolean; onPaint: (sticky: boolean) => void;
 }) {
@@ -51,12 +51,13 @@ export function WikiToolbar({ readOnly, focused, onWidth, items, commands, edito
 		const el = bar.current; if (!el) return;
 		const resize = () => {
 			const widths = [...el.querySelectorAll<HTMLElement>(".wiki-toolbar-measure > div")].map(group => group.offsetWidth);
-			let used = 104, visible = 0;
-			for (const width of widths) { if (used + width > el.clientWidth) break; used += width; visible++; }
+			const fixed = [...el.querySelectorAll<HTMLElement>(":scope > button, :scope > .wiki-toolbar-insert")];
+			let used = fixed.reduce((sum, item) => sum + item.offsetWidth, 12), visible = 0;
+			for (const width of widths) { if (used + width + 3 > el.clientWidth) break; used += width + 3; visible++; }
 			setCount(visible);
 		};
 		const observer = new ResizeObserver(resize); observer.observe(el); resize(); return () => observer.disconnect();
-	}, [state.block, state.size]);
+	}, [state.block, state.size, focused, t]);
 	useEffect(() => {
 		const changed = () => {
 			const selection = getSelection(); if (!editor || !selection?.rangeCount || !editor.contains(selection.anchorNode) || !editor.contains(selection.focusNode)) return;
@@ -89,12 +90,13 @@ export function WikiToolbar({ readOnly, focused, onWidth, items, commands, edito
 		// Palette items carry `help` (a description); the menu needs the item label itself.
 		return { ...item, label: `${t("richHeading")} ${id.slice(2)}` };
 	});
+	const widthLabel = workspace ? t(focused ? "wikiExitFocus" : "wikiEnterFocus") : t(focused ? "wikiStandardWidth" : "wikiWideWidth");
 	const overflow = [...groups.slice(count).flat(), ...overflowHeadings, a("superscript", <Icon.LuSuperscript />), a("subscript", <Icon.LuSubscript />), a("plainBlock", <Icon.LuType />)];
 	return <div ref={bar} className="wiki-insert-toolbar wiki-unified-toolbar" role="toolbar" aria-label={t("richFormatToolbar")}>
 		<div className="wiki-toolbar-insert">{button(choices("richInsertMenu", <Icon.LuPlus />, ["tp","bg","dmk",...(items.some(item => item.id === "jupyter") ? ["jupyter"] : []),"glk","tip","warning","collapse","card","sl","date","ml"].map(insert)), 0)}</div>
 		{groups.slice(0,count).map((group,i) => <div className="wiki-tool-group" key={i}>{group.map(button)}</div>)}
 		{button(choices("richMore", <Icon.LuEllipsis />, overflow), -1)}
-		<button type="button" className="wiki-width-toggle" title={t(focused ? "wikiStandardWidth" : "wikiWideWidth")} aria-label={t(focused ? "wikiStandardWidth" : "wikiWideWidth")} aria-pressed={focused} onMouseDown={e => e.preventDefault()} onClick={onWidth}><Icon.LuMoveHorizontal /></button>
+		<button type="button" className="wiki-width-toggle" title={widthLabel} aria-label={widthLabel} aria-pressed={focused} onMouseDown={e => e.preventDefault()} onClick={onWidth}>{workspace ? <>{focused ? <Icon.LuMinimize /> : <Icon.LuMaximize />}<span>{widthLabel}</span></> : <Icon.LuMoveHorizontal />}</button>
 		<div className="wiki-toolbar-measure" aria-hidden="true" {...{ inert: "" } as Record<string, string>}>{groups.map((group,i) => <div className="wiki-tool-group" key={i}>{group.map(button)}</div>)}</div>
 		{menu && createPortal(<div ref={menuRef} className="wiki-toolbar-menu" role="menu" aria-label={t("richMore")} onKeyDown={e => {
 			if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }

@@ -62,14 +62,16 @@ try {
 		const matches=[...document.querySelectorAll('.wiki-outline-link')].filter(el=>el.textContent==='Repeated');
 		return matches[1]?.getAttribute('aria-current')==='location';
 	});
-	await outline.locator('.wiki-outline-tools button').nth(1).click();
+	await outline.locator('.wiki-outline-tools button').click();
 	assert.deepEqual(await links.allTextContents(), ['Outline document']);
-	await outline.locator('.wiki-outline-tools button').nth(1).click();
+	await outline.locator('.wiki-outline-tools button').click();
 	assert.equal(await links.count(), 7);
-	await outline.locator('.wiki-outline-tools button').first().click();
-	assert.equal(await links.count(), 0);
-	assert.equal(await outline.locator('.wiki-outline-tools button').nth(1).isDisabled(), true);
-	await outline.locator('.wiki-outline-tools button').first().press('Enter');
+	const toggle = page.getByRole('button', { name: '大纲', exact: true });
+	await toggle.click();
+	assert.equal(await outline.isVisible(), false);
+	assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+	await toggle.press('Enter');
+	assert.equal(await outline.isVisible(), true);
 	assert.equal(await links.count(), 7);
 	// Heading edits update the live tree without losing another branch's state.
 	await fold('First').click();
@@ -98,7 +100,7 @@ try {
 	await page.locator('.wiki-ask-toggle').click();
 	await page.locator('.wiki-reading-layout .wiki-outline-aside').waitFor();
 	await page.setViewportSize({ width: 390, height: 850 });
-	await page.locator('.wiki-window-header').getByRole('button', { name: '目录', exact: true }).click();
+	await page.locator('.wiki-window-header').getByRole('button', { name: '大纲', exact: true }).click();
 	await page.locator('.wiki-outline-aside').waitFor();
 	assert.equal(await page.locator('.wiki-reading-layout .wiki-outline-aside').count(), 0);
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);

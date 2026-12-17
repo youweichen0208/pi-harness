@@ -1,7 +1,11 @@
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useMemo, useRef, useState, type CSSProperties } from "react";
 import { highlightLines, langFromPath } from "../hljs-lite";
 import { useT } from "../i18n";
 import type { FileDiffMarker } from "../file-diff-markers";
+
+export function lineNumberStyle(count: number): CSSProperties {
+	return { "--fp-number-width": `${String(count).length}ch` } as CSSProperties;
+}
 
 /** The textarea owns selection, IME and undo; the inert layer only supplies colors. */
 export const CodeFileEditor = memo(function CodeFileEditor({ value, name, readOnly, wrap, markers, onChange, onSelectLines }: {
@@ -17,7 +21,7 @@ export const CodeFileEditor = memo(function CodeFileEditor({ value, name, readOn
 	const paint = useRef<HTMLDivElement>(null);
 	const [currentLine, setCurrentLine] = useState(0);
 	const lines = useMemo(() => highlightLines(value, langFromPath(name)), [value, name]);
-	return <div className={`fp-code-editor ${wrap ? "" : "no-wrap"}`}>
+	return <div className={`fp-code-editor ${wrap ? "" : "no-wrap"}`} style={lineNumberStyle(lines.length)}>
 		<div className="fp-code-paint" ref={paint} aria-hidden="true">
 			<div className="fp-code-ink hljs">
 				{lines.map((html, index) => <div className={`fp-edit-line ${index + 1 === currentLine ? "current" : ""}`} data-line={index + 1} key={index}>

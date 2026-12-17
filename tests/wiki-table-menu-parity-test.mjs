@@ -47,6 +47,7 @@ try {
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
 	if (process.env.TABLE_HOST === 'file') {
+		await page.locator('.workspace-files-toggle').click();
 		await page.locator('.file-name', {hasText:'note.md'}).click();
 		await page.locator('.wiki-document-dialog[open]').waitFor();
 	} else page = await open();
@@ -113,7 +114,10 @@ try {
 	assert.deepEqual(await table.locator('th:not([data-rich-gutter]),td:not([data-rich-gutter])').allTextContents(), ['', '']);
 	await page.keyboard.press('ControlOrMeta+z');
 	await save(); await page.reload();
-	if (process.env.TABLE_HOST === 'file') await page.locator('.file-name', {hasText:'note.md'}).click();
+	if (process.env.TABLE_HOST === 'file') {
+		await page.locator('.workspace-files-toggle').click();
+		await page.locator('.file-name', {hasText:'note.md'}).click();
+	}
 	await table.waitFor();
 	assert.equal(await table.locator('tbody tr').count(),1);
 	assert.equal(await table.locator('th:not([data-rich-gutter])').count(),1);

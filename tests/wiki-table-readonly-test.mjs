@@ -69,7 +69,7 @@ try {
 	const editable = () => editor.evaluate(node => node.getAttribute('contenteditable'));
 	assert.equal(await editable(), 'true', 'the idle document is editable');
 
-	// Send a prompt through 问 OMP; the conversation then waits for the fixture and the
+	// Send a prompt through 问 pi-harness; the conversation then waits for the fixture and the
 	// workbench locks the document (WikiWorkbench: writingBlocked → readOnly).
 	await wiki.locator('.wiki-ask-toggle').click();
 	await wiki.locator(".wiki-assistant .chip-model", { hasText: "Unused" }).waitFor({ timeout: 30000 });

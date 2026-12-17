@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { WikiService, WikiConflictError, wikiPath } from "../../server/wiki-service.js";
@@ -16,6 +16,130 @@ function fixture() {
 	return { root, cwd, service };
 }
 describe("Wiki workspace", () => {
+	it.each([
+		["a\na\n", "a\na\na\n", 1, 0],
+		["a\nb\na\n", "b\na\na\n", 1, 1],
+		["a\nb\n", "b\na\n", 1, 1],
+		["x\n", "x", 1, 1],
+		["", "\n", 1, 0],
+		["x\n".repeat(2000), "y\n".repeat(2000), 2000, 2000],
+	])("counts line changes with order, multiplicity and final newlines (%#)", async (before, after, additions, deletions) => {
+		const { cwd, service } = fixture();
+		writeFileSync(join(cwd, "index.md"), before);
+		service.write(cwd, "index.md", after, (await service.documentContent(cwd, "index.md")).version);
+		const revision = (await service.state(cwd)).revisions[0];
+		expect(revision.changes[0]).toMatchObject({ additions, deletions });
+		if (before.length >= 4000) expect(revision.changes[0].approximate).toBe(true);
+		service.restore(cwd, revision.id, true);
+		expect(readFileSync(join(cwd, "index.md"), "utf8")).toBe(before);
+	});
+	it("restores a deleted subtree from history after restart, including empty folders and binary files", async () => {
+		const { root, cwd, service } = fixture();
+		mkdirSync(join(cwd, "notes/nested/empty"), { recursive: true });
+		writeFileSync(join(cwd, "notes/nested/text.md"), "段落\r\n\r\n");
+		writeFileSync(join(cwd, "notes/picture.png"), Buffer.from([0,1,2,255]));
+		writeFileSync(join(cwd, "notes/empty.md"), "");
+		const preview = service.deletionPreview(cwd, "notes", "directory");
+		expect(preview).toMatchObject({ files: 3, folders: 3, bytes: 14 });
+		service.deleteEntry(cwd, "notes", "directory", preview.version);
+		expect(existsSync(join(cwd, "notes"))).toBe(false);
+		const reloaded = new WikiService(join(root, "history"));
+		const revision = (await reloaded.state(cwd)).revisions[0];
+		expect(revision.deletion).toMatchObject({ path: "notes", files: 3, folders: 3 });
+		expect(revision).not.toHaveProperty("blobs");
+		expect(revision).not.toHaveProperty("directories");
+		expect(() => reloaded.restore(cwd, revision.id, true, "notes/nested/text.md")).toThrow();
+		reloaded.restore(cwd, revision.id, true);
+		expect(existsSync(join(cwd, "notes/nested/empty"))).toBe(true);
+		expect(readFileSync(join(cwd, "notes/nested/text.md"), "utf8")).toBe("段落\r\n\r\n");
+		expect(readFileSync(join(cwd, "notes/picture.png"))).toEqual(Buffer.from([0,1,2,255]));
+		expect(readFileSync(join(cwd, "notes/empty.md")).length).toBe(0);
+		expect((await reloaded.state(cwd)).revisions[0].deletion?.restoredPath).toBe("notes");
+		writeFileSync(join(cwd, "notes/new.txt"), "keep");
+		expect(() => reloaded.restore(cwd, revision.id, false)).toThrow();
+		expect(readFileSync(join(cwd, "notes/new.txt"), "utf8")).toBe("keep");
+	});
+	it("keeps a committed restoration when stale blob cleanup is obstructed", async () => {
+		const { root, cwd, service } = fixture();
+		service.deleteEntry(cwd, "notes.md", "file");
+		const { id } = (await service.state(cwd)).revisions[0];
+		const history = join(root, "history");
+		const unrelated = join(history, readdirSync(history)[0], "blobs", "other-data");
+		mkdirSync(unrelated);
+		service.restore(cwd, id, true);
+		expect(readFileSync(join(cwd, "notes.md"), "utf8")).toContain("searchable text");
+		expect((await service.state(cwd)).revisions[0].deletion?.restoredPath).toBe("notes.md");
+		expect(existsSync(unrelated)).toBe(true);
+	});
+	it("does not replace a reused name and only restores a sibling copy on explicit request", async () => {
+		const { cwd, service } = fixture();
+		service.deleteEntry(cwd, "notes.md", "file");
+		const { id } = (await service.state(cwd)).revisions[0];
+		writeFileSync(join(cwd, "notes.md"), "new");
+		writeFileSync(join(cwd, "notes (1).md"), "older");
+		expect(() => service.restore(cwd, id, true)).toThrow(/already exists/);
+		service.restore(cwd, id, true, undefined, true);
+		expect(readFileSync(join(cwd, "notes.md"), "utf8")).toBe("new");
+		expect(readFileSync(join(cwd, "notes (1).md"), "utf8")).toBe("older");
+		expect(readFileSync(join(cwd, "notes (2).md"), "utf8")).toBe("# Notes\n\n#knowledge searchable text\n");
+		mkdirSync(join(cwd, "empty"));
+		service.deleteEntry(cwd, "empty", "directory");
+		const empty = (await service.state(cwd)).revisions[0];
+		mkdirSync(join(cwd, "empty"));
+		expect(() => service.restore(cwd, empty.id, true)).toThrow(/already exists/);
+		service.restore(cwd, empty.id, true, undefined, true);
+		expect(existsSync(join(cwd, "empty (1)"))).toBe(true);
+	});
+	it("refuses changed and unbacked deletes, and revalidates restored parents", async () => {
+		const { root, cwd, service } = fixture();
+		mkdirSync(join(cwd, "group"));
+		writeFileSync(join(cwd, "group/doc.md"), "before");
+		const preview = service.deletionPreview(cwd, "group", "directory");
+		writeFileSync(join(cwd, "group/doc.md"), "during");
+		expect(() => service.deleteEntry(cwd, "group", "directory", preview.version)).toThrow(/changed/);
+		expect(readFileSync(join(cwd, "group/doc.md"), "utf8")).toBe("during");
+		service.deleteEntry(cwd, "group/doc.md", "file");
+		const {id} = (await service.state(cwd)).revisions[0];
+		rmSync(join(cwd, "group"), { recursive: true });
+		mkdirSync(join(cwd, "destination"));
+		symlinkSync(join(cwd, "destination"), join(cwd, "group"), "junction");
+		expect(() => service.restore(cwd, id, true)).toThrow(/read-only/);
+		expect(existsSync(join(cwd, "destination/doc.md"))).toBe(false);
+		rmSync(join(root, "history"), { recursive: true });
+		writeFileSync(join(root, "history"), "blocked");
+		expect(() => service.deleteEntry(cwd, "notes.md", "file")).toThrow();
+		expect(existsSync(join(cwd, "notes.md"))).toBe(true);
+	});
+	it("opens library symlinks as previews and never replaces or writes through them, including during undo", async () => {
+		const { cwd, service } = fixture();
+		mkdirSync(join(cwd, "real"));
+		writeFileSync(join(cwd, "real/page.md"), "original");
+		symlinkSync("real/page.md", join(cwd, "alias.md"));
+		symlinkSync(join(cwd, "real"), join(cwd, "via"), process.platform === "win32" ? "junction" : "dir");
+		for (const path of ["alias.md", "via/page.md"]) {
+			const doc = await service.documentContent(cwd, path);
+			expect(doc).toMatchObject({ editable: false, text: "original", entry: { symlink: true }, sourcePath: "real/page.md" });
+			expect(() => service.write(cwd, path, "edited", doc.version)).toThrow(/read-only/);
+		}
+		expect(() => service.createFile(cwd, "via/new.md")).toThrow(/read-only/);
+		expect(() => service.deleteEntry(cwd, "via/page.md", "file")).toThrow(/read-only/);
+		const path = "real/page.md", { version } = await service.documentContent(cwd, path);
+		service.write(cwd, path, "saved", version);
+		const id = (await service.state(cwd)).revisions[0].id;
+		rmSync(join(cwd, path));
+		writeFileSync(join(cwd, "new.md"), "saved");
+		symlinkSync("../new.md", join(cwd, path));
+		expect(() => service.restore(cwd, id, true)).toThrow(/read-only/);
+		expect(readFileSync(join(cwd, "new.md"), "utf8")).toBe("saved");
+	});
+	it("searches file names and full text independently and marks capped results", async () => {
+		const { cwd, service } = fixture();
+		writeFileSync(join(cwd, "name-only.md"), "different term\n".repeat(6));
+		expect((await service.search(cwd, "name-only", "body")).results).toHaveLength(0);
+		expect((await service.search(cwd, "different", "name")).results).toHaveLength(0);
+		expect((await service.search(cwd, "name-only", "name")).results).toMatchObject([{ path: "name-only.md", nameMatch: true }]);
+		expect((await service.search(cwd, "different", "body")).limited).toBe(true);
+	});
 	it("opens large notebooks, searches only sources, and protects external edits", async () => {
 		const { cwd, service } = fixture();
 		const path = "example.ipynb";
@@ -34,6 +158,31 @@ describe("Wiki workspace", () => {
 		expect(() => service.write(cwd,path,saved.text!,saved.version)).toThrow(WikiConflictError);
 		expect(() => service.write(cwd,path,"broken",blank.version)).toThrow();
 		expect(readFileSync(join(cwd,path),"utf8")).toBe(blank.text);
+	});
+	it("applies the knowledge archive policy to previews, edits, deletions, creation and history only for declared imports", async () => {
+		const { cwd, service } = fixture();
+		const path = "knowledge/manifest.json", evidence = "knowledge/evidence/doc.md";
+		mkdirSync(join(cwd, "knowledge/evidence"), { recursive: true });
+		writeFileSync(join(cwd, path), "{}");
+		writeFileSync(join(cwd, evidence), "old");
+		const file = await service.documentContent(cwd, path);
+		expect(file.editable).toBe(true);
+		service.write(cwd, path, '{"ordinary":true}', file.version);
+		service.write(cwd, evidence, "new", (await service.documentContent(cwd, evidence)).version);
+		const id = (await service.state(cwd)).revisions[0].id;
+		const marker = JSON.stringify({ kind: "pi-harness-knowledge", version: 1, evidenceDirectory: "evidence" });
+		writeFileSync(join(cwd, path), marker);
+		const manifest = await service.documentContent(cwd, path);
+		expect(manifest).toMatchObject({ editable: false, readOnlyReason: "manifest" });
+		expect(await service.documentContent(cwd, evidence)).toMatchObject({ editable: false, readOnlyReason: "evidence" });
+		expect(() => service.write(cwd, path, "{}", manifest.version)).toThrow(/read-only/);
+		expect(() => service.createFile(cwd, "knowledge/evidence/new.md")).toThrow(/read-only/);
+		expect(() => service.restore(cwd, id, true)).toThrow(/read-only/);
+		expect(() => service.deleteEntry(cwd, path, "file")).toThrow(/read-only/);
+		expect(readFileSync(join(cwd, evidence), "utf8")).toBe("new");
+		rmSync(join(cwd, "knowledge/evidence"), { recursive: true });
+		expect(() => service.deleteEntry(cwd, "knowledge", "directory")).toThrow(/read-only/);
+		expect(readFileSync(join(cwd, path), "utf8")).toBe(marker);
 	});
 	it("does not undo only the manifest of an ingestion while retaining its archived evidence", async () => {
 		const { cwd, service } = fixture();
@@ -315,6 +464,22 @@ describe("Wiki workspace", () => {
 	});
 });
 describe("Wiki metadata and link resolution", () => {
+	it("resolves the same file for forward links and backlinks when a directory has its name", async () => {
+		const { service, cwd } = fixture();
+		mkdirSync(join(cwd, "guide"));
+		writeFileSync(join(cwd, "guide.markdown"), "# Book");
+		writeFileSync(join(cwd, "page.md"), "[[guide#Heading]]\n\n[[notes]]");
+		mkdirSync(join(cwd, "notes"));
+		expect((await service.documentReferences(cwd, "notes.md")).backlinks.map(b => b.path)).toEqual(expect.arrayContaining(["index.md", "page.md"]));
+		expect((await service.documentReferences(cwd, "guide.markdown")).backlinks).toMatchObject([{ path: "page.md", line: 1 }]);
+		const paths = ["a/guide.md", "b/guide.markdown", "only.markdown"];
+		expect(resolveWikiLink("index.md", "guide", paths)).toBeUndefined();
+		expect(resolveWikiLink("index.md", "guide.markdown", paths)).toBe("b/guide.markdown");
+		expect(resolveWikiLink("a/doc.md", "guide.markdown", paths)).toBe("b/guide.markdown");
+		expect(resolveWikiLink("a/doc.md", "../b/guide", paths)).toBe("b/guide.markdown");
+		expect(resolveWikiLink("a/doc.md", "only", paths)).toBe("only.markdown");
+		expect(resolveWikiLink("index.md", "../only", paths)).toBeUndefined();
+	});
 	it("ignores tags in fences and resolves adjacent files before globally unique names", () => {
 		expect(wikiMetadata('---\ntags:\n  - 中文\n  - test\n---\n# Title\n#inline\n```py\n#hidden\n```').tags).toEqual(["中文", "test", "inline"]);
 		const files = ["a/notes.md", "b/notes.md", "unique.md"];
@@ -324,7 +489,7 @@ describe("Wiki metadata and link resolution", () => {
 		const index = wikiLinkIndex(files);
 		for (const [source, target] of [["a/index.md", "notes#section"], ["index.md", "notes"], ["a/index.md", "unique"], ["a/x.md", "../b/notes.md"]]) expect(resolveWikiLink(source, target, index)).toBe(resolveWikiLink(source, target, files));
 		expect(wikiReferences('`[[not a link]]`\n[[real]]')).toHaveLength(1);
-		expect(wikiReferences('See `src/main.ts`')[0].target).toBe('src/main.ts');
+		expect(wikiReferences('See `src/main.ts`')[0]).toEqual({ target: 'src/main.ts', snippet: 'See `src/main.ts`', line: 1 });
 	});
 });
 

@@ -44,7 +44,7 @@ const mock = createServer(async (req, res) => {
 		finish: () => { emit({}, "stop"); res.end("data: [DONE]\n\n"); },
 	});
 	// No blank line yet: the link starts in the active streaming tail.
-	emit({ role: "assistant", content: `[Open document](${target})\n\n\x60\x60\x60sql\n${copyCode}\n\x60\x60\x60\n\n` });
+	emit({ role: "assistant", content: `[Open document](${target})\n\n\x60\x60\x60sql\n${copyCode.slice(0, -4)}` });
 });
 let app, wiki;
 const errors = [];
@@ -93,7 +93,7 @@ async function verifyWindow() {
 	}
 	assert(floating, "assistant opens a native window");
 	await floating.locator(".wiki-assistant").waitFor();
-	assert.equal(await floating.title(), "问 OMP");
+	assert.equal(await floating.title(), "问 pi-harness");
 	const bounds = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === "about:blank"); return { ...w.getBounds(), fullscreen: w.isFullScreen() }; });
 	assert(!bounds.fullscreen && bounds.width < 700, `assistant must open as a compact window: ${JSON.stringify(bounds)}`);
 	if (process.argv.includes("--window-only")) {
@@ -167,7 +167,16 @@ async function verifyWindow() {
 	await wiki.evaluate(() => { navigator.clipboard.writeText = async () => { throw new DOMException('Document is not focused.', 'NotAllowedError'); }; });
 	await resetClipboard('before-copy');
 	await floating.bringToFront();
-	await floating.locator('.codeblock .copy-btn:visible').first().click();
+	const codeCopy = floating.locator(".codeblock .copy-btn:visible").first();
+	await floating.locator(".codeblock pre code").filter({ hasText: "SEL" }).waitFor();
+	assert(await codeCopy.isDisabled(), "the first token is not a complete code block");
+	replies[0].append(copyCode.slice(-4) + "\n");
+	await floating.locator(".codeblock pre code").filter({ hasText: "SELECT 2;" }).waitFor();
+	assert(await codeCopy.isDisabled(), "wait for the closing fence, including the final newline");
+	assert.equal(await copiedText(), "before-copy");
+	replies[0].append("\x60\x60\x60\n\n");
+	await floating.locator(".codeblock .copy-btn:visible:enabled").first().waitFor();
+	await codeCopy.click();
 	await sleep(300);
 	assert.equal(await copiedText(), `${copyCode}\n`, 'detached assistant copies complete code from the focused window');
 	await floating.evaluate(() => { navigator.clipboard.writeText = async () => { throw new DOMException('Clipboard unavailable', 'NotAllowedError'); }; });

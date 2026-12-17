@@ -41,6 +41,7 @@ try {
 	page.setDefaultTimeout(9000);
 	const dialog = page.locator(".wiki-document-dialog[open]");
 	const rich = dialog.locator(".wiki-prose .fp-rich-document");
+	await page.locator(".workspace-files-toggle").click();
 	const openRich = async path => {
 		await page.locator(`[data-tree-node="${path}"]`).click();
 		await rich.waitFor();

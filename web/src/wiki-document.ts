@@ -1,4 +1,4 @@
-export { wikiMetadata, resolveWikiLink, explicitWikiFilePath, isWikiDocumentPath } from "../../server/wiki-links.js";
+export { wikiTitleSources, editWikiTitle, wikiMetadata, resolveWikiLink, wikiLinkIndex, wikiFilePaths, wikiLinkCandidates, wikiLinkTarget, wikiRestrictedPath, explicitWikiFilePath, isWikiDocumentPath } from "../../server/wiki-links.js";
 import type { WikiEntry } from "../../server/protocol.js";
 
 /** Turn Wiki links into safe Markdown URLs outside fenced and inline code. */

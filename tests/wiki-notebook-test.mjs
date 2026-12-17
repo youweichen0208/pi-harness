@@ -116,9 +116,9 @@ try {
 	await folder.fill("Experiments");
 	await folder.press("Enter");
 	await page.locator(".wiki-tree-main").filter({hasText:"Experiments"}).waitFor();
-	const nestedCreate = page.locator('.wiki-tree-main[title="Experiments"]').locator("..").locator(".wiki-create-in-folder");
-	await nestedCreate.hover();
-	assert.equal(await choices.getByRole("button").count(), 2);
+	const nestedCreate = page.locator('.wiki-tree-main[title="Experiments"]').locator("..").locator(".wiki-entry-menu");
+	await nestedCreate.click();
+	assert.equal(await choices.getByRole("button").count(), 3);
 	await choices.getByRole("button", {name:/Markdown/}).click();
 	await folder.fill("nested");
 	await folder.press("Enter");

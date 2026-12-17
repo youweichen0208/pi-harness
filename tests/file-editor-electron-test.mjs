@@ -34,7 +34,8 @@ try {
 	await page.locator(".project-item.active").waitFor();
 	await resize(1600, 970);
 	assert.equal(Math.round((await page.locator(".drawer-left").boundingBox()).width), 232);
-	assert.equal(Math.round((await page.locator(".drawer-right").boundingBox()).width), 280);
+	await page.locator(".workspace-files-toggle").click();
+	assert.equal(Math.round((await page.locator(".drawer-right").boundingBox()).width), 340);
 	assert.equal(Math.round((await page.locator(".topbar").boundingBox()).height), 48);
 	await page.locator(".input-tools .chip-model").waitFor();
 	assert((await page.locator("body").evaluate(node => getComputedStyle(node).fontFamily)).includes("Inter"));
@@ -54,8 +55,8 @@ try {
 	assert(Math.abs(documentWidth / (chatWidth + documentWidth) - .45) < .002);
 	await resize(1200, 800);
 	await editor.fill("Native draft");
-	await openWorkbenchView(page, "git");
-	await page.locator(".scm-view").waitFor();
+	await openWorkbenchView(page, "review");
+	await page.locator(".changes-panel").waitFor();
 	await openWorkbenchView(page, "chat");
 	assert.equal(await editor.inputValue(), "Native draft");
 	await editor.focus();

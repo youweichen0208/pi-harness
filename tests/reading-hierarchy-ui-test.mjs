@@ -1,3 +1,4 @@
+import { openPanelShortcut } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 import { expandWork, openTool } from "./lib/chat-actions.mjs";
@@ -40,7 +41,8 @@ await withSnapshotBrowser([["web", 1440, "en"]], async ({ page, snapshot, sent }
 	await page.setViewportSize({ width: 390, height: 900 });
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	await page.setViewportSize({ width: 1440, height: 1000 });
-	await page.locator(".workspace-files-toggle").click();
+	await openPanelShortcut(page, "files");
+	await page.locator(".workspace-file-panel .tree-root").waitFor();
 	assert(await page.locator(".tree-root:focus").isVisible());
 	snapshot({ messages: [user, messages[6], messages[7], { id: "answer", role: "assistant", content: [{ type: "text", text: "Mapping verified." }] }] });
 	await page.getByText("Mapping verified.", { exact: true }).waitFor();

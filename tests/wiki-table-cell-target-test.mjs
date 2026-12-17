@@ -30,6 +30,7 @@ try {
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
 
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.file-name', { hasText: 'note.md' }).click();
 	const dialog = page.locator('.wiki-document-dialog[open]');
 	await dialog.waitFor();
@@ -39,13 +40,19 @@ try {
 	const painted = () => page.evaluate(() => {
 		const t = document.querySelector('.wiki-document-dialog[open] .wiki-prose table');
 		const mark = node => [...node.parentElement.children].indexOf(node);
+		// The dialog now uses the same theme tokens as the Wiki workspace.
+		const sample = document.createElement('span');
+		sample.style.backgroundColor = 'var(--accent-soft)';
+		t.closest('.wiki-document-dialog').append(sample);
+		const selection = getComputedStyle(sample).backgroundColor;
+		sample.remove();
 		return {
 			cells: [...t.querySelectorAll('[data-cell-target]')].map(c => `${c.parentElement.rowIndex}:${mark(c)}`),
 			headers: [...t.querySelectorAll('th[data-column-target]')].map(c => mark(c)),
 			rows: [...t.querySelectorAll('tr[data-row-target]')].map(r => r.rowIndex),
 			// Every painted background that is not the plain page colour.
 			blues: [...t.querySelectorAll('th, td')]
-				.filter(c => getComputedStyle(c).backgroundColor === 'rgb(224, 243, 252)')
+				.filter(c => getComputedStyle(c).backgroundColor === selection)
 				.map(c => `${c.parentElement.rowIndex}:${mark(c)}`),
 		};
 	});

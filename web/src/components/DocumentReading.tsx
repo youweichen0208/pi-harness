@@ -1,9 +1,21 @@
 import { useT } from "../i18n";
 import type { ReactNode } from "react";
-import { useLayoutEffect, useRef } from "react";
-import { FiCalendar, FiClock, FiLink } from "react-icons/fi";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { FiCalendar, FiClock, FiLink, FiTag } from "react-icons/fi";
 import { LuMoveHorizontal } from "react-icons/lu";
 import type { DocumentHost } from "./RichMarkdownEditor";
+
+/** Defer metadata parsing during long edits. The editor, autosave and chat always use the live draft. */
+export function useReadingText(path: string, draft: string, saved: string, dirty: boolean) {
+	const [settled, setSettled] = useState<{ path: string; text: string }>();
+	const defer = dirty && draft.length > 32 * 1024;
+	useEffect(() => {
+		if (!defer) { setSettled(undefined); return; }
+		const timer = setTimeout(() => setSettled({ path, text: draft }), 450);
+		return () => clearTimeout(timer);
+	}, [path, draft, defer]);
+	return !defer ? draft : settled?.path === path ? settled.text : saved;
+}
 
 /** A meta line under the document title. Hosts compute the values; the canvas only renders them. */
 export interface DocumentChip {
@@ -16,6 +28,7 @@ export interface DocumentChip {
 export interface DocumentBacklink {
 	path: string;
 	snippet: string;
+	line?: number;
 	/** Opening a backlink belongs to the host: Wiki navigates, the dialog reopens. */
 	onOpen?: () => void;
 }
@@ -26,10 +39,11 @@ export interface DocumentBacklink {
  * Everything that differs between hosts arrives as props; this component owns only
  * the rich/source switch and the layout.
  */
-export function DocumentReading({ title, chips, properties, sourceLabel, editor,
-	sourceEditor, source, sourceEnabled, backlinks, backlinksReady, backlinksTitle,
+export function DocumentReading({ title, titleAction, chips, properties, sourceLabel, editor,
+	sourceEditor, source, sourceEnabled, backlinks, backlinksReady, backlinksTitle, backlinksSummary,
 	backlinksEmpty, backlinksMore, onShowMoreBacklinks, backlinksLoading, onMouseUp, onKeyUp, onClick, articleRef }: {
 	title: string;
+	titleAction?: ReactNode;
 	chips: DocumentChip[];
 	properties?: ReactNode;
 	sourceLabel?: string;
@@ -42,6 +56,7 @@ export function DocumentReading({ title, chips, properties, sourceLabel, editor,
 	backlinks?: DocumentBacklink[];
 	backlinksReady?: boolean;
 	backlinksTitle?: string;
+	backlinksSummary?: string;
 	backlinksEmpty?: string;
 	backlinksMore?: string;
 	onShowMoreBacklinks?: () => void;
@@ -52,10 +67,15 @@ export function DocumentReading({ title, chips, properties, sourceLabel, editor,
 	articleRef?: React.Ref<HTMLElement>;
 }) {
 	const t = useT();
+	const groups = new Map<string, DocumentBacklink[]>();
+	if (backlinksSummary) for (const link of backlinks ?? []) {
+		if (!groups.has(link.path)) groups.set(link.path, []);
+		groups.get(link.path)!.push(link);
+	}
 	const effectiveSource = sourceEnabled === false ? false : source ?? false;
 	return <article ref={articleRef} className={`wiki-document ${effectiveSource ? "is-source" : ""}`} onMouseUp={onMouseUp} onKeyUp={onKeyUp} onClick={onClick}>
 		<header className="wiki-document-heading">
-			<h1>{title}</h1>
+			{titleAction ? <div className="wiki-document-title"><h1>{title}</h1>{titleAction}</div> : <h1>{title}</h1>}
 			{chips.length > 0 && <div className="wiki-document-meta">
 				{chips.map((chip, index) => chip.onClick
 					? <button type="button" className="wiki-meta-chip wiki-meta-link" key={index} onClick={chip.onClick}>{chipIcon(chip.icon)}{chip.label}</button>
@@ -66,8 +86,13 @@ export function DocumentReading({ title, chips, properties, sourceLabel, editor,
 		{sourceLabel && effectiveSource && <div className="wiki-code-hint">{sourceLabel}</div>}
 		{effectiveSource ? sourceEditor : editor}
 		{backlinks && (backlinksReady || backlinks.length > 0) && <section className="wiki-backlinks">
-			<h2><FiLink />{backlinksTitle ?? t("wikiBacklinks")} <span>{backlinksReady ? backlinks.length : backlinksLoading ?? t("loading")}</span></h2>
-			{backlinks.map((link, index) => <button key={`${link.path}:${index}`} onClick={link.onOpen} disabled={!link.onOpen}><strong>{link.path}</strong><span>{link.snippet}</span></button>)}
+			<h2><FiLink />{backlinksTitle ?? t("wikiBacklinks")} <span>{backlinksReady ? backlinksSummary ?? backlinks.length : backlinksLoading ?? t("loading")}</span></h2>
+			{backlinksSummary ? [...groups].map(([path, links]) => <div key={path} className="wiki-backlink-group">
+				<strong>{path}</strong>
+				{links.map((link, i) => <button key={i} onClick={link.onOpen} disabled={!link.onOpen}>
+					<small>{t("wikiSourceLine", { line: link.line ?? 1 })}</small><span>{link.snippet}</span>
+				</button>)}
+			</div>) : backlinks.map((link, index) => <button key={`${link.path}:${index}`} onClick={link.onOpen} disabled={!link.onOpen}><strong>{link.path}</strong><span>{link.snippet}</span></button>)}
 			{onShowMoreBacklinks && <button onClick={onShowMoreBacklinks}>{backlinksMore ?? t("wikiLoadMore")}</button>}
 			{!backlinksReady && <p>{backlinksLoading ?? t("wikiReferencesLoading")}</p>}
 			{backlinksReady && !backlinks.length && <p>{backlinksEmpty ?? t("wikiNoBacklinks")}</p>}
@@ -78,10 +103,11 @@ export function DocumentReading({ title, chips, properties, sourceLabel, editor,
 function chipIcon(icon: DocumentChip["icon"]): ReactNode {
 	if (icon === "calendar") return <FiCalendar />;
 	if (icon === "clock") return <FiClock />;
+	if (icon === "tag") return <FiTag />;
 	return <FiLink />;
 }
 
-/** Wide-layout switch; Wiki only, the dialog has no reader layout. */
+/** Standalone width control for surfaces without the full formatting toolbar. */
 export function DocumentWidthToggle({ focused, onToggle }: { focused: boolean; onToggle: () => void }) {
 	const t = useT();
 	return <button className="wiki-source-toggle" title={t(focused ? "wikiStandardWidth" : "wikiWideWidth")} aria-label={t(focused ? "wikiStandardWidth" : "wikiWideWidth")} aria-pressed={focused} onClick={onToggle}><LuMoveHorizontal /></button>;

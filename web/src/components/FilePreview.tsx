@@ -3,23 +3,34 @@ import { useFileDocument } from "../use-file-document";
 import type { FileIdentity } from "../file-document";
 import { UiIcon } from "./UiIcon";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "../current-file";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MutableRefObject } from "react";
 import {
+	FiArrowLeft,
+	FiAtSign,
 	FiCheck,
-	FiSave,
+	FiCornerDownLeft,
+	FiDownload,
+	FiEdit2,
+	FiEye,
+	FiGitPullRequest,
 	FiMoreHorizontal,
+	FiPaperclip,
 	FiPlay,
+	FiSave,
 	FiZoomIn,
 	FiZoomOut,
 } from "react-icons/fi";
 import type { ClientMessage, FileContent, ServerMessage } from "../types";
 import { SqlitePreview } from "./SqlitePreview";
-import { CodeFileEditor } from "./CodeFileEditor";
+import { CodeFileEditor, lineNumberStyle } from "./CodeFileEditor";
 import { RichMarkdownEditor } from "./RichMarkdownEditor";
-import { DocumentReading, DocumentToolbarSlot, documentChips } from "./DocumentReading";
+import { DocumentReading, DocumentToolbarSlot, documentChips, useReadingText } from "./DocumentReading";
+import { DocumentHeader, DocumentLayout } from "./WikiDocumentModal";
+import { WikiTitleEditor } from "./WikiTitleEditor";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { wikiMetadata } from "../wiki-document";
+import { findWikiHeading, wikiAnchor } from "../wiki-location";
 import { Markdown } from "./Markdown";
 import { highlightLines, langFromPath } from "../hljs-lite";
 import { useT } from "../i18n";
@@ -27,7 +38,7 @@ import { getClientId } from "../use-chat";
 import { markdownImageUrl } from "../markdown-image";
 import { downloadFile } from "../download";
 import { withToken } from "../auth-token";
-import { CODE_THEME_EVENT, getCodeTheme } from "../code-appearance";
+import { CODE_THEME_EVENT, getCodeTheme, setCodeTheme, type CodeTheme } from "../code-appearance";
 import { fileDiffMarkers } from "../file-diff-markers";
 import { usePlaygroundHost } from "../playground-context";
 import { runKey, startRun } from "../playground-run-store";
@@ -42,6 +53,7 @@ export type PreviewFile = FileIdentity;
 export type FileNavigationGuard = (action: () => void) => void;
 
 interface FilePreviewProps {
+	codeWorkspace?: boolean;
 	/** Single-document dialogs save on idle and before leaving. */
 	autoSave?: boolean;
 	/** Single-document dialog: render the shared DocumentReading canvas instead of the preview chrome. */
@@ -83,8 +95,8 @@ export const FilePreviewContent = memo(function FilePreviewContent(props: FilePr
 	if (!location.outside) return <WorkspaceFilePreviewContent {...props} />;
 	const reason = t("fileOutsideWorkspace");
 	return <div className="fp-embedded"><div className="fp">
-		<div className="fp-title-row">
-			<button className="fp-back" aria-label={t("backToFiles")} title={t("backToFiles")} onClick={props.onClose}>←</button>
+		<DocumentHeader><div className="fp-title-row">
+			{!props.dialog && <button className="fp-back" aria-label={t("backToFiles")} title={t("backToFiles")} onClick={props.onClose}>←</button>}
 			<span className="fp-file-path" title={location.fullPath}>{location.fullPath}</span>
 			<div className="fp-header-actions">
 				<div className="fp-view-switch" role="group" aria-label={t("fileViewMode")} title={reason}>
@@ -93,7 +105,7 @@ export const FilePreviewContent = memo(function FilePreviewContent(props: FilePr
 				</div>
 				<button type="button" className="fp-header-action fp-reference" disabled={props.disabled} onClick={() => props.onAttach(props.file.path, props.file.name, "reference")}>@{t("fileReference")}</button>
 			</div>
-		</div>
+		</div></DocumentHeader>
 		<div className="fp-empty" role="status">{reason}</div>
 	</div></div>;
 });
@@ -131,6 +143,7 @@ function EvidencePreview({ file, send, connected, disabled, content, result, onC
 
 const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	result, guard, disabled, connected, contextReader, contextSaver, onContextChange, autoSave = false,
+	codeWorkspace = false,
 	/** The single-document dialog renders the shared reading canvas instead of the preview chrome. */
 	dialog,
 	onOpenTarget,
@@ -168,6 +181,8 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	const [wrap, setWrap] = useState(false);
 	const [codeTheme, setCodeThemeState] = useState(getCodeTheme);
 	const [toolbarHost, setToolbarHost] = useState<HTMLElement | null>(null);
+	const layout = useContext(DocumentLayout);
+	const article = useRef<HTMLElement>(null);
 	// A link inside the document saves the draft (or raises the leave prompt) and then hands the
 	// target to the host, which closes this dialog and reopens it on that document.
 	const openDialogLink = (href: string) => {
@@ -175,6 +190,11 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 		try { if (href.startsWith("#wiki=")) reference = decodeURIComponent(href.slice(6)); } catch { return; }
 		if (!reference.trim() || /^https?:|^mailto:/i.test(reference)) return;
 		const target = resolveRelativePath(file.path, reference.split("#")[0]);
+		if (!target || target === file.path) {
+			const anchor = wikiAnchor(reference)?.anchor;
+			if (article.current && anchor) findWikiHeading(article.current, anchor)?.scrollIntoView({ block: "start" });
+			return;
+		}
 		guard.current?.(() => onOpenTarget?.(target));
 	};
 	useEffect(() => {
@@ -224,13 +244,8 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 		diffReqId.current = --filePreviewScmRequestId;
 		send({ type: "scm_filediff", reqId: diffReqId.current, path: file.path });
 	}, [gitChanged, scmDirty, fileChanged, loaded?.version, disabled, connected, file.path, send]);
-	// The dialog titles the document the way the library does: frontmatter `title`, then the first
-	// H1, and only then the filename. Long-form prose reads as a document, not as a path.
-	const dialogTitle = useMemo(() => {
-		if (!dialog) return file.name;
-		const title = wikiMetadata(draft).title?.trim();
-		return title || file.name;
-	}, [dialog, draft, file.name]);
+	const readingText = useReadingText(file.path, dialog ? draft : "", loaded?.text ?? "", dirty);
+	const metadata = useMemo(() => dialog ? wikiMetadata(readingText) : undefined, [dialog, readingText]);
 	const diffMarkers = useMemo(() => gitUntracked
 		? new Map((loaded?.text.split("\n") ?? []).map((_, index) => [index + 1, "added" as const]))
 		: fileDiffMarkers(gitDiff), [gitDiff, gitUntracked, loaded?.text]);
@@ -355,6 +370,33 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	const isMarkdown = isMarkdownFile(file.name);
 	const showMarkdown =
 		isMarkdown && markdownPreview && kind === "text" && !isBinary;
+	const reading = dialog && showMarkdown && canEdit && diffMode === null;
+	const initialized = useRef(false);
+	const setOutlineEnabled = layout?.setOutlineEnabled;
+	useLayoutEffect(() => {
+		// The rich editor has already mounted its parsed blocks. Avoid a second
+		// index for documents with a TOC, or a sidebar with only the title.
+		if (!reading || !article.current || !setOutlineEnabled || initialized.current) return;
+		initialized.current = true;
+		const body = article.current.querySelector(".fp-rich-document");
+		const sections = body?.querySelector(".rich-block:not([hidden]) > :is(h1,h2,h3,h4,h5,h6)");
+		setOutlineEnabled(!!sections && !body?.querySelector("[data-rich-toc]"));
+	}, [reading, loading, setOutlineEnabled]);
+	const saveLabel = status === "saving" ? t("fileSaving") : status === "failed" ? t("fileSaveFailed") : dirty ? t("fileUnsaved") : t("fileSaved");
+	const changesLabel = t("fileChangesCount", { n: 1 });
+	const compact = layout?.compact;
+	const showIcons = dialog || codeWorkspace;
+	const fileActions = <>
+		{gitChanged && <button type="button" className={compact ? "btn" : "fp-header-action"} title={changesLabel} aria-label={changesLabel}
+			aria-pressed={diffMode === "git"} onClick={() => diffMode === "git" ? setDiffMode(null) : requestGitDiff()}>
+			{showIcons && <FiGitPullRequest />}{(!dialog || compact) && <span>{changesLabel}</span>}
+		</button>}
+		{canRunFile && <button type="button" className="fp-header-action" title={t("playgroundRunEditorBuffer")} aria-label={t("playgroundRunEditorBuffer")} onClick={runEditorBuffer}><FiPlay /> <span>{t("playgroundRun")}</span></button>}
+		<button type="button" className={compact ? "btn fp-reference" : "fp-header-action fp-reference"} title={t("fileReference")}
+			aria-label={showIcons ? t("fileReference") : undefined} disabled={disabled} onClick={() => onAttach(file.path, file.name, "reference")}>
+			{showIcons ? <><FiAtSign /><span>{t("fileReference")}</span></> : `@${t("fileReference")}`}
+		</button>
+	</>;
 	// /api/file resolves against the requesting client's workspace (the opened
 	// project), not the server's startup cwd — pass clientId so they can differ.
 	const mediaUrl = (p: string) =>
@@ -365,7 +407,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 	return (
 		<div
 			className="fp-embedded"
-			data-code-theme={codeTheme}
+			data-code-theme={codeWorkspace || codeTheme !== "workspace" ? codeTheme : "light"}
 			onKeyDown={(event) => {
 				if (!event.nativeEvent.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
 					event.preventDefault();
@@ -375,36 +417,65 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 			}}
 		>
 			<div
-				className={`fp ${diffMode ? "show-diff" : ""}`}
+				className={`fp ${dialog ? "wiki-main" : ""} ${diffMode ? "show-diff" : ""}`}
 				style={{ "--fp-zoom": zoom / 100 } as CSSProperties}
 				onMouseUp={(event) => captureMarkdownSelection(event.target, event.currentTarget)}
 			>
 
-				<div className="fp-title-row">
-					<button className="fp-back" aria-label={t("backToFiles")} title={t("backToFiles")} onClick={handleClose} disabled={status === "saving"}>←</button>
-					<span className="fp-file-path" title={location.fullPath}><span className="fp-project-name">{file.cwd.split(/[\\/]/).filter(Boolean).at(-1)}</span><span className="fp-path-separator"> / </span>{location.relativePath.split("/").join(" / ")}</span>
-					{canEdit && <span className="fp-header-status" role="status">{status === "saving" ? t("fileSaving") : status === "failed" ? t("fileSaveFailed") : dirty ? t("fileUnsaved") : loaded ? t("fileSaved") : ""}{loaded && !dirty && status === "saved" && <time> · {savedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</time>}</span>}
+				<DocumentHeader reading={reading}><div className="fp-title-row">
+					{!dialog && <button className="fp-back" aria-label={t("backToFiles")} title={t("backToFiles")} onClick={handleClose} disabled={status === "saving"}>{codeWorkspace ? <FiArrowLeft /> : "←"}</button>}
+					{dialog ? <div className="wiki-breadcrumb">
+						<span className="fp-file-path" title={location.fullPath}>
+							<span className="wiki-path-parent">{file.cwd.split(/[\\/]/).filter(Boolean).at(-1)} / {location.relativePath.split("/").slice(0, -1).map(part => `${part} / `)}</span>
+							<b>{file.name}</b>
+						</span>
+						{canEdit && <span className={`fp-header-status wiki-save-status ${status === "failed" ? "failed" : dirty ? "saving" : status}`}
+							role="status" title={saveLabel} aria-label={saveLabel}><i aria-hidden="true" />{saveLabel}</span>}
+					</div> : <>
+						<span className="fp-file-path" title={location.fullPath}>
+							<span className="fp-project-name">{file.cwd.split(/[\\/]/).filter(Boolean).at(-1)}{codeWorkspace && location.relativePath.split("/").slice(0, -1).map(part => ` / ${part}`)}</span>
+							<span className="fp-path-separator"> / </span>
+							<span className="fp-file-name">{codeWorkspace ? file.name : location.relativePath.split("/").join(" / ")}</span>
+						</span>
+						{canEdit && <span className="fp-header-status" role="status" data-state={status === "failed" ? "failed" : dirty ? "dirty" : status}>
+							{codeWorkspace && !dirty && status === "saved" && <FiCheck aria-hidden="true" />}
+							{saveLabel}
+							{!dirty && status === "saved" && <time> · {savedAt.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}</time>}
+						</span>}
+					</>}
 					<div className="fp-header-actions">
 						{/* 弹窗里 Markdown 只有富文本编辑，源码切换已移除；右栏预览保留自己的「预览／源码」分段控件。 */}
 						{isMarkdown && kind === "text" && !dialog && <div className="fp-view-switch" role="group" aria-label={t("fileViewMode")}><button type="button" aria-pressed={!diffMode && markdownPreview} onClick={() => { setDiffMode(null); setMarkdownPreview(true); setEditing(true); setSel(null); }}>{t("fileViewPreview")}</button><button type="button" aria-pressed={!diffMode && !markdownPreview} disabled={!canEdit} onClick={() => { setDiffMode(null); setMarkdownPreview(false); setEditing(true); setSel(null); }}>{t("fileViewSource")}</button></div>}
 						{!isMarkdown && canEdit && <div className="fp-view-switch" role="group" aria-label={t("fileEditMode")}><button type="button" aria-pressed={!editing} onClick={() => { setDiffMode(null); setEditing(false); }}>{t("fileReadOnly")}</button><button type="button" aria-pressed={editing} onClick={() => { setDiffMode(null); setEditing(true); }}>{t("fileEditShort")}</button></div>}
-						{gitChanged && <button type="button" className="fp-header-action" aria-pressed={diffMode === "git"} onClick={() => diffMode === "git" ? setDiffMode(null) : requestGitDiff()}>{t("fileChangesCount", { n: 1 })}</button>}
-						{canRunFile && <button type="button" className="fp-header-action" title={t("playgroundRunEditorBuffer")} aria-label={t("playgroundRunEditorBuffer")} onClick={runEditorBuffer}><FiPlay /> {t("playgroundRun")}</button>}
-						<button type="button" className="fp-header-action fp-reference" disabled={disabled} onClick={() => onAttach(file.path, file.name, "reference")}>@{t("fileReference")}</button>
-						<details className="fp-more"><summary aria-label={t("fileMoreActions")}><FiMoreHorizontal /></summary><div className="fp-more-actions" onClick={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
-							<button className="btn" disabled={disabled} onClick={() => { void downloadFile(file.path, file.name).then((r) => { if (!r.ok && !r.cancelled) setError(r.error); }); }}>{t("downloadFile")}</button>
-							{isMarkdown && canEdit && <button className="btn" onClick={() => { setDiffMode(null); setMarkdownPreview(true); setEditing(true); }}>{t("editFile")}</button>}
-							{!isMarkdown && canEdit && <button className="btn" onClick={toggleEditing}>{editing ? t("exitEditFile") : t("editFile")}</button>}
-							{kind === "text" && <button className="btn" onClick={() => setWrap((value) => !value)}>{wrap ? t("disableWrap") : t("enableWrap")}</button>}
-							{kind === "text" && <button className="btn" onClick={() => setZoomLevel(zoom - 10)} disabled={zoom <= 50}><FiZoomOut /> {t("zoomOut")}</button>}
-							{kind === "text" && <button className="btn" onClick={() => setZoomLevel(zoom + 10)} disabled={zoom >= 200}><FiZoomIn /> {t("zoomIn")}</button>}
-							{kind !== "video" && kind !== "none" && kind !== "sqlite" && <button className="btn" onClick={() => onAttach(file.path, file.name, "inline")}>{t("attachInlineTip")}</button>}
+						{!compact && fileActions}
+						<details className="fp-more"><summary aria-label={t("fileMoreActions")} title={t("fileMoreActions")}><FiMoreHorizontal /></summary><div className="fp-more-actions" onClick={(event) => { if (event.target instanceof Element && event.target.closest("button")) event.currentTarget.closest("details")?.removeAttribute("open"); }}>
+							{compact && fileActions}
+							<button className="btn" disabled={disabled} onClick={() => { void downloadFile(file.path, file.name).then((r) => { if (!r.ok && !r.cancelled) setError(r.error); }); }}>{showIcons && <FiDownload />}{t("downloadFile")}</button>
+							{isMarkdown && canEdit && <button className="btn" onClick={() => {
+								setDiffMode(null); setMarkdownPreview(true); setEditing(true);
+								if (dialog) requestAnimationFrame(() => article.current?.querySelector<HTMLElement>(".fp-rich-document")?.focus({ preventScroll: true }));
+							}}>{dialog && <FiEdit2 />}{t("editFile")}</button>}
+							{!isMarkdown && canEdit && <button className="btn" onClick={toggleEditing}>{codeWorkspace && (editing ? <FiEye /> : <FiEdit2 />)}{editing ? t("exitEditFile") : t("editFile")}</button>}
+							{kind === "text" && !reading && <button className="btn" onClick={() => setWrap((value) => !value)}>{codeWorkspace && <FiCornerDownLeft />}{wrap ? t("disableWrap") : t("enableWrap")}</button>}
+							{kind === "text" && !dialog && <button className="btn" onClick={() => setZoomLevel(zoom - 10)} disabled={zoom <= 50}><FiZoomOut /> {t("zoomOut")}</button>}
+							{kind === "text" && !dialog && <button className="btn" onClick={() => setZoomLevel(zoom + 10)} disabled={zoom >= 200}><FiZoomIn /> {t("zoomIn")}</button>}
+							{kind !== "video" && kind !== "none" && kind !== "sqlite" && <button className="btn" onClick={() => onAttach(file.path, file.name, "inline")}>{showIcons && <FiPaperclip />}{t("attachInlineTip")}</button>}
+							{codeWorkspace && <label className="fp-code-theme">{t("settingsCodeTheme")}
+								<select value={codeTheme} onChange={event => setCodeTheme(event.currentTarget.value as CodeTheme)}>
+									<option value="workspace">{t("codeThemeWorkspace")}</option>
+									<option value="light">{t("codeThemeLight")}</option>
+									<option value="dark">{t("codeThemeDark")}</option>
+									<option value="system">{t("codeThemeSystem")}</option>
+								</select>
+							</label>}
 						</div></details>
-						{canEdit && dirty && status !== "saving" && <button className="btn primary fp-header-save" disabled={disabled} onClick={() => saveEditing()}><FiSave /> {t("saveFile")}</button>}
+						{canEdit && dirty && status !== "saving" && <button className="btn primary fp-header-save" title={t("saveFile")} aria-label={t("saveFile")} disabled={disabled} onClick={() => saveEditing()}><FiSave /> {!dialog && <span>{t("saveFile")}</span>}</button>}
 					</div>
-				</div>
-				{/* 弹窗里格式工具栏单独占一行，和知识库一样是正文上方的 40px 工具栏，而不是挤在标题行里。 */}
-				{isMarkdown && kind === "text" && dialog && canEdit && diffMode === null && <div className="fp-format-bar"><DocumentToolbarSlot onHost={setToolbarHost} /></div>}
+				</div></DocumentHeader>
+				{dialog && showMarkdown && loaded && !diffMode && <div className="fp-format-bar wiki-document-toolbar">
+					<DocumentToolbarSlot onHost={setToolbarHost} />
+					{layout?.zoom.controls}
+				</div>}
 				{lastRun && <PlaygroundResult runKey={lastRun.key} stale={!draft.includes(lastRun.code)} />}
 				{externalChanged && dirty && <div className="fp-external-banner" role="alert">{t("fileExternalChanged")}<button type="button" onClick={() => guard.current?.(requestContent)}>{t("fileReload")}</button><button type="button" disabled={remoteText === null} onClick={() => setDiffMode("external")}>{t("fileCompare")}</button></div>}
 				{truncated && kind === "text" && !isBinary && (
@@ -448,17 +519,22 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 				)}
 
 				{!loading && showMarkdown && loaded && (dialog && canEdit ?
+					<div className="wiki-scroll"><div className="wiki-reading-layout" style={layout?.zoom.style}>
 					<DocumentReading
-						title={dialogTitle}
-						chips={documentChips({ updatedAt: savedAt }, { updatedAt: date => t("fileSavedAt", { time: date.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) }) })}
+						articleRef={article}
+						title={metadata?.title?.trim() || file.name.replace(/\.(md|markdown)$/i, "") || file.name}
+						titleAction={reading && <WikiTitleEditor name={file.name} draft={draft} disabled={disabled || status === "saving" || conflict} onChange={setDraft} />}
+						chips={documentChips({ minutes: metadata?.minutes, tags: metadata?.tags }, { minutes: minutes => t("wikiReadingTime", { minutes }) })}
 						source={diffMode !== null}
 						sourceLabel={""}
-						editor={<div className="wiki-prose md"><RichMarkdownEditor file={file} value={draft} readOnly={disabled || status === "saving"} onChange={setDraft} documentHost={{ toolbar: toolbarHost ? { host: toolbarHost, variant: "compat" } : undefined, links: { open: openDialogLink }, added: undefined }} /></div>}
+						editor={<div className="wiki-prose md"><RichMarkdownEditor file={file} value={draft} readOnly={disabled || status === "saving"} onChange={setDraft} documentHost={{ toolbar: toolbarHost ? { host: toolbarHost, variant: "wiki" } : undefined, width: layout?.width, links: { open: openDialogLink } }} /></div>}
 						sourceEditor={<CodeFileEditor name={file.name} value={draft} readOnly={disabled || status === "saving"} onChange={setDraft} onSelectLines={(start, end) => { setSel({ start, end }); setSelectionAnchor(null); }} wrap={wrap} markers={dirty ? undefined : diffMarkers} />}
-					/> : editing && canEdit ?
+					/>
+					{reading && layout?.outline}
+					</div></div> : editing && canEdit ?
 					<RichMarkdownEditor file={file} value={draft} readOnly={disabled || status === "saving"} onChange={setDraft} /> : (
 					<div className="fp-markdown msg-text">
-						<div className="fp-markdown-zoom">
+						<div className="fp-markdown-zoom" style={layout?.zoom.style}>
 						<Markdown text={canEdit ? draft : loaded.text} imageSrc={(source) => markdownImageUrl(source, file)} sourceLines />
 						</div>
 					</div>
@@ -511,6 +587,7 @@ const WorkspaceFilePreviewContent = memo(function WorkspaceFilePreviewContent({
 						className={`fp-code ${dragging ? "dragging" : ""} ${
 							wrap ? "" : "no-wrap"
 						}`}
+						style={lineNumberStyle(lines.length)}
 						onMouseDown={(e) => {
 							// Block native text selection so click/drag maps to line ranges.
 							if (e.button === 0) e.preventDefault();

@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { isWikiWindow } from "../wiki-window";
 
 /** Move a stable portal container so messages, composer and drafts never remount. */
 export function ChatDock({ target, children }: { target: HTMLElement | null; children: ReactNode }) {
@@ -7,7 +8,8 @@ export function ChatDock({ target, children }: { target: HTMLElement | null; chi
 	const homeScroll = useRef(0);
 	const docked = useRef(false);
 	const [container] = useState(() => {
-		const element = document.createElement("main");
+		// Standalone Wiki owns a main landmark. Its assistant is a complementary panel.
+		const element = document.createElement(isWikiWindow ? "div" : "main");
 		element.className = "main";
 		return element;
 	});

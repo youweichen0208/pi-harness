@@ -27,6 +27,7 @@ try {
 	const popup = page.context().waitForEvent('page');
 	await openKnowledge(page, cwd, 'note.md');
 	page = await popup;
+	await page.setViewportSize({ width: 1440, height: 1000 });
 	page.setDefaultTimeout(10000);
 	const editor = page.locator('.wiki-prose .fp-rich-document');
 
@@ -56,14 +57,14 @@ try {
 	assert(readFileSync(join(cwd, 'note.md'), 'utf8').includes('## Shortcut heading'));
 	// Tabs preserve the existing composer, update from unsaved DOM and never write a TOC into Markdown.
 	const input = page.locator('.wiki-agent-host .inputbar textarea');
-	await page.locator('.wiki-window-header').getByRole('button', { name: '问 OMP', exact: true }).click();
+	await page.locator('.wiki-window-header').getByRole('button', { name: '问 pi-harness', exact: true }).click();
 	await page.getByRole('button', { name: '固定到右侧', exact: true }).click();
 	await input.fill('Retained draft');
 	const panelWidth = (await chat.boundingBox()).width;
 	await page.getByRole('button', { name: '收起对话面板', exact: true }).click();
-	assert(await page.locator('#wiki-panel-outline').isVisible(), 'closing Ask OMP restores outline');
+	assert(await page.locator('#wiki-panel-outline').isVisible(), 'closing Ask pi-harness restores outline');
 	assert((await page.locator('.wiki-outline-aside').boundingBox()).width > 0);
-	await page.locator('.wiki-window-header').getByRole('button', { name: '问 OMP', exact: true }).click();
+	await page.locator('.wiki-window-header').getByRole('button', { name: '问 pi-harness', exact: true }).click();
 	assert.equal(await input.inputValue(), 'Retained draft');
 	await page.getByRole('button', { name: '收起对话面板', exact: true }).click();
 	await page.locator('.wiki-outline-link', { hasText: 'Shortcut heading' }).waitFor();
@@ -113,20 +114,24 @@ try {
 	assert(await page.locator('#wiki-panel-outline').isVisible(), 'outline persists on reload');
 	assert.equal(await page.locator('#wiki-panel-chat').isVisible(), false);
 	assert.equal(await editor.locator('td').last().innerText(), 'Two');
-	await page.locator('.wiki-window-header').getByRole('button', { name: '目录', exact: true }).click();
+	await page.locator('.wiki-outline-link').waitFor();
 	assert.deepEqual(await page.locator('.wiki-outline-link').allTextContents(), ['Table']);
 	await page.setViewportSize({ width: 390, height: 844 });
+	await page.locator('.wiki-outline-aside').waitFor({ state: 'hidden' });
+	const outlineButton = page.locator('.wiki-window-header').getByRole('button', { name: '大纲', exact: true });
+	await outlineButton.click();
 	assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 	await page.screenshot({ path: '/tmp/pi-wiki-issues-mobile.png' });
-	await page.locator('.wiki-agent-header button').click();
+	await page.locator('.wiki-outline-close').click();
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.locator('.wiki-tree-row[title="note.md"] .wiki-tree-main').click();
 	await editor.locator('h2').last().waitFor();
 	assert(await page.locator('#wiki-panel-outline').isVisible(), 'navigation keeps the outline visible');
-	await page.locator('.wiki-window-header').getByRole('button', { name: '目录', exact: true }).click();
 	await page.locator('.wiki-outline button', { hasText: 'Shortcut heading updated' }).waitFor();
 	await page.screenshot({ path: '/tmp/pi-wiki-issues-desktop.png' });
 	await page.setViewportSize({ width: 390, height: 844 });
+	await page.locator('.wiki-outline-aside').waitFor({ state: 'hidden' });
+	await outlineButton.click();
 	await page.locator('.wiki-outline button', { hasText: 'Existing heading' }).click();
 	assert.equal(await chat.isVisible(), false, 'mobile outline navigation reveals the document');
 	assert.deepEqual(errors, []);

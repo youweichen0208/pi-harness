@@ -13,18 +13,23 @@ export function useWikiAutosave(cwd: string, doc: WikiDocument | null, draft: st
 	const conflictRef = useRef(false);
 	useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 	useEffect(() => { setFailure(""); setConflict(false); conflictRef.current = false; }, [doc?.entry.path]);
-	const save = useCallback((): Promise<boolean> => {
+	const write = useCallback((replacement?: WikiDocumentContent): Promise<boolean> => {
 		if (pending.current) return pending.current;
 		const initial = current.current.doc;
 		if (!initial?.editable || initial.text === undefined || initial.text === current.current.draft) return Promise.resolve(true);
-		if (conflictRef.current || current.current.blocked) return Promise.resolve(false);
+		if ((conflictRef.current && !replacement) || current.current.blocked) return Promise.resolve(false);
+		if (replacement && (!replacement.editable || replacement.entry.path !== initial.entry.path)) return Promise.resolve(false);
 		setSaving(true); setFailure("");
 		const run = async () => {
-			let baseline = initial;
+			let baseline = replacement ? { ...replacement, backlinks: initial.backlinks } : initial;
 			try {
 				while (alive.current && current.current.doc?.entry.path === initial.entry.path) {
 					const text = current.current.draft;
-					if (text === baseline.text) return true;
+					if (text === baseline.text) {
+						if (replacement) current.current.accept(baseline);
+						conflictRef.current = false; setConflict(false);
+						return true;
+					}
 					if (current.current.blocked) return false;
 					const result = await wikiRequest<WikiDocumentContent>(cwd, "write", { path: initial.entry.path, text, version: baseline.version });
 					if (!alive.current || current.current.doc?.entry.path !== initial.entry.path) return false;
@@ -36,10 +41,9 @@ export function useWikiAutosave(cwd: string, doc: WikiDocument | null, draft: st
 				return false;
 			} catch (error) {
 				if (alive.current && current.current.doc?.entry.path === initial.entry.path) {
-					setFailure((error as Error).message);
 					if (error instanceof WikiRequestError && error.detail.code === "version_conflict") {
 						conflictRef.current = true; setConflict(true);
-					}
+					} else setFailure((error as Error).message);
 				}
 				return false;
 			}
@@ -47,6 +51,7 @@ export function useWikiAutosave(cwd: string, doc: WikiDocument | null, draft: st
 		pending.current = run().finally(() => { pending.current = null; if (alive.current) setSaving(false); });
 		return pending.current;
 	}, [cwd]);
+	const save = useCallback(() => write(), [write]);
 	useEffect(() => { if (doc?.text === draft) { setFailure(""); setConflict(false); conflictRef.current = false; } }, [doc?.version, draft]);
 	const dirty = !!doc?.editable && doc.text !== undefined && doc.text !== draft;
 	useEffect(() => {
@@ -54,20 +59,8 @@ export function useWikiAutosave(cwd: string, doc: WikiDocument | null, draft: st
 		const timer = setTimeout(() => void save(), 800);
 		return () => clearTimeout(timer);
 	}, [draft, dirty, blocked, conflict, failure, save]);
-	const keepMine = async () => {
-		const before = current.current.doc;
-		if (!before || current.current.blocked) return false;
-		try {
-			const latest = await wikiRequest<WikiDocumentContent>(cwd, "document-content", { path: before.entry.path });
-			if (!alive.current || current.current.doc?.entry.path !== before.entry.path || current.current.doc.version !== before.version) return false;
-			const baseline = { ...latest, backlinks: before.backlinks };
-			current.current.doc = baseline; current.current.accept(baseline);
-			conflictRef.current = false; setConflict(false); setFailure("");
-			return await save(); // Still compare-and-swap against the version just read.
-		} catch (error) { if (alive.current) setFailure((error as Error).message); return false; }
-	};
 	const noteExternalChange = useCallback(() => {
-		conflictRef.current = true; setConflict(true); setFailure("File changed on disk; reload before saving");
+		conflictRef.current = true; setConflict(true); setFailure("");
 	}, []);
-	return { save, saving, failure, conflict, keepMine, noteExternalChange };
+	return { save, saving, failure, conflict, keepMine: write, noteExternalChange };
 }

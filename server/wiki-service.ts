@@ -3,9 +3,11 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep, isAbsolute } from "node:path";
 import { decodeText, looksLikeText, previewKind } from "./text-sniff.js";
-import { wikiMetadata, wikiReferences, resolveWikiLink, wikiLinkIndex } from "./wiki-links.js";
+import { wikiMetadata, wikiReferences, resolveWikiLink, wikiLinkIndex, wikiFilePaths } from "./wiki-links.js";
+import { inspectDeletion, removeBackedUpEntries, restoreDeletion, WikiHistoryError } from "./wiki-deletion.js";
+import { wikiLineChanges } from "./wiki-history.js";
 import { readWikiPdf } from "./wiki-pdf.js";
-import type { WikiEntry, WikiState, WikiDocument, WikiRevision, WikiChange, WikiSearchResult, WikiDirectory, WikiIndexStatus, WikiDocumentContent, WikiDocumentReferences } from "./protocol.js";
+import type { WikiEntry, WikiState, WikiDocument, WikiRevision, WikiChange, WikiSearchResult, WikiSearchScope, WikiDirectory, WikiIndexStatus, WikiDocumentContent, WikiDocumentReferences } from "./protocol.js";
 
 import { emptyNotebook, notebookPath, notebookSource, readNotebook } from "./notebook.js";
 const fileLimit = (path: string) => notebookPath(path) ? 32 * 1024 * 1024 : MAX_FILE;
@@ -36,7 +38,10 @@ const hash = (data: Buffer | string) => createHash("sha256").update(data).digest
 type Snapshot = { files: Map<string, Buffer>; skipped: string[]; limited?: boolean };
 export class WikiConflictError extends Error {}
 type RevisionAttribution = Pick<WikiRevision, "conversationId" | "sessionId" | "requestId" | "assistantTimestamp">;
-type StoredRevision = WikiRevision & { blobs: Record<string, { before: string | null; after: string | null }> };
+type StoredRevision = WikiRevision & {
+	directories?: { path: string; mode: number }[];
+	blobs: Record<string, { before: string | null; after: string | null; mode?: number }>;
+};
 
 /** Resolve real paths, including every existing parent of a new file. */
 export function wikiPath(cwd: string, path: string): string {
@@ -53,9 +58,29 @@ export function wikiPath(cwd: string, path: string): string {
 	}
 	return absolute;
 }
-function isKnowledgeEvidence(cwd: string, path: string): boolean {
-	const root = realpathSync(cwd), parts = relative(root, wikiPath(cwd, path)).split(sep);
-	return parts.some((part, index) => part === "evidence" && skipTraversalDirectory(join(root, ...parts.slice(0, index)), part));
+// wikiPath checks containment. For writes, also reject aliases through any linked parent.
+function throughLink(cwd: string, absolute: string) {
+	const root = realpathSync(cwd);
+	for (let p = absolute; p !== root && p !== dirname(p); p = dirname(p)) {
+		if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
+	}
+	return false;
+}
+function readOnlyReason(cwd: string, absolute: string, next?: Buffer | null): WikiDocumentContent["readOnlyReason"] {
+	if (throughLink(cwd, absolute)) return "symlink";
+	// An opened library can itself be inside an immutable evidence snapshot.
+	for (let p = absolute; p !== dirname(p); p = dirname(p)) {
+		if (basename(p).toLowerCase() === "evidence" && skipTraversalDirectory(dirname(p), "evidence")) return "evidence";
+	}
+	if (basename(absolute).toLowerCase() === "manifest.json" &&
+		(skipTraversalDirectory(dirname(absolute), "evidence") || next && isKnowledgeManifest(next))) return "manifest";
+}
+function requireWritable(cwd: string, absolute: string, next?: Buffer | null) {
+	switch (readOnlyReason(cwd, absolute, next)) {
+		case "symlink": throw new Error("Symbolic links are read-only");
+		case "evidence": throw new Error("Knowledge evidence snapshots are read-only");
+		case "manifest": throw new Error("Knowledge ingestion manifests with versioned evidence are read-only");
+	}
 }
 function kindOf(path: string, text: boolean): WikiEntry["kind"] {
 	if (/\.(md|markdown|txt|ipynb)$/i.test(path)) return "document";
@@ -83,18 +108,30 @@ export class WikiService {
 		return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : [];
 	}
 	private persist(cwd: string, records: StoredRevision[]) {
+		const directory = this.folder(cwd), blobs = join(directory, "blobs");
 		records = records.slice(-100);
 		let total = 0;
 		for (let i = records.length - 1; i >= 0; i--) {
-			const bytes = Object.values(records[i].blobs).flatMap(b => [b.before, b.after]).reduce((sum, id) => sum + (id ? statSync(join(this.folder(cwd), "blobs", id)).size : 0), 0);
+			const bytes = Object.values(records[i].blobs).flatMap(b => [b.before, b.after]).reduce((sum, id) => sum + (id ? statSync(join(blobs, id)).size : 0), 0);
 			if (i < records.length - 1 && total + bytes > 128 * 1024 * 1024) { records = records.slice(i + 1); break; }
 			total += bytes;
 		}
-		const file = join(this.folder(cwd), "history.json"), temporary = file + ".tmp";
-		writeFileSync(temporary, JSON.stringify(records.slice(-100)), { mode: 0o600 }); renameSync(temporary, file);
-		// Retain only blobs referenced by the latest 100 requests.
-		const retained = new Set(records.slice(-100).flatMap(r => Object.values(r.blobs).flatMap(b => [b.before, b.after]).filter(Boolean)));
-		for (const name of readdirSync(join(this.folder(cwd), "blobs"))) if (!retained.has(name)) rmSync(join(this.folder(cwd), "blobs", name), { force: true });
+		const file = join(directory, "history.json"), temporary = file + "." + randomUUID();
+		try {
+			writeFileSync(temporary, JSON.stringify(records), { mode: 0o600, flag: "wx" });
+			renameSync(temporary, file);
+		} catch (error) {
+			rmSync(temporary, { force: true });
+			throw error;
+		}
+		// A successful rename commits the history. Maintenance failures must not
+		// roll the document back after its history already reflects the new bytes.
+		const retained = new Set(records.flatMap(r => Object.values(r.blobs).flatMap(b => [b.before, b.after]).filter(Boolean)));
+		try {
+			for (const entry of readdirSync(blobs, { withFileTypes: true })) {
+				if (entry.isFile() && /^[a-f0-9]{64}$/.test(entry.name) && !retained.has(entry.name)) rmSync(join(blobs, entry.name), { force: true });
+			}
+		} catch { /* Retry cleanup on the next history update. */ }
 	}
 	async index(cwd: string, fresh = false): Promise<WikiIndex> {
 		const key = this.key(cwd), cached = this.cache.get(key);
@@ -167,12 +204,12 @@ export class WikiService {
 							if (kindOf(p, true) === "document") { document = parse(data, text); documents.set(p, document); }
 						}
 					} else { limited = true; status.issues.push({ path: p, size: info.size, reason: info.size > MAX_FILE ? "file-size" : "byte-budget" }); }
-					entries.push({ path: p, name: child.name, kind: kindOf(p, text !== undefined), size: info.size, modified: info.mtimeMs, tags: document?.tags ?? [], title: document?.title });
+					entries.push({ path: p, name: child.name, kind: kindOf(p, text !== undefined), size: info.size, modified: info.mtimeMs, tags: document?.tags ?? [], title: document?.title, symlink: child.isSymbolicLink() });
 				} catch { limited = true; if (!counted && !child.isDirectory()) status.total++; if (child.isDirectory()) status.totalIsLowerBound = true; status.issues.push({ path: p, size, reason: "unreadable", subtree: child.isDirectory() }); }
 			}
 		};
 		await walk("", 0);
-		const paths = wikiLinkIndex(entries.map(e => e.path)), references = new Map<string, ReturnType<typeof wikiReferences>>(), backlinks = new Map<string, WikiDocument["backlinks"]>();
+		const paths = wikiLinkIndex(wikiFilePaths(entries)), references = new Map<string, ReturnType<typeof wikiReferences>>(), backlinks = new Map<string, WikiDocument["backlinks"]>();
 		this.parsed.delete(this.key(cwd)); this.parsed.set(this.key(cwd), parsed);
 		if (this.parsed.size > 8) this.parsed.delete(this.parsed.keys().next().value!);
 		for (const [source, { references: refs }] of documents) {
@@ -208,7 +245,7 @@ export class WikiService {
 	async state(cwd: string, fresh = false): Promise<WikiState> {
 		const index = await this.index(cwd, fresh), counts = new Map<string, number>();
 		for (const entry of index.entries) for (const tag of entry.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
-		return { entries: index.entries, index: index.status, tags: [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)), revisions: this.history(cwd).reverse().map(({ blobs: _blobs, ...r }) => r), running: this.busy(cwd), limited: index.limited };
+		return { entries: index.entries, index: index.status, tags: [...counts].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)), revisions: this.history(cwd).reverse().map(({ blobs: _blobs, directories: _directories, ...r }) => r), running: this.busy(cwd), limited: index.limited };
 	}
 	async document(cwd: string, path: string): Promise<WikiDocument> {
 		return { ...await this.documentContent(cwd, path), ...await this.documentReferences(cwd, path) };
@@ -224,15 +261,26 @@ export class WikiService {
 		const data = size <= fileLimit(path) ? readFileSync(abs) : undefined;
 		const text = data && !/\.pdf$/i.test(path) && previewKind(path) !== "image" && looksLikeText(data) ? decodeText(data) : undefined;
 		const metadata = wikiMetadata(notebookPath(path) ? "" : text ?? "");
-		return { entry: { path, name: basename(path), size, modified: info.mtimeMs, kind: kindOf(path, text !== undefined), tags: metadata.tags, title: metadata.title }, text, version: data ? hash(data) : "", editable: text !== undefined && Buffer.from(text).equals(data!) && !isKnowledgeEvidence(cwd, path) };
+		const reason = readOnlyReason(cwd, abs), symlink = reason === "symlink";
+		return {
+			entry: { path, name: basename(path), size, modified: info.mtimeMs, kind: kindOf(path, text !== undefined), tags: metadata.tags, title: metadata.title, symlink },
+			sourcePath: symlink ? relative(realpathSync(cwd), realpathSync(abs)).split(sep).join("/") : undefined,
+			readOnlyReason: reason, text, version: data ? hash(data) : "",
+			editable: !reason && text !== undefined && Buffer.from(text).equals(data!),
+		};
 	}
-	async search(cwd: string, query: string): Promise<{ results: WikiSearchResult[]; limited: boolean }> {
+	async search(cwd: string, query: string, scope: WikiSearchScope = "all"): Promise<{ results: WikiSearchResult[]; limited: boolean }> {
 		const index = await this.index(cwd), q = query.trim().toLocaleLowerCase().slice(0, 200);
 		if (!q) return { results: [], limited: index.limited };
 		const results: WikiSearchResult[] = []; let limited = index.limited, pdfs = 0, notebookBytes = 0;
 		for (const entry of index.entries) {
 			if (entry.kind === "directory") continue;
 			if (results.length >= 100) { limited = true; break; }
+			const nameMatch = entry.path.toLocaleLowerCase().includes(q);
+			if (scope === "name") {
+				if (nameMatch) results.push({ path: entry.path, kind: entry.kind, line: 1, snippet: entry.title || entry.name, nameMatch: true });
+				continue;
+			}
 			let body = index.texts.get(entry.path);
 			if (notebookPath(entry.path) && body === undefined) {
 				try {
@@ -247,11 +295,12 @@ export class WikiService {
 			}
 			const lines = body?.split(/\r?\n/) ?? [];
 			let matches = 0;
-			for (let line = 0; line < lines.length && matches < 3; line++) {
+			for (let line = 0; line < lines.length; line++) {
 				const at = lines[line].toLocaleLowerCase().indexOf(q); if (at < 0) continue;
+				if (matches >= 3 || results.length === 100) { limited = true; break; }
 				results.push({ path: entry.path, kind: entry.kind, line: line + 1, snippet: lines[line].slice(Math.max(0, at - 65), at + q.length + 100) }); matches++;
 			}
-			if (!matches && entry.path.toLocaleLowerCase().includes(q)) { results.push({ path: entry.path, kind: entry.kind, line: 1, snippet: lines.find(l => l.trim())?.slice(0, 160) ?? entry.name }); matches++; }
+			if (!matches && scope === "all" && nameMatch) { results.push({ path: entry.path, kind: entry.kind, nameMatch: true, line: 1, snippet: lines.find(l => l.trim())?.slice(0, 160) ?? entry.name }); matches++; }
 			if (entry.kind === "pdf" && !matches) {
 				if (++pdfs > 8 || entry.size > 20 * 1024 * 1024) { limited = true; continue; }
 				try {
@@ -297,18 +346,25 @@ export class WikiService {
 		await walk("", 0);
 		return { files, skipped, limited };
 	}
+	private putBlob(cwd: string, data: Buffer) {
+		const id = hash(data), file = join(this.folder(cwd), "blobs", id);
+		if (existsSync(file) && readFileSync(file).equals(data)) return id;
+		const temporary = file + "." + randomUUID();
+		try { writeFileSync(temporary, data, { mode: 0o600, flag: "wx" }); renameSync(temporary, file); }
+		finally { rmSync(temporary, { force: true }); }
+		return id;
+	}
 	private record(cwd: string, before: Snapshot, after: Snapshot, author: WikiRevision["author"], title: string, attribution: RevisionAttribution = {}) {
-		const blobs: StoredRevision["blobs"] = {}, changes: WikiChange[] = [], skipped = [...new Set([...before.skipped, ...after.skipped])];
-		const put = (data: Buffer | undefined) => { if (!data) return null; const id = hash(data); writeFileSync(join(this.folder(cwd), "blobs", id), data, { mode: 0o600 }); return id; };
+		const blobs: StoredRevision["blobs"] = Object.create(null), changes: WikiChange[] = [], skipped = [...new Set([...before.skipped, ...after.skipped])];
+		const put = (data: Buffer | undefined) => data ? this.putBlob(cwd, data) : null;
 		for (const path of new Set([...before.files.keys(), ...after.files.keys()])) {
 			if (skipped.includes(path)) continue;
 			const a = before.files.get(path), b = after.files.get(path);
 			if ((!a && before.limited) || (!b && existsSync(wikiPath(cwd, path)))) { skipped.push(path); continue; }
 			if (a?.equals(b ?? Buffer.alloc(0)) && b !== undefined) continue;
 			const binary = /\.pdf$/i.test(path) || previewKind(path) === "image" || !!((a && !looksLikeText(a)) || (b && !looksLikeText(b)));
-			const old = a ? decodeText(a) : null, next = b ? decodeText(b) : null;
-			const oldLines = new Set(old?.split("\n") ?? []), newLines = new Set(next?.split("\n") ?? []);
-			changes.push({ path, before: binary ? null : old?.slice(0, 4000) ?? null, after: binary ? null : next?.slice(0, 4000) ?? null, truncated: (old?.length ?? 0) > 4000 || (next?.length ?? 0) > 4000, binary, undone: false, additions: [...newLines].filter(l => !oldLines.has(l)).length, deletions: [...oldLines].filter(l => !newLines.has(l)).length });
+			const old = !binary && a ? decodeText(a) : null, next = !binary && b ? decodeText(b) : null;
+			changes.push({ path, before: binary ? null : old?.slice(0, 4000) ?? null, after: binary ? null : next?.slice(0, 4000) ?? null, truncated: (old?.length ?? 0) > 4000 || (next?.length ?? 0) > 4000, binary, undone: false, ...wikiLineChanges(old, next) });
 			blobs[path] = { before: put(a), after: put(b) };
 		}
 		if (changes.length || skipped.length) this.persist(cwd, [...this.history(cwd), { id: randomUUID(), at: Date.now(), author, ...attribution, title: title.slice(0, 300), changes, blobs, skipped }]);
@@ -326,7 +382,9 @@ export class WikiService {
 	private newPath(cwd: string, path: string) {
 		path = path.replaceAll("\\", "/");
 		if (!path || path.split("/").some(part => !part || part === "." || part === ".." || /[<>:"|?*\x00-\x1f]/.test(part) || /[. ]$/.test(part) || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part))) throw new Error("Invalid file name");
-		return { path, absolute: wikiPath(cwd, path) };
+		const absolute = wikiPath(cwd, path);
+		requireWritable(cwd, absolute);
+		return { path, absolute };
 	}
 	createFile(cwd: string, path: string) {
 		if (this.busy(cwd)) throw new Error("Wait for the current Wiki request to finish");
@@ -346,32 +404,45 @@ export class WikiService {
 		this.invalidate(cwd);
 		return { path: target.path };
 	}
-	deleteEntry(cwd: string, path: string, kind: "file" | "directory") {
+	private deletionPath(cwd: string) {
+		const data = realpathSync(this.dataDir);
+		return (path: string, content?: Buffer) => {
+			const target = this.newPath(cwd, path);
+			if (target.path !== path || path.split("/").some(part => IGNORED.has(part) || TRAVERSAL_IGNORED_DIRS.has(part))
+				|| target.absolute === data || target.absolute.startsWith(data + sep) || data.startsWith(target.absolute + sep)) {
+				throw new WikiHistoryError("deletion_protected", "This folder contains files Wiki cannot delete");
+			}
+			if (content) requireWritable(cwd, target.absolute, content);
+			return target.absolute;
+		};
+	}
+	deletionPreview(cwd: string, path: string, kind: "file" | "directory") {
+		return inspectDeletion(path, kind, this.deletionPath(cwd), MAX_SNAPSHOT).preview;
+	}
+	deleteEntry(cwd: string, path: string, kind: "file" | "directory", expectedVersion?: string) {
 		if (this.busy(cwd)) throw new Error("Wait for the current Wiki request to finish");
-		const target = this.newPath(cwd, path);
-		if (target.path.split("/").some(part => IGNORED.has(part))) throw new Error("This folder cannot be deleted from Wiki");
-		if (isKnowledgeEvidence(cwd, target.path)) throw new Error("Knowledge evidence snapshots are read-only");
-		const info = lstatSync(target.absolute);
-		if (info.isSymbolicLink() || (kind === "directory" ? !info.isDirectory() : !info.isFile())) throw new Error("File type changed; refresh before deleting");
-		if (info.isFile() && basename(target.absolute) === "manifest.json" && isKnowledgeManifest(readFileSync(target.absolute))) throw new Error("Knowledge ingestion manifests are read-only");
-		if (kind === "directory") {
-			const inspect = (folder: string) => {
-				for (const child of readdirSync(folder, { withFileTypes: true })) {
-					if (IGNORED.has(child.name)) throw new Error("This folder contains files Wiki cannot delete");
-					if (child.isDirectory() && skipTraversalDirectory(folder, child.name) && child.name === "evidence") throw new Error("Knowledge evidence snapshots are read-only");
-					if (child.isDirectory() && !child.isSymbolicLink()) inspect(join(folder, child.name));
-				}
-			};
-			inspect(target.absolute);
+		const writable = this.deletionPath(cwd);
+		const { entries, preview: { version, ...deletion } } = inspectDeletion(path, kind, writable, MAX_SNAPSHOT);
+		if (expectedVersion !== undefined && version !== expectedVersion) throw new WikiHistoryError("deletion_changed", "Deletion selection changed");
+		const revision: StoredRevision = {
+			id: randomUUID(), at: Date.now(), author: "user", title: path, deletion,
+			changes: [], skipped: [], blobs: Object.create(null), directories: [],
+		};
+		for (const entry of entries) {
+			if (entry.data) revision.blobs[entry.path] = { before: this.putBlob(cwd, entry.data), after: null, mode: entry.mode };
+			else revision.directories!.push({ path: entry.path, mode: entry.mode });
 		}
-		rmSync(target.absolute, { recursive: kind === "directory" });
-		this.invalidate(cwd);
-		return { path: target.path };
+		// A complete, durable recovery record must exist before the first unlink.
+		this.persist(cwd, [...this.history(cwd), revision]);
+		try { removeBackedUpEntries(entries, writable); }
+		finally { this.invalidate(cwd); }
+		return { path };
 	}
 	write(cwd: string, path: string, text: string, version: string, agent?: RevisionAttribution) {
-		if (isKnowledgeEvidence(cwd, path)) throw new Error("Knowledge evidence snapshots are read-only; edit the source and ingest a new version");
 		if (this.busy(cwd)) throw new Error("Wait for the current Wiki request to finish");
-		const abs = wikiPath(cwd, path), data = readFileSync(abs), next = Buffer.from(text);
+		const abs = wikiPath(cwd, path), next = Buffer.from(text);
+		requireWritable(cwd, abs, next);
+		const data = readFileSync(abs);
 		if (data.length > fileLimit(path) || next.length > fileLimit(path) || !looksLikeText(data) || !Buffer.from(decodeText(data)).equals(data)) throw new Error("File is read-only");
 		if (hash(data) !== version) throw new WikiConflictError("File changed on disk; reload before saving");
 		if (notebookPath(path)) readNotebook(text);
@@ -390,7 +461,7 @@ export class WikiService {
 		if (!/\.(?:md|markdown)$/i.test(path)) throw new Error("Knowledge entries must be Markdown files");
 		const target = this.newPath(cwd, path);
 		if (!statSync(dirname(target.absolute)).isDirectory() || realpathSync(dirname(target.absolute)) !== dirname(target.absolute)) throw new Error("Knowledge entries require a real parent directory");
-		if (isKnowledgeEvidence(cwd, target.path) || /(?:^|[\\/])(?:\.pi|\.claude|\.agents)[\\/]skills(?:[\\/]|$)/i.test(target.absolute) || basename(target.absolute).toLowerCase() === "skill.md") throw new Error("This knowledge target is read-only");
+		if (/(?:^|[\\/])(?:\.pi|\.claude|\.agents)[\\/]skills(?:[\\/]|$)/i.test(target.absolute) || basename(target.absolute).toLowerCase() === "skill.md") throw new Error("This knowledge target is read-only");
 		for (const skill of skillFiles) {
 			const directorySkill = basename(skill).toLowerCase() === "skill.md";
 			const fromSkill = relative(directorySkill ? dirname(skill) : skill, target.absolute);
@@ -441,10 +512,23 @@ export class WikiService {
 		const blobs = revision.blobs[path];
 		return { ...change, before: !change.binary && blobs.before ? decodeText(readFileSync(join(this.folder(cwd), "blobs", blobs.before))) : null, after: !change.binary && blobs.after ? decodeText(readFileSync(join(this.folder(cwd), "blobs", blobs.after))) : null, truncated: false };
 	}
-	restore(cwd: string, id: string, undo: boolean, path?: string) {
+	restore(cwd: string, id: string, undo: boolean, path?: string, asCopy = false) {
 		if (this.busy(cwd)) throw new Error("Wait for the current Wiki request to finish");
 		const records = this.history(cwd), revision = records.find(r => r.id === id);
 		if (!revision) throw new Error("Change record not found");
+		if (revision.deletion) {
+			const deletion = revision.deletion;
+			if (!undo || deletion.restoredPath || (path && path !== deletion.path)) throw new Error("Restore a deletion once, as a single unit");
+			const directory = join(this.folder(cwd), "blobs");
+			try {
+				restoreDeletion(deletion, { blobs: revision.blobs, directories: revision.directories ?? [] }, asCopy, this.deletionPath(cwd),
+					id => readFileSync(join(directory, id)), target => {
+						deletion.restoredPath = target;
+						this.persist(cwd, records);
+					});
+			} finally { this.invalidate(cwd); }
+			return;
+		}
 		const changes = revision.changes.filter(c => (!path || c.path === path) && c.undone !== undo);
 		const writes = changes.map(c => {
 			const abs = wikiPath(cwd, c.path), blob = revision.blobs[c.path];
@@ -452,7 +536,7 @@ export class WikiService {
 			if ((current ? hash(current) : null) !== (undo ? blob.after : blob.before)) throw new Error(`File changed since this request: ${c.path}`);
 			const target = undo ? blob.before : blob.after;
 			const next = target ? readFileSync(join(this.folder(cwd), "blobs", target)) : null;
-			if (basename(abs) === "manifest.json" && (current && isKnowledgeManifest(current) || next && isKnowledgeManifest(next))) throw new Error("Knowledge ingestion contains versioned evidence and cannot be undone as a Wiki request. Use a new ingestion or restore the complete knowledge directory with version control.");
+			requireWritable(cwd, abs, next);
 			return { abs, current, next, c };
 		});
 		const done: typeof writes = [];

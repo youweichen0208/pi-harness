@@ -82,15 +82,55 @@ try {
 	await confirm.getByRole('button',{name:'取消',exact:true}).click();await confirm.waitFor({state:'detached'});
 	assert((await editor.innerText()).includes('Retained after failure.'));
 
-	failWrite = false; await page.getByRole('button', { name: '保存失败 · 重试', exact: true }).click(); await saved();
+	const previousSize = page.viewportSize();
+	await page.setViewportSize({ width: 320, height: 720 });
+	const retry = page.getByRole("button", { name: "保存失败 · 重试", exact: true });
+	assert(await retry.evaluate(el => el.offsetWidth >= 32 && el.offsetHeight >= 32 && el.getBoundingClientRect().x >= 0), "touchable retry on small displays");
+	failWrite = false; await retry.click(); await saved();
+	await page.setViewportSize(previousSize);
 	assert(disk().includes('Retained after failure.'));
 	// External edit preserves the draft, then explicitly rebases its CAS version.
 	await endParagraph(); await page.keyboard.type(' My version.');
-	writeFileSync(join(cwd, 'README.md'), '# External\n\nDisk version.\n');
+	writeFileSync(join(cwd, 'README.md'), '# External\n\nA paragraph to select and edit.\n\n## Section\n\nDisk version.\n');
 	await page.keyboard.press('ControlOrMeta+s'); await page.locator('.wiki-conflict').waitFor();
 	assert((await editor.innerText()).includes('My version.')); assert(disk().includes('Disk version.'));
+	assert.match(await page.locator(".wiki-save-status").innerText(), /外部修改/);
+	assert.equal(await page.getByRole("button", { name: "保存失败 · 重试" }).count(), 0);
+	const conflict = page.locator(".wiki-conflict");
+	await conflict.getByRole("button", { name: "比较两个版本" }).click();
+	const comparison = page.getByRole("dialog", { name: "比较两个版本" });
+	await comparison.getByText(/My version\./).first().waitFor();
+	assert.match(await comparison.innerText(), /Disk version\./);
+	const marked = comparison.locator("mark[aria-current=true]");
+	assert.equal(await marked.count(), 2);
+	assert.match(await marked.last().innerText(), /# External/);
+	await comparison.getByRole("button", { name: "下一处差异" }).click();
+	assert.match(await marked.first().innerText(), /My version\./);
+	assert.match(await marked.last().innerText(), /Disk version\./);
+	await comparison.getByRole("button", { name: "上一处差异" }).click();
+	assert.match(await marked.last().innerText(), /# External/);
+	await page.keyboard.press("Escape");
+	await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async text => { window.copiedDraft = text; } } }));
+	await conflict.getByRole("button", { name: "复制我的草稿" }).click();
+	assert.match(await page.evaluate(() => window.copiedDraft), /My version\./);
+	await page.evaluate(() => { delete navigator.clipboard; });
+	await conflict.getByRole("button", { name: "放弃草稿并重新加载" }).click();
+	await page.getByRole("dialog").getByRole("button", { name: "取消" }).click();
+	assert.match(await editor.innerText(), /My version\./);
+	writeFileSync(join(cwd, "README.md"), "# External\n\nAnother external edit.\n");
+	await conflict.getByRole("button", { name: "保留我的版本" }).click();
+	await conflict.getByText(/再次/).waitFor();
+	assert.match(disk(), /Another external edit/);
 	await page.getByRole('button', { name: '保留我的版本', exact: true }).click(); await saved();
 	assert(disk().includes('My version.'));
+	// Only the explicit discard action may replace the draft with the disk version.
+	await endParagraph(); await page.keyboard.type(" To discard.");
+	writeFileSync(join(cwd, "README.md"), disk() + "\n\nNew disk paragraph.\n");
+	await page.keyboard.press("ControlOrMeta+s");
+	await conflict.getByRole("button", { name: "放弃草稿并重新加载" }).click();
+	await page.getByRole("dialog").getByRole("button", { name: "确认放弃" }).click();
+	await editor.getByText("New disk paragraph.", { exact: true }).waitFor();
+	assert.doesNotMatch(await editor.innerText(), /To discard/);
 	// A clean editor can accept newer disk content without a conflict.
 	const cleanVersion = disk() + "\n\nExternal clean change.\n";
 	writeFileSync(join(cwd, "README.md"), cleanVersion);
@@ -117,14 +157,14 @@ try {
 	await endParagraph(); await page.keyboard.type('#### '); await page.keyboard.type('Fourth heading');
 	await editor.locator('h4', { hasText: 'Fourth heading' }).waitFor();
 	// Floating selection formatting and ask Pi use the current selection.
-	const selectFirst = async () => editor.locator('p').first().evaluate(el => { el.closest('[contenteditable]').focus(); const r = document.createRange(), s = getSelection(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); });
+	const selectFirst = async () => editor.locator('p').first().evaluate(el => { el.scrollIntoView({ block: "center" }); el.closest('[contenteditable]').focus(); const r = document.createRange(), s = getSelection(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); });
 	await selectFirst(); await page.locator('.wiki-format-popover').waitFor();
 	await wikiToolbar(page, '背景标记'); await page.getByRole('menuitem', { name: '黄色背景', exact: true }).click();
 	await page.keyboard.press('ControlOrMeta+s'); await saved(); assert(disk().includes('<mark style="background-color: #fff3a3">'));
 	await wikiToolbar(page, '背景标记'); await page.getByRole('menuitem', { name: '清除背景标记', exact: true }).click();
 	await page.keyboard.press('ControlOrMeta+s'); await saved(); assert(!disk().includes('<mark style="background-color: #fff3a3">'));
 	await selectFirst(); await page.screenshot({ path: '/tmp/pi-wiki-edit-selection.png' });
-	await page.locator('.wiki-format-popover').getByRole('button', { name: '问 OMP', exact: true }).click();
+	await page.locator('.wiki-format-popover').getByRole('button', { name: '问 pi-harness', exact: true }).click();
 	await page.waitForFunction(() => {
 		const input = document.querySelector('.wiki-assistant textarea');
 		return input && document.activeElement === input && input.value.includes('A paragraph');
@@ -132,7 +172,7 @@ try {
 	await page.locator(".wiki-ask-toggle").click();
 	await page.locator(".wiki-assistant").waitFor({ state: "hidden" });
 	// Link chooser uses selected range and persists native Wiki link syntax.
-	await selectFirst(); await page.getByRole('button', { name: '加双链', exact: true }).click();
+	await selectFirst(); await wikiToolbar(page, '加双链');
 	await page.getByRole('textbox', { name: '输入链接，或 [[ 搜索文档', exact: true }).fill('[[other');
 	await page.locator('.wiki-link-results button', { hasText: 'other.md' }).click();
 	await page.keyboard.press('ControlOrMeta+s'); await saved(); assert(disk().includes('[[other.md|A paragraph'));
@@ -156,10 +196,16 @@ try {
 	await chooser.setFiles({ name: 'test.png', mimeType: 'image/png', buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXioAAAAASUVORK5CYII=', 'base64') });
 	await editor.locator('img').waitFor(); await page.keyboard.press('ControlOrMeta+s'); await saved();
 	assert(disk().includes('![test.png](')); assert(!disk().includes('clientId='));
-	await page.setViewportSize({ width: 390, height: 844 });
+	await page.setViewportSize({ width: 410, height: 844 });
+	await page.locator('.wiki-open-files').waitFor();
 	if (await page.locator('.wiki-assistant').isVisible()) await page.locator('.wiki-ask-toggle').click();
 	await endParagraph(); await page.keyboard.press('Enter'); await page.keyboard.type('/');
 	await page.locator('.wiki-slash-menu').waitFor();
+	// A delayed resize (e.g. mobile viewport settling as the keyboard opens)
+	// must re-anchor the menu while the insertion point is still visible.
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+	assert(await page.locator('.wiki-slash-menu').isVisible(), 'slash menu survives visible caret resize');
 	const popup = await page.locator('.wiki-slash-menu').boundingBox();
 	assert(popup.x >= 0 && popup.x + popup.width <= 390 && popup.y >= 0 && popup.y + popup.height <= 844);
 	await page.screenshot({ path: '/tmp/pi-wiki-edit-mobile.png' });

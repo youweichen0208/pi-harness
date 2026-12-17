@@ -86,7 +86,7 @@ try {
 		assert.deepEqual(navigations, [], "file clicks never reload the document window");
 	};
 	const showChat = async () => {
-		if (!await wiki.locator(".wiki-assistant").isVisible()) await wiki.getByRole("button", { name: "问 OMP", exact: true }).click();
+		if (!await wiki.locator(".wiki-assistant").isVisible()) await wiki.getByRole("button", { name: "问 pi-harness", exact: true }).click();
 		await wiki.locator(".wiki-assistant .chip-model", { hasText: "unused" }).waitFor({ timeout: 35000 });
 	};
 	const send = async () => {
@@ -101,7 +101,10 @@ try {
 	};
 	const picker = wiki.getByRole("dialog", { name: "更换知识库文件夹", exact: true });
 	const pickFolder = async target => {
-		if (!(await picker.isVisible())) await wiki.locator(".wiki-sidebar").getByRole("button", { name: "更换知识库文件夹", exact: true }).click();
+		if (!await picker.isVisible()) {
+			if (!await wiki.locator(".wiki-sidebar").isVisible()) await wiki.getByRole("button", { name: "打开目录" }).click();
+			await wiki.locator(".wiki-sidebar").getByRole("button", { name: "更换知识库文件夹", exact: true }).click();
+		}
 		await picker.locator("input").fill(target);
 		await picker.getByRole("button", { name: "更换知识库文件夹", exact: true }).click();
 	};
@@ -186,6 +189,7 @@ try {
 	await wiki.waitForFunction(() => new URL(location.href).searchParams.get("doc") === "README.md");
 	await checkWindow("README.md", second);
 	assert(readFileSync(join(cwd, "README.md"), "utf8").includes("Saved before changing folders."));
+	await main.locator('.workspace-files-toggle').click();
 	assert.equal(await main.locator('[data-tree-node="other.md"]').count(), 1, "main project is unchanged");
 	await wiki.reload(); await editor.getByText("Other folder content.", { exact: true }).waitFor();
 	navigations.length = 0; // The explicit reload above is intentional.
@@ -197,7 +201,12 @@ try {
 	await wiki.waitForFunction(target => new URL(location.href).searchParams.get("cwd") === target, empty);
 	await wiki.locator(".wiki-empty").waitFor();
 	await checkWindow(null, empty);
+	if (!await wiki.locator(".wiki-sidebar").isVisible()) {
+		await wiki.locator(".wiki-empty").getByRole("button", { name: "浏览或新建文档" }).click();
+	}
+	await wiki.locator(".wiki-sidebar.open").waitFor();
 	assert.equal(await wiki.locator(".wiki-sidebar.open").count(), 1);
+	assert(await wiki.locator(".wiki-tree-actions .wiki-tree-new > button").isEnabled());
 
 	assert.deepEqual(errors, []);
 	console.log("PASS Electron Wiki chat links: active/frozen/settled, cancel/interrupt, save failure/retry, folder switching/reload/empty/invalid, same window and client");

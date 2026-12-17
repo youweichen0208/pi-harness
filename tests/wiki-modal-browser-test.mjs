@@ -134,7 +134,7 @@ try {
 	const append = async text => { await wiki.editor.locator("p").first().evaluate(el => { el.closest("[contenteditable]").focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }); await wiki.page.keyboard.type(text); };
 	const saved = () => wiki.page.locator(".wiki-save-status.saved").waitFor();
 	const showChat = async () => {
-		if (!await wiki.page.locator(".wiki-agent-host").isVisible()) await wiki.page.getByRole("button", {name: "问 OMP", exact: true}).click();
+		if (!await wiki.page.locator(".wiki-agent-host").isVisible()) await wiki.page.getByRole("button", {name: "问 pi-harness", exact: true}).click();
 		await wiki.page.locator(".wiki-agent-host").waitFor();
 	};
 
@@ -166,9 +166,11 @@ try {
 	await showChat();
 	assert(!(await wiki.page.locator(".messages").innerText()).includes("Reply paragraph"));
 	await wiki.page.screenshot({path: "tests/scratch/wiki-window-ask-1100.png"});
-	// The Wiki window's own chrome has no visible project tree; the main window keeps its own.
+	// The Wiki window has no project tree. Files are opt-in in the main window.
 	assert.equal(await wiki.page.locator(".file-list-host").isVisible(), false);
-	assert.equal(await page.locator(".file-list-host").isVisible(), true, "main window keeps its normal layout");
+	assert.equal(await page.locator(".file-list-host").isVisible(), false);
+	await page.locator(".workspace-files-toggle").click();
+	await page.locator(".file-list-host").waitFor();
 	// The background reply completes in the main window's conversation.
 	releaseReply();
 	await page.locator(".messages", {hasText: "Reply paragraph 49"}).waitFor();
@@ -186,7 +188,7 @@ try {
 	assert.equal(await wiki.page.locator(".wiki-agent-chat .attach-chip.current-file").count(), 1, "Wiki chat must attach the open document");
 	assert((await wiki.page.locator(".attach-chip.current-file").innerText()).includes("README.md"));
 	// Nested search consumes Escape; the workbench stays open.
-	await wiki.page.getByRole("button", {name: "搜索全部文件", exact: true}).click(); await wiki.page.locator(".wiki-search-modal").waitFor();
+	await wiki.page.getByRole("button", {name: "搜索文件和正文", exact: true}).click(); await wiki.page.locator(".wiki-search-modal").waitFor();
 	await wiki.page.keyboard.press("Escape"); await wiki.page.locator(".wiki-search-modal").waitFor({state: "detached"});
 	assert(await wiki.view.isVisible());
 	const documentWidth = await wiki.page.locator(".wiki-main").evaluate(el => Math.round(el.getBoundingClientRect().width));
@@ -321,6 +323,9 @@ try {
 	responseGate = new Promise(resolve => { releaseReply = resolve; });
 	await wiki.input.press("Enter");
 	await wiki.page.waitForFunction(() => document.querySelector(".wiki-prose [contenteditable=false]"));
+	// Navigation locks the editor while the save is in flight. Wait for actual prompt delivery.
+	for (let i = 0; i < 200 && wiki.state.prompts.length === beforePrompts; i++) await wiki.page.waitForTimeout(25);
+	assert.equal(wiki.state.prompts.length, beforePrompts + 1);
 	assert(readFileSync(join(cwd, "README.md"), "utf8").includes("Saved before panel prompt."));
 	const attachment = wiki.state.prompts.at(-1).attachments.find(a => a.path === "README.md");
 	assert.equal(attachment.editorSnapshot.text, readFileSync(join(cwd, "README.md"), "utf8"));
@@ -358,7 +363,7 @@ try {
 	responseGate = new Promise(resolve => { releaseReply = resolve; });
 	await wiki.input.fill("Wiki only question"); await wiki.input.press("Enter");
 	await wiki.page.waitForFunction(() => document.querySelector(".wiki-prose [contenteditable=false]"));
-	const inactiveTreeActions = await wiki.page.locator(".wiki-tree-row :is(.wiki-create-in-folder, .wiki-delete-entry):disabled").evaluateAll(buttons => buttons.filter(button => !button.closest(".wiki-tree-row")?.matches(":hover, :focus-within")).map(button => getComputedStyle(button).opacity));
+	const inactiveTreeActions = await wiki.page.locator(".wiki-tree-row .wiki-entry-menu:disabled").evaluateAll(buttons => buttons.filter(button => !button.closest(".wiki-tree-row")?.matches(":hover, :focus-within")).map(button => getComputedStyle(button).opacity));
 	assert(inactiveTreeActions.length > 0 && inactiveTreeActions.every(opacity => opacity === "0"), "sending must not reveal disabled actions in every Wiki folder row");
 	releaseReply();
 	await wiki.page.locator(".messages", {hasText: "Wiki only question"}).waitFor();
@@ -406,7 +411,7 @@ try {
 	await wiki.page.locator(".attach-chip.current-file", {hasText: "README.md"}).waitFor();
 	const knowledgeRow = wiki.page.locator('.wiki-tree-main[title="knowledge"]').locator('..');
 	await knowledgeRow.hover();
-	await knowledgeRow.getByRole("button", {name: "新建 · knowledge"}).click();
+	await knowledgeRow.getByRole("button", {name: "更多操作 · knowledge"}).click();
 	await knowledgeRow.getByRole("button", {name: "文件夹", exact: true}).click();
 	const folderDraft = wiki.page.locator(".wiki-tree-create-row");
 	await folderDraft.waitFor();
@@ -417,7 +422,7 @@ try {
 	await newFolderRow.waitFor();
 	assert.equal(realpathSync(join(cwd, "knowledge/inline-created")), join(cwd, "knowledge/inline-created"));
 	await newFolderRow.hover();
-	await newFolderRow.getByRole("button", {name: "新建 · inline-created"}).hover();
+	await newFolderRow.getByRole("button", {name: "更多操作 · inline-created"}).click();
 	await newFolderRow.getByRole("button", {name: /Markdown/}).click();
 	const fileDraft = wiki.page.locator(".wiki-tree-create-row");
 	await fileDraft.waitFor();
@@ -428,11 +433,13 @@ try {
 	await wiki.page.locator('.wiki-tree-main[title="knowledge/inline-created/inline-note.md"]').waitFor();
 	assert.equal(readFileSync(join(cwd, "knowledge/inline-created/inline-note.md"), "utf8"), "");
 	await newFolderRow.hover();
-	await newFolderRow.getByRole("button", { name: "删除文件夹 · inline-created" }).click();
+	await newFolderRow.getByRole("button", { name: "更多操作 · inline-created" }).click();
+	await newFolderRow.getByRole("button", { name: "删除文件夹", exact: true }).click();
 	await wiki.page.getByRole("dialog", { name: "删除文件夹" }).getByRole("button", { name: "取消" }).click();
 	assert(existsSync(join(cwd, "knowledge/inline-created/inline-note.md")), "cancel keeps the folder contents");
 	await newFolderRow.hover();
-	await newFolderRow.getByRole("button", { name: "删除文件夹 · inline-created" }).click();
+	await newFolderRow.getByRole("button", { name: "更多操作 · inline-created" }).click();
+	await newFolderRow.getByRole("button", { name: "删除文件夹", exact: true }).click();
 	await wiki.page.getByRole("dialog", { name: "删除文件夹" }).getByRole("button", { name: "删除", exact: true }).click();
 	await newFolderRow.waitFor({ state: "detached" });
 	assert.equal(existsSync(join(cwd, "knowledge/inline-created")), false);
@@ -459,7 +466,7 @@ try {
 	await wiki.page.setViewportSize({width: 390, height: 844});
 	assert(await wiki.page.locator(".wiki-window-header").evaluate(el => el.scrollWidth <= el.clientWidth), "390px titlebar stays inside the window");
 	await wiki.page.screenshot({path: "tests/scratch/wiki-window-390.png"});
-	await wiki.page.getByRole("button", {name: "问 OMP", exact: true}).click();
+	await wiki.page.getByRole("button", {name: "问 pi-harness", exact: true}).click();
 	assert(await wiki.page.locator(".wiki-assistant").isVisible());
 	await wiki.page.getByRole("button", {name: "收起对话面板", exact: true}).click();
 	assert.equal(await wiki.page.locator(".wiki-assistant").isVisible(), false);

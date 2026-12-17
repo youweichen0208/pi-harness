@@ -1,6 +1,7 @@
 import type { Express, Request } from "express";
 import type { OmpWorkbench } from "./omp/workbench.js";
 import type { NotebookRunEvent, NotebookRunResult, ProjectWorkspaceCatalog } from "./protocol.js";
+import { WikiHistoryError } from "./wiki-deletion.js";
 import { WikiService, WikiConflictError, wikiPath } from "./wiki-service.js";
 import { notebookKernels } from "./notebook-kernel.js";
 import { dirname } from "node:path";
@@ -60,7 +61,7 @@ export function installWikiRoutes(app: Express, service: () => { get(id: string)
 				case "document-references": if (typeof path !== "string") throw new Error("Invalid path"); result = await wiki.documentReferences(cwd, path); break;
 				case "document": if (typeof path !== "string") throw new Error("Invalid path"); result = await wiki.document(cwd, path); break;
 				case "change": if (typeof path !== "string" || typeof id !== "string") throw new Error("Invalid change"); result = wiki.change(cwd, id, path); break;
-				case "search": if (typeof query !== "string") throw new Error("Invalid query"); result = await wiki.search(cwd, query); break;
+				case "search": if (typeof query !== "string") throw new Error("Invalid query"); result = await wiki.search(cwd, query, req.body.scope === "name" || req.body.scope === "body" ? req.body.scope : "all"); break;
 				case "refresh": wiki.invalidate(cwd); result = await wiki.state(cwd, true); break;
 				case "write":
 					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
@@ -74,14 +75,16 @@ export function installWikiRoutes(app: Express, service: () => { get(id: string)
 					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof path !== "string" || conversationId !== cs.conversationId) throw new Error("Invalid create request");
 					result = wiki.createDirectory(cwd, path); break;
+				case "delete-preview":
 				case "delete-entry":
 					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof path !== "string" || !["file", "directory"].includes(kind) || conversationId !== cs.conversationId) throw new Error("Invalid delete request");
-					result = wiki.deleteEntry(cwd, path, kind); break;
+					if (version !== undefined && typeof version !== "string") throw new Error("Invalid deletion version");
+					result = action === "delete-preview" ? wiki.deletionPreview(cwd, path, kind) : wiki.deleteEntry(cwd, path, kind, version); break;
 				case "restore":
 					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof id !== "string" || typeof undo !== "boolean" || (path !== undefined && typeof path !== "string")) throw new Error("Invalid undo request");
-					wiki.restore(cwd, id, undo, path); result = await wiki.state(cwd); break;
+					wiki.restore(cwd, id, undo, path, req.body.asCopy === true); result = await wiki.state(cwd); break;
 				case "prompt": {
 					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof text !== "string" || !text.trim() || text.length > 100000 || typeof requestId !== "string" || conversationId !== cs.conversationId) throw new Error("Invalid Wiki request");
@@ -93,7 +96,10 @@ export function installWikiRoutes(app: Express, service: () => { get(id: string)
 			}
 			if (cs.switchingWorkspace || cs.cwd !== cwd || (["prompt", "write", "restore", "create-file", "create-directory", "delete-entry"].includes(action) && !valid())) { res.status(409).json({ error: "Workspace changed" }); return; }
 			res.json(result);
-		} catch (error) { res.status(error instanceof WikiConflictError ? 409 : 400).json({ error: (error as Error).message, ...(error instanceof WikiConflictError ? { code: "version_conflict" } : {}) }); }
+		} catch (error) {
+			const code = error instanceof WikiConflictError ? "version_conflict" : error instanceof WikiHistoryError ? error.code : undefined;
+			res.status(code === "version_conflict" || code === "restore_exists" || (code === "deletion_changed" && version !== undefined) ? 409 : 400).json({ error: (error as Error).message, code });
+		}
 	});
 	app.get("/api/wiki-media", (req, res) => {
 		try {

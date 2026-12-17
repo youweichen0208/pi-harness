@@ -19,6 +19,7 @@ try {
 	await page.goto(`http://127.0.0.1:${server.port}`);
 	const dialog = page.locator(".wiki-document-dialog[open]");
 	const editor = dialog.locator(".wiki-prose .fp-rich-document");
+	await page.locator(".workspace-files-toggle").click();
 	const open = async () => {
 		await page.locator('[data-tree-node="note.md"]').click();
 		await editor.waitFor();

@@ -22,6 +22,7 @@ try {
 	page.setDefaultTimeout(16000);
 	await page.goto(`http://localhost:${port}`);
 	await page.locator('.setup-modal .modal-head > button').click();
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.file-name',{hasText:'note.md'}).click();
 	await page.locator('.fp-more').evaluate(e=>e.open=true);
 	await page.locator('.fp-more-actions').getByRole('button',{name:'编辑文件'}).click();

@@ -1,9 +1,32 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { FiMaximize2, FiMinimize2, FiMessageSquare, FiX } from "react-icons/fi";
+import { FiBookOpen, FiMaximize2, FiMinimize2, FiMessageSquare, FiX } from "react-icons/fi";
 import { fullscreenSettled } from "../desktop";
 import { useT } from "../i18n";
+import { useWikiAssistantFocus, useWikiLayout } from "../wiki-reading-outline";
+import { useDocumentOutline } from "./WikiOutline";
 import { WikiResizeHandle, useWikiPanelWidth } from "./WikiResizeHandle";
+
+export const DocumentLayout = createContext<{
+	header: HTMLDivElement | null;
+	compact: boolean;
+	outline: ReactNode;
+	outlineToggle: ReactNode;
+	setOutlineEnabled: (enabled: boolean) => void;
+	zoom: ReturnType<typeof useWikiLayout>["zoom"];
+	width: { focused: boolean; onToggle: () => void };
+} | null>(null);
+
+function documentViewport() {
+	return window.innerWidth <= 480 ? "compact" : window.innerWidth <= 900 ? "overlay" : "docked";
+}
+
+/** The preview owns file actions and save state. The modal gives them a single toolbar. */
+export function DocumentHeader({ children, reading }: { children: ReactNode; reading?: boolean }) {
+	const layout = useContext(DocumentLayout);
+	if (!layout) return children;
+	return layout.header && createPortal(<>{children}{reading && layout.outlineToggle}</>, layout.header);
+}
 
 /** Native modal isolation; the original chat is docked in the right-hand host. */
 export function WikiDocumentModal({ children, onClose, chatHost, chatOpen, onChatOpen, title }: {
@@ -12,8 +35,32 @@ export function WikiDocumentModal({ children, onClose, chatHost, chatOpen, onCha
 }) {
 	const t = useT();
 	const dialog = useRef<HTMLDialogElement>(null);
+	const scope = useRef<HTMLDivElement>(null);
+	const panel = useRef<HTMLElement>(null);
+	const chatToggle = useRef<HTMLButtonElement>(null);
+	const [header, setHeader] = useState<HTMLDivElement | null>(null);
 	const [maximized, setMaximized] = useState(false);
 	const [chatWidth, resizeChat] = useWikiPanelWidth("chat");
+	const layout = useWikiLayout(scope, chatOpen ? chatWidth : 0, "document");
+	const showChat = chatOpen && !layout.focused;
+	const [viewport, setViewport] = useState(documentViewport);
+	const covered = viewport !== "docked" && showChat;
+	useLayoutEffect(() => {
+		const update = () => setViewport(documentViewport());
+		window.addEventListener("resize", update);
+		return () => window.removeEventListener("resize", update);
+	}, []);
+	useWikiAssistantFocus(panel, covered);
+	const closeChat = () => { onChatOpen(false); chatToggle.current?.focus({ preventScroll: true }); };
+	const toggleFocus = () => {
+		// The toolbar preserves the editor selection on mousedown. A focused
+		// chat input, however, must not handle keys after its panel is hidden.
+		if (panel.current?.contains(document.activeElement)) {
+			scope.current?.querySelector<HTMLButtonElement>(".wiki-width-toggle")?.focus({ preventScroll: true });
+		}
+		layout.setFocused(!layout.focused);
+	};
+	const outline = useDocumentOutline({ layout, scope, path: title, resumeReading: () => { if (covered) onChatOpen(false); } });
 	// Screen fullscreen entered by this modal; a dialog cannot be the fullscreen element, so the page is.
 	const ownsFullscreen = useRef(false);
 	const fullscreenRequest = useRef<Promise<void>>(Promise.resolve());
@@ -68,7 +115,7 @@ export function WikiDocumentModal({ children, onClose, chatHost, chatOpen, onCha
 		element.showModal();
 		// A native listener also sees the stable chat portal moved into this dialog.
 		const trap = (event: KeyboardEvent) => {
-			if (event.key !== "Tab" || event.defaultPrevented || !element.contains(event.target as Node)) return;
+			if (event.key !== "Tab" || event.defaultPrevented || !(event.target instanceof Element) || event.target.closest("dialog") !== element) return;
 			const scope = document.activeElement?.closest<HTMLElement>('[role="dialog"]') ?? element.querySelector<HTMLElement>('[role="dialog"][aria-modal="true"]') ?? element;
 			const items = [...scope.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex="0"], [contenteditable="true"]')].filter(item => item.getClientRects().length && !item.closest("[hidden], [inert]") && !item.parentElement?.closest('[contenteditable="true"]') && item.getAttribute("tabindex") !== "-1");
 			event.preventDefault();
@@ -84,27 +131,56 @@ export function WikiDocumentModal({ children, onClose, chatHost, chatOpen, onCha
 		};
 	}, []);
 	return createPortal(<dialog ref={dialog} className={`wiki-document-dialog${maximized ? " maximized" : ""}`} aria-label={title ?? t("wikiMode")} onCancel={event => {
+		if (event.target !== event.currentTarget || event.defaultPrevented) return;
 		event.preventDefault();
-		if (chatOpen && window.matchMedia("(max-width: 900px)").matches) onChatOpen(false); else onClose();
+		const menu = header?.querySelector<HTMLDetailsElement>(".fp-more[open]");
+		if (menu) {
+			menu.open = false;
+			menu.querySelector("summary")?.focus({ preventScroll: true });
+			return;
+		}
+		if (covered) closeChat();
+		else if (layout.focused) layout.setFocused(false);
+		else onClose();
+	}} onPointerDownCapture={event => {
+		const menu = header?.querySelector<HTMLDetailsElement>(".fp-more[open]");
+		if (menu && !menu.contains(event.target as Node)) menu.open = false;
 	}} onClick={event => {
 		if (event.target !== event.currentTarget) return;
 		const rect = event.currentTarget.getBoundingClientRect();
 		if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) onClose();
 	}}>
-		<header className="wiki-modal-header">
-			<div id="wiki-modal-toolbar">{title && <strong>{title}</strong>}</div>
-			<button className="wiki-agent-toggle" aria-label={t("wikiAgentChat")} title={t("wikiAgentChat")} aria-expanded={chatOpen} onClick={() => onChatOpen(!chatOpen)}><FiMessageSquare /></button>
-			<button aria-label={t(maximized ? "wikiRestoreSize" : "wikiMaximize")} title={t(maximized ? "wikiRestoreSize" : "wikiMaximize")} onMouseDown={event => event.preventDefault()} onClick={() => void toggleMaximized()}>{maximized ? <FiMinimize2 /> : <FiMaximize2 />}</button>
-			<button aria-label={t("close")} onClick={onClose}><FiX /></button>
-		</header>
-		<div className="wiki-modal-body" style={{ "--wiki-chat-width": `${chatWidth}px` } as CSSProperties}>
-			{children}
-			{chatOpen && <button className="wiki-agent-scrim" aria-label={t("wikiCloseChat")} onClick={() => onChatOpen(false)} />}
-			<aside className="wiki-agent-chat design-workspace" hidden={!chatOpen} aria-label={t("wikiAgentChat")}>
-				<WikiResizeHandle side="chat" width={chatWidth} onResize={resizeChat} />
-				<header className="wiki-agent-header"><img src="/icon/1a-mark.svg" alt="" /><strong>{t("wikiAgentChat")}</strong><span>{t("wikiOriginalChat")}</span><button aria-label={t("wikiCloseChat")} onClick={() => onChatOpen(false)}><FiX /></button></header>
-				<div className="wiki-agent-host" ref={chatHost} />
-			</aside>
+		<div className="wiki-window-shell" ref={scope}>
+			<header className="wiki-modal-header wiki-window-header wiki-view-header">
+				<span className="wiki-window-mark" aria-hidden="true"><FiBookOpen /></span>
+				<div id="wiki-modal-toolbar" ref={setHeader} />
+				<button ref={chatToggle} className="wiki-agent-toggle wiki-ask-toggle" aria-label={t("wikiAskPi")} title={t("wikiAskPi")} aria-expanded={showChat} onClick={() => {
+					layout.setFocused(false);
+					onChatOpen(!showChat);
+				}}><FiMessageSquare /></button>
+				<button className="wiki-document-maximize" aria-label={t(maximized ? "wikiRestoreSize" : "wikiMaximize")} title={t(maximized ? "wikiRestoreSize" : "wikiMaximize")} onMouseDown={event => event.preventDefault()} onClick={() => void toggleMaximized()}>{maximized ? <FiMinimize2 /> : <FiMaximize2 />}</button>
+				<button className="wiki-window-close" aria-label={t("close")} title={t("close")} onClick={onClose}><FiX /></button>
+			</header>
+			<div className="wiki-modal-body wiki-window-body" style={{ "--wiki-chat-width": `${chatWidth}px` } as CSSProperties}>
+				<div ref={layout.setWorkbench} {...(covered ? { inert: "" } as Record<string, string> : {})} className={`single-document-editor wiki-workbench${layout.focused ? " is-focused" : ""}`}>
+					<DocumentLayout.Provider value={{
+						header, compact: viewport === "compact", outlineToggle: outline.toggle, outline: outline.inline,
+						setOutlineEnabled: layout.setOutlineEnabled, zoom: layout.zoom,
+						width: { focused: layout.focused, onToggle: toggleFocus },
+					}}>{children}</DocumentLayout.Provider>
+				</div>
+				{outline.drawer}
+				{showChat && <button className="wiki-agent-scrim" tabIndex={-1} aria-label={t("wikiCloseChat")} onClick={closeChat} />}
+				<aside ref={panel} className="wiki-agent-chat wiki-assistant is-docked design-workspace" hidden={!showChat} data-escape-to-document={covered || undefined} aria-label={t("wikiAgentChat")}>
+					<WikiResizeHandle side="chat" width={chatWidth} onResize={resizeChat} />
+					<header className="wiki-assistant-header">
+						<img className="wiki-assistant-mark" src="/icon/1a-mark.svg" alt="" draggable={false} />
+						<strong>{t("wikiAgentChat")}</strong><span>{t("wikiOriginalChat")}</span>
+						<button aria-label={t("wikiCloseChat")} title={t("wikiCloseChat")} onClick={closeChat}><FiX /></button>
+					</header>
+					<div className="wiki-agent-host" ref={chatHost} />
+				</aside>
+			</div>
 		</div>
 	</dialog>, document.body);
 }

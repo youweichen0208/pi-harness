@@ -21,10 +21,11 @@ try {
 		win.show();
 		win.focus();
 	});
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('[data-tree-node="README.md"]').click();
 	await page.locator('.wiki-document-dialog[open]').waitFor();
 	await page.locator('.wiki-prose .fp-rich-document').waitFor();
-	await page.locator('.single-document-editor .fp > .wiki-document').evaluate(el => { el.scrollTop = 300; el.style.background = 'rgb(0, 255, 0)'; });
+	await page.locator('.single-document-editor .wiki-scroll').evaluate(el => { el.scrollTop = 300; el.style.background = 'rgb(0, 255, 0)'; });
 	// macOS ignores leaving fullscreen mid-animation; enter-full-screen fires once the window has settled.
 	const fullscreenEvent = name => app.evaluate(({ BrowserWindow }, event) => new Promise(resolve => {
 		const win = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('http://127.0.0.1:'));
@@ -58,7 +59,7 @@ try {
 	let painted = false;
 	for (let i = 0; i < 30 && !(painted = await visible()); i++) await new Promise(r => setTimeout(r, 100));
 	assert(painted, 'fullscreen document dialog is painted above the page');
-	assert.equal(await page.locator('.single-document-editor .fp > .wiki-document').evaluate(el => el.scrollTop), 300);
+	assert.equal(await page.locator('.single-document-editor .wiki-scroll').evaluate(el => el.scrollTop), 300);
 	const left = () => fullscreenEvent('leave-full-screen');
 	let leaving = left();
 	await page.getByRole('button', { name: '退出全屏', exact: true }).click();

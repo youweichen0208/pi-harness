@@ -46,6 +46,7 @@ try {
 	await page.goto(`http://127.0.0.1:${server.port}`);
 	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	await page.locator(".inputbar textarea").fill("keep my draft");
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: "README.md" }).first().click();
 	const dialog = page.locator(".wiki-document-dialog");
 	await dialog.waitFor();
@@ -143,6 +144,6 @@ try {
 		await server?.stop();
 		mock.closeAllConnections();
 		if (mock.listening) await new Promise(r => mock.close(r));
-		rmSync(base, { recursive: true, force: true });
+		rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 	}
 }

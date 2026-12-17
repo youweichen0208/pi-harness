@@ -1,34 +1,37 @@
 import { LoadingIndicator } from "./LoadingIndicator";
-import { WikiCreateMenu } from "./WikiCreateMenu";
-import { LuNotebookText } from "react-icons/lu";
+import { WikiDeleteDialog, WikiDeletionRecord, type DeleteTarget } from "./WikiDeletion";
+import { WikiTitleEditor } from "./WikiTitleEditor";
+import { WikiSidebar } from "./WikiSidebar";
 import { NotebookEditor } from "./NotebookEditor";
 import { notebookPath, notebookSource } from "../../../server/notebook";
-import { isKnowledgeLibraryWindow } from "../wiki-window";
 import type { WikiCoordinator } from "../wiki-coordinator";
-import { WikiReadingOutline } from "../wiki-reading-outline";
+import { WikiReadingLayout } from "../wiki-reading-outline";
 import { useDialogFocus } from "../use-dialog-focus";
 import { wikiProperties } from "../wiki-properties";
 import ReactMarkdown from "react-markdown";
 import { useContext, useCallback, useEffect, useMemo, useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { createPortal } from "react-dom";
-import { FiBookOpen, FiChevronDown, FiChevronRight, FiFile, FiFolder, FiRefreshCw, FiSearch, FiX, FiClock, FiCornerUpLeft, FiCornerUpRight, FiTrash2 } from "react-icons/fi";
+import { FiArrowLeft, FiBookOpen, FiSidebar, FiFile, FiSearch, FiX, FiClock, FiCornerUpLeft, FiCornerUpRight } from "react-icons/fi";
 import { useI18n, useT } from "../i18n";
-import type { WikiState, WikiDirectory, WikiDocument, WikiDocumentContent, WikiDocumentReferences, WikiRevision, WikiChange, WikiSearchResult } from "../types";
+import type { WikiState, WikiDirectory, WikiDocument, WikiDocumentContent, WikiDocumentReferences, WikiRevision, WikiChange } from "../types";
 import { wikiMedia, wikiRequest } from "../wiki-api";
 import { getClientId } from "../use-chat";
 import { desktopAPI } from "../desktop";
-import { wikiMetadata, resolveWikiLink, explicitWikiFilePath } from "../wiki-document";
-import { WikiResizeHandle, useWikiPanelWidth } from "./WikiResizeHandle";
-import { CreateFileForm } from "./CreateFileForm";
+import { wikiMetadata, resolveWikiLink, explicitWikiFilePath, wikiLinkCandidates, wikiFilePaths, wikiLinkIndex, wikiRestrictedPath } from "../wiki-document";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "../current-file";
 import type { ChatReferenceRequest } from "../chat-reference";
 import { RichMarkdownEditor } from "./RichMarkdownEditor";
-import { DocumentReading } from "./DocumentReading";
+import { DocumentReading, useReadingText } from "./DocumentReading";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
 import { CodeFileEditor } from "./CodeFileEditor";
 import { registerWindowSave } from "../desktop";
 import { WikiIndexIndicator } from "./WikiReading";
 import { WikiImageZoom } from "./WikiImageZoom";
+import { useWikiLocation, rememberWikiPosition, wikiAnchor, type WikiLocation } from "../wiki-location";
+import { WikiSearch } from "./WikiSearch";
+import { WikiDialog } from "./WikiDialog";
+import { WikiConflict } from "./WikiConflict";
+import { SNAPSHOT_LIMIT, snapshotTooLarge } from "../current-file";
 import { useWikiAutosave } from "../use-wiki-autosave";
 import { randomUuid } from "../uuid";
 
@@ -36,11 +39,13 @@ type Guard = (next: () => void, cancel?: () => void) => void;
 const EMPTY: WikiState = { entries: [], tags: [], revisions: [], running: false, limited: false };
 const NO_ADDED_LINES = new Set<string>();
 const readingPositions = new Map<string, number>();
-export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, active, ready, guard, fileRequest, openDocument, onOpenFolder, folderBusy, connected, writingBlocked, onReference, saveBeforePrompt, contextReader, contextSaver, onContextChange }: {
+export function WikiWorkbench({ coordinator, navigating, onRetryOpen, cwd, conversationId, streaming, active, ready, guard, fileRequest, openDocument, onOpenFolder, folderBusy, connected, writingBlocked, onReference, saveBeforePrompt, contextReader, contextSaver, onContextChange }: {
 	coordinator?: WikiCoordinator;
+	navigating: boolean;
+	onRetryOpen?: () => void;
 	cwd: string; conversationId: string; streaming: boolean; active: boolean; ready: boolean;
-	fileRequest: {path:string;token:string}; writingBlocked: boolean; connected: boolean;
-	openDocument: (path: string | null) => Promise<void>;
+	fileRequest: {path:string;token:string;location?:WikiLocation}; writingBlocked: boolean; connected: boolean;
+	openDocument: (path: string | null, location?: WikiLocation) => Promise<void>;
 	onOpenFolder: () => void;
 	folderBusy: boolean;
 	onReference: (request: ChatReferenceRequest) => void;
@@ -55,47 +60,28 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 	const [directories, setDirectories] = useState<Record<string, WikiDirectory>>({});
 	const [fullChanges, setFullChanges] = useState<Record<string, WikiChange>>({});
 	const [path, setPath] = useState(fileRequest.path);
-	const [referencesReady, setReferencesReady] = useState(false);
+	const [referenceState, setReferenceState] = useState<"loading" | "ready" | "failed">("loading");
+	const referencesReady = referenceState === "ready";
 	const [backlinkLimit, setBacklinkLimit] = useState(100);
 	const [doc, setDoc] = useState<WikiDocument | null>(null), [draft, setDraft] = useState("");
 	const [loading, setLoading] = useState(false), [restoring, setRestoring] = useState(false);
 	const [error, setError] = useState(""), [nav, setNav] = useState<(() => void) | null>(null);
+	const [matches, setMatches] = useState<{ paths: string[]; anchor?: WikiLocation }>();
+	const [showHidden, setShowHidden] = useState(false);
+	const restricted = !!path && wikiRestrictedPath(path);
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-	const [sidebarWidth, resizeSidebar] = useWikiPanelWidth("sidebar");
-	const [focused, setFocused] = useState(false);
+	const { covered, resumeReading, filesInline, sidebarWidth, resizeSidebar, focused, setFocused, setWorkbench, outline, openFiles, drawer: panel, setDrawer: setPanel, zoom } = useContext(WikiReadingLayout)!;
+	const filesOpen = panel === "files";
+	const closeFiles = () => setPanel(null);
 	const [editorToolbarHost, setEditorToolbarHost] = useState<HTMLDivElement | null>(null);
-	const readingOutline = useContext(WikiReadingOutline);
 	const scrollRef = useRef<HTMLDivElement>(null);
-	const treeRef = useRef<HTMLDivElement>(null);
 	const selectedOnly = useRef(false), selectedCell = useRef(0), notebookBusy = useRef(false);
-	const [creating, setCreating] = useState<{ kind: "directory" | "markdown"; parent: string } | null>(null);
-	const [deleteTarget, setDeleteTarget] = useState<{ path: string; name: string; kind: "file" | "directory" } | null>(null);
-	const [deleting, setDeleting] = useState(false), [deleteError, setDeleteError] = useState("");
-	const deleteDialogRef = useDialogFocus<HTMLElement>(active && !!deleteTarget);
-	const createRowRef = useRef<HTMLDivElement>(null);
-	useEffect(() => setCreating(null), [active, conversationId]);
-	useEffect(() => {
-		if (!creating) return;
-		const closeOutside = (event: PointerEvent) => { if (!createRowRef.current?.contains(event.target as Node)) setCreating(null); };
-		document.addEventListener("pointerdown", closeOutside);
-		return () => document.removeEventListener("pointerdown", closeOutside);
-	}, [creating]);
-	const beginCreate = (kind: "directory" | "markdown", parent: string) => {
-		if (parent) {
-			setExpanded(prev => new Set(prev).add(parent));
-			void loadDirectory(parent);
-		} else {
-			treeRef.current?.scrollTo({ top: 0 });
-			setTreeScroll(0);
-		}
-		setCreating({ kind, parent });
-	};
+	const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+	const [deleting, setDeleting] = useState(false), [deletedName, setDeletedName] = useState("");
 	const initialDocumentRequest = useRef<string | null>(null);
 	const [drawer, setDrawer] = useState<"recent" | string | null>(null);
-	const [search, setSearch] = useState(false), [query, setQuery] = useState(""), [results, setResults] = useState<WikiSearchResult[]>([]);
-	const searchDialogRef = useDialogFocus<HTMLElement>(active && search);
+	const [search, setSearch] = useState(false), [query, setQuery] = useState("");
 	const navigationDialogRef = useDialogFocus<HTMLElement>(active && !!nav);
-	const [searching, setSearching] = useState(false), [searchLimited, setSearchLimited] = useState(false), [cursor, setCursor] = useState(0);
 	const [selectionMenu, setSelectionMenu] = useState<{ text: string; x: number; y: number } | null>(null);
 	const [zoomImage, setZoomImage] = useState<{ src: string; alt: string } | null>(null);
 	const [sending, setSending] = useState(false);
@@ -108,7 +94,10 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 	const docRef = useRef(doc), dirty = !!doc?.editable && doc.text !== undefined && draft !== doc.text;
 	docRef.current = doc;
 	const editorBusy = sending || restoring || loading || state.running || writingBlocked || (!!doc && doc.entry.path !== path);
-	const busy = editorBusy || !ready;
+	// The coordinator holds the old document until the new session has been bound.
+	// Stop accepting edits, but let the guard flush the pending autosave.
+	const editingLocked = editorBusy || navigating || fileRequest.path !== path;
+	const busy = editingLocked || !ready;
 	const changedPaths = new Set(state.revisions.filter(r => r.author !== "user").flatMap(r => r.changes.filter(c => !c.undone && (viewed[c.path] ?? 0) < r.at).map(c => c.path)));
 	const entries = useMemo(() => {
 		const merged = new Map(state.entries.map(e => [e.path, e]));
@@ -127,16 +116,8 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 			return aa.length - bb.length;
 		});
 	}, [state.entries, state.limited, directories]);
-	const paths = useMemo(() => entries.filter(e => e.kind !== "directory").map(e => e.path), [entries]);
-	const visibleEntries = useMemo(() => entries.filter(e => e.path.split("/").slice(0, -1).every((_, i, parts) => expanded.has(parts.slice(0, i + 1).join("/")))), [entries, expanded]);
-	const treeRows: Array<(typeof visibleEntries)[number] | null> = [...visibleEntries];
-	if (creating) {
-		const index = creating.parent ? treeRows.findIndex(entry => entry?.path === creating.parent) : -1;
-		if (index >= 0 || !creating.parent) treeRows.splice(index + 1, 0, null);
-	}
-	const [treeScroll, setTreeScroll] = useState(0);
-	const rowStart = Math.max(0, Math.floor(treeScroll / 32) - 10), rowEnd = rowStart + 70;
-
+	const paths = useMemo(() => wikiFilePaths(entries), [entries]);
+	const linkIndex = useMemo(() => wikiLinkIndex(paths), [paths]);
 	useEffect(() => { alive.current = true; return () => { alive.current = false; docSequence.current++; stateSequence.current++; }; }, []);
 	useEffect(() => { setHost(document.getElementById("wiki-modal-toolbar")); setStatusHost(document.getElementById("wiki-window-index")); }, [active]);
 	const loadDirectory = useCallback(async (target: string, offset = 0) => {
@@ -146,7 +127,8 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 		} catch (e) { if (alive.current) setError((e as Error).message); }
 	}, [cwd]);
 	useEffect(() => {
-		setFocused(false); setDrawer(null); setPath(fileRequest.path); setSearch(false); setSelectionMenu(null); setZoomImage(null);
+		if (fileRequest.path && wikiRestrictedPath(fileRequest.path)) setShowHidden(true);
+		setMatches(undefined); setDrawer(null); setPath(fileRequest.path); setSearch(false); setSelectionMenu(null); setZoomImage(null);
 	}, [fileRequest]);
 	useEffect(() => { if (active) void loadDirectory(""); }, [active, loadDirectory]);
 	const refresh = useCallback(async (fresh = false) => {
@@ -161,10 +143,21 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 	// Keep Wiki context separate from the background file preview; the composer selects the visible editor.
 	const draftRef = useRef(draft);
 	draftRef.current = draft;
-	const contextEligible = active && !loading && !restoring && doc?.entry.path === fileRequest.path && doc?.entry.path === path && doc?.text !== undefined;
+	const [oversizedDraft, setOversizedDraft] = useState(false);
+	useEffect(() => {
+		if (!dirty) { setOversizedDraft(false); return; }
+		if (draft.length * 3 <= SNAPSHOT_LIMIT || draft.length > SNAPSHOT_LIMIT) {
+			setOversizedDraft(draft.length > SNAPSHOT_LIMIT);
+			return;
+		}
+		const timer = setTimeout(() => setOversizedDraft(snapshotTooLarge(draft)), 220);
+		return () => clearTimeout(timer);
+	}, [dirty, draft]);
+	const oversize = !notebookPath(path) && (dirty ? oversizedDraft : (doc?.entry.size ?? 0) > SNAPSHOT_LIMIT);
+	const contextEligible = active && !onRetryOpen && !loading && !restoring && doc?.entry.path === fileRequest.path && doc?.entry.path === path && doc?.text !== undefined;
 	useLayoutEffect(() => {
-		onContextChange(contextEligible && doc ? { id: fileRequest.token, cwd, path: doc.entry.path, name: doc.entry.name, dirty } : null);
-	}, [contextEligible, doc?.entry.path, doc?.entry.name, fileRequest.token, cwd, dirty, onContextChange]);
+		onContextChange(contextEligible && doc ? { id: fileRequest.token, cwd, path: doc.entry.path, name: doc.entry.name, dirty, oversize } : null);
+	}, [contextEligible, doc?.entry.path, doc?.entry.name, fileRequest.token, cwd, dirty, oversize, onContextChange]);
 	useLayoutEffect(() => () => onContextChange(null), [onContextChange]);
 	useLayoutEffect(() => {
 		contextReader.current = id => { try { return contextEligible && id === fileRequest.token && docRef.current ? {
@@ -189,7 +182,7 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 	useEffect(() => { if (!path) return; setExpanded(prev => { const next = new Set(prev), parts = path.split("/"); for (let i = 1; i < parts.length; i++) next.add(parts.slice(0, i).join("/")); return next; }); }, [path]);
 	useEffect(() => {
 		if (path || !state.entries.length || initialDocumentRequest.current === fileRequest.token) return;
-		const initial = state.entries.find(e => /^(readme|index)\.md$/i.test(e.path)) ?? state.entries.find(e => e.kind === "document");
+		const initial = state.entries.find(e => /^(readme|index)\.md$/i.test(e.path)) ?? state.entries.find(e => e.kind === "document" && !wikiRestrictedPath(e.path));
 		if (initial) {
 			initialDocumentRequest.current = fileRequest.token;
 			void openDocument(initial.path); // Keep the URL, temporary chat and file chip on the same document.
@@ -201,12 +194,14 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 			const references = await wikiRequest<WikiDocumentReferences>(cwd, "document-references", { path: target });
 			if (!alive.current || documentSequence !== docSequence.current || sequence !== referenceSequence.current) return;
 			setDoc(current => current?.entry.path === target ? { ...current, ...references } : current);
-			setReferencesReady(true);
-		} catch (e) { if (alive.current && documentSequence === docSequence.current && sequence === referenceSequence.current) setError((e as Error).message); }
+			setReferenceState("ready");
+		} catch {
+			if (alive.current && documentSequence === docSequence.current && sequence === referenceSequence.current) setReferenceState("failed");
+		}
 	}, [cwd]);
 	const load = useCallback(async (target: string, markViewed = false) => {
 		const seq = ++docSequence.current;
-		setLoading(true); setReferencesReady(false); setBacklinkLimit(100); setError("");
+		setLoading(true); setReferenceState("loading"); setBacklinkLimit(100); setError("");
 		try {
 			const content = wikiRequest<WikiDocumentContent>(cwd, "document-content", { path: target });
 			const result = await content;
@@ -236,7 +231,7 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 				// Read the opened file directly: the index and pi history can lag behind writes.
 				const latest = await wikiRequest<WikiDocumentContent>(cwd, "document-content", { path });
 				if (cancelled || !alive.current || sequence !== docSequence.current || docRef.current?.version !== before.version || syncStatus.current.saving) return;
-				if (latest.version === before.version) return;
+				if (latest.version === before.version && latest.editable === before.editable && latest.sourcePath === before.sourcePath) return;
 				if (draftRef.current !== before.text && before.editable) { autosave.noteExternalChange(); return; }
 				const next = { ...latest, backlinks: before.backlinks };
 				docRef.current = next;
@@ -274,19 +269,24 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 		}).catch(() => { cancelNavigation.current?.(); });
 		else proceed();
 	}, [dirty, saving, save, coordinator]);
-	useEffect(() => { guard.current = /\.(md|markdown|ipynb)$/i.test(path) || dirty || saving ? (next, cancel) => {
+	useLayoutEffect(() => { guard.current = /\.(md|markdown|ipynb)$/i.test(path) || dirty || saving ? (next, cancel) => {
 			if (notebookBusy.current && !window.confirm(t("nbLeave"))) { cancel?.(); return; }
 			navigate(next, cancel, true);
 		} : null; return () => { guard.current = null; }; }, [guard, navigate, dirty, saving,path,t]);
 	useEffect(() => () => { cancelNavigation.current?.(); }, []);
 	useEffect(() => { const leave = (e: BeforeUnloadEvent) => { if (dirty) { void save(); e.preventDefault(); e.returnValue = ""; } }; window.addEventListener("beforeunload", leave); return () => window.removeEventListener("beforeunload", leave); }, [dirty, save]);
-	const open = (target: string) => {
+	const [localJump, setLocalJump] = useState<{ token: string; target: WikiLocation }>();
+	const destination = localJump?.token === fileRequest.token ? localJump.target : fileRequest.location;
+	const back = destination?.back;
+	const open = (target: string, location?: WikiLocation) => {
 		if (target === path && notebookBusy.current && !window.confirm(t("nbLeave"))) return;
-		if (target !== path) { void openDocument(target); return; }
+		const jump = location && !location.position ? { ...location, back: rememberWikiPosition(path, scrollRef.current) } : location;
+		if (target !== path) { void openDocument(target, jump); return; }
 		navigate(() => {
 			setPath(target); setSearch(false); setSelectionMenu(null);
 			setExpanded(prev => { const next = new Set(prev), parts = target.split("/"); for (let i = 1; i < parts.length; i++) next.add(parts.slice(0, i).join("/")); return next; });
-			if (target === path) void load(target, true);
+			if (jump) setLocalJump({ token: fileRequest.token, target: jump });
+			else void load(target, true);
 		});
 	};
 
@@ -305,54 +305,53 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 		};
 		window.addEventListener("keydown", key); return () => window.removeEventListener("keydown", key);
 	});
-	useEffect(() => {
-		if (!search || !query.trim()) { setResults([]); setSearching(false); return; }
-		const controller = new AbortController(); setSearching(true); setResults([]); setSearchLimited(false); setCursor(0);
-		const timer = setTimeout(() => {
-			void wikiRequest<{ results: WikiSearchResult[]; limited: boolean }>(cwd, "search", { query }, controller.signal).then(result => { if (!controller.signal.aborted) { setResults(result.results.sort((a, b) => ["document", "code", "pdf", "image", "other"].indexOf(a.kind) - ["document", "code", "pdf", "image", "other"].indexOf(b.kind))); setSearchLimited(result.limited); } }).catch(e => { if (!controller.signal.aborted) setError(e.message); }).finally(() => { if (!controller.signal.aborted) setSearching(false); });
-		}, 250);
-		return () => { clearTimeout(timer); controller.abort(); };
-	}, [cwd, query, search]);
-	useEffect(() => { if (search) document.querySelector(".wiki-search-results button.selected")?.scrollIntoView({ block: "nearest" }); }, [search, cursor]);
-	const restore = async (revision: WikiRevision, undo: boolean, file?: string) => {
-		if (dirty) { setError(t("wikiSaveFirst")); return; }
+	const restore = async (revision: WikiRevision, undo: boolean, file?: string, asCopy = false) => {
+		if (dirty && !revision.deletion) { setError(t("wikiSaveFirst")); return; }
 		setRestoring(true); setError("");
-		try { const result = await wikiRequest<WikiState>(cwd, "restore", { id: revision.id, undo, path: file }); if (alive.current) { setState(result); if (path) await load(path); } }
-		catch (e) { if (alive.current) setError((e as Error).message); }
-		finally { if (alive.current) setRestoring(false); }
+		try {
+			const result = await wikiRequest<WikiState>(cwd, "restore", { id: revision.id, undo, path: file, asCopy });
+			if (!alive.current) return;
+			stateSequence.current++;
+			setState(result);
+			if (revision.deletion) {
+				setDirectories({}); void loadDirectory("");
+				setDeletedName("");
+			} else if (path) await load(path);
+		} catch (e) {
+			if (revision.deletion) throw e;
+			if (alive.current) setError((e as Error).message);
+		} finally { if (alive.current) setRestoring(false); }
 	};
-	const deleteEntry = async () => {
+	const deletingCurrent = !!deleteTarget && (path === deleteTarget.path || (deleteTarget.kind === "directory" && path.startsWith(deleteTarget.path + "/")));
+	const deleteEntry = async (version: string) => {
 		if (!deleteTarget || deleting || busy) return;
 		const target = deleteTarget;
-		const affectsCurrent = path === target.path || (target.kind === "directory" && path.startsWith(`${target.path}/`));
-		setDeleting(true); setDeleteError("");
+		setDeleting(true);
 		try {
-			if (affectsCurrent && (dirty || saving) && !await save()) { setDeleteError(t("wikiDeleteSaveFailed")); return; }
-			await wikiRequest(cwd, "delete-entry", { path: target.path, kind: target.kind, conversationId });
+			await wikiRequest(cwd, "delete-entry", { path: target.path, kind: target.kind, conversationId, version });
 			if (!alive.current) return;
 			setDirectories({});
-			setExpanded(previous => new Set([...previous].filter(item => item !== target.path && !item.startsWith(`${target.path}/`))));
-			setDeleteTarget(null);
+			setExpanded(previous => new Set([...previous].filter(item => item !== target.path && !item.startsWith(target.path + "/"))));
+			setDeleteTarget(null); setDeletedName(target.name);
 			await refresh(true);
 			void loadDirectory("");
-			if (affectsCurrent) {
-				const fallback = entries.find(entry => entry.kind === "document" && entry.path !== target.path && !entry.path.startsWith(`${target.path}/`));
+			if (deletingCurrent) {
+				const fallback = entries.find(entry => entry.kind === "document" && !wikiRestrictedPath(entry.path) && !entry.symlink && entry.path !== target.path && !entry.path.startsWith(target.path + "/"));
 				await openDocument(fallback?.path ?? null);
 			}
-		} catch (error) { if (alive.current) setDeleteError((error as Error).message); }
-		finally { if (alive.current) setDeleting(false); }
+		} finally { if (alive.current) setDeleting(false); }
 	};
 	const ask = async (text: string, target = path) => {
-		if (sending || !text.trim()) return;
+		if (sending || onRetryOpen || wikiRestrictedPath(target) || !text.trim()) return false;
 		const sequence = docSequence.current;
 		const request = { id: randomUuid(), cwd, conversationId, path: target, text };
 		setSending(true);
 		try {
-			if (!await save()) return;
-			if (alive.current && sequence === docSequence.current) onReference(request);
+			if (!await save() || !alive.current || sequence !== docSequence.current) return false;
+			onReference(request);
+			return true;
 		} finally { if (alive.current) setSending(false); }
 	};
-	const attachResult = (result: WikiSearchResult) => { void ask(result.snippet, result.path); };
 	const selectText = () => {
 		const selected = window.getSelection();
 		if (!selected || selected.isCollapsed || !article.current?.contains(selected.anchorNode) || !article.current?.contains(selected.focusNode)) { setSelectionMenu(null); return; }
@@ -366,17 +365,28 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 	const followLink = (href: string) => {
 		let reference = href;
 		try { if (href.startsWith("#wiki=")) reference = decodeURIComponent(href.slice(6)); } catch { return; }
-		const target = resolveWikiLink(path, reference, paths) ?? explicitWikiFilePath(path, reference);
-		if (target) open(target); else setError(t("wikiMissingLink", { path: reference }));
+		const anchor = wikiAnchor(reference);
+		if (reference.startsWith("#") && anchor) { open(path, anchor); return; }
+		const choices = wikiLinkCandidates(path, reference, linkIndex);
+		if (choices.length > 1) { setMatches({ paths: choices, anchor }); return; }
+		const target = choices[0] ?? explicitWikiFilePath(path, reference);
+		if (target) open(target, anchor); else setError(t("wikiMissingLink", { path: reference }));
 	};
-	const properties = useMemo(() => notebookPath(path) ? [] : wikiProperties(draft).rows, [draft,path]);
-	const metadata = useMemo(() => wikiMetadata(notebookPath(path) ? "" : draft), [draft,path]);
+	const prose = doc?.entry.kind === "document" && !notebookPath(path);
+	const readingText = useReadingText(path, prose ? draft : "", doc?.text ?? "", dirty);
+	const properties = useMemo(() => readingText ? wikiProperties(readingText).rows : [], [readingText]);
+	const metadata = useMemo(() => wikiMetadata(readingText), [readingText]);
 	const modified = new Date(doc?.entry.modified ?? 0), today = new Date(now);
 	const updatedLabel = modified.toDateString() === today.toDateString()
 		? t("wikiUpdatedToday", { time: modified.toLocaleTimeString(locale === "zh" ? "zh-CN" : "en-US", { hour: "2-digit", minute: "2-digit", hour12: false }) })
 		: t("wikiUpdatedDate", { date: modified.toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { month: "long", day: "numeric", ...(modified.getFullYear() !== today.getFullYear() ? { year: "numeric" as const } : {}) }) });
 	const backlinkCount = new Set(doc?.backlinks.map(link => link.path)).size;
 
+	const mentions = doc?.backlinks.length ?? 0;
+	const citationSummary = [
+		backlinkCount === 1 ? t("wikiCitationDocumentOne") : t("wikiCitationDocuments", { count: backlinkCount }),
+		mentions === 1 ? t("wikiCitationMentionOne") : t("wikiCitationMentions", { count: mentions }),
+	].join(" · ");
 	const errorBanner = error && <div className="wiki-error" role="alert"><span>{error}</span><button onClick={() => setError("")} aria-label={t("close")}><FiX /></button>{doc && <button onClick={() => navigate(() => void load(path))}>{t("wikiReload")}</button>}</div>;
 	const visibleRevisions = state.revisions.filter(revision => drawer === "recent" || revision.id === drawer);
 	useLayoutEffect(() => {
@@ -390,107 +400,143 @@ export function WikiWorkbench({ coordinator, cwd, conversationId, streaming, act
 		element.addEventListener("scroll", remember);
 		return () => { element.removeEventListener("scroll", remember); };
 	}, [cwd, path, loading, doc?.entry.path]);
-	const saveStatus = doc?.editable && <button className={`wiki-save-status ${autosave.failure ? "failed" : saving || dirty ? "saving" : "saved"}`} onClick={() => void save()} title={autosave.failure || undefined} disabled={!autosave.failure || autosave.conflict} aria-live="polite"><i />{t(autosave.failure ? "wikiSaveFailedRetry" : saving || dirty ? "wikiSaving" : "wikiSaved")}</button>;
+	useWikiLocation(scrollRef, doc, destination,
+		!loading && doc?.entry.path === fileRequest.path && path === fileRequest.path && (!destination?.position || referenceState !== "loading"),
+		() => setError(t("wikiLocationMiss")));
+	const saveLabel = t(autosave.failure ? "wikiSaveFailedRetry" : saving || dirty ? "wikiSaving" : "wikiSaved");
+	const saveStatus = !onRetryOpen && doc?.editable && (autosave.conflict
+		? <span className="wiki-save-status failed" role="status"><i />{t("wikiExternalChanged")}</span>
+		: <button className={`wiki-save-status ${autosave.failure ? "failed" : saving || dirty ? "saving" : "saved"}`} onClick={() => void save()}
+			aria-label={saveLabel} title={saveLabel} disabled={!autosave.failure || saving || busy} aria-live="polite">
+			<i />{saveLabel}{autosave.failure && <small aria-hidden="true">{t("retry")}</small>}
+		</button>);
+	const sidebar = <WikiSidebar cwd={cwd} conversationId={conversationId} active={active} path={path} request={fileRequest.token}
+		entries={entries} directories={directories} limited={state.limited} changed={changedPaths} expanded={expanded} setExpanded={setExpanded}
+		showHidden={showHidden} setShowHidden={setShowHidden} loadDirectory={loadDirectory} onRefresh={() => void refresh(true)}
+		onSearch={() => { closeFiles(); setSearch(true); }} onOpen={target => { closeFiles(); open(target); }}
+		onDelete={entry => { closeFiles(); setDeleteTarget({ path: entry.path, name: entry.name, kind: entry.kind === "directory" ? "directory" : "file" }); }}
+		onOpenFolder={() => { closeFiles(); onOpenFolder(); }} folderBusy={folderBusy} busy={busy || deleting || !connected}
+		width={sidebarWidth} resize={resizeSidebar} onClose={filesInline ? undefined : closeFiles} />;
 	const toolbar = <>
-		<div className="wiki-breadcrumb" title={`${cwd}/${path}`}><span className="wiki-path-parent">{path.includes("/") && <><span className="wiki-path-segment">{path.split("/").slice(0, -2).map(part => `${part} / `).join("")}</span><span className="wiki-path-tail">{path.split("/").at(-2)} / </span></>}</span><b>{path.split("/").at(-1) || t("wikiMode")}</b>{saveStatus}</div>
+		{!filesInline && <button className="wiki-open-files" aria-label={t("wikiOpenFiles")} title={t("wikiOpenFiles")} aria-expanded={filesOpen} aria-haspopup="dialog" onClick={openFiles}><FiSidebar /></button>}
+		<div className="wiki-breadcrumb" title={`${cwd}/${path}`}>{back && <button className="wiki-jump-back" title={t("wikiGoBack")} aria-label={t("wikiGoBack")} onClick={() => open(back.path, { position: back })}><FiArrowLeft /></button>}<span className="wiki-path-parent">{path.includes("/") && <><span className="wiki-path-segment">{path.split("/").slice(0, -2).map(part => `${part} / `).join("")}</span><span className="wiki-path-tail">{path.split("/").at(-2)} / </span></>}</span><b>{path.split("/").at(-1) || t("wikiMode")}</b>{saveStatus}</div>
 		<div className="wiki-toolbar-actions">
-			<button aria-label={t("wikiSearchAll")} title={t("wikiSearchAll")} onClick={() => setSearch(true)}><FiSearch /><span>{t("wikiSearchAll")}</span></button>
-			<button aria-label={t("wikiRecent")} title={t("wikiRecent")} onClick={() => { setFocused(false); setDrawer(drawer === "recent" ? null : "recent"); }} className={drawer === "recent" ? "active" : ""}><FiClock /><span>{t("wikiRecent")}</span></button>
+			{!filesInline && <button className="wiki-header-search" aria-label={t("wikiSearchAll")} title={t("wikiSearchAll")} onClick={() => { resumeReading(); setSearch(true); }}><FiSearch /><span>{t("wikiSearchAll")}</span></button>}
+			<button aria-label={t("wikiRecent")} title={t("wikiRecent")} onClick={() => { resumeReading(); setFocused(false); setDrawer(drawer === "recent" ? null : "recent"); }} className={drawer === "recent" ? "active" : ""}><FiClock /><span>{t("wikiRecent")}</span></button>
 		</div>
 	</>;
-	return <section className={`wiki-workbench ${focused ? "is-focused" : ""} ${drawer ? "with-drawer" : ""} `} aria-label={t("wikiMode")} style={{ "--wiki-sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
+	return <section role="main" {...(covered && !nav ? { inert: "" } as Record<string, string> : {})} ref={setWorkbench} className={`wiki-workbench ${focused ? "is-focused" : ""} ${drawer ? "with-drawer" : ""} `} aria-label={t("wikiMode")} style={{ "--wiki-sidebar-width": `${sidebarWidth}px` } as CSSProperties}>
 		{active && host && createPortal(toolbar, host)}
 
-		<aside className="wiki-sidebar open">
-			<WikiResizeHandle side="sidebar" width={sidebarWidth} onResize={resizeSidebar} />
-			<button className="file-search-trigger" aria-label={t(isKnowledgeLibraryWindow ? "knowledgeChangeFolder" : "wikiOpenFolder")} title={`${t(isKnowledgeLibraryWindow ? "knowledgeChangeFolder" : "wikiOpenFolder")} · ${cwd}`} disabled={folderBusy} onClick={onOpenFolder}><FiFolder /><span>{t(isKnowledgeLibraryWindow ? "knowledgeChangeFolder" : "wikiOpenFolder")}</span></button>
-			<button className="wiki-search-trigger file-search-trigger" onClick={() => setSearch(true)}><FiSearch /><span>{t("fileTreeSearch")}</span><kbd>{navigator.platform.includes("Mac") ? "⌘ P" : "Ctrl P"}</kbd></button>
-			<div className="wiki-tree-label">
-				<span>{t("wikiFiles")}</span>
-				<div className="wiki-tree-actions">
-					<WikiCreateMenu disabled={writingBlocked || !connected || state.running} onChoose={kind => beginCreate(kind, "")} />
-					<button aria-label={t("wikiRefresh")} title={t("wikiRefresh")} onClick={() => void refresh(true)}><FiRefreshCw aria-hidden="true" /></button>
-				</div>
-			</div>
-			<div ref={treeRef} className="wiki-tree" role="tree" aria-label={t("wikiFiles")} onScroll={e => setTreeScroll(e.currentTarget.scrollTop)}>
-				<div style={{ height: rowStart * 32 }} />
-				{treeRows.slice(rowStart, rowEnd).map(entry => entry ? <div key={entry.path} role="treeitem" aria-selected={entry.path === path} aria-expanded={entry.kind === "directory" ? expanded.has(entry.path) : undefined} className={`wiki-tree-row ${entry.path === path ? "selected" : ""}`} style={{ paddingLeft: 6 + (entry.path.split("/").length - 1) * 18 }} title={entry.path}>
-					<button className="wiki-tree-main" title={entry.path} onClick={() => entry.kind === "directory" ? setExpanded(prev => { const next = new Set(prev); if (next.has(entry.path)) next.delete(entry.path); else { next.add(entry.path); void loadDirectory(entry.path); } return next; }) : open(entry.path)}>
-						<span className="tree-caret">{entry.kind === "directory" && (expanded.has(entry.path) ? <FiChevronDown /> : <FiChevronRight />)}</span>
-						{entry.kind === "directory" ? <FiFolder className="tree-entry-icon tree-icon-folder" aria-hidden="true" /> : notebookPath(entry.path) ? <LuNotebookText className="tree-entry-icon tree-icon-notebook" aria-hidden="true" /> : <FiFile className={`tree-entry-icon tree-icon-${entry.kind === "document" || entry.kind === "pdf" ? "document" : entry.kind === "code" ? "code" : entry.kind === "image" ? "media" : "default"}`} aria-hidden="true" />}<span className="file-name-text">{entry.name}</span>
-					</button>
-					{changedPaths.has(entry.path) && <i className="wiki-unread" aria-label={t("wikiUnread")} />}
-					{entry.kind === "directory" && <WikiCreateMenu folderName={entry.name} disabled={writingBlocked || !connected || state.running} onChoose={kind => beginCreate(kind, entry.path)} />}
-					<button className="wiki-delete-entry" title={t(entry.kind === "directory" ? "wikiDeleteFolder" : "wikiDeleteFile")} aria-label={`${t(entry.kind === "directory" ? "wikiDeleteFolder" : "wikiDeleteFile")} · ${entry.name}`} disabled={busy || deleting} onClick={() => { setDeleteError(""); setDeleteTarget({ path: entry.path, name: entry.name, kind: entry.kind === "directory" ? "directory" : "file" }); }}><FiTrash2 /></button>
-				</div> : creating ? <div key={`create:${creating.parent}:${creating.kind}`} ref={createRowRef} role="treeitem" className="wiki-tree-row wiki-tree-create-row" style={{ paddingLeft: 6 + (creating.parent ? creating.parent.split("/").length : 0) * 18 }}><CreateFileForm inline cwd={cwd} conversationId={conversationId} kind={creating.kind} parentPath={creating.parent} disabled={writingBlocked || !connected || state.running} onCancel={() => setCreating(null)} onCreated={target => { const { kind, parent } = creating; setCreating(null); void refresh(true); if (kind === "directory") setExpanded(prev => new Set([...prev, parent, target].filter(Boolean))); else open(target); }} /></div> : null)}<div style={{ height: Math.max(0, treeRows.length - rowEnd) * 32 }} />
-				{Object.values(directories).filter(d => d.nextOffset !== undefined && (state.limited || entries.some(e => e.symlink && d.path.startsWith(e.path))) && (!d.path || expanded.has(d.path))).map(d => <button className="wiki-load-more" key={d.path} onClick={() => void loadDirectory(d.path, d.nextOffset)}>{t("wikiLoadMore")} · {d.path || "/"}</button>)}
-				{!treeRows.length && <p className="wiki-muted">{t("wikiNoFiles")}</p>}
-			</div>
-		</aside>
-		{deleteTarget && <div className="wiki-modal-backdrop"><section ref={deleteDialogRef} className="wiki-confirm wiki-entry-delete-dialog" role="dialog" aria-modal="true" aria-label={t(deleteTarget.kind === "directory" ? "wikiDeleteFolder" : "wikiDeleteFile")} onKeyDown={event => { if (event.key === "Escape" && !deleting) { event.stopPropagation(); setDeleteTarget(null); } }}>
-			<h2>{t(deleteTarget.kind === "directory" ? "wikiDeleteFolder" : "wikiDeleteFile")}</h2>
-			<p>{t(deleteTarget.kind === "directory" ? "wikiDeleteFolderHint" : "wikiDeleteFileHint", { name: deleteTarget.name })}</p>
-			<code className="wiki-delete-path">{deleteTarget.path}</code>
-			{deleteError && <p className="wiki-delete-error" role="alert">{deleteError}</p>}
-			<div><button type="button" disabled={deleting} onClick={() => setDeleteTarget(null)}>{t("cancel")}</button><button type="button" disabled={deleting} onClick={() => void deleteEntry()}>{deleting ? t("wikiDeleting") : t("delete")}</button></div>
-		</section></div>}
+		{filesInline ? sidebar : filesOpen && <WikiDialog label={t("wikiFiles")} className="wiki-panel-drawer wiki-files-drawer" onClose={closeFiles}>{sidebar}</WikiDialog>}
+		{deleteTarget && <WikiDeleteDialog cwd={cwd} conversationId={conversationId} target={deleteTarget}
+			busy={deleting} onPrepare={deletingCurrent ? save : undefined} onDelete={deleteEntry} onClose={() => setDeleteTarget(null)} />}
 		<div className="wiki-main">
-			{!notebookPath(path) && <div className="wiki-document-toolbar">
+			<div className="wiki-document-toolbar">
 				<div className="wiki-editor-toolbar-slot" ref={setEditorToolbarHost} />
-				{/* 源码切换已移除：Markdown 始终是富文本编辑，代码文件始终只读，没有可切换的状态。 */}
+				{!loading && doc?.text !== undefined && zoom.controls}
+			</div>
+			{restricted && <div className="wiki-readonly" role="status"><span>{t("wikiRestrictedPreview")}</span></div>}
+			{onRetryOpen && !restricted && <div className="wiki-recovery" role="alert">
+				<span>{t("wikiOpenSessionError")}</span>
+				<button disabled={folderBusy} onClick={onRetryOpen}>{t("wikiOpenRetry")}</button>
+				<button disabled={folderBusy} onClick={onOpenFolder}>{t("wikiPickAnother")}</button>
+			</div>}
+			{deletedName && <div role="status" className="wiki-recovery wiki-deleted-notice">
+				<span>{t("wikiDeleteSuccess", { name: deletedName })}</span>
+				<button onClick={() => setDeletedName("")} aria-label={t("close")}><FiX /></button>
 			</div>}
 			{errorBanner}
-			{autosave.conflict && <div className="wiki-conflict" role="alert"><span>{t("wikiExternalChanged")}</span><button disabled={editorBusy} onClick={() => void load(path)}>{t("wikiReload")}</button><button disabled={editorBusy || saving} onClick={() => void autosave.keepMine()}>{t("wikiKeepMine")}</button></div>}
+			{!loading && doc?.readOnlyReason && <div className="wiki-readonly" role="status">
+				{doc.readOnlyReason === "symlink" ? <span>{t("wikiReadOnlyLink", { path: doc.sourcePath ?? path })}</span> : <>
+					<span>{t(doc.readOnlyReason === "manifest" ? "wikiReadOnlyManifest" : "wikiReadOnlyEvidence")}</span>
+					<button onClick={onOpenFolder} disabled={folderBusy}>{t("wikiNewLibrary")}</button>
+				</>}
+			</div>}
+			{autosave.conflict && doc?.entry.path === path && <WikiConflict key={path} cwd={cwd} path={path} draft={draft} busy={busy || saving}
+				onKeep={autosave.keepMine}
+				onReload={latest => {
+					if (docRef.current?.entry.path !== latest.entry.path || draftRef.current !== draft) return;
+					setDoc({ ...latest, backlinks: doc.backlinks });
+					setDraft(latest.text ?? "");
+					void loadReferences(path, docSequence.current);
+				}} />}
 
 			<div className="wiki-scroll" ref={scrollRef} onScroll={() => setSelectionMenu(null)}>
-				<div className="wiki-reading-layout">
-				{loading ? <div className="wiki-empty wiki-loading"><LoadingIndicator /></div> : doc && notebookPath(path) ? <NotebookEditor key={cwd+":"+path+":"+conversationId} cwd={cwd} path={path} conversationId={conversationId} value={draft} onChange={setDraft} onSelect={i => {selectedCell.current=i;}} disabled={editorBusy || !doc.editable} busyRef={notebookBusy} selectedOnly={selectedOnly} /> : doc ? <DocumentReading
+				<div className="wiki-reading-layout" style={doc?.text !== undefined ? zoom.style : undefined}>
+				{loading ? <div className="wiki-empty wiki-loading"><LoadingIndicator /></div> : doc && notebookPath(path) ? <NotebookEditor key={cwd+":"+path+":"+conversationId} cwd={cwd} path={path} conversationId={conversationId} value={draft} onChange={setDraft} onSelect={i => {selectedCell.current=i;}} disabled={editingLocked || !doc.editable} busyRef={notebookBusy} selectedOnly={selectedOnly} /> : doc ? <DocumentReading
 						articleRef={article}
-						title={metadata.title || doc.entry.name.replace(/\.(md|txt)$/i, "")}
+						title={metadata.title || doc.entry.name.replace(/\.(md|markdown|txt)$/i, "")}
+						titleAction={doc.entry.kind === "document" && doc.editable && !onRetryOpen && !restricted && <WikiTitleEditor key={path}
+							name={doc.entry.name} draft={draft} disabled={editingLocked || autosave.conflict} onChange={setDraft} />}
 						chips={[
 							{ icon: "calendar", label: updatedLabel },
-							...(doc.text !== undefined ? [{ icon: "clock" as const, label: t("wikiReadingTime", { minutes: metadata.minutes }) }] : []),
+							...(prose && doc.text !== undefined ? [{ icon: "clock" as const, label: t("wikiReadingTime", { minutes: metadata.minutes }) }] : []),
 							...metadata.tags.map(tag => ({ icon: "tag" as const, label: `#${tag}` })),
-							...(!referencesReady || backlinkCount > 0 ? [{ icon: "citations" as const, label: referencesReady ? t("wikiCitations", { count: backlinkCount }) : t("wikiReferencesLoading"), onClick: () => article.current?.querySelector(".wiki-backlinks")?.scrollIntoView({ behavior: "smooth" }) }] : []),
+							...(!referencesReady || backlinkCount > 0 ? [{
+								icon: "citations" as const,
+								label: referencesReady ? citationSummary : t(referenceState === "failed" ? "wikiRetryReferences" : "wikiReferencesLoading"),
+								onClick: referenceState === "failed" ? () => {
+									setReferenceState("loading");
+									void loadReferences(path, docSequence.current);
+								} : referencesReady ? () => article.current?.querySelector(".wiki-backlinks")?.scrollIntoView({ behavior: "auto" }) : undefined,
+							}] : []),
 						]}
 						properties={doc.entry.kind === "document" && properties.length > 0 ? <details key={`${cwd}:${path}`} className="wiki-properties"><summary>{t("wikiProperties")}</summary><dl>{properties.map((property, index) => <div key={index}><dt>{property.key}</dt><dd><ReactMarkdown>{property.value}</ReactMarkdown></dd></div>)}</dl></details> : null}
 						/* Code files use the source editor with the document's write permissions. */
 						source={doc.text !== undefined && doc.entry.kind === "code"}
-						sourceLabel={doc.entry.kind === "code" && !doc.editable ? t("wikiCodeReadOnly") : ""}
-						sourceEditor={<CodeFileEditor value={draft} name={path} readOnly={editorBusy || !doc.editable} wrap={false} onChange={setDraft} />}
+						sourceLabel={doc.entry.kind === "code" && !doc.editable && !doc.readOnlyReason ? t("wikiCodeReadOnly") : ""}
+						sourceEditor={<CodeFileEditor value={draft} name={path} readOnly={editingLocked || !doc.editable} wrap={false} onChange={setDraft} />}
 						editor={doc.text === undefined
-							? <WikiMediaPreview cwd={cwd} entry={doc.entry} onError={setError} />
-							: <div className="wiki-prose md"><RichMarkdownEditor kernel={/\.(md|markdown)$/i.test(path) ? { conversationId, busyRef: notebookBusy } : undefined} key={`${cwd}:${path}:${conversationId}`} file={{ cwd, path }} value={draft} readOnly={editorBusy || !doc.editable} onChange={setDraft} documentHost={{ toolbar: editorToolbarHost ? { host: editorToolbarHost, variant: "wiki" } : undefined, width: { focused, onToggle: () => { setFocused(!focused); setDrawer(null); } }, links: { paths, open: followLink }, ask: text => { void ask(text); }, resolveCode: value => resolveWikiLink(path, value, paths), added: NO_ADDED_LINES }} /></div>}
-						backlinks={doc.backlinks.slice(0, backlinkLimit)}
+							? <WikiMediaPreview cwd={cwd} page={destination?.page} entry={doc.entry} onError={setError} />
+							: <div className="wiki-prose md"><RichMarkdownEditor kernel={/\.(md|markdown)$/i.test(path) ? { conversationId, busyRef: notebookBusy } : undefined} key={`${cwd}:${path}:${conversationId}`} file={{ cwd, path }} value={draft} readOnly={editingLocked || !doc.editable} onChange={setDraft} documentHost={{ toolbar: editorToolbarHost ? { host: editorToolbarHost, variant: "wiki" } : undefined, width: { focused, onToggle: () => { setFocused(!focused); setDrawer(null); } }, links: { paths, open: followLink }, ask: onRetryOpen ? undefined : text => { void ask(text); }, resolveCode: value => resolveWikiLink(path, value, linkIndex), added: NO_ADDED_LINES }} /></div>}
+						backlinksSummary={citationSummary}
+						backlinks={referenceState === "failed" ? undefined : doc.backlinks.slice(0, backlinkLimit).map(link => ({ ...link,
+							onOpen: () => open(link.path, { line: link.line, snippet: link.snippet }),
+						}))}
 						backlinksReady={referencesReady}
 						onShowMoreBacklinks={doc.backlinks.length > backlinkLimit ? () => setBacklinkLimit(n => n + 100) : undefined}
 						onMouseUp={doc.entry.kind === "code" ? selectText : peekImage}
 						onKeyUp={doc.entry.kind === "code" ? selectText : undefined}
 					/>
-				: <div className="wiki-empty"><FiBookOpen /><h1>{t("wikiWelcome")}</h1><p>{t("wikiWelcomeHint")}</p><button onClick={() => setSearch(true)}>{t("wikiSearchAll")}</button></div>}
-					{readingOutline}
+				: path ? <div className="wiki-empty"><FiBookOpen /><h1>{t("wikiLoadFailure")}</h1>
+					<p>{path}</p><button disabled={navigating || !connected} onClick={() => void load(path, true)}>{t("wikiLoadRetry")}</button></div>
+				: <div className="wiki-empty"><FiBookOpen /><h1>{t("wikiWelcome")}</h1><p>{t("wikiWelcomeHint")}</p>
+					{!filesInline && <button onClick={openFiles}>{t("wikiBrowseCreate")}</button>}
+				</div>}
+					{outline}
 				</div>
 			</div>
 			{active && state.index && (statusHost ? createPortal(<WikiIndexIndicator status={state.index} />, statusHost) : <footer className="wiki-statusbar"><WikiIndexIndicator status={state.index} /></footer>)}
 		</div>
 		{drawer && <aside className="wiki-changes" aria-label={t(drawer === "recent" ? "wikiRecent" : "wikiRelatedChanges")}>
 			<header><div><h2>{t(drawer === "recent" ? "wikiRecent" : "wikiRelatedChanges")}</h2><span>{cwd.split(/[\\/]/).at(-1)} · {t("wikiChangeCount", { count: visibleRevisions.length })}</span></div><button aria-label={t("close")} onClick={() => setDrawer(null)}><FiX /></button></header>
-			<div className="wiki-changes-scroll">{visibleRevisions.map((revision, index, list) => <section key={revision.id} className="wiki-revision">
+			<div className="wiki-changes-scroll"><p className="wiki-history-scope">{t("wikiHistoryScope")}</p>{visibleRevisions.map((revision, index, list) => <section key={revision.id} className="wiki-revision">
 				{(index === 0 || new Date(list[index - 1].at).toDateString() !== new Date(revision.at).toDateString()) && <time>{new Date(revision.at).toLocaleDateString(locale === "zh" ? "zh-CN" : "en-US", { year: "numeric", month: "long", day: "numeric" })}</time>}
-				<div className="wiki-revision-card"><div className="wiki-revision-title"><span className={`wiki-avatar ${revision.author}`}>{revision.author !== "user" ? <img src="/icon/1a-mark.svg" alt={revision.author} /> : t("wikiMe")}</span><div><strong>{revision.changes.length === 1 && revision.title.split("\n")[0] === revision.changes[0].path ? t("wikiSavedChange") : revision.title.split("\n")[0]}</strong><small>{new Date(revision.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {t("wikiFileCount", { count: revision.changes.length })}</small></div></div>
+				{revision.deletion ? <WikiDeletionRecord deletion={revision.deletion} at={revision.at} disabled={busy}
+					onRestore={copy => restore(revision, true, undefined, copy)} />
+				: <div className="wiki-revision-card"><div className="wiki-revision-title"><span className={`wiki-avatar ${revision.author}`}>{revision.author !== "user" ? <img src="/icon/1a-mark.svg" alt={revision.author} /> : t("wikiMe")}</span><div><strong>{revision.changes.length === 1 && revision.title.split("\n")[0] === revision.changes[0].path ? t("wikiSavedChange") : revision.title.split("\n")[0]}</strong><small>{new Date(revision.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} · {t("wikiFileCount", { count: revision.changes.length })}</small></div></div>
 					{revision.changes.length > 1 && <div className="wiki-revision-actions"><button disabled={busy || revision.changes.every(c => c.undone)} onClick={() => void restore(revision, true)}><FiCornerUpLeft />{t("wikiUndoAll")}</button><button disabled={busy || revision.changes.every(c => !c.undone)} onClick={() => void restore(revision, false)}><FiCornerUpRight />{t("wikiRedoAll")}</button></div>}
-					{revision.changes.map(summary => { const change = { ...summary, ...(fullChanges[`${revision.id}:${summary.path}`] ?? {}), undone: summary.undone }; return <div className={`wiki-file-change ${change.undone ? "undone" : ""}`} key={change.path}><div className="wiki-file-change-head"><button className="wiki-change-file" title={change.path} onClick={() => open(change.path)}><FiFile /><span>{change.path}</span></button><button className="wiki-change-restore" disabled={busy} onClick={() => void restore(revision, !change.undone, change.path)}>{change.undone ? <FiCornerUpRight /> : <FiCornerUpLeft />}{t(change.undone ? "wikiRedo" : "wikiUndo")}</button></div><div className="wiki-file-change-meta"><span><em>+{change.additions}</em><b>−{change.deletions}</b></span>{change.undone && <span className="wiki-change-undone">{t("wikiUndone")}</span>}</div><details onToggle={e => { if (e.currentTarget.open && change.truncated) void wikiRequest<WikiChange>(cwd, "change", { id: revision.id, path: change.path }).then(result => { if (alive.current) setFullChanges(previous => ({ ...previous, [`${revision.id}:${change.path}`]: result })); }).catch(e => setError(e.message)); }}><summary>{t("wikiViewDiff")}</summary>{change.binary ? <p>{t("wikiBinaryChange")}</p> : <div className="wiki-diff-versions"><div><span className="wiki-diff-label before">{t("wikiBefore")}</span><pre className="wiki-diff-before">{change.before ?? t("wikiNewFile")}</pre></div><div><span className="wiki-diff-label after">{t("wikiAfter")}</span><pre className="wiki-diff-after">{change.after ?? t("wikiDeletedFile")}</pre></div></div>}</details></div>; })}
+					{revision.changes.map(summary => { const change = { ...summary, ...(fullChanges[`${revision.id}:${summary.path}`] ?? {}), undone: summary.undone }; return <div className={`wiki-file-change ${change.undone ? "undone" : ""}`} key={change.path}><div className="wiki-file-change-head"><button className="wiki-change-file" title={change.path} onClick={() => open(change.path)}><FiFile /><span>{change.path}</span></button><button className="wiki-change-restore" disabled={busy} onClick={() => void restore(revision, !change.undone, change.path)}>{change.undone ? <FiCornerUpRight /> : <FiCornerUpLeft />}{t(change.undone ? "wikiRedo" : "wikiUndo")}</button></div><div className="wiki-file-change-meta"><span>{change.approximate && t("wikiApproximate")}<em>+{change.additions}</em><b>−{change.deletions}</b></span>{change.undone && <span className="wiki-change-undone">{t("wikiUndone")}</span>}</div><details onToggle={e => { if (e.currentTarget.open && change.truncated) void wikiRequest<WikiChange>(cwd, "change", { id: revision.id, path: change.path }).then(result => { if (alive.current) setFullChanges(previous => ({ ...previous, [`${revision.id}:${change.path}`]: result })); }).catch(e => setError(e.message)); }}><summary>{t("wikiViewDiff")}</summary>{change.binary ? <p>{t("wikiBinaryChange")}</p> : <div className="wiki-diff-versions"><div><span className="wiki-diff-label before">{t("wikiBefore")}</span><pre className="wiki-diff-before">{change.before ?? t("wikiNewFile")}</pre></div><div><span className="wiki-diff-label after">{t("wikiAfter")}</span><pre className="wiki-diff-after">{change.after ?? t("wikiDeletedFile")}</pre></div></div>}</details></div>; })}
 					{revision.skipped.length > 0 && <p className="wiki-skipped">{t("wikiUntracked")}: {revision.skipped.join(", ")}</p>}
-				</div></section>)}{!visibleRevisions.length && <p className="wiki-muted">{t("wikiNoChanges")}</p>}</div>
+				</div>}</section>)}{!visibleRevisions.length && <p className="wiki-muted">{t("wikiNoChanges")}</p>}</div>
 		</aside>}
-		{selectionMenu && createPortal(<div className="wiki-selection-menu" style={{ left: selectionMenu.x, top: selectionMenu.y }} onMouseDown={e => e.preventDefault()}><button onClick={() => { void ask(selectionMenu.text); setSelectionMenu(null); }}>{t("wikiAskPi")}</button></div>, document.querySelector(".wiki-document-dialog") ?? document.body)}
-		{search && <div className="wiki-modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setSearch(false); }}><section ref={searchDialogRef} className="wiki-search-modal" role="dialog" aria-modal="true" aria-label={t("wikiSearchAll")}><div><FiSearch /><input autoFocus aria-label={t("wikiSearchAll")} placeholder={t("wikiSearchHint")} value={query} onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); setCursor(i => Math.max(0, Math.min(results.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))); } if (e.key === "Enter" && results[cursor]) { e.preventDefault(); if (e.metaKey || e.ctrlKey) attachResult(results[cursor]); else open(results[cursor].path); } }} /><button aria-label={t("close")} onClick={() => setSearch(false)}><FiX /></button></div><div className="wiki-search-results">{searching && <p><LoadingIndicator compact /></p>}{results.map((result, i) => <div key={`${result.path}:${result.line}:${i}`}>{(i === 0 || results[i - 1].kind !== result.kind) && <h3>{t(result.kind === "document" ? "wikiDocuments" : result.kind === "pdf" ? "wikiPdf" : result.kind === "code" ? "wikiCode" : "wikiFiles")}</h3>}<button className={cursor === i ? "selected" : ""} onMouseEnter={() => setCursor(i)} onClick={e => e.metaKey || e.ctrlKey ? attachResult(result) : open(result.path)}><strong>{result.path}{result.page ? ` · ${t("wikiPage", { page: result.page })}` : ""}</strong><span>{result.snippet}</span></button></div>)}{query && !searching && !results.length && <p>{t("wikiNoResults")}</p>}{searchLimited && <p>{t("wikiSearchLimited")}</p>}</div><footer>{t("wikiSearchKeys")}</footer></section></div>}
-		{nav && <UnsavedChangesDialog dialogRef={navigationDialogRef} saving={saving} busy={busy} onCancel={() => { cancelNavigation.current?.(); setNav(null); }} onDiscard={() => { const next = nav; setDraft(doc?.text ?? ""); setNav(null); next(); }} onSave={() => void (async () => { if (await save()) { const next = nav; setNav(null); next(); } })()} />}
+		{matches && <WikiDialog label={t("wikiChooseTarget")} className="wiki-confirm" onClose={() => setMatches(undefined)}>
+			<h2>{t("wikiChooseTarget")}</h2>
+			<section className="wiki-link-results">{matches.paths.map(target => <button key={target} onClick={() => { setMatches(undefined); open(target, matches.anchor); }}>{target}</button>)}</section>
+			<div><button onClick={() => setMatches(undefined)}>{t("cancel")}</button></div>
+		</WikiDialog>}
+		{!onRetryOpen && selectionMenu && createPortal(<div className="wiki-selection-menu" style={{ left: selectionMenu.x, top: selectionMenu.y }} onMouseDown={e => e.preventDefault()}><button onClick={() => { void ask(selectionMenu.text); setSelectionMenu(null); }}>{t("wikiAskPi")}</button></div>, document.querySelector(".wiki-document-dialog") ?? document.body)}
+		{search && !nav && <WikiSearch cwd={cwd} query={query} setQuery={setQuery} onClose={() => setSearch(false)}
+			busy={busy || sending} onOpen={hit => open(hit.path, hit.nameMatch ? undefined : { line: hit.line, snippet: hit.snippet, page: hit.page, query: query.trim() })}
+			onAsk={onRetryOpen ? undefined : hit => ask(hit.snippet, hit.path)} />}
+		{nav && <UnsavedChangesDialog dialogRef={navigationDialogRef} saving={saving} busy={editorBusy || !ready} onCancel={() => { cancelNavigation.current?.(); setNav(null); }} onDiscard={() => { const next = nav; setDraft(doc?.text ?? ""); setNav(null); next(); }} onSave={() => void (async () => { if (await save()) { const next = nav; setNav(null); next(); } })()} />}
 		{zoomImage && <WikiImageZoom image={zoomImage} onClose={() => setZoomImage(null)} />}
 	</section>;
 }
 
-function WikiMediaPreview({ cwd, entry, onError }: {
+function WikiMediaPreview({ cwd, entry, page, onError }: {
+	page?: number;
 	cwd: string;
 	entry: WikiDocument["entry"];
 	onError: (message: string) => void;
@@ -498,7 +544,7 @@ function WikiMediaPreview({ cwd, entry, onError }: {
 	const t = useT();
 	const { path, name, kind, size } = entry;
 	if (kind === "image") return <img className="wiki-image" src={wikiMedia(cwd, path)} alt={name} />;
-	if (kind === "pdf") return <iframe className="wiki-pdf" src={wikiMedia(cwd, path)} title={name} />;
+	if (kind === "pdf") return <iframe className="wiki-pdf" src={wikiMedia(cwd, path) + (page ? `#page=${page}` : "")} title={name} />;
 	const open = desktopAPI?.openWikiFile;
 	return <div className="wiki-empty">
 		<FiFile /><p>{name} · {Math.ceil(size / 1024)} KB</p>

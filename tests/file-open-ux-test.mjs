@@ -34,6 +34,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
 	await page.goto(`http://localhost:${port}`);
 	page.setDefaultTimeout(12000);
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: "note.txt" }).click();
 	const editor = page.locator(".fp-editor");
 	await editor.waitFor();
@@ -88,6 +89,7 @@ try {
 	await page.locator(".fp-leave").getByRole("button", { name: "放弃修改" }).click();
 	await page.reload();
 
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: "note.txt" }).click();
 	await editor.waitFor();
 	const restoredShare = await page.evaluate(() => {
@@ -99,8 +101,8 @@ try {
 	await page.locator(".fp-back").click();
 	await page.locator(".file-name", { hasText: "code.ts" }).click();
 	await page.locator(".fp-code-editor").waitFor();
-	assert.equal(await page.locator(".fp-embedded").getAttribute("data-code-theme"), "light");
-	assert(await page.locator(".fp-code-editor").evaluate((node) => getComputedStyle(node).backgroundColor) !== "rgb(31, 29, 26)");
+	assert.equal(await page.locator(".fp-embedded").getAttribute("data-code-theme"), "workspace");
+	assert.equal(await page.locator(".fp-code-editor").evaluate((node) => getComputedStyle(node).backgroundColor), "rgb(255, 255, 255)");
 	assert.equal(await page.locator(".fp-code-editor").evaluate((node) => node.classList.contains("no-wrap")), true);
 	await page.locator(".fp-edit-marker.changed").first().waitFor();
 	await page.locator(".fp-edit-marker.added").first().waitFor();
@@ -121,6 +123,7 @@ try {
 	await page.evaluate(() => localStorage.setItem("pi-harness:code-theme", "dark"));
 	await page.locator(".file-name", { hasText: "code.ts" }).click();
 	await page.locator('.code-workspace [data-code-theme="dark"]').waitFor();
+	assert.equal(await page.locator(".fp-code-editor").evaluate((node) => getComputedStyle(node).colorScheme), "dark");
 	console.log("PASS file-open UX: header, references, source, diff markers, code theme, wrap, external change banner");
 } finally {
 	await browser?.close();

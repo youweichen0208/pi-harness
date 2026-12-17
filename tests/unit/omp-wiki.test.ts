@@ -18,6 +18,16 @@ describe("OMP Wiki capabilities", () => {
 		try {
 			await mkdir(cwd); await mkdir(other);
 			await writeFile(join(cwd, "doc.md"), "original"); await writeFile(join(other, "external.md"), "allowed only by grant");
+			if (process.platform !== "win32") {
+				await symlink("doc.md", join(cwd, "alias.md"));
+				const link = "wiki://session/alias.md";
+				const preview = await uri(link);
+				expect(preview.content).toBe("original");
+				expect(await uri(link + "?" + (preview.notes as string[])[0], "overwrite")).toHaveProperty("isError", true);
+				const version = (await service.documentContent(cwd, "doc.md")).version;
+				expect(await request({ type: "host_tool_call", toolName: "wiki_write", toolCallId: "w", arguments: { path: "alias.md", text: "overwrite", version } })).toHaveProperty("isError", true);
+				expect(await readFile(join(cwd, "doc.md"), "utf8")).toBe("original");
+			}
 			const base = "wiki://session/doc.md";
 			const read = await uri(base);
 			expect(read.content).toBe("original");

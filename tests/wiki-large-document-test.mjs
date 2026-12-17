@@ -15,7 +15,7 @@ assert.equal(await portUp(port), false, 'isolated port must be free');
 const base = mkdtempSync(join(tmpdir(), 'wiki-large-')), cwd = join(base, 'work');
 mkdirSync(cwd);
 
-const text = '# Large document\n\n' + Array.from({ length: 200 }, (_, i) => `## Section ${i}\n\n\`\`\`typescript\n${'const value = "data"; // sample\n'.repeat(112)}\`\`\`\n\nSome **formatted** text and [a link](https://example.com).\n\n`).join('');
+const text = '# Large document\n\n' + Array.from({ length: 200 }, (_, i) => `## Section ${i}\n\n\`\`\`typescript\n${'const value = "data"; // sample\n'.repeat(112)}\`\`\`\n\nSome **formatted** text and [a link](https://example.com).\n\n`).join('').replace(/```typescript([\s\S]*?)```/, '~~~typescript$1~~~');
 writeFileSync(join(cwd, 'large.md'), text);
 console.log(JSON.stringify({ bytes: Buffer.byteLength(text), lines: text.split('\n').length }));
 const server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, 'data')) }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -51,13 +51,57 @@ try {
   const last = [...document.querySelectorAll('.wiki-prose pre > code')].at(-1);
   return [...(CSS.highlights.get('rich-code-keyword') ?? [])].some(range => last.contains(range.startContainer) && range.toString() === 'const');
  });
+	// Time the input-to-frame path at the end of the same document without recording real user data.
+	const paragraph = page.locator(".fp-rich-document .rich-block > p").last();
+	await paragraph.scrollIntoViewIfNeeded();
+	await paragraph.evaluate(el => {
+		el.closest("[contenteditable=true]").focus();
+		const range = document.createRange();
+		range.selectNodeContents(el); range.collapse(false);
+		getSelection().removeAllRanges(); getSelection().addRange(range);
+		window.inputFrames = [];
+		document.querySelector(".fp-rich-document").addEventListener("input", () => {
+			const t = performance.now();
+			requestAnimationFrame(() => window.inputFrames.push(performance.now() - t));
+		}, { capture: true });
+		window.longTasks.length = 0;
+	});
+	const sample = "ABCDEFGHIJKL";
+	for (const [index, letter] of [...sample].entries()) {
+		await page.keyboard.insertText(letter);
+		await page.waitForFunction(n => window.inputFrames.length >= n, index + 1);
+	}
+	const input = await page.evaluate(() => ({ frames: window.inputFrames.slice(2).sort((a,b) => a - b), longTasks: window.longTasks.slice() }));
+	const median = (input.frames[4] + input.frames[5]) / 2;
+	console.log(JSON.stringify({ median, ...input }));
+	await cdp.send("Input.imeSetComposition", { text: "zhongwen", selectionStart: 8, selectionEnd: 8 });
+	await cdp.send("Input.imeSetComposition", { text: "中文", selectionStart: 2, selectionEnd: 2 });
+	await cdp.send("Input.insertText", { text: "中文" });
+	assert((await paragraph.innerText()).endsWith(sample + "中文"));
+	await paragraph.evaluate(el => {
+		const data = new DataTransfer();
+		data.setData("text/plain", "粘贴内容");
+		el.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+	});
+	assert((await paragraph.innerText()).endsWith("中文粘贴内容"));
+	await page.evaluate(() => document.execCommand("undo"));
+	assert(!(await paragraph.innerText()).includes("粘贴内容"));
+	await page.evaluate(() => document.execCommand("redo"));
+	assert((await paragraph.innerText()).endsWith(sample + "中文粘贴内容"));
+	await page.keyboard.press("ControlOrMeta+s");
+	await page.locator(".wiki-save-status.saved").waitFor();
+	const afterTyping = readFileSync(join(cwd, "large.md"), "utf8");
+	assert(afterTyping.includes(sample + "中文粘贴内容"), "composition, paste and redo reach disk");
+	assert(afterTyping.startsWith(text.slice(0, text.lastIndexOf("Some **formatted**"))), "typing leaves every earlier source block untouched");
+	assert(median < 200, "input should render within 200 ms at 4x slowdown");
  const marker = 'Large document edit preserved';
  await page.locator('.wiki-prose .fp-rich-document p').last().fill(marker);
  for (let i = 0; i < 100 && !readFileSync(join(cwd, 'large.md'), 'utf8').includes(marker); i++) await wait(100);
  const saved = readFileSync(join(cwd, 'large.md'), 'utf8');
  assert(saved.includes(marker), 'large document autosaves edits');
  assert(saved.startsWith(text.slice(0, text.lastIndexOf('Some **formatted**'))), 'untouched blocks retain exact original Markdown');
- assert.equal(saved.split('```typescript').length - 1, 200);
+ assert.equal(saved.split('~~~typescript').length - 1, 1, 'the untouched first fence retains its original spelling');
+ assert.equal(saved.split('```typescript').length - 1, 199);
  await code.last().evaluate(code => {
   code.closest('[contenteditable=true]').focus();
   const range = document.createRange(); range.selectNodeContents(code); range.collapse(false);

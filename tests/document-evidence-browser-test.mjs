@@ -54,5 +54,5 @@ try {
 finally {
 	await browser?.close();
 	if (server.exitCode === null && server.signalCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; }
-	rmSync(base, { recursive: true, force: true });
+	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

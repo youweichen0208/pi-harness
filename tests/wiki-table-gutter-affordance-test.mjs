@@ -29,6 +29,7 @@ try {
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
 
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.file-name', { hasText: 'note.md' }).click();
 	const dialog = page.locator('.wiki-document-dialog[open]');
 	await dialog.waitFor();

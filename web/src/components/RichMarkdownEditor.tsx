@@ -38,7 +38,8 @@ import { richCodeText } from "../rich-code-text";
 import { createRichCodeHighlighter } from "../rich-code-highlight";
 import { useT } from "../i18n";
 import { LuTableOfContents, LuPanelTop, LuInfo, LuLightbulb, LuTriangleAlert, LuChevronsUpDown, LuListOrdered } from "react-icons/lu";
-import { mountRichDocument, prepareRichDocument, readRichDocument, renderToc, richBlockBaseline } from "../rich-markdown";
+import { mountRichDocument, prepareRichDocument, readRichDocument, renderToc, richBlockBaseline, trackRichBlocks } from "../rich-markdown";
+import { wikiLinkTarget } from "../wiki-document";
 import type { RichDocument, RichLabels } from "../rich-markdown";
 
 function jupyterGroup(code?: HTMLElement) {
@@ -424,13 +425,19 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 			if (inTableMenu.current) return;
 			const selection = window.getSelection();
 			const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+			if (!range || !root.current?.contains(range.commonAncestorContainer)) {
+				root.current?.querySelectorAll("[data-table-selected],[data-code-selected]").forEach(el => {
+					el.removeAttribute("data-table-selected"); el.removeAttribute("data-code-selected");
+				});
+				return;
+			}
 			root.current?.querySelectorAll<HTMLTableElement>("table").forEach(table => {
 				const contents = document.createRange();
 				contents.selectNodeContents(table);
 				const selected = !!range && range.compareBoundaryPoints(Range.START_TO_START, contents) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, contents) >= 0;
 				table.toggleAttribute("data-table-selected", selected);
 			});
-		root.current?.querySelectorAll<HTMLElement>("pre > code").forEach(code => {
+			root.current?.querySelectorAll<HTMLElement>("pre > code").forEach(code => {
 				const contents = document.createRange(); contents.selectNodeContents(code);
 				const selected = !!range && !!code.textContent && range.compareBoundaryPoints(Range.START_TO_START, contents) <= 0 && range.compareBoundaryPoints(Range.END_TO_END, contents) >= 0;
 				code.parentElement?.toggleAttribute("data-code-selected", selected);
@@ -450,6 +457,11 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 	const slashRange = useRef<Range | null>(null);
 	const closeMenu = () => { slashRange.current = null; setMenu(null); };
 	const emitted = useRef<string | null>(null);
+	const reader = useRef<ReturnType<typeof trackRichBlocks> | null>(null);
+	const tracked = useRef<RichDocument | null>(null);
+	const decorationSource = useRef(value);
+	// Typing in ordinary prose leaves code, math, image and table controls intact.
+	const decorationValue = value === emitted.current ? decorationSource.current : value;
 	const labels: RichLabels = { source: t("richSourceBlock"), toc: t("richToc"), tocEmpty: t("richTocEmpty"), tocRemove: t("richTocRemove") };
 	useLayoutEffect(() => {
 		if (!root.current || value === emitted.current) return;
@@ -478,13 +490,14 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 		}
 		if (!readOnly) ensureTrailingParagraph(root.current);
 		documentState.current = prepared;
+		decorationSource.current = value;
 		emitted.current = value;
 	}, [value, t]);
 	useLayoutEffect(() => {
 		const added = wiki?.added;
-		if (!added || !root.current) return;
+		if (!added?.size || !root.current) return;
 		root.current.querySelectorAll<HTMLElement>("p").forEach(p => p.classList.toggle("wiki-added", [...added].some(line => line.trim() && p.textContent?.includes(line))));
-	}, [wiki?.added, value]);
+	}, [wiki?.added, decorationValue]);
 	useLayoutEffect(() => {
 		root.current?.querySelectorAll<HTMLTableElement>("table").forEach(table => {
 			// Loaded documents, pasted tables and template inserts all need the same
@@ -496,12 +509,12 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 			const empty = [...table.querySelectorAll("td")].every(cell => isGutter(cell) || (!cell.textContent?.trim() && !cell.querySelector("img, video, audio")));
 			table.classList.toggle("rich-table-empty", empty);
 		});
-	}, [value]);
+	}, [decorationValue]);
 	useLayoutEffect(() => {
 		if (readOnly) closeMenu();
 		root.current?.querySelectorAll<HTMLElement>("[data-rich-math]").forEach(element => { element.tabIndex = readOnly ? -1 : 0; element.setAttribute("role", readOnly ? "math" : "button"); element.setAttribute("aria-label", `${t("richMath")}: ${element.dataset.richMath}`); });
 		root.current?.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').forEach((input) => { input.disabled = readOnly; });
-	}, [readOnly, value]);
+	}, [readOnly, decorationValue]);
 	useLayoutEffect(() => {
 		const blocks: KernelBlock[] = [];
 		root.current?.querySelectorAll<HTMLElement>("pre > code").forEach((code) => {
@@ -510,7 +523,7 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 			const detected = code.className.match(/language-([^\s]+)/)?.[1] ?? "";
 			const language = detected === "plaintext" ? "" : detected;
 			const isKernelCell = !!kernel && /^(python|py|python3)$/i.test(language);
-			if (wiki) pre.classList.add("codeblock");
+			if (wiki && !pre.classList.contains("codeblock")) pre.classList.add("codeblock");
 			let chrome = pre.querySelector<HTMLElement>(".fp-code-language");
 			if (!chrome) {
 				chrome = document.createElement("span");
@@ -542,6 +555,17 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 				const text = richCodeText(code), lines = Math.max(1, text.replace(/\n$/, "").split("\n").length);
 				gutter.textContent = Array.from({ length: lines }, (_, index) => String(index + 1)).join("\n");
 				const chrome = pre.querySelector<HTMLElement>(".fp-code-language")!;
+				if (wiki.toolbar?.variant === "wiki" && !isKernelCell) {
+					const languageLabel = !language || language === "text" ? t("wikiPlainCode") : language;
+					if (chrome.dataset.language !== languageLabel) chrome.dataset.language = languageLabel;
+					code.tabIndex = 0;
+					code.onkeydown = event => {
+						if (event.target !== code || code.ownerDocument.activeElement !== code || code.scrollWidth <= code.clientWidth || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+						if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+						event.preventDefault(); event.stopPropagation();
+						code.scrollLeft += event.key === "ArrowRight" ? 60 : -60;
+					};
+				}
 				let fold = chrome.querySelector<HTMLButtonElement>("[data-code-fold]");
 				if (isKernelCell) {
 					fold?.remove();
@@ -640,8 +664,8 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 			}
 			paintCode(code, true);
 		});
-		if (kernel) setKernelBlocks(blocks);
-	}, [value, readOnly, t, wiki?.ask, host?.runCode]);
+		if (kernel) setKernelBlocks(previous => previous.length === blocks.length && previous.every((block, i) => block === blocks[i]) ? previous : blocks);
+	}, [decorationValue, readOnly, t, host?.runCode, wiki?.toolbar?.variant]);
 	useLayoutEffect(() => {
 		root.current?.querySelectorAll<HTMLImageElement>("img").forEach((img) => {
 			const source = img.dataset.richImageSrc ?? img.getAttribute("src") ?? "";
@@ -649,7 +673,7 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 			img.dataset.richImageSrc = source;
 			img.src = host ? host.resolveImage(source) : markdownImageUrl(source, file);
 		});
-	}, [value, file.cwd, file.path]);
+	}, [decorationValue, file.cwd, file.path]);
 	useEffect(() => {
 		if (!wiki || readOnly || didFocus.current || !root.current) return;
 		didFocus.current = true;
@@ -700,8 +724,21 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 			pre.classList.remove('wiki-mermaid', 'wiki-mermaid-source-hidden');
 			pre.querySelector('button[data-mermaid-source]')?.remove();
 		});
-		setDiagrams(next);
-	}, [value, t, wiki]);
+		setDiagrams(previous => !previous.length && !next.length ? previous : next);
+	}, [decorationValue, t, !!wiki]);
+	// Observe only after the initial decoration pass, never during a remount.
+	useLayoutEffect(() => {
+		const prepared = documentState.current;
+		if (tracked.current === prepared) return;
+		reader.current?.disconnect();
+		tracked.current = prepared;
+		reader.current = wiki && root.current && prepared ? trackRichBlocks(root.current, prepared) : null;
+	}, [value, !!wiki]);
+	useLayoutEffect(() => () => {
+		reader.current?.disconnect();
+		reader.current = null;
+		tracked.current = null;
+	}, []);
 	const selectedCell = () => {
 		const node = window.getSelection()?.anchorNode;
 		const element = node instanceof Element ? node : node?.parentElement;
@@ -1009,7 +1046,9 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 			if (paragraph.textContent || paragraph.querySelector("img, table, pre")) paragraph.classList.remove("rich-table-boundary");
 		});
 		ensureTrailingParagraph(root.current);
-		const next = readRichDocument(root.current, documentState.current);
+		const edit = reader.current?.read();
+		const next = edit?.text ?? readRichDocument(root.current, documentState.current);
+		if (!edit || edit.redecorate) decorationSource.current = next;
 		// The generated list follows heading edits without touching the caret.
 		root.current.querySelectorAll<HTMLElement>("[data-rich-toc]").forEach(toc => renderToc(toc, next, labels));
 		emitted.current = next;
@@ -1317,16 +1356,20 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 	};
 	useEffect(() => {
 		if (!menu) return;
-		const scroll = (event: Event) => {
+		const reposition = (event: Event) => {
 			if (event.target instanceof Element && event.target.closest(".fp-slash-menu")) return;
 			const rect = slashRange.current?.getBoundingClientRect();
-			// Typing at the bottom can scroll the caret into view after input.
-			// Keep the Wiki menu attached to that caret instead of closing it.
+			// A mobile viewport resize or a scroll can arrive after the slash
+			// keystroke. Re-anchor to the caret while it is still visible.
 			if (wiki && rect && rect.bottom >= 0 && rect.top <= window.innerHeight) inspectSlash(false);
 			else closeMenu();
 		};
-		window.addEventListener("scroll", scroll, true); window.addEventListener("resize", closeMenu);
-		return () => { window.removeEventListener("scroll", scroll, true); window.removeEventListener("resize", closeMenu); };
+		window.addEventListener("scroll", reposition, true);
+		window.addEventListener("resize", reposition);
+		return () => {
+			window.removeEventListener("scroll", reposition, true);
+			window.removeEventListener("resize", reposition);
+		};
 	}, [!!menu]);
 	useLayoutEffect(() => {
 		if (!menu || !popup.current || !slashRange.current) return;
@@ -1428,7 +1471,7 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 	}
 
 	return <div className="fp-rich-editor" onScrollCapture={(event) => { if (!(event.target as HTMLElement).closest(".fp-slash-menu")) { if (menu) inspectSlash(false); } }}>
-		{wiki?.toolbar?.host && createPortal(<WikiToolbar readOnly={readOnly} focused={!!wiki.width?.focused} onWidth={wiki.width?.onToggle ?? (() => {})} items={items.map(item => ({ id: item.alias, label: item.label === "richHeading" ? `${t("richHeading")} ${"argument" in item ? item.argument.slice(1) : ""}` : itemLabel(item), hint: hints[item.alias] ?? "", help: t(help[item.alias] ?? item.label), icon: item.label === "richHeading" ? <span className="wiki-heading-icon">{`H${"argument" in item ? item.argument.slice(1) : ""}`}</span> : icons[item.label] }))} editor={root.current} commands={commands} painter={!!painter} painterDisabled={samplable === false} onPaint={sticky => format("paint", sticky ? "sticky" : undefined)} />, wiki.toolbar.host)}
+		{wiki?.toolbar?.host && createPortal(<WikiToolbar workspace={wiki.toolbar.variant === "wiki"} readOnly={readOnly} focused={!!wiki.width?.focused} onWidth={wiki.width?.onToggle ?? (() => {})} items={items.map(item => ({ id: item.alias, label: item.label === "richHeading" ? `${t("richHeading")} ${"argument" in item ? item.argument.slice(1) : ""}` : itemLabel(item), hint: hints[item.alias] ?? "", help: t(help[item.alias] ?? item.label), icon: item.label === "richHeading" ? <span className="wiki-heading-icon">{`H${"argument" in item ? item.argument.slice(1) : ""}`}</span> : icons[item.label] }))} editor={root.current} commands={commands} painter={!!painter} painterDisabled={samplable === false} onPaint={sticky => format("paint", sticky ? "sticky" : undefined)} />, wiki.toolbar.host)}
 		{kernel && <MarkdownKernel {...file} {...kernel} blocks={kernelBlocks} disabled={readOnly} onDelete={blocks => deleteCodeBlocks(blocks.map(block => block.code))} />}
 		{diagrams.map(({ host, code }, index) => createPortal(<MermaidDiagram code={code} />, host, String(index)))}
 		{insertPopup && !readOnly && <WikiInsertPopover popup={insertPopup} onClose={() => { setInsertPopup(null); restoreInsert(); }}>
@@ -1470,7 +1513,7 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 				<button type="submit" disabled={!mathInput.source.trim()}>{t("save")}</button>
 			</form>
 		</WikiReadingDialog>}
-		{linkInput !== null && <WikiReadingDialog title={t("wikiAddLink")} onClose={() => setLinkInput(null)}><form className="wiki-link-form" onSubmit={event => { event.preventDefault(); insertLink(linkInput); }}><input aria-label={t("wikiLinkAddress")} placeholder={t("wikiLinkAddress")} value={linkInput} onChange={e => setLinkInput(e.target.value)} /><button type="submit" disabled={!linkInput.trim() || linkInput.startsWith("[[")}>{t("wikiInsertLinkAction")}</button></form>{linkInput.startsWith("[[") && <div className="wiki-link-results">{(wiki?.links?.paths ?? []).filter((path: string) => /\.(md|markdown|mdown)$/i.test(path) && path.toLowerCase().includes(linkInput.slice(2).toLowerCase())) .slice(0, 30).map((path: string) => <button key={path} onClick={() => insertLink(path, true)}>{path}</button>)}</div>}</WikiReadingDialog>}
+		{linkInput !== null && <WikiReadingDialog title={t("wikiAddLink")} onClose={() => setLinkInput(null)}><form className="wiki-link-form" onSubmit={event => { event.preventDefault(); insertLink(linkInput); }}><input aria-label={t("wikiLinkAddress")} placeholder={t("wikiLinkAddress")} value={linkInput} onChange={e => setLinkInput(e.target.value)} /><button type="submit" disabled={!linkInput.trim() || linkInput.startsWith("[[")}>{t("wikiInsertLinkAction")}</button></form>{linkInput.startsWith("[[") && <div className="wiki-link-results">{(wiki?.links?.paths ?? []).filter((path: string) => /\.(md|markdown|mdown)$/i.test(path) && path.toLowerCase().includes(linkInput.slice(2).toLowerCase())) .slice(0, 30).map((path: string) => <button key={path} onClick={() => insertLink(wikiLinkTarget(file.path, path), true)}>{path}</button>)}</div>}</WikiReadingDialog>}
 		{/* The menu is chrome, not content: a press on it must neither move the caret nor
 		 *  count as a click the editor turns into "select" — which a portal inside the
 		 *  dialog fails to prevent by itself. Modelled on Yuque: the counts are fields, so
@@ -1510,7 +1553,7 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 				const index = matches.findIndex(item => item.alias === id), item = matches[index];
 				return item && <button type="button" key={id} onMouseDown={event => event.preventDefault()} onClick={() => insert(index)}>{itemLabel(item)}</button>;
 			})}</div></div>}
-			<div className="fp-slash-options" role="listbox" aria-label={t("richInsertMenu")}>
+			<div className="fp-slash-options" id="fp-slash-options" role="listbox" aria-label={t("richInsertMenu")}>
 			{matches.length ? matches.map((item, index) => <Fragment key={item.alias}>
 				{wiki && !menu.query && [12, 19].includes(index) && <div className="wiki-palette-section" role="presentation">{t(index === 12 ? "richBlocksGroup" : "wikiInsertContentBlocks")}</div>}
 				{!wiki && (index === 0 || isBlock(item) !== isBlock(matches[index - 1])) && <div className="fp-slash-group" role="presentation">{t(isBlock(item) ? "richBlocksGroup" : "richTextGroup")}</div>}
@@ -1522,8 +1565,8 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 		<div className="fp-markdown msg-text">
 			<div className="fp-markdown-zoom">
 				<div ref={root} className="md fp-rich-document" role="textbox" aria-label={t("richEditMarkdown")} aria-multiline="true"
-					contentEditable={!readOnly} suppressContentEditableWarning spellCheck={false} tabIndex={-1}
-					aria-modal={!!tableMenu}
+					contentEditable={!readOnly} suppressContentEditableWarning spellCheck={false} tabIndex={wiki?.toolbar?.variant === "wiki" ? 0 : -1}
+					aria-readonly={readOnly}
 					
 					onContextMenu={(event) => {
 						if (readOnly) return;
@@ -1568,7 +1611,7 @@ export const RichMarkdownEditor = memo(function RichMarkdownEditor({ value, read
 						if (selected) for (const r of selected.selectedRows ?? []) for (const c of selected.selectedColumns ?? []) cellAt<HTMLTableCellElement>(located.table.rows[r], c)?.setAttribute(CELL_TARGET_ATTRIBUTE, "");
 						setTableMenu({ ...selected, x: event.clientX, y: event.clientY, table: located.table, row, column });
 					}}
-					aria-expanded={!!menu} aria-autocomplete="list" aria-activedescendant={menu && matches.length ? `fp-slash-option-${active}` : undefined}
+					aria-controls={menu ? "fp-slash-options" : undefined} aria-autocomplete="list" aria-activedescendant={menu && matches.length ? `fp-slash-option-${active}` : undefined}
 					onBlurCapture={(event) => {
 						// Focus moving into the menu's count field is part of the same gesture:
 						// closing the slash menu there would also tear down the structure menu.

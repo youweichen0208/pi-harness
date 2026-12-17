@@ -70,7 +70,7 @@ export function openWikiWindow(cwd: string, doc: string | null): void {
 
 /** Resolve the configured folder inside the new window, leaving the opener untouched. */
 export const isKnowledgeLibraryWindow = new URLSearchParams(currentSearch()).get("knowledge-library") === "1";
-export function openKnowledgeLibrary(): void {
+export function openKnowledgeLibrary(client = randomUuid()): void {
 	const open = (globalThis as { open?: (url: string, target: string, features: string) => void }).open;
-	open?.(`${buildWikiWindowUrl("", null, randomUuid())}&knowledge-library=1`, WIKI_WINDOW_NAME, "width=1100,height=800");
+	open?.(`${buildWikiWindowUrl("", null, client)}&knowledge-library=1`, WIKI_WINDOW_NAME, "width=1100,height=800");
 }

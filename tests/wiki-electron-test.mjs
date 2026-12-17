@@ -36,6 +36,7 @@ try {
 	assert(!existsSync(disabledMarker), 'native extension disable rules remain authoritative');
 	await app.evaluate(({ BrowserWindow, shell }) => { BrowserWindow.getAllWindows()[0].setSize(1440, 950); shell.openPath = async path => { globalThis.wikiOpened = path; return ''; }; });
 	assert.equal(await page.getByRole('tab', { name: 'Wiki 模式', exact: true }).count(), 0);
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('[data-tree-node="README.md"]').click();
 	await page.locator('.wiki-document-heading h1', { hasText: 'Desktop Wiki' }).waitFor();
 	// The original chat docks beside the document; the header button collapses and restores it.

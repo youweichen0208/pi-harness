@@ -1,5 +1,7 @@
+import type { WikiEntry } from "./protocol.js";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
+import { isScalar, parseDocument } from "yaml";
 
 /** Markdown, plain-text documents and Notebooks bind a per-document Wiki conversation;
  * media, code and other files open as read-only previews on the current one. */
@@ -20,9 +22,67 @@ function scalar(value: string): string {
 	if (trimmed.startsWith('"') && trimmed.endsWith('"')) { try { return JSON.parse(trimmed); } catch { /* YAML also accepts non-JSON strings. */ } }
 	return trimmed.replace(/^(['"])([\s\S]*)\1$/, "$2").replaceAll("''", "'");
 }
+const frontMatterPattern = /^---\r?\n((?:[^\n]*\n)*?)(?:---|\.\.\.)(?:\r?\n|$)/;
+
+export type WikiTitleSource = {
+	kind: "yaml" | "heading" | "filename";
+	value: string;
+	locked?: boolean;
+	start: number;
+	end: number;
+	original: string;
+};
+
+/** Use the scalar's source range so a title edit leaves comments, tags and other YAML byte-for-byte intact. */
+function yamlTitle(text: string, front: RegExpExecArray | null): WikiTitleSource | undefined {
+	if (!front || !/^(?:title|"title"|'title')[ \t]*:/m.test(front[1])) return;
+	const doc = parseDocument(front[1], { schema: "failsafe", logLevel: "silent" });
+	const field = doc.get("title", true);
+	const offset = text.indexOf("\n") + 1;
+	if (!isScalar(field) || !field.range || doc.errors.length || field.type === "BLOCK_FOLDED" || field.type === "BLOCK_LITERAL") {
+		return { kind: "yaml", start: 0, end: 0, original: text, locked: true, value: isScalar(field) ? String(field.value ?? "").trim() : "" };
+	}
+	return { kind: "yaml", value: String(field.value ?? "").trim(), start: offset + field.range[0], end: offset + field.range[1], original: text };
+}
+
+export function wikiTitleSources(text: string, file: string): WikiTitleSource[] {
+	const front = frontMatterPattern.exec(text), offset = front?.[0].length ?? 0;
+	const yaml = yamlTitle(text, front);
+	const heading = parser.parse(text.slice(offset)).children.find(node => node.type === "heading" && node.depth === 1);
+	const sources: WikiTitleSource[] = [];
+	if (yaml) sources.push(yaml);
+	if (heading?.position?.start.offset !== undefined && heading.position.end.offset !== undefined) {
+		const start = offset + heading.position.start.offset, end = offset + heading.position.end.offset;
+		const raw = text.slice(start, end);
+		const prefix = /^#[ \t]*/.exec(raw)?.[0] ?? "";
+		const suffix = (prefix ? /[ \t]+#+[ \t]*$/ : /\r?\n[ \t]*=+[ \t]*$/).exec(raw)?.[0] ?? "";
+		const value = raw.slice(prefix.length, raw.length - suffix.length).trimEnd();
+		sources.push({ kind: "heading", value, start: start + prefix.length, end: start + prefix.length + value.length, original: text, locked: /[\r\n]/.test(value) });
+	}
+	if (!sources.length) sources.push({ kind: "filename", value: file.replace(/\.(md|markdown|txt)$/i, ""), start: offset, end: offset, original: text });
+	return sources;
+}
+
+export function editWikiTitle(text: string, source: WikiTitleSource, input: string): string | null {
+	const value = input.trim(), { start, end, kind } = source;
+	if (text !== source.original || source.locked || !value || /[\r\n\0]/.test(input)) return null;
+	const before = text.slice(0, start), after = text.slice(end);
+	let replacement = value;
+	if (kind === "yaml") {
+		const quote = text[start];
+		if (quote === "'") replacement = "'" + value.replaceAll("'", "''") + "'";
+		else if (quote === '"' || parseDocument("title: " + value, { logLevel: "silent" }).get("title") !== value) replacement = JSON.stringify(value);
+		if (before.endsWith(":")) replacement = " " + replacement;
+	} else if (kind === "filename") {
+		const eol = text.includes("\r\n") ? "\r\n" : "\n";
+		replacement = (before && !before.endsWith("\n") ? eol : "") + "# " + value + eol + (after && !/^\r?\n/.test(after) ? eol : "");
+	} else if (before.endsWith("#")) replacement = " " + value;
+	return before + replacement + after;
+}
+
 /** Shared metadata and reading presentation. The source is never rewritten on disk. */
 export function wikiMetadata(text: string): { tags: string[]; title?: string; body: string; readingBody: string; minutes: number } {
-	const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+	const front = frontMatterPattern.exec(text);
 	const body = front ? text.slice(front[0].length) : text;
 	const yaml = front?.[1] ?? "", tags = new Set<string>();
 	const addTag = (value: string) => {
@@ -40,9 +100,8 @@ export function wikiMetadata(text: string): { tags: string[]; title?: string; bo
 		}
 	}
 	const tree = parser.parse(body);
-	let firstHeading: TextNode | undefined;
+	const firstHeading = tree.children.find(node => node.type === "heading" && node.depth === 1);
 	visit(tree, node => {
-		if (!firstHeading && node.type === "heading" && node.depth === 1) firstHeading = node;
 		if (node.type === "text" && node.position?.start.offset !== undefined && node.position.end.offset !== undefined) {
 			const offset = node.position.start.offset, raw = body.slice(offset, node.position.end.offset);
 			for (const match of raw.matchAll(/(?:^|\s)#([\p{L}\p{N}_/-]+)/gu)) {
@@ -52,7 +111,7 @@ export function wikiMetadata(text: string): { tags: string[]; title?: string; bo
 		}
 	});
 	const heading = firstHeading ? plain(firstHeading).trim() : undefined;
-	const title = scalar(/^title:[ \t]*(.*)$/m.exec(yaml)?.[1] ?? "") || heading;
+	const title = yamlTitle(text, front)?.value || heading;
 	let readingBody = body;
 	if (title && heading === title.trim() && firstHeading?.position) {
 		const { start, end } = firstHeading.position;
@@ -75,7 +134,10 @@ export function withoutCode(text: string): string {
 }
 /** Path lookups for resolving many links against one workspace listing. */
 export type WikiLinkIndex = { paths: Set<string>; byName: Map<string, string[]> };
-const linkName = (path: string) => (path.split("/").at(-1) ?? "").replace(/\.(md|txt)$/i, "");
+const extensions = [".md", ".markdown", ".txt"];
+const linkName = (path: string) => (path.split("/").at(-1) ?? "").replace(/\.(md|markdown|txt)$/i, "");
+export const wikiFilePaths = (entries: WikiEntry[]) => entries.filter(e => e.kind !== "directory").map(e => e.path);
+export const wikiRestrictedPath = (path: string) => path.split("/").some(part => !part || part.startsWith(".") || /[\\:\x00-\x1f]/.test(part));
 export function wikiLinkIndex(paths: string[]): WikiLinkIndex {
 	const byName = new Map<string, string[]>();
 	for (const p of paths) { const name = linkName(p), list = byName.get(name); if (list) list.push(p); else byName.set(name, [p]); }
@@ -94,23 +156,42 @@ export function explicitWikiFilePath(source: string, target: string): string | u
 	}
 	return parts.join("/") || undefined;
 }
-export function resolveWikiLink(source: string, target: string, paths: string[] | WikiLinkIndex): string | undefined {
+export function wikiLinkCandidates(source: string, target: string, paths: string[] | WikiLinkIndex): string[] {
 	let raw: string;
-	try { raw = decodeURIComponent(target.split("|")[0].split("#")[0]).replaceAll("\\", "/"); } catch { return; }
-	if (!raw || /^(?:[a-z]+:|\/)/i.test(raw)) return;
-	const normalize = (v: string) => {
-		const out: string[] = [];
-		for (const p of v.split("/")) { if (p === "..") { if (!out.length) return ""; out.pop(); } else if (p && p !== ".") out.push(p); }
-		return out.join("/");
-	};
-	const parent = source.includes("/") ? source.slice(0, source.lastIndexOf("/") + 1) : "";
+	try { raw = decodeURIComponent(target.split("|")[0].split("#")[0]).replaceAll("\\", "/"); } catch { return []; }
+	if (!raw || /^(?:[a-z]+:|\/)/i.test(raw)) return [];
 	const index = Array.isArray(paths) ? wikiLinkIndex(paths) : paths;
-	for (const candidate of [normalize(parent + raw), normalize(raw)]) {
-		for (const p of [candidate, candidate + ".md", candidate + ".txt"]) if (index.paths.has(p)) return p;
+	const parent = source.split("/").slice(0, -1);
+	const explicit = /^\.{1,2}\//.test(raw);
+	for (const parts of explicit ? [parent] : [parent, []]) {
+		let valid = true;
+		for (const piece of raw.split("/")) {
+			if (piece === "..") { if (!parts.pop()) { valid = false; break; } }
+			else if (piece && piece !== ".") parts.push(piece);
+		}
+		if (!valid || !parts.length) continue;
+		const name = parts.join("/");
+		if (index.paths.has(name)) return [name];
+		const matches = extensions.map(ext => name + ext).filter(path => index.paths.has(path));
+		if (matches.length) return matches;
 	}
-	const matches = index.byName.get(raw.replace(/\.(md|txt)$/i, "")) ?? [];
+	if (raw.includes("/")) return [];
+	const matches = index.byName.get(linkName(raw)) ?? [];
+	return linkName(raw) === raw ? matches : matches.filter(p => p.split("/").at(-1) === raw);
+}
+export function resolveWikiLink(source: string, target: string, paths: string[] | WikiLinkIndex): string | undefined {
+	const matches = wikiLinkCandidates(source, target, paths);
 	return matches.length === 1 ? matches[0] : undefined;
 }
+
+/** A path picked from the root must not accidentally point at an identically named sibling. */
+export function wikiLinkTarget(source: string, path: string) {
+	const parent = source.split("/").slice(0, -1), parts = path.split("/");
+	while (parent.length && parts[0] === parent[0]) { parent.shift(); parts.shift(); }
+	const relative = "../".repeat(parent.length) + parts.join("/");
+	return relative.replace(/[%#|\[\]]/g, encodeURIComponent);
+}
 export function wikiReferences(text: string): { target: string; snippet: string; line: number }[] {
-	return withoutCode(text.replace(/`([^`\n]+\.[A-Za-z0-9]+)`/g, (_all, path: string) => `[[${path}]]`)).split(/\r?\n/).flatMap((line, index) => [...line.matchAll(/\[\[([^\]]+)\]\]|\[[^\]]*\]\(([^\s)]+)(?:\s+"[^"]*")?\)/g)].map(m => ({ target: m[1] ?? m[2], snippet: line.trim().slice(0, 240), line: index + 1 })));
+	const original = text.split(/\r?\n/);
+	return withoutCode(text.replace(/`([^`\n]+\.[A-Za-z0-9]+)`/g, (_all, path: string) => `[[${path}]]`)).split(/\r?\n/).flatMap((line, index) => [...line.matchAll(/\[\[([^\]]+)\]\]|\[[^\]]*\]\(([^\s)]+)(?:\s+"[^"]*")?\)/g)].map(m => ({ target: m[1] ?? m[2], snippet: original[index].trim().slice(0, 240), line: index + 1 })));
 }

@@ -45,8 +45,9 @@ try {
 				});
 			});
 			await page.goto(`http://127.0.0.1:${server.port}`);
+			await page.locator('.workspace-files-toggle').click();
 			await page.locator('button.file-name', { hasText: 'CONTEXT.md' }).click();
-			const viewer = page.locator('.fp');
+			const viewer = page.locator('.wiki-document-dialog[open]');
 			await viewer.waitFor();
 			if (outside) {
 				assert.equal(await viewer.locator('.fp-file-path').innerText(), fullPath, 'external path must not be prefixed with projA');

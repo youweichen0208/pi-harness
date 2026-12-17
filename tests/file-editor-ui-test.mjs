@@ -1,4 +1,4 @@
-import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 /** Real browser + isolated backend, zero model tokens. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -64,12 +64,12 @@ try {
 	await page.locator(".project-item.active").waitFor();
 	assert.equal(await page.locator('.unified-nav [data-nav-id=chat]').getAttribute('aria-current'), 'page');
 	const toggle = page.locator(".workspace-files-toggle");
-	const tasks = page.locator(".workspace-tasks-toggle");
-	await tasks.click();
-	assert.equal(await tasks.getAttribute("aria-expanded"), "true");
-	await toggle.click();
-	assert.equal(await toggle.getAttribute("aria-expanded"), "true");
-	assert.equal(await tasks.getAttribute("aria-expanded"), "true", "focusing files keeps tasks visible");
+	const tasks = page.locator(".workspace-tasks .activity-panel");
+	assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+	assert(await tasks.isHidden());
+	await openPanelShortcut(page, "files");
+	await page.locator(".tree-root:focus").waitFor();
+	assert(await tasks.isHidden(), "opening Files leaves Tasks closed");
 	await page.locator(".panel-right").waitFor();
 	const drawerWidth = Math.round((await page.locator(".drawer-right").boundingBox()).width);
 	await page.locator(".file-dir-main", { hasText: "sub" }).click();
@@ -100,6 +100,13 @@ try {
 	await page.setViewportSize({ width: 1440, height: 950 });
 	const editor = page.locator(".fp-editor");
 	await editor.fill("# Draft preview\n");
+	assert(await tasks.isHidden(), "the editor does not open Tasks");
+	await openPanelShortcut(page, "tasks");
+	await page.locator(".drawer-tasks.open .activity-panel [data-section=todos]:focus").waitFor();
+	assert.equal(await editor.inputValue(), "# Draft preview\n", "opening tasks never leaves a dirty file");
+	assert(!await page.locator(".fp-leave").isVisible(), "a task visit does not trigger the file navigation guard");
+	await page.keyboard.press("Escape");
+	await page.locator(".drawer-tasks").waitFor({ state: "hidden" });
 
 	assert.equal(readFileSync(join(cwd, "sub/note.txt"), "utf8"), "# Original\n");
 
@@ -126,8 +133,9 @@ try {
 	await page.waitForFunction(() => document.querySelector(".fp-header-status")?.textContent?.includes("已保存"));
 	assert.equal(readFileSync(join(cwd, "sub/note.txt"), "utf8"), "retained draft");
 	await page.locator(".fp-back").click();
+	await openPanelShortcut(page, "files");
 	await page.locator(".file-name", { hasText: "note.txt" }).waitFor();
-	await page.locator(".activity-panel:visible").waitFor();
+	assert(await tasks.isHidden());
 	assert.equal(await page.locator(".file-dir-main", { hasText: "sub" }).evaluate((node) => node.closest('[role="treeitem"]').getAttribute("aria-expanded")), "true");
 
 	console.log("✓ conflict, failed save retains draft, cancel departure, explicit overwrite, directory restoration");
@@ -163,6 +171,7 @@ try {
 	await page.keyboard.press("Escape");
 	await page.locator(".code-workspace").waitFor({ state: "detached" });
 	// Reopen the same path with a new request id; an old response must not reset the draft.
+	await openPanelShortcut(page, "files");
 	await page.locator(".file-dir-main", { hasText: "sub" }).click();
 	await page.locator(".file-name", { hasText: "note.txt" }).click();
 	await startEditing();
@@ -173,7 +182,21 @@ try {
 	assert.equal(await editor.inputValue(), "protected draft");
 	const element = await editor.elementHandle();
 	await editor.evaluate((node) => { node.focus(); node.setSelectionRange(3, 3); });
-	for (const view of ["terminal", "git", "nodes"]) {
+	// Terminal slides over the inline preview. Wait for the drawer to cover
+	// the editor, which must still own its selection when the drawer closes.
+	const terminalFocus = page.locator(".term-xterm:not(.hidden) .xterm-helper-textarea:focus");
+	await openWorkbenchView(page, "terminal");
+	await terminalFocus.waitFor({ state: "attached" });
+	await page.waitForFunction(node => {
+		const box = node.getBoundingClientRect();
+		return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+			?.closest('.workspace-tools[data-fluid-drawer="overlay"]');
+	}, element);
+	await openWorkbenchView(page, "terminal");
+	await page.locator(".workspace-tools").waitFor({ state: "hidden" });
+	assert.equal(await editor.inputValue(), "protected draft");
+	assert(await element.evaluate(node => node.isConnected && node.selectionStart === 3));
+	for (const view of ["review", "nodes"]) {
 		await openWorkbenchView(page, view);
 		assert.equal(await editor.isVisible(), false, "draft hidden in " + view);
 		await openWorkbenchView(page, "chat");
@@ -212,6 +235,7 @@ try {
 	await sleep(1800);
 	await page.locator(".fp-back").click();
 	await page.getByRole("button", { name: "放弃修改", exact: true }).click();
+	if (await toggle.getAttribute("aria-expanded") === "true") await toggle.click();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.locator('.drawer-right[data-fluid-drawer="overlay"]:not(.open)').waitFor({ state: "attached" });
 	await toggle.click();
@@ -236,6 +260,7 @@ try {
 	assert.equal(await editor.inputValue(), "workspace draft");
 	await switchProject();
 	await page.getByRole("button", { name: "保存后继续", exact: true }).click();
+	await openPanelShortcut(page, "files");
 	await page.locator(".file-name", { hasText: "note.txt" }).waitFor().catch(async (error) => {
 		console.error(await page.locator("body").innerText(), outgoing.slice(-10), incoming.slice(-10));
 		throw error;
@@ -256,7 +281,10 @@ try {
 	await page.locator(".attach-chip.reference").waitFor();
 	await editor.fill("search departure draft");
 	await openWorkbenchView(page, "terminal");
-	await page.keyboard.press("Control+k");
+	// Once mounted, the terminal takes focus and handles Ctrl+K itself.
+	// Invoke the workspace shortcut from the active toolbar button.
+	await terminalFocus.waitFor({ state: "attached" });
+	await page.locator('.unified-nav [data-nav-id="terminal"]').press("Control+k");
 	await page.locator(".gs-input-row input").fill("second");
 	await page.locator(".gs-item", { hasText: "second.txt" }).click();
 	await page.getByRole("button", { name: "放弃修改", exact: true }).click();

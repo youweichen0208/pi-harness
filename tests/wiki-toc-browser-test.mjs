@@ -49,6 +49,7 @@ try {
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	const editor = page.locator(".wiki-prose .fp-rich-document"), toc = editor.locator(".rich-toc");
+	await page.locator(".workspace-files-toggle").click();
 	const open = async name => { await page.locator(".file-name", { hasText: name }).first().click(); await editor.waitFor(); };
 	const close = async () => { await page.locator(".wiki-modal-header > button").last().click(); await page.locator(".wiki-document-dialog").waitFor({ state: "detached" }); };
 	const caretIn = text => editor.locator("p", { hasText: text }).first().evaluate(el => { el.closest("[contenteditable]").focus(); const r = document.createRange(); r.selectNodeContents(el); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });

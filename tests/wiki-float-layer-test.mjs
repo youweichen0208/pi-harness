@@ -54,6 +54,7 @@ try {
 
 
 	// The single-document dialog: a real modal <dialog>, so the top layer matters.
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.file-name', { hasText: 'note.md' }).click();
 	const dialog = page.locator('.wiki-document-dialog[open]');
 	await dialog.waitFor();

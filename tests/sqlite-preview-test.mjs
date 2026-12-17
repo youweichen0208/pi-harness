@@ -53,6 +53,7 @@ try {
 	let apiUrl, requests = 0;
 	page.on("request", (request) => { if (request.url().includes("/api/sqlite?")) { apiUrl = request.url(); requests++; } });
 	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".tree-hidden-summary").click();
 	await page.locator(".file-name", { hasText: ".codegraph" }).click();
 	await page.locator(".file-name", { hasText: "graph.db" }).click();

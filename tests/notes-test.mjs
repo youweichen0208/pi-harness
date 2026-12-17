@@ -51,9 +51,23 @@ try {
 		await page.getByRole("button", { name: "新建小记", exact: true }).first().click();
 		await page.getByLabel("小记标题", { exact: true }).fill("Personal");
 		await page.getByRole("button", { name: "Markdown 源码", exact: true }).click();
-		await (await sourceEditor(page)).fill("- [ ] test task\nprivate note body");
+		await (await sourceEditor(page)).fill("- [ ] test task\n\n## Heading\n\nprivate note body");
 		await until(async () => (await (await api()).json()).notes[0]?.body.includes("private note body"));
+		const style = async selector => page.locator(selector).evaluate(el => {
+			const heading = getComputedStyle(el.querySelector("h2"));
+			const task = getComputedStyle(el.querySelector("li")), list = getComputedStyle(el.querySelector("ul"));
+			const paragraph = getComputedStyle(el.querySelector("p"));
+			return {
+				title: [heading.fontSize, heading.lineHeight, heading.marginTop],
+				marker: task.listStyleType, spacing: [list.margin, list.padding, task.margin, task.padding, paragraph.margin, paragraph.lineHeight],
+			};
+		});
+		await page.locator(".notes-modes button").first().click();
+		const rich = await style(".notes-editor .fp-rich-document");
+		assert.equal(rich.marker, "none", "a task already has a checkbox");
+		assert(parseFloat(rich.title[2]) > 0, "the heading is separated from the previous block");
 		await page.getByRole("button", { name: "预览", exact: true }).click();
+		assert.deepEqual(await style(".notes-preview"), rich, "consistent note typography across modes");
 		await page.locator(".notes-preview input[type=checkbox]").check();
 		await until(async () => (await (await api()).json()).notes[0]?.body.match(/^-\s+\[x\]/));
 		await page.getByRole("button", { name: "置顶", exact: true }).click();
@@ -117,7 +131,7 @@ try {
 		await until(async () => (await (await api()).json()).notes.length === 1);
 		await second.close();
 		await page.setViewportSize({ width: 390, height: 844 });
-		await page.locator(".project-panel-toggle").click();
+		await page.locator(".topbar .brand .panel-toggle").click();
 		await page.waitForFunction(() => Math.abs(document.querySelector(".drawer-left.open")?.getBoundingClientRect().x ?? -1000) < 1);
 		assert.equal(await page.locator(".drawer-left.open").evaluate(el => el.getBoundingClientRect().width), 240);
 		await page.screenshot({ path: join(tmpdir(), "pi-notes-mobile.png") });

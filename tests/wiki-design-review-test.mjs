@@ -60,8 +60,12 @@ try {
 	assert.equal(await editor.evaluate(el => getComputedStyle(el).fontSize), '15px');
 	assert.equal(await editor.evaluate(el => getComputedStyle(el).lineHeight), '26.1px');
 	assert.equal(await editor.locator('h2').first().evaluate(el => getComputedStyle(el).fontWeight), '700');
-	const meta = await page.locator('.wiki-document-meta .wiki-meta-chip').evaluateAll(elements => elements.map(el => { const s=getComputedStyle(el); return [s.backgroundColor,s.borderRadius,s.padding,s.color].join('|'); }));
-	assert(meta.length >= 3); assert(meta.every(value => value === meta[0]));
+	const meta = await page.locator('.wiki-document-meta .wiki-meta-chip').evaluateAll(elements => elements.map(el => {
+		const s = getComputedStyle(el);
+		return { box: [s.backgroundColor, s.borderRadius, s.padding].join('|'), color: s.color, link: el.classList.contains('wiki-meta-link') };
+	}));
+	assert(meta.length >= 3); assert(meta.every(value => value.box === meta[0].box));
+	assert(meta.some(value => value.link && value.color !== meta[0].color), 'interactive citations use an accent');
 	const code = editor.locator('pre > code');
 	assert.equal(await code.textContent(), command + '\n');
 	for (const appearance of ['light', 'dark']) {
@@ -76,6 +80,9 @@ try {
 			assert.equal(await editor.locator('table').nth(1).locator('td').last().evaluate(el => getComputedStyle(el).textAlign), 'right', 'explicit Markdown alignment wins');
 			const codeBox = await code.evaluate(el => { el.scrollLeft = 200; const style = getComputedStyle(el); return { whiteSpace: style.whiteSpace, width: el.clientWidth, scroll: el.scrollWidth, left: el.scrollLeft }; });
 			assert.equal(codeBox.whiteSpace, 'pre'); assert(codeBox.scroll > codeBox.width && codeBox.left > 0, JSON.stringify(codeBox));
+			await code.focus();
+			await page.keyboard.press("ArrowLeft");
+			assert(await code.evaluate((el, left) => el.scrollLeft < left, codeBox.left), "keyboard scrolls long code");
 			assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
 			await page.waitForTimeout(100);
 			assert.equal(await toolbar.evaluate(el => el.scrollWidth <= el.clientWidth), true, JSON.stringify(await toolbar.evaluate(el => ({w:el.clientWidth,s:el.scrollWidth,children:[...el.children].map(x=>[x.className,x.getBoundingClientRect().width])}))));
@@ -85,7 +92,7 @@ try {
 	await page.setViewportSize({ width: 1440, height: 1100 });
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
 	const bodyHeight = await editor.locator('p').filter({ hasText: '正文行距' }).evaluate(el => {const s=getComputedStyle(el);return parseFloat(s.lineHeight)/parseFloat(s.fontSize);});
-	assert(Math.abs(bodyHeight-1.74)<.01);
+	assert(Math.abs(bodyHeight-1.85)<.01);
 	await code.evaluate(el=>el.scrollLeft=0);
 	await page.locator('.wiki-scroll').evaluate(el=>el.scrollTop=0);
 	await page.screenshot({ path: '/tmp/pi-wiki-review-light.png' });

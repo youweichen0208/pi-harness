@@ -5,7 +5,7 @@ import type { SessionBinding } from "./session.js";
 import type { OmpFrame } from "./transport.js";
 import { isRecord } from "./framing.js";
 import { WikiService, wikiPath } from "../wiki-service.js";
-import { isWikiDocumentPath } from "../wiki-links.js";
+import { isWikiDocumentPath, wikiRestrictedPath } from "../wiki-links.js";
 
 const text = { type: "string" };
 const allowed = {
@@ -21,11 +21,18 @@ const tools: SessionBinding["tools"] = Object.entries(allowed).map(([name, spec]
 /** Resolve decoded resource segments against the captured library, including symlinks. */
 export function wikiResourcePath(cwd: string, value: unknown, directory = false) {
 	if (directory && (value === undefined || value === "")) return "";
-	if (typeof value !== "string" || !value || value.length > 4096 || value.split("/").some(p => !p || p.startsWith(".") || /[\\:\x00-\x1f]/.test(p))) throw Error("Invalid Wiki resource path");
+	if (typeof value !== "string" || !value || value.length > 4096 || wikiRestrictedPath(value)) throw Error("Invalid Wiki resource path");
 	const absolute = realpathSync(wikiPath(cwd, value));
 	const name = relative(realpathSync(cwd), absolute).replaceAll("\\", "/");
 	if (name.split("/").some(p => p.startsWith(".")) || !(directory ? statSync(absolute).isDirectory() : isWikiDocumentPath(name) && statSync(absolute).isFile())) throw Error("Wiki resource unavailable");
 	return name;
+}
+
+// Check the resolved target, but keep the requested path so WikiService can enforce link previews.
+function toolDocumentPath(cwd: string, value: unknown) {
+	if (typeof value !== "string") throw Error("Invalid Wiki resource path");
+	wikiResourcePath(cwd, value);
+	return value;
 }
 
 export class WikiCapabilities {
@@ -58,7 +65,7 @@ export class WikiCapabilities {
 			if (typeof frame.url !== "string" || !frame.url.startsWith(prefix)) throw Error("Wiki URI access denied");
 			const [raw, query, extra] = frame.url.slice(prefix.length).split("?");
 			if (extra !== undefined || /[#\\]/.test(raw) || /%(?:2f|5c|25)/i.test(raw)) throw Error("Invalid Wiki URI");
-			const path = wikiResourcePath(this.cwd, decodeURIComponent(raw));
+			const path = toolDocumentPath(this.cwd, decodeURIComponent(raw));
 			if (frame.operation === "write") {
 				const version = /^version=([a-f0-9]{64})$/.exec(query ?? "")?.[1];
 				if (!version || typeof frame.content !== "string" || Buffer.byteLength(frame.content) > 524288) throw Error("Wiki URI write requires an observed version and bounded UTF-8 text");
@@ -91,11 +98,11 @@ export class WikiCapabilities {
 			const found = await this.wiki.search(this.cwd, args.query);
 			result = found.results.filter(hit => { try { return !!wikiResourcePath(this.cwd, hit.path); } catch { return false; } });
 		} else {
-			const path = wikiResourcePath(this.cwd, args.path);
+			const path = toolDocumentPath(this.cwd, args.path);
 			if (name === "wiki_read") {
 				const doc = await this.wiki.documentContent(this.cwd, path);
 				if (doc.text === undefined || Buffer.byteLength(doc.text) > 524288) throw Error("Wiki document too large or unreadable");
-				result = { path, version: doc.version, text: doc.text };
+				result = { path, version: doc.version, text: doc.text, editable: doc.editable };
 			} else {
 				if (typeof args.version !== "string" || !/^[a-f0-9]{64}$/.test(args.version) || typeof args.text !== "string" || Buffer.byteLength(args.text) > 524288) throw Error("Invalid Wiki write");
 				signal.throwIfAborted();

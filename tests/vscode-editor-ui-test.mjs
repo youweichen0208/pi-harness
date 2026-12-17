@@ -67,8 +67,10 @@ try {
 	await page.goto(URL);
 
 	// 等插件清单到达（顶栏出现插件 tab）
-	await openWorkbenchView(page, "plugin:vscode-editor");
-	check("插件入口使用清单名称", await page.locator('[data-nav-id="plugin:vscode-editor"]').getAttribute("aria-label") === "编辑器");
+	await openWorkbenchView(page, "plugins");
+	const editorEntry = page.locator('.resource-menu [data-plugin-id="vscode-editor"]');
+	check("插件入口使用清单名称", await editorEntry.getAttribute("aria-label") === "编辑器");
+	await editorEntry.click();
 
 	// 视图挂载 + 文件树渲染
 	await page.waitForSelector(".vsc .vsc-tree .vsc-row", { timeout: 15000 });

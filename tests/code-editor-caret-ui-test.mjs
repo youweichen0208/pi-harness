@@ -31,6 +31,7 @@ try {
 	const setupClose = page.locator(".setup-modal .modal-head > button");
 	await setupClose.waitFor();
 	await setupClose.click();
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: "caret.html" }).click();
 	await page.locator(".fp-edit-line[data-line='10']").waitFor();
 	await page.locator(".fp-code-editor").evaluate((node) => node.style.setProperty("--fp-zoom", "1.5"));

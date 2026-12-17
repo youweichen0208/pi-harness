@@ -29,7 +29,7 @@ try {
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
 	const page = await context.newPage();
-	await page.setContent('<h1>Local media preview</h1>');
+	await page.setContent('<h1>Local media preview</h1><p style="break-before: page">MoonstoneMarker</p>');
 	await page.pdf({ path: join(base, 'sample.pdf') });
 	page.setDefaultTimeout(10000);
 	const errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -65,6 +65,25 @@ try {
 	assert.equal(await composer.isDisabled(), false);
 	assert.equal(await popup.locator('.wiki-assistant .inputbox .current-file').count(), 0);
 
+	const request = action => popup.waitForRequest(req => req.url().endsWith("/api/wiki") && req.postDataJSON().action === action);
+	const binding = popup.locator(".wiki-preview-binding");
+	await binding.filter({ hasText: "doc.md" }).waitFor();
+	assert.match(await binding.innerText(), /shot\.png/);
+	const history = request("chat-list");
+	await popup.getByRole("button", { name: "Wiki 对话历史" }).click();
+	assert.equal((await history).postDataJSON().path, "doc.md");
+	await popup.keyboard.press("Escape");
+	await popup.locator(".wiki-assistant-sheet").waitFor({ state: "detached" });
+	const newChat = request("chat-new");
+	await popup.getByRole("button", { name: "新建 Wiki 对话" }).click();
+	assert.equal((await newChat).postDataJSON().path, "doc.md");
+	await binding.filter({ hasText: "doc.md" }).waitFor();
+	assert.equal(new URL(popup.url()).searchParams.get("doc"), "shot.png");
+	await binding.getByRole("button", { name: "返回文档" }).click();
+	await popup.locator(".wiki-prose .fp-rich-document").waitFor();
+	await popup.locator(".attach-chip.current-file", { hasText: "doc.md" }).waitFor();
+	assert.equal(await binding.count(), 0);
+
 	// The PDF and byte download use the same workspace-bound media route.
 	const open = name => popup.locator('.wiki-tree-main[title="' + name + '"]').click();
 	const pdfRequest = popup.waitForResponse(response => {
@@ -76,6 +95,13 @@ try {
 	const pdf = await pdfRequest;
 	assert(pdf.ok());
 	assert.match(pdf.headers()['content-type'], /application\/pdf/);
+	await binding.filter({ hasText: "sample.pdf" }).filter({ hasText: "doc.md" }).waitFor();
+	// A second navigation to the same PDF still needs to change its page fragment.
+	await popup.locator(".wiki-search-trigger:visible, .wiki-header-search:visible").first().click();
+	await popup.locator(".wiki-search-modal input").fill("MoonstoneMarker");
+	await popup.getByRole("option", { name: /sample\.pdf/ }).click();
+	await popup.locator('iframe.wiki-pdf[src$="#page=2"]').waitFor();
+	await binding.filter({ hasText: "doc.md" }).waitFor();
 	await open('sample.bin');
 	const link = popup.locator('.wiki-document a[download]');
 	await link.waitFor();
@@ -92,6 +118,17 @@ try {
 	assert.equal(await popup.locator('.wiki-error').count(), 0);
 	assert.equal(new URL(popup.url()).searchParams.get('doc'), 'doc.md');
 
+	const direct = await context.newPage();
+	const mediaUrl = new URL(popup.url());
+	mediaUrl.searchParams.set("doc", "shot.png");
+	mediaUrl.searchParams.set("client", "wiki-media-direct");
+	await direct.goto(mediaUrl.href);
+	await direct.locator("img.wiki-image").waitFor();
+	await direct.locator(".wiki-ask-toggle").click();
+	await direct.locator(".wiki-preview-binding").filter({ hasText: "未关联文档" }).waitFor();
+	assert(await direct.getByRole("button", { name: "Wiki 对话历史" }).isDisabled());
+	assert.equal(await direct.locator(".attach-chip.current-file").count(), 0);
+	await direct.close();
 	assert.deepEqual(errors, []);
 } finally {
 	if (browser) await browser.close();

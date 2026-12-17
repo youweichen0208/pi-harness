@@ -76,11 +76,11 @@ try {
 		const doc = document.querySelector('.wiki-reading-layout > .wiki-document').getBoundingClientRect();
 		const aside = document.querySelector('.wiki-outline-aside').getBoundingClientRect();
 		const layout = document.querySelector('.wiki-reading-layout').getBoundingClientRect();
-		return { doc: { left: doc.left, right: doc.right }, aside: { left: aside.left }, layout: { left: layout.left, right: layout.right } };
+		return { doc: { left: doc.left, right: doc.right }, aside: { left: aside.left, right: aside.right }, layout: { left: layout.left, right: layout.right } };
 	});
 	const gap = boxes.aside.left - boxes.doc.right;
 	assert(gap >= 0 && gap < 200, `document/outline gap ${gap}`);
-	const leftSlack = boxes.doc.left - boxes.layout.left, rightSlack = boxes.layout.right - boxes.aside.left - 240;
+	const leftSlack = boxes.doc.left - boxes.layout.left, rightSlack = boxes.layout.right - boxes.aside.right;
 	assert(leftSlack <= 260, `left gutter not capped: ${JSON.stringify(boxes)}`);
 	assert(rightSlack <= 32, `wide reading pane must not leave an unused column: ${JSON.stringify(boxes)}`);
 
