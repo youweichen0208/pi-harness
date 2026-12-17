@@ -91,6 +91,15 @@ await withSnapshotBrowser(layouts, async ({ page, snapshot, pin, respond, platfo
 	await compare("nodes", [".node-overview-heading h2", ".node-entry-options", ".node-entry-options > button"]);
 	await page.locator(".node-entry-options > button").first().click();
 	await compare("ssh", [".node-ssh-modal", ".node-modal-heading h2", ".node-ssh-modal input", ".node-ssh-modal button[type=submit]"]);
+	if (width === 1440 && lang === "zh") {
+		// CSS zoom exercises the same fractional border snapping as native Windows DPI.
+		const heights = await page.locator(".node-ssh-modal").evaluate(form =>
+			[1, 1.25, 1.5].map(scale => {
+				form.style.zoom = String(scale);
+				return form.offsetHeight;
+			}));
+		assert(Math.max(...heights) - Math.min(...heights) <= 1, "SSH dialog height at 100/125/150%: " + heights);
+	}
 	if (output) await writeFile(join(output, `${platform}-layout-${width}-${dpr}.json`), JSON.stringify(report, null, 2));
 	if (platform === "darwin") mac = report;
 	else {

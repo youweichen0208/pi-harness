@@ -10820,7 +10820,7 @@ html.pi-desktop .design-workspace .topbar { height: 48px; min-height: 48px; }
 }
 .node-modal input::placeholder { color: var(--workspace-secondary); opacity: 1; }
 .node-modal :is(.node-host-row, .node-source-path) input { font: 13px/20px var(--mono); }
-.node-password-field { display: flex; align-items: center; border: 1px solid var(--border); border-radius: var(--r-md); }
+.node-password-field { display: flex; align-items: center; min-height: 38px; border: 1px solid var(--border); border-radius: var(--r-md); }
 .node-modal .node-password-field > input:not([type=checkbox]) { border: 0; outline: none; min-height: 36px; background: transparent; flex: 1; }
 .node-workbench .node-password-field > button { display: grid; place-items: center; min-width: 36px; min-height: 34px; padding: 0; border: 0; background: transparent; color: var(--workspace-secondary); font-size: 16px; }
 .node-modal .node-advanced { margin-top: 0; padding-top: 8px; }
