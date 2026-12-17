@@ -73,7 +73,7 @@ vi.mock("electron", () => {
 		}
 	}
 	return {
-		WebContentsView: class { webContents = new FakeWebContents(); setBounds() {} },
+		WebContentsView: class { webContents = new FakeWebContents(); setBounds() {} setBorderRadius() {} },
 		ipcMain: { handle: (channel: string, fn: any) => { mocks.handlers.set(channel, fn); } },
 		nativeImage: { createFromBuffer: () => ({ isEmpty: () => true }) },
 	};
@@ -148,6 +148,24 @@ describe("embedded_browser main-process gates", () => {
 	let context: ReturnType<typeof setup>;
 	beforeEach(async () => { context = await openPanel(); });
 
+	it("ignores a delayed icon from the previous page and keeps icons out of model results", async () => {
+		const wc = mocks.contents[0];
+		let finishPrevious!: (image: string) => void;
+		const previous = new Promise<string>(resolve => { finishPrevious = resolve; });
+		const current = "data:image/png;base64,Y3VycmVudA==";
+		wc.executeJavaScriptInIsolatedWorld = vi.fn().mockReturnValueOnce(previous).mockResolvedValueOnce(current);
+		wc.emit("page-favicon-updated", {}, ["https://example.com/first.png"]);
+		wc.emit("did-navigate");
+		wc.emit("page-favicon-updated", {}, ["https://example.com/second.png"]);
+		await Promise.resolve();
+		expect(context.lastState().tabs[0].favicon).toBe(current);
+		finishPrevious("data:image/png;base64,b2xk");
+		await previous;
+		expect(context.lastState().tabs[0].favicon).toBe(current);
+		const { result } = await context.request({ action: "tabs" });
+		expect(result.tabs[0]).not.toHaveProperty("favicon");
+	});
+
 	it("runs URL-only actions without a snapshot", async () => {
 		await expect(context.request({ action: "navigate", url: "https://example.com/next" })).resolves.toMatchObject({ result: "Navigated" });
 		await expect(context.request({ action: "openTab", url: "https://example.com/other" })).resolves.toMatchObject({ result: "Tab opened" });
@@ -213,7 +231,7 @@ describe("embedded_browser main-process gates", () => {
 		const read = await context.request({ action: "read" });
 		expect(read.result.snapshot).toBeTruthy();
 		await expect(context.request({ action: "fill", element: 1, text: "hidden", snapshot: read.result.snapshot })).resolves.toMatchObject({
-			error: expect.stringContaining("Ask the user to open the Browser panel in this conversation, then retry."),
+			error: expect.stringContaining("Ask the user to open the Web panel in this conversation, then retry."),
 		});
 		await expect(context.request({ action: "navigate", url: "https://example.com/background" })).resolves.toMatchObject({ result: "Navigated" });
 	});

@@ -35,6 +35,7 @@ try {
 	page.on('pageerror', error => errors.push(error.message));
 	const events = [];
 	const creates = [];
+	let outputStarted = false, pendingResize, lastResize;
 	let activeConversationId, workspaceId;
 	let socket;
 	await page.routeWebSocket('**/ws', route => {
@@ -51,6 +52,14 @@ try {
 			}
 			if (message.type.startsWith('terminal_')) events.push(`${message.type}:${message.workspaceId}`);
 			if (message.type === 'terminal_create') creates.push(message);
+			if (message.type === 'terminal_resize') {
+				lastResize = message;
+				// A fast shell may draw its first prompt before any resize reaches the PTY.
+				if (!outputStarted) {
+					pendingResize = wire;
+					return;
+				}
+			}
 			upstream.send(wire);
 		});
 		upstream.onMessage(wire => {
@@ -62,6 +71,10 @@ try {
 			if (message.type === 'terminal_output') events.push(`output:${message.data.length}`);
 			if (message.type === 'conversations') events.push(`active:${message.activeId}`);
 			route.send(JSON.stringify(message));
+			if (!outputStarted && message.type === 'terminal_output' && message.data) {
+				outputStarted = true;
+				if (pendingResize) upstream.send(pendingResize);
+			}
 		});
 	});
 	if (process.argv.includes('--missing-chunk')) await page.route('**/assets/TerminalPanel-*.js', route => route.fulfill({status:404,body:'Missing previous build asset'}));
@@ -103,7 +116,14 @@ try {
 	}
 	assert.equal(creates.at(-1)?.workspaceId, cwd, 'new shell belongs to the selected project');
 	assert.equal(creates.at(-1).cwd, cwd);
-	console.log('PASS selected project terminal shows shell prompt');
+	const rows = page.locator('.term-xterm:not(.hidden) .xterm-rows > div');
+	const firstRow = () => rows.first().evaluate(row => row.textContent.trim());
+	assert.equal(await firstRow(), 'PI_TERMINAL_READY>', 'the first prompt must not be preceded by a wrapped zsh %');
+	console.log('PASS selected project terminal starts at the visible panel width');
+	await page.setViewportSize({ width: 1060, height: 900 });
+	for (let i = 0; i < 50 && !(lastResize?.cols < creates.at(-1).cols); i++) await sleep(50);
+	assert(lastResize?.cols < creates.at(-1).cols, 'the terminal must narrow before restoring history');
+	assert.equal(creates.length, 1, 'the first shell starts exactly once');
 	const previousSocket = socket;
 	socket.close();
 	for (let i = 0; i < 60 && socket === previousSocket; i++) await sleep(100);
@@ -112,7 +132,12 @@ try {
 	await page.locator('.term-xterm:not(.hidden) .xterm-helper-textarea').pressSequentially(probeCommand('RESTORED_TERMINAL'));
 	await page.keyboard.press('Enter');
 	await page.waitForFunction(text => document.querySelector('.term-xterm:not(.hidden)')?.textContent.includes(text), probeOutput('RESTORED_TERMINAL'), { timeout: 5000 });
-	console.log('PASS terminal receives output after reconnect');
+	assert.equal(creates.length, 1, 'reconnecting must reuse the running shell');
+	assert.match(await firstRow(), /^PI_TERMINAL_READY>/, 'narrow replay must not expose the previous zsh %');
+	await page.locator('.term-xterm:not(.hidden) .xterm-helper-textarea').pressSequentially('printf sample');
+	await page.keyboard.press('Enter');
+	await rows.filter({ hasText: /^sample%\s*$/ }).waitFor();
+	console.log('PASS narrow reconnect restores the prompt and retains the real partial-line marker');
 	const current = creates.at(-1);
 	socket.send(JSON.stringify({ type: "terminal_list", workspaceId, terminals: [
 		{ id: current.terminalId, title: "Current", cwd, cols: current.cols, rows: current.rows, running: true, exitCode: null },

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import type { ClientMessage, CommandDef } from "../types";
+import type { ClientMessage } from "../types";
 import { buildTermTheme, THEME_CHANGE_EVENT } from "../theme";
 import { classifyTerminalPaste } from "../terminal-paste";
 
@@ -14,8 +14,8 @@ interface TermXtermProps {
 	rows: number;
 	workspaceId: string;
 	terminalId: string;
-	/** When set, the server runs this command in a new shell instead of a bare shell. */
-	command?: CommandDef;
+	/** Only a locally requested, new shell may start a PTY. */
+	createShell?: boolean;
 	/** Directory for a bare shell (from the snapshot at tab creation). */
 	cwd: string;
 	/** Whether this terminal is the visible one. */
@@ -28,18 +28,14 @@ interface TermXtermProps {
 	) => () => void;
 }
 
-/**
- * One xterm instance per terminal tab. Owns the PTY lifecycle: creates it on
- * mount (bare shell or run_command), forwards input/resize, streams output via
- * the bridge, and kills the PTY on unmount. Kept mounted while hidden so
- * scrollback survives tab switches.
- */
+/** One renderer per workspace tab. Switching panels preserves scrollback.
+ * Remounting an existing tab only reattaches to the server's PTY. */
 export function TermXterm({
 	cols,
 	rows,
 	workspaceId,
 	terminalId,
-	command,
+	createShell,
 	cwd,
 	active,
 	send,
@@ -48,14 +44,10 @@ export function TermXterm({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const activeRef = useRef(active);
 	activeRef.current = active;
-	const termRef = useRef<{ term: Terminal; fit: FitAddon } | null>(null);
-	// Metadata snapshots recreate the command object; use a value key so a
-	// terminal is not torn down when only its running/exit metadata changes.
-	const commandKey = command ? JSON.stringify(command) : "";
+	const onVisible = useRef<(() => void) | null>(null);
+	// Only consume the local request once the visible tab has a measured grid.
+	const needsShell = useRef(createShell);
 
-	// Mount/unmount: create the xterm, register with the output bridge, spawn
-	// the server-side PTY, wire input + resize. Never re-runs on tab switches
-	// (command identity is stable — the meta object is only ever spread).
 	useEffect(() => {
 		const container = containerRef.current;
 		if (!container) return;
@@ -78,8 +70,6 @@ export function TermXterm({
 		const fit = new FitAddon();
 		term.loadAddon(fit);
 		term.open(container);
-		termRef.current = { term, fit };
-		if (active) term.focus();
 
 		// Re-theme the canvas when the active theme changes (the injected <link>
 		// fires THEME_CHANGE_EVENT after its stylesheet has applied).
@@ -138,53 +128,38 @@ export function TermXterm({
 			replace: (data) => { term.reset(); term.write(data); },
 			dispose: () => term.dispose(),
 		});
-		// A hot reload can remount xterm while its PTY keeps running. Restore the
-		// retained prompt/output before the idempotent terminal_create below.
-		if (!command) send({ type: "terminal_replay", terminalId, workspaceId });
+		if (!needsShell.current) send({ type: "terminal_replay", terminalId, workspaceId });
 
-		const sendDims = () => {
-			if (!activeRef.current || !container.clientWidth || !container.clientHeight) return;
-			try {
-				fit.fit();
-				send({
-					type: "terminal_resize",
-					terminalId,
-					workspaceId,
-					cols: term.cols,
-					rows: term.rows,
-				});
-			} catch {
-				// Container hidden — will re-fit when shown.
-			}
+		// fit() silently keeps the default 80x24 grid until xterm can measure
+		// its cells. Starting zsh on that grid can wrap its first prompt marker.
+		let frame = 0;
+		let focusOnFit = false;
+		const scheduleFit = () => {
+			if (frame || !activeRef.current) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				if (!activeRef.current || !container.clientWidth || !container.clientHeight) return;
+				const size = fit.proposeDimensions();
+				if (!size || !Number.isFinite(size.cols) || !Number.isFinite(size.rows)) {
+					scheduleFit();
+					return;
+				}
+				const changed = term.cols !== size.cols || term.rows !== size.rows;
+				if (changed) fit.fit();
+				const grid = { terminalId, workspaceId, cols: term.cols, rows: term.rows };
+				if (needsShell.current) {
+					if (send({ type: "terminal_create", ...grid, cwd })) needsShell.current = false;
+				} else if (changed || focusOnFit) {
+					send({ type: "terminal_resize", ...grid });
+				}
+				if (focusOnFit) term.focus();
+				focusOnFit = false;
+			});
 		};
-
-		// Spawn the PTY with the real fitted size (80x24 until layout settles).
-		const raf = requestAnimationFrame(() => {
-			try {
-				fit.fit();
-			} catch {
-				// ignore
-			}
-			if (command) {
-				send({
-					type: "run_command",
-					terminalId,
-					workspaceId,
-					command,
-					cols: term.cols,
-					rows: term.rows,
-				});
-			} else {
-				send({
-					type: "terminal_create",
-					terminalId,
-					workspaceId,
-					cwd,
-					cols: term.cols,
-					rows: term.rows,
-				});
-			}
-		});
+		onVisible.current = () => {
+			focusOnFit = true;
+			scheduleFit();
+		};
 
 		const onData = term.onData((data) => {
 			send({ type: "terminal_input", terminalId, workspaceId, data });
@@ -192,16 +167,13 @@ export function TermXterm({
 
 		let ro: ResizeObserver | null = null;
 		if (typeof ResizeObserver !== "undefined") {
-			ro = new ResizeObserver(() => {
-				if (container.offsetWidth > 0 && container.offsetHeight > 0) {
-					sendDims();
-				}
-			});
+			ro = new ResizeObserver(scheduleFit);
 			ro.observe(container);
 		}
 
 		return () => {
-			cancelAnimationFrame(raf);
+			cancelAnimationFrame(frame);
+			onVisible.current = null;
 			onData.dispose();
 			container.removeEventListener("paste", onPaste, true);
 			window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
@@ -210,34 +182,14 @@ export function TermXterm({
 			// Unmounting happens when switching conversations/views; the PTY is
 			// persistent and is killed only by an explicit close action or agent tool.
 			term.dispose();
-			termRef.current = null;
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [workspaceId, terminalId, commandKey, send, register]);
+	}, [workspaceId, terminalId, send, register]);
 
 	// Becoming visible: re-fit (size may have changed while hidden) and focus.
 	useEffect(() => {
-		if (!active) return;
-		const raf = requestAnimationFrame(() => {
-			const inst = termRef.current;
-			if (!inst) return;
-			try {
-				inst.fit.fit();
-				send({
-					type: "terminal_resize",
-					terminalId,
-					workspaceId,
-					cols: inst.term.cols,
-					rows: inst.term.rows,
-				});
-			} catch {
-				// ignore
-			}
-			inst.term.focus();
-		});
-		return () => cancelAnimationFrame(raf);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [active]);
+		if (active) onVisible.current?.();
+	}, [active, workspaceId, terminalId, send, register]);
 
 	return (
 		<div

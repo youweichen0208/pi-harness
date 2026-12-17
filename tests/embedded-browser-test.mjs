@@ -10,6 +10,7 @@ import { testEnv } from "./lib/test-env.mjs";
 import { profileEnv } from "./lib/omp-profile.mjs";
 import { connectWorkbench, observeWorkbench, textOf, toolCalls, toolName } from "./lib/omp-workbench.mjs";
 import { checkBrowserExpansion, openRuntimeSettings, openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { openTool } from "./lib/chat-actions.mjs";
 import { listenIsolated } from "./lib/isolated-server.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "pi-embedded-"));
@@ -55,7 +56,11 @@ const site = createServer((req, res) => {
 	if (req.url === "/frames") return res.end(`<meta charset="utf-8"><title>Frame shell</title><iframe src="/frame-inner"></iframe><iframe src="http://localhost:${site.address().port}/frame-inner"></iframe>`);
 	if (req.url === "/frame-inner") return res.end('<meta charset="utf-8"><h1>HELLO-IFRAME</h1><input aria-label="Nested field"><button>下载</button><iframe src="/frame-deep"></iframe>');
 	if (req.url === "/frame-deep") return res.end('<p>DEEP FRAME</p>');
-	if (req.url === "/wide") return res.end('<title>Wide</title><main style="width:1100px">Wide layout</main>');
+	if (req.url === "/icon.svg") {
+		res.setHeader("content-type", "image/svg+xml");
+		return res.end('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><circle cx="24" cy="24" r="23" fill="blue"/></svg>');
+	}
+	if (req.url === "/wide") return res.end('<title>Wide</title><link rel="icon" href="/icon.svg"><main style="width:1100px">Wide layout</main>');
 	if (req.url === "/slow") { slowRequestCount++; return; }
 	if (req.url === "/retry") {
 		if (failNavigation) { res.destroy(); return; }
@@ -104,20 +109,24 @@ async function launch() {
 	const browser = nav.locator('[data-nav-id="browser"]');
 	const files = nav.locator(".workspace-files-toggle");
 	await browser.waitFor({ state: "attached" });
+	assert.equal((await browser.textContent()).trim(), "Web");
 	assert.equal(await nav.locator('[data-nav-id="nodes"] + [data-nav-id="browser"]').count(), 1);
 	await openWorkbenchView(page, "browser");
 	await page.locator(".embedded-viewport").waitFor();
 	assert.equal(await files.getAttribute("aria-expanded"), "false");
+	assert.equal(await page.locator('.drawer-tasks[role="dialog"]').count(), 0, "a closed drawer must not hide the native browser");
 	await files.click();
-	assert.equal(await files.getAttribute("aria-expanded"), "true");
+	await page.locator('.drawer-right .tree-root').waitFor();
+	assert.equal(await files.getAttribute("aria-expanded"), "true", "Files remains available to close the tree");
 	await openWorkbenchView(page, "browser");
 	assert.equal(await browser.getAttribute("aria-current"), "page");
 	await page.locator(".embedded-viewport").waitFor();
 	const terminal = nav.locator('[data-nav-id="terminal"]');
 	await openWorkbenchView(page, "terminal");
-	assert.equal(await terminal.getAttribute("aria-current"), "page");
+	assert.equal(await terminal.getAttribute("aria-expanded"), "true");
 	await openWorkbenchView(page, "browser");
-	assert.equal(await terminal.getAttribute("aria-current"), null);
+	assert.equal(await terminal.getAttribute("aria-expanded"), "false");
+	assert(await page.locator(".workspace-tools").isHidden(), "closed tool panels cannot occlude the native browser");
 	await page.locator(".embedded-viewport").waitFor();
 }
 async function go() {
@@ -179,7 +188,7 @@ try {
 	if (process.env.PI_BROWSER_TEST_SCREENSHOT)
 		await page.locator(".embedded-browser").screenshot({ path: process.env.PI_BROWSER_TEST_SCREENSHOT });
 	await go();
-	const guestTitle = title => page.locator(".embedded-tabs button").filter({ hasText: title }).waitFor();
+	const guestTitle = title => page.locator('.embedded-tabs [aria-busy="false"]').filter({ hasText: title }).waitFor();
 	await guestTitle("Login");
 	const siteOrigin = "http://127.0.0.1:" + site.address().port;
 	const address = page.locator(".embedded-toolbar input");
@@ -189,6 +198,21 @@ try {
 	}
 	await enterUrl("/wide");
 	await guestTitle("Wide");
+	const icon = page.locator(".embedded-tabs .selected img");
+	await icon.waitFor();
+	assert.match(await icon.getAttribute("src"), /^data:image\/png;base64,/);
+	assert.deepEqual(await icon.evaluate(async image => {
+		await image.decode();
+		return [image.naturalWidth, image.naturalHeight];
+	}), [32, 32], "only the rasterized guest icon reaches the workbench");
+	const external = page.locator(".browser-external");
+	assert.equal(await external.getAttribute("href"), siteOrigin + "/wide");
+	assert.equal(await external.getAttribute("target"), "_blank");
+	await external.click({ trial: true });
+	await address.fill("unfinished address");
+	await address.press("Escape");
+	assert.equal(await address.inputValue(), siteOrigin + "/wide");
+	assert.equal(await external.getAttribute("href"), siteOrigin + "/wide", "editing does not change the current page link");
 	const guestFits = () => app.evaluate(({ webContents }) => webContents.getAllWebContents()
 		.find(w => w.getTitle() === "Wide").executeJavaScript("document.documentElement.scrollWidth <= innerWidth + 1"));
 	const handle = page.locator(".resize-browser");
@@ -205,8 +229,15 @@ try {
 	const firstSlow = slowRequestCount + 1;
 	await enterUrl("/slow#/login?RelayState=fixture");
 	await waitForSlowRequest(firstSlow);
+	await page.locator('.embedded-tabs [aria-pressed="true"][aria-busy="true"]').waitFor();
+	assert(await page.locator(".browser-ask").isDisabled());
+	assert(await page.locator(".browser-capture").isDisabled());
 	await enterUrl("/redirect");
 	await page.waitForFunction(() => document.querySelector(".embedded-toolbar input").value.endsWith("/landing"));
+	await page.locator('.embedded-tabs [aria-pressed="true"][aria-busy="false"]').waitFor();
+	assert.equal(await icon.count(), 0, "the previous page's favicon is cleared on navigation");
+	assert(await page.locator(".browser-ask").isEnabled());
+	assert(await page.locator(".browser-capture").isEnabled());
 	assert.equal(await page.locator(".embedded-browser [role=alert]").count(), 0, "replacement navigation must not display an IPC error");
 	await enterUrl("/retry#/login?RelayState=fixture");
 	const navigationAlert = page.locator(".embedded-browser [role=alert]");
@@ -227,12 +258,29 @@ try {
 		await w.executeJavaScript("document.querySelector('a').click()");
 	});
 	await guestTitle("Account");
+	const composer = page.locator(".inputbar textarea");
+	const beforeDraft = wire.sent.filter(event => event.type === "prompt").length;
+	await composer.fill("page title?");
+	await page.locator(".browser-ask").click();
+	const draft = await composer.inputValue();
+	assert(draft.endsWith("page title?") && draft !== "page title?");
+	await page.locator(".browser-ask").click();
+	assert.equal(await composer.inputValue(), draft);
+	await page.locator(".browser-capture").click();
+	const thumbnail = page.locator(".inputbar .attach-chip.image");
+	await thumbnail.locator("img").waitFor();
+	assert.equal(await composer.inputValue(), draft, "the screenshot preserves the page question");
+	assert.equal(wire.sent.filter(event => event.type === "prompt").length, beforeDraft, "only the user submits a page question");
+	await thumbnail.locator(".attach-remove").click();
+	await composer.fill("");
 	assert.equal(await page.locator(".embedded-browser input[type=checkbox]").count(), 0, "opening the browser authorizes the active conversation");
 	const read = { action: "read" };
 	const result = await direct(read);
 	assert.equal(directAvailable, true, "the first model request must declare the current-page tool");
 	assert.match(result, /Private project 314/);
-	const snapshotCard = page.locator(".snapshot-card").first();
+	const readTool = await openTool(page, observed.tool_call_id);
+	assert.equal((await readTool.locator(".execution-verb").innerText()).trim(), "Read page");
+	const snapshotCard = readTool.locator(".snapshot-card");
 	await snapshotCard.locator(".snap-title").filter({hasText:"Account"}).waitFor();
 	assert.match(await snapshotCard.locator(".snap-url").innerText(), /^http:\/\/127\.0\.0\.1:/);
 	assert.equal(await snapshotCard.locator(".snap-json").count(), 0);
@@ -312,13 +360,18 @@ try {
 	assert.match(await direct({action:"clickAt", x:10, y:10}), /Missing snapshot\. Required for click, fill, type, key, scroll, clickAt and scrollAt/, "a missing snapshot fails in execute with recovery guidance, not in the native validator");
 	assert.match(await direct({action:"find", query:"  "}), /Provide text to find/);
 	const tabs = JSON.parse(await direct({action:"tabs"}));
+	const tabsTool = await openTool(page, observed.tool_call_id);
+	assert.equal((await tabsTool.locator(".execution-verb").innerText()).trim(), "Listed tabs");
 	const visualUrl = "http://127.0.0.1:" + site.address().port + "/visual";
 	const nextSlow = slowRequestCount + 1;
 	const opening = direct({action:"openTab", url:siteOrigin + "/slow#/sso?RelayState=fixture"});
 	await waitForSlowRequest(nextSlow);
+	await page.locator('.embedded-tabs [aria-pressed="true"][aria-busy="true"]').waitFor();
 	await enterUrl("/visual");
 	assert.match(await opening, /interrupted/);
 	await guestTitle("Visual");
+	assert(await app.evaluate(({ webContents }) => webContents.getAllWebContents()
+		.some(w => w.getTitle() === "Visual" && !w.isLoadingMainFrame())), "the replacement page is ready to read");
 	failNavigation = true;
 	const failed = await direct({action:"navigate", snapshot:getToken(await direct({action:"read"})), url:siteOrigin + "/retry#/login?RelayState=fixture"});
 	assert.match(failed, /ERR_EMPTY_RESPONSE/);
@@ -423,7 +476,7 @@ try {
 		{ action: "type", snapshot: hiddenVisual.snapshot, text: "hidden" },
 		{ action: "key", snapshot: hiddenVisual.snapshot, key: "Tab" },
 	]) assert.match(await direct(args), /visible/, JSON.stringify(args));
-	assert.match(await direct({ action: "fill", snapshot: hiddenVisual.snapshot, element: 1, text: "hidden" }), /Ask the user to open the Browser panel in this conversation, then retry/);
+	assert.match(await direct({ action: "fill", snapshot: hiddenVisual.snapshot, element: 1, text: "hidden" }), /Ask the user to open the Web panel in this conversation, then retry/);
 	assert.equal(await page.locator(".browser-confirmation").count(), 0);
 	// URL-only actions need no snapshot, and purpose no longer forces a confirmation.
 	assert.match(await direct({ action: "navigate", url: siteOrigin + "/page2", purpose: "Background navigation" }), /Navigated/);
@@ -471,7 +524,9 @@ try {
 		const guest = webContents.getAllWebContents().find(w => w.getTitle() === "Account");
 		await guest.executeJavaScript("window.open('/popup','fixtureLogin'); void 0", true);
 	});
-	await page.waitForFunction(() => document.querySelectorAll(".embedded-tabs > div").length === 2);
+	// Electron publishes the tab at creation, before its navigation commits.
+	await page.waitForFunction(() => document.querySelectorAll(".embedded-tabs > div").length === 2 &&
+		document.querySelector(".embedded-toolbar input")?.value.endsWith("/popup"));
 	await app.evaluate(async ({ webContents }) => {
 		const popup = webContents.getAllWebContents().find(w => w.getURL().endsWith("/popup"));
 		if (!popup || !(await popup.executeJavaScript("!!window.opener && !window.electronAPI && !window.require")))

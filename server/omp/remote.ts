@@ -32,7 +32,11 @@ export class OmpRemote {
 		this.unregister = registerRemoteContext(this.principal, client, () => conversation);
 	}
 	get tools() {
-		const desktop = [this.browser, this.desktop].flatMap(t => t ? [{ name: t.name, label: t.label, description: t.description, parameters: { ...t.parameters }, loadMode: "discoverable" as const }] : []);
+		const desktop = [this.browser, this.desktop].flatMap(t => t ? [{
+			name: t.name, label: t.label, parameters: { ...t.parameters },
+			description: t === this.browser ? [t.description, ...t.promptGuidelines ?? []].join(" ") : t.description,
+			loadMode: t === this.browser ? "essential" as const : "discoverable" as const,
+		}] : []);
 		return [remoteExecTool, ...desktop];
 	}
 	get permissions() {

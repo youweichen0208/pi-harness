@@ -33,6 +33,7 @@ import type {
 
 import { applyMessageDelta, type MessageDeltaMsg } from "./message-delta";
 import { emitPluginData } from "./plugin-loader";
+import { normalizeTerminalReplay } from "./terminal-replay";
 import { appendNotice, type Notice } from "./notices";
 import { PROTOCOL_VERSION } from "./protocol-version";
 import { isWikiWindow, wikiWindowParams } from "./wiki-window";
@@ -41,6 +42,9 @@ import { isWikiWindow, wikiWindowParams } from "./wiki-window";
 export const SEARCH_CONTENT_EVENT = "pi:search-content";
 
 export type ConnStatus = "connecting" | "open" | "closed";
+
+/** A project-scoped new chat is a UI action. Only set_cwd and new_chat go on the wire. */
+export type ChatAction = ClientMessage | { type: "new_chat"; projectPath: string };
 
 export type { Notice } from "./notices";
 export { getClientId };
@@ -62,6 +66,8 @@ function restoreReloadEvents(): ReloadStatus[] {
 /** A terminal tab. The output stream itself lives in the xterm instance
  * (via the terminal bridge) — this is just the tab metadata. */
 export interface TerminalMeta extends TerminalInfo {
+	/** Local shell request awaiting its first fitted dimensions. Never inferred from history. */
+	createShell?: boolean;
 	/** Canonical workspace the PTY belongs to (server-provided snapshot key). */
 	workspaceId: string;
 }
@@ -154,8 +160,7 @@ export interface ChatState {
 	plugins: UiPluginInfo[];
 	/** Server-side plugin reload counter (import-cache buster, see plugins msg). */
 	pluginsEpoch: number;
-	/** Increments when the server reports the watched git dir changed
-	 *  outside the panel — SCMPanel refreshes on change while visible. */
+	/** Increments when the watched Git directory changes so an open Review can refresh. */
 	scmDirty: number;
 	/** Server wire-protocol version differs from ours — the page was loaded
 	 *  before/after an app update; show a persistent refresh banner. */
@@ -516,7 +521,7 @@ function reducer(state: ChatState, action: Action): ChatState {
 		case "plugins":
 			return { ...state, plugins: action.plugins, pluginsEpoch: action.epoch };
 		case "terminal_add":
-			return { ...state, terminals: [...state.terminals, action.meta] };
+			return { ...state, terminals: [...state.terminals, { ...action.meta, createShell: !action.meta.command }] };
 		case "terminal_remove":
 			return {
 				...state,
@@ -548,6 +553,7 @@ function reducer(state: ChatState, action: Action): ChatState {
 				...state,
 				terminals: action.terminals.map((terminal) => ({
 					...terminal,
+					createShell: false,
 					workspaceId: action.workspaceId ?? state.state?.workspaceId ?? "",
 				})),
 			};
@@ -619,19 +625,29 @@ export function useChat() {
 	const authoritative = useRef(chat);
 	authoritative.current = chat;
 	const cache = useRef(new ProjectCache<Pick<ChatState, "state" | "sessions" | "files">>());
-	const [switching, setSwitching] = useState<{ id: string; path: string; display?: Pick<ChatState, "state" | "sessions" | "files"> } | null>(null);
+	const [switching, setSwitching] = useState<{ id: string; path: string; newChat: boolean; display?: Pick<ChatState, "state" | "sessions" | "files"> } | null>(null);
 	const switchRef = useRef(switching);
 	const confirmedCwd = useRef("");
 	const snapshotReady = useRef(false);
 	const [hasSnapshot, setHasSnapshot] = useState(false);
 	const acknowledged = useRef<string | null>(null);
 	const [switchError, setSwitchError] = useState<string | null>(null);
-	useEffect(() => {
-		if (switching && acknowledged.current === switching.id && chat.state?.cwd === confirmedCwd.current) {
-			switchRef.current = null;
-			setSwitching(null);
+	const wsRef = useRef<WebSocket | null>(null);
+	// A cached project view cannot authorize a new chat. Consume this switch
+	// exactly once, after its acknowledgement and the matching live snapshot.
+	const finishSwitch = useCallback((cwd: string) => {
+		const pending = switchRef.current;
+		if (!pending || acknowledged.current !== pending.id || confirmedCwd.current !== cwd) return;
+		switchRef.current = null;
+		setSwitching(null);
+		const ws = wsRef.current;
+		if (pending.newChat && pending.path === cwd && ws?.readyState === WebSocket.OPEN) {
+			ws.send(JSON.stringify({ type: "new_chat" } satisfies ClientMessage));
 		}
-	}, [chat.state, switching]);
+	}, []);
+	useEffect(() => {
+		if (switching && switching === switchRef.current && chat.state) finishSwitch(chat.state.cwd);
+	}, [chat.state, switching, finishSwitch]);
 	useEffect(() => {
 		if (!switching?.display) return;
 		const frame = requestAnimationFrame(() => {
@@ -640,7 +656,6 @@ export function useChat() {
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [switching]);
-	const wsRef = useRef<WebSocket | null>(null);
 	/** Terminal output bridge (writers keyed by terminalId). */
 	const bridgeRef = useRef(makeTerminalBridge());
 	/** Reconnect backoff counter — ref so it never causes re-renders. */
@@ -697,7 +712,7 @@ export function useChat() {
 		// 自动消失计时由通知组件（NoticeToast）管理：悬浮暂停、移开继续。
 	}, []);
 
-	const send = useCallback((msg: ClientMessage) => {
+	const send = useCallback((msg: ChatAction) => {
 		const ws = wsRef.current;
 		if (msg.type === "abort" && (!ws || ws.readyState !== WebSocket.OPEN || !snapshotReady.current)) {
 			const conversationId = authoritative.current.state?.conversationId;
@@ -707,6 +722,13 @@ export function useChat() {
 		}
 		if (ws && ws.readyState === WebSocket.OPEN) {
 			if (!snapshotReady.current && msg.type !== "get_state") return false;
+			const projectPath = msg.type === "new_chat" && "projectPath" in msg ? msg.projectPath : undefined;
+			if (projectPath !== undefined) {
+				if (switchRef.current) return false;
+				msg = projectPath === authoritative.current.state?.cwd
+					? { type: "new_chat" }
+					: { type: "set_cwd", path: projectPath, source: "ui" };
+			}
 			if (msg.type === "set_cwd") {
 				const current = authoritative.current;
 				const display = cache.current.get(msg.path);
@@ -715,7 +737,7 @@ export function useChat() {
 				});
 				setSwitchError(null);
 				const id = randomUuid();
-				const pending = { id, path: msg.path, display };
+				const pending = { id, path: msg.path, display, newChat: projectPath !== undefined };
 				switchRef.current = pending;
 				setSwitching(pending);
 				performance.clearMarks("project-switch:click");
@@ -779,6 +801,7 @@ export function useChat() {
 			switch (msg.type) {
 				case "playground_chat_state": case "playground_chat_result": case "playground_chat_error":
 					playgroundChatEvent(msg); break;
+				case "omp_model_catalog_result": case "omp_test_model_result":
 				case "omp_interaction_result": case "omp_session_preview_result": case "omp_activity_open": case "omp_btw_history": case "omp_subagent_transcript": case "omp_last_assistant_result": case "omp_prediction_result": case "omp_audio_event": case "logout_accounts": case "omp_model_picker_result":
 					window.dispatchEvent(new CustomEvent(msg.type, { detail: msg })); break;
 				case "omp_tui_output": window.dispatchEvent(new CustomEvent("omp-tui-output", { detail: msg })); break;
@@ -817,10 +840,12 @@ export function useChat() {
 					if (msg.requestId === switchRef.current?.id) {
 						confirmedCwd.current = msg.cwd;
 						acknowledged.current = msg.requestId;
-						if (!msg.ok) setSwitchError(switchRef.current.path);
-						if (!msg.ok || authoritative.current.state?.cwd === msg.cwd) {
+						if (!msg.ok) {
+							setSwitchError(switchRef.current.path);
 							switchRef.current = null;
 							setSwitching(null);
+						} else if (authoritative.current.state?.cwd === msg.cwd) {
+							finishSwitch(msg.cwd);
 						} else {
 							// The snapshot may be queued in React or retried after backpressure.
 							ws.send(JSON.stringify({ type: "get_state" }));
@@ -831,10 +856,7 @@ export function useChat() {
 					snapshotReady.current = true;
 					setHasSnapshot(true);
 					if (!switchRef.current) confirmedCwd.current = msg.state.cwd;
-					if (switchRef.current && acknowledged.current === switchRef.current.id && confirmedCwd.current === msg.state.cwd) {
-						switchRef.current = null;
-						setSwitching(null);
-					}
+					else finishSwitch(msg.state.cwd);
 					// Snapshot is authoritative — delta sequence tracking restarts.
 					lastDeltaSeqRef.current = new Map();
 					dispatch({ type: "snapshot", state: msg.state });
@@ -1021,7 +1043,7 @@ export function useChat() {
 					bridgeRef.current.write(
 						msg.workspaceId ?? authoritative.current.state?.workspaceId ?? "",
 						msg.terminalId,
-						msg.data,
+						msg.reset ? normalizeTerminalReplay(msg.data) : msg.data,
 						msg.reset,
 					);
 					break;
@@ -1097,7 +1119,7 @@ export function useChat() {
 			// warning "WebSocket is closed before the connection is established"
 			// when the connection is still in CONNECTING state.
 		};
-	}, []);
+	}, [finishSwitch]);
 
 	// Mount once; all reconnection is self-contained in `connect`.
 	useEffect(() => {

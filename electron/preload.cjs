@@ -7,6 +7,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("electronAPI", {
 	platform: process.platform,
 	browser: (action, value) => ipcRenderer.invoke("embedded-browser", action, value),
+	captureBrowser: (owner, tab, url) => ipcRenderer.invoke("embedded-browser", "capture", { owner, tab, url }),
 	onBrowser: callback => {
 		const listener = (_event, state) => callback(state);
 		ipcRenderer.on("embedded-browser-state", listener);

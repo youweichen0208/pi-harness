@@ -53,7 +53,7 @@ describe("embedded_browser snapshot contract", () => {
 
 	it("explains both closed-panel errors and the purpose semantics", () => {
 		const { description, promptGuidelines } = tool();
-		expect(promptGuidelines?.join(" ")).toMatch(/browser control is inactive or that the Browser panel must be visible, ask the user to open the Browser panel in this conversation, then retry/);
+		expect(promptGuidelines?.join(" ")).toMatch(/browser control is inactive or that the Web panel must be visible, ask the user to open the Web panel in this conversation, then retry/);
 		expect(description).toMatch(/openTab, navigate and selectTab do not/);
 		expect(description).toMatch(/purpose is shown to the user when a confirmation is required; it never triggers a confirmation by itself/);
 	});

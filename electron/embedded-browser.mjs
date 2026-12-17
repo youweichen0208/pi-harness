@@ -6,6 +6,22 @@ function staleSnapshot(message) {
 	return Object.assign(new Error(message), { name: "StaleBrowserSnapshot" });
 }
 
+// Load the site's icon in the guest, using its own image policies. Only a small
+// raster crosses into the workbench, never a page-supplied URL or SVG.
+async function renderTabIcon(source) {
+	const image = new Image();
+	image.referrerPolicy = "no-referrer";
+	image.crossOrigin = "anonymous";
+	image.src = source;
+	await image.decode();
+	const canvas = document.createElement("canvas");
+	canvas.width = canvas.height = 32;
+	const scale = 32 / Math.max(image.naturalWidth, image.naturalHeight);
+	const width = image.naturalWidth * scale, height = image.naturalHeight * scale;
+	canvas.getContext("2d").drawImage(image, (32 - width) / 2, (32 - height) / 2, width, height);
+	return canvas.toDataURL("image/png");
+}
+
 // Runs in an isolated world. The caller supplies data, never executable source.
 function pageAction(action, args, token, staleSnapshot) {
 	const visible = el => {
@@ -167,10 +183,13 @@ function pageAction(action, args, token, staleSnapshot) {
 export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 	const tabs = new Map();
 	const navigation = new WeakMap();
+	const icons = new WeakMap();
 	let active, shown, bounds, owner, snapshot, attached, visual, confirmation;
+	let frameRevision = 0;
 	const requests = new Map();
 	const current = () => tabs.get(active)?.webContents;
 	const invalidate = () => {
+		frameRevision++;
 		snapshot = undefined;
 		visual = undefined;
 		confirmation?.finish(false);
@@ -182,7 +201,9 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		tabs: [...tabs].map(([id, view]) => ({
 			id,
 			title: view.webContents.getTitle(),
+			favicon: icons.get(view.webContents)?.image,
 			url: view.webContents.getURL(),
+			loading: view.webContents.isLoadingMainFrame(),
 			failure: navigation.get(view.webContents)?.failure,
 			back: view.webContents.navigationHistory.canGoBack(),
 			forward: view.webContents.navigationHistory.canGoForward(),
@@ -244,6 +265,8 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			},
 		});
 		const wc = view.webContents;
+		// Native content is composited above the renderer's rounded frame.
+		view.setBorderRadius(10);
 		wc.session.setPermissionRequestHandler((_wc, _perm, reply) => reply(false));
 		wc.session.setPermissionCheckHandler(() => false);
 		const session = wc.session;
@@ -259,6 +282,22 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		tabs.set(wc.id, view);
 		const nav = trackBrowserNavigation(wc, url, publish);
 		navigation.set(wc, nav);
+		wc.on("did-navigate", () => icons.delete(wc));
+		wc.on("page-favicon-updated", async (_event, urls) => {
+			const source = urls.find(value => value.length <= 65536 && /^(https?:\/\/|data:image\/)/i.test(value));
+			if (!source || icons.get(wc)?.source === source) return;
+			const icon = { source };
+			icons.set(wc, icon);
+			try {
+				if (!source.startsWith("data:")) url(source);
+				const image = await wc.executeJavaScriptInIsolatedWorld(1002, [{
+					code: `(${renderTabIcon.toString()})(${JSON.stringify(source)})`,
+				}]);
+				if (wc.isDestroyed() || icons.get(wc) !== icon || !tabs.has(wc.id)) return;
+				icon.image = image;
+				publish();
+			} catch { /* No usable icon for this page. Keep the globe. */ }
+		});
 		function guardNavigation(event) {
 			try { url(event.url); }
 			catch {
@@ -287,6 +326,10 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		wc.on("did-start-navigation", () => {
 			if (wc.id === active) invalidate();
 		});
+		// A page title can be visible while snapshots still refer to the
+		// previous document. Keep the renderer in sync with the capture gate.
+		wc.on("did-start-loading", publish);
+		wc.on("did-finish-load", publish);
 		for (const event of ["did-navigate", "did-navigate-in-page", "page-title-updated", "did-stop-loading"])
 			wc.on(event, () => {
 				if (event !== "page-title-updated") layout(event === "did-stop-loading" && wc.id === active);
@@ -313,6 +356,13 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		bounds = undefined;
 		layout();
 	}
+	async function capture(wc, check) {
+		const native = await wc.capturePage();
+		check();
+		const img = nativeImage.createFromBuffer(native.toPNG({ scaleFactor: 1 }));
+		if (img.isEmpty()) throw Error("Empty browser screenshot.");
+		return img.getSize().width > 1440 ? img.resize({ width: 1440 }) : img;
+	}
 	ipcMain.handle("embedded-browser", async (event, action, value) => {
 		const win = getWindow();
 		if (
@@ -323,6 +373,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			new URL(event.senderFrame.url).origin !== getOrigin()
 		)
 			throw Error("Unavailable");
+		if (action === "capture" && !shown) throw Error("Browser not visible");
 		if (action === "open") {
 			if (typeof value !== "string" || !value) throw Error("Missing browser conversation.");
 			if (value !== owner) invalidate();
@@ -333,6 +384,21 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		else if (shown) {
 			const wc = current();
 			switch (action) {
+				// A user-initiated draft attachment must not rotate the model's
+				// action snapshot or be included in published browser state.
+				case "capture": {
+					const revision = frameRevision;
+					const check = () => {
+						if (!wc || wc.isDestroyed() || wc !== current() || !shown || !bounds || !win.isVisible() ||
+							!owner || value?.owner !== owner || value?.tab !== active || value?.url !== wc.getURL() ||
+							revision !== frameRevision || confirmation || wc.isLoadingMainFrame() || attached?.webContents !== wc)
+							throw Error("Page unavailable or changed");
+						url(wc.getURL());
+					};
+					check();
+					const frame = await capture(wc, check);
+					return frame.toJPEG(90);
+				}
 				case "answer": {
 					if (value?.id === confirmation?.display.id && confirmation) confirmation.finish(value.accept === true);
 					break;
@@ -423,8 +489,8 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		}
 		const visible = () => !!(shown && bounds && getWindow()?.isVisible() && wc);
 		if (msg.client !== getClient() || !msg.owner || !wc || (!global && (!visible() || !owner || owner !== msg.owner)))
-			throw Error("Browser control is inactive. Ask the user to open the Browser panel in this conversation, then retry.");
-		if (global && !background && !visible()) throw Error("The Browser panel must be visible for screenshots, element input and confirmed actions. Ask the user to open the Browser panel in this conversation, then retry.");
+			throw Error("Browser control is inactive. Ask the user to open the Web panel in this conversation, then retry.");
+		if (global && !background && !visible()) throw Error("The Web panel must be visible for screenshots, element input and confirmed actions. Ask the user to open the Web panel in this conversation, then retry.");
 		if (a.action === "find" && !a.query) throw Error("Provide text to find using query (or text).");
 		if (["fill", "type"].includes(a.action) && typeof a.text !== "string") throw Error("Missing input text.");
 		if (a.action === "key" && !["Enter", "Tab", "Escape", "ArrowDown", "ArrowUp"].includes(a.key)) throw Error("Unsupported key.");
@@ -461,7 +527,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			return response.value;
 		}
 		async function approve(target) {
-			if (!visible()) throw Error("The Browser panel must be visible to confirm this action. Ask the user to open the Browser panel in this conversation, then retry.");
+			if (!visible()) throw Error("The Web panel must be visible to confirm this action. Ask the user to open the Web panel in this conversation, then retry.");
 			check();
 			const accepted = await new Promise(resolve => {
 				const cancel = () => confirmation?.finish(false);
@@ -482,15 +548,6 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 				throw Error("Action cancelled. Do not retry.");
 			}
 			check();
-		}
-		async function capture() {
-			const native = await wc.capturePage();
-			check();
-			const png = native.toPNG({ scaleFactor: 1 });
-			const img = nativeImage.createFromBuffer(png);
-			if (img.isEmpty()) throw Error("Empty browser screenshot.");
-			const small = img.getSize().width > 1440 ? img.resize({ width: 1440 }) : img;
-			return small;
 		}
 		if (a.action === "tabs") return { snapshot: token, active, tabs: state().tabs.map(({ id, title }) => ({ id, title })) };
 		if (a.action === "selectTab") {
@@ -518,7 +575,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			const viewport = { ...bounds };
 			const zoom = wc.getZoomFactor();
 			const focus = await run("rememberFocus");
-			const frame = await capture();
+			const frame = await capture(wc, check);
 			check();
 			if (bounds.width !== viewport.width || bounds.height !== viewport.height || wc.getZoomFactor() !== zoom) throw staleSnapshot("Viewport changed. View again.");
 			visual = { ...frame.getSize(), frame, focus, zoom };
@@ -538,7 +595,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 				await approve(target ? `${target.label} (${a.x}, ${a.y})` : [a.key || a.action, shot.focus].filter(Boolean).join(" · "));
 			getWindow().focus();
 			if (pointer) {
-				const frame = await capture();
+				const frame = await capture(wc, check);
 				const x = Math.max(0, a.x - 24), y = Math.max(0, a.y - 24);
 				const region = { x, y, width: Math.min(49, shot.width - x), height: Math.min(49, shot.height - y) };
 				if (!frame.crop(region).toBitmap().equals(shot.frame.crop(region).toBitmap()) ||

@@ -348,6 +348,7 @@ export function App() {
 	const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
 	const attachmentDrafts = useRef(new Map<string, PendingAttachment[]>());
 	const attachmentKey = useRef(chat.activeConversationId);
+	const browserInputRef = useRef<((owner: string, screenshot?: File) => boolean) | null>(null);
 	useLayoutEffect(() => {
 		if (attachmentKey.current !== chat.activeConversationId) {
 			if (attachments.length) attachmentDrafts.current.set(attachmentKey.current, attachments);
@@ -1634,6 +1635,7 @@ export function App() {
 							{/* 扩展问卷：非模态内联面板，插在输入框上方，对话内容保持可见 */}
 							{chat.dialog && <Dialog dialog={chat.dialog} send={send} />}
 							<ChatInput
+								browserInputRef={browserInputRef}
 								sessions={chat.sessions}
 								sessionFile={conversationState?.sessionFile}
 								interactive={conversationState?.omp?.interactive}
@@ -1698,7 +1700,14 @@ export function App() {
 							send={send} ready={chat.ready && !switching && !!conversationState} notRepo={workspaceScm.notRepo}
 							branch={workspaceScm.branch} defaultBase={workspaceScm.base} branches={workspaceScm.branches}
 							dirty={scmRevision} refresh={refreshReview} onTerminal={() => setView("terminal")} />
-						{browserOpen && browserOwner && <><ResizeHandle side="browser" width={browserWidth} onResize={setBrowserWidth} /><BrowserPanel key={browserOwner} owner={browserOwner} close={() => setBrowserOwner(undefined)} /></>}
+						{browserOpen && browserOwner && <>
+							<ResizeHandle side="browser" width={browserWidth} onResize={setBrowserWidth} />
+							<BrowserPanel key={browserOwner} owner={browserOwner} close={() => setBrowserOwner(undefined)}
+								vision={!!conversationState?.model?.vision}
+								onDraft={file => {
+									if (!browserInputRef.current?.(browserOwner, file)) pushNotice("warning", t("browserDraftUnavailable"));
+								}} />
+						</>}
 					</div>
 
 					<div className={`view-pane wiki-view ${view === "wiki" ? "" : "hidden"}`}>
@@ -1727,7 +1736,7 @@ export function App() {
 					<div className={`view-pane ${view === "terminal" ? "" : "hidden"}`}>
 						<TerminalViewBoundary onBack={() => setView("chat")}>
 						<Suspense fallback={<div className="boot-wait"><LoadingIndicator /></div>}>
-							{visited.current.has("terminal") && <TerminalPanel focusRequest={terminalFocus} active={view === "terminal" && !switching} chat={chat} send={send} terminal={terminal} />}
+							{visited.current.has("terminal") && <TerminalPanel actions={null} focusRequest={terminalFocus} active={view === "terminal" && !switching} chat={chat} send={send} terminal={terminal} />}
 						</Suspense>
 						</TerminalViewBoundary>
 					</div>

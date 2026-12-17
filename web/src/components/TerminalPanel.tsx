@@ -1,25 +1,13 @@
-import { useEffect, useRef, useState } from "react";
-import { randomUuid } from "../uuid";
-import {
-	FiCheck,
-	FiChevronDown,
-	FiFolderPlus,
-	FiMenu,
-	FiPlus,
-	FiTerminal,
-	FiX,
-} from "react-icons/fi";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { FiChevronLeft, FiChevronRight, FiPlus, FiTerminal, FiX } from "react-icons/fi";
 import type { ChatState, TerminalMeta } from "../use-chat";
-import type { ClientMessage, ProjectWorkspaceAction } from "../types";
+import type { ClientMessage } from "../types";
+import { randomUuid } from "../uuid";
 import { TermXterm } from "./TermXterm";
-import { FolderPickerModal } from "./FolderPickerModal";
 import { useT } from "../i18n";
-import { useDialogFocus } from "../use-dialog-focus";
-import { PROJECT_WORKSPACE_SELECTION_EVENT, selectProjectWorkspace, selectedProjectWorkspace } from "../project-workspaces";
-import { ProjectBook } from "./ProjectBook";
-import { WorkspaceBook } from "./WorkspaceBook";
 
-interface TerminalPanelProps {
+export interface TerminalPanelProps {
+	actions: ReactNode;
 	focusRequest?: { id: string };
 	active: boolean;
 	chat: ChatState;
@@ -50,9 +38,14 @@ function TabRenameInput({ value, label, hint, onSubmit, onCancel }: { value: str
 	const finish = (commit: boolean) => {
 		if (finished.current) return;
 		finished.current = true;
+		const tab = inputRef.current?.closest(".term-tab");
 		const next = text.trim();
 		if (commit && next && next !== value) onSubmit(next);
 		else onCancel();
+		// Return keyboard users to the tab. A click elsewhere owns its focus.
+		requestAnimationFrame(() => {
+			if (document.activeElement === document.body) tab?.querySelector<HTMLButtonElement>(".term-tab-main")?.focus();
+		});
 	};
 	return (
 		<form className="term-tab-rename" onSubmit={(event) => { event.preventDefault(); finish(true); }}>
@@ -83,90 +76,21 @@ function TabRenameInput({ value, label, hint, onSubmit, onCancel }: { value: str
 	);
 }
 
-/**
- * Built-in terminal — two panes:
- *   left : Workspace, project directories and terminal tabs
- *          (on mobile this whole column slides in as a drawer)
- *   right: the active terminal (one xterm per tab, kept mounted)
- */
-export function TerminalPanel({ chat, send, terminal, active, focusRequest }: TerminalPanelProps) {
+/** The primary sidebar owns project selection. A tab always belongs to
+ * the canonical workspace supplied by the server, even when its path differs. */
+export function TerminalPanel({ chat, send, terminal, active, focusRequest, actions }: TerminalPanelProps) {
 	const t = useT();
 	const workspaceCwd = chat.state?.cwd ?? "";
-	const projectName = (path: string) => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
-	const projectPathHint = (path: string) => { const parts = path.split(/[\\/]/).filter(Boolean); return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : path; };
-	const [selectedWorkspace, setSelectedWorkspace] = useState(selectedProjectWorkspace);
-	const [workspaceOpen, setWorkspaceOpen] = useState(false);
-	const [workspaceForm, setWorkspaceForm] = useState(false);
-	const [newWorkspaceName, setNewWorkspaceName] = useState("");
-	const [picking, setPicking] = useState(false);
-	const [workspaceError, setWorkspaceError] = useState("");
-	const [workspacePending, setWorkspacePending] = useState<{ requestId: string; kind: ProjectWorkspaceAction["kind"]; path?: string } | null>(null);
-	const workspaceMenuRef = useRef<HTMLDivElement>(null);
-	const workspaceDialogRef = useDialogFocus<HTMLFormElement>(workspaceForm);
-	const selectedGroup = chat.projectWorkspaces?.workspaces.find(group => group.id === selectedWorkspace);
-	const workspacePathReady = !selectedGroup || selectedGroup.paths.includes(workspaceCwd);
-	const workspaceBusy = !chat.ready || !active || !chat.projectWorkspaces || !!workspacePending;
-	const chooseWorkspace = (id: string) => { setSelectedWorkspace(id); selectProjectWorkspace(id); setWorkspaceOpen(false); setWorkspaceError(""); };
-	useEffect(() => { if (active) send({ type: "list_project_workspaces" }); }, [active, send]);
-	useEffect(() => {
-		const sync = (event: Event) => setSelectedWorkspace((event as CustomEvent<string>).detail);
-		window.addEventListener(PROJECT_WORKSPACE_SELECTION_EVENT, sync);
-		return () => window.removeEventListener(PROJECT_WORKSPACE_SELECTION_EVENT, sync);
-	}, []);
-	useEffect(() => {
-		if (!chat.projectWorkspaces || selectedGroup) return;
-		const first = chat.projectWorkspaces.workspaces[0]?.id ?? "";
-		if (first !== selectedWorkspace) {
-			if (chat.projectWorkspaces.workspaces.length > 1) setSelectedWorkspace(first);
-			else chooseWorkspace(first);
-		}
-	}, [chat.projectWorkspaces, selectedGroup, selectedWorkspace]);
-	useEffect(() => {
-		if (!workspaceOpen) return;
-		const outside = (event: PointerEvent) => { if (!workspaceMenuRef.current?.contains(event.target as Node)) setWorkspaceOpen(false); };
-		document.addEventListener("pointerdown", outside);
-		return () => document.removeEventListener("pointerdown", outside);
-	}, [workspaceOpen]);
-	useEffect(() => {
-		if (!workspacePending || chat.projectWorkspaceResult?.requestId !== workspacePending.requestId) return;
-		if (chat.projectWorkspaceResult.ok) {
-			if (workspacePending.kind === "create") {
-				chooseWorkspace(chat.projectWorkspaceResult.workspaceId ?? "");
-				setWorkspaceForm(false);
-				setPicking(true);
-			} else if (workspacePending.kind === "add") {
-				setPicking(false);
-				if (workspacePending.path) send({ type: "set_cwd", path: workspacePending.path, source: "ui" });
-			}
-			setWorkspaceError("");
-		} else setWorkspaceError(chat.projectWorkspaceResult.error ?? t("workspaceSaveFailed"));
-		setWorkspacePending(null);
-	}, [chat.projectWorkspaceResult, workspacePending, send, t]);
-	const changeWorkspace = (action: ProjectWorkspaceAction, path?: string) => {
-		if (workspaceBusy || !chat.projectWorkspaces) return;
-		const requestId = randomUuid();
-		if (send({ type: "project_workspace_action", requestId, revision: chat.projectWorkspaces.revision, action })) {
-			setWorkspacePending({ requestId, kind: action.kind, path });
-			setWorkspaceError("");
-		} else setWorkspaceError(t("workspaceSaveFailed"));
-	};
-	const [activeId, setActiveId] = useState<string | null>(null);
-	const [showAllTerminals, setShowAllTerminals] = useState(false);
-	/** Terminal tab currently in inline-rename mode. */
+	const workspaceId = chat.state?.workspaceId;
+	const [activeId, setActiveId] = useState<string | null>(() => chat.terminals.at(-1)?.id ?? null);
 	const [renamingId, setRenamingId] = useState<string | null>(null);
 	const focusedRequest = useRef<typeof focusRequest>();
+	const strip = useRef<HTMLDivElement>(null);
+	const [overflow, setOverflow] = useState({ before: false, after: false });
 
-	// Mobile: the left column (projects + tabs) slides in as a drawer.
-	const [sideOpen, setSideOpen] = useState(false);
-
-	// When the connection drops the server kills all PTYs and the reducer clears
-	// the tab list — make sure the active selection doesn't dangle.
 	useEffect(() => {
-		if (chat.terminals.length === 0) setActiveId(null);
-		else if (!chat.terminals.some((t) => t.id === activeId)) {
-			setActiveId(chat.terminals[chat.terminals.length - 1].id);
-		}
-		if (renamingId && !chat.terminals.some((t) => t.id === renamingId)) setRenamingId(null);
+		if (!chat.terminals.some(tab => tab.id === activeId)) setActiveId(chat.terminals.at(-1)?.id ?? null);
+		if (renamingId && !chat.terminals.some(tab => tab.id === renamingId)) setRenamingId(null);
 	}, [chat.terminals, activeId, renamingId]);
 
 	useEffect(() => {
@@ -175,188 +99,119 @@ export function TerminalPanel({ chat, send, terminal, active, focusRequest }: Te
 		setActiveId(focusRequest.id);
 	}, [focusRequest, chat.terminals]);
 
+	useLayoutEffect(() => {
+		const tabs = strip.current;
+		if (!active || !tabs) return;
+		const measure = () => {
+			const before = tabs.scrollLeft > 1;
+			const after = tabs.scrollLeft + tabs.clientWidth < tabs.scrollWidth - 1;
+			setOverflow(prev => prev.before === before && prev.after === after ? prev : { before, after });
+		};
+		const observer = new ResizeObserver(measure);
+		observer.observe(tabs);
+		observer.observe(tabs.firstElementChild!);
+		tabs.addEventListener("scroll", measure);
+		measure();
+		return () => { observer.disconnect(); tabs.removeEventListener("scroll", measure); };
+	}, [active]);
 
-	// -- tab management --------------------------------------------------------
-
-	const openTab = (
-		meta: Omit<TerminalMeta, "running" | "exitCode" | "id" | "workspaceId" | "cols" | "rows"> &
-			Partial<Pick<TerminalMeta, "cols" | "rows">>,
-	) => {
-		if (!chat.ready) return; // topbar already shows the connection state
-		const id = randomUuid();
-		// The workspace key is server-provided (canonical realpath). Deriving it
-		// from cwd here would break bridge routing whenever they differ.
-		const workspaceId = chat.state?.workspaceId ?? "";
-		terminal.create({
-			...meta,
-			id,
-			workspaceId,
-			cols: meta.cols ?? 80,
-			rows: meta.rows ?? 24,
-			running: true,
-			exitCode: null,
-		});
-		setActiveId(id);
-		setSideOpen(false);
-	};
+	const overflowing = overflow.before || overflow.after;
+	useLayoutEffect(() => {
+		if (!active) return;
+		strip.current?.querySelector(renamingId ? ".renaming" : ".active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [active, activeId, renamingId, overflowing]);
 
 	const openShell = () => {
-		if (!workspacePathReady) return;
-		openTab({
-			title: t("terminalTitle", { n: chat.terminals.length + 1 }),
-			cwd: workspaceCwd,
+		if (!active || !chat.ready || !workspaceId || !workspaceCwd) return;
+		const id = randomUuid();
+		terminal.create({
+			id, workspaceId, cwd: workspaceCwd, title: t("terminalTitle", { n: chat.terminals.length + 1 }),
+			cols: 80, rows: 24, running: true, exitCode: null,
 		});
+		setActiveId(id);
 	};
-
-
 	const closeTab = (id: string) => {
-		const tab = chat.terminals.find((item) => item.id === id);		if (tab) send({ type: "terminal_kill", terminalId: id, workspaceId: tab.workspaceId });
+		const tab = chat.terminals.find(item => item.id === id);
+		if (!tab || !send({ type: "terminal_kill", terminalId: id, workspaceId: tab.workspaceId })) return;
 		terminal.close(id);
-		if (activeId === id) {
-			const rest = chat.terminals.filter((t) => t.id !== id);
-			setActiveId(rest.length > 0 ? rest[rest.length - 1].id : null);
-		}
+		if (activeId === id) setActiveId(chat.terminals.filter(item => item.id !== id).at(-1)?.id ?? null);
 	};
-
 	const commitRename = (id: string, title: string) => {
-		const tab = chat.terminals.find((item) => item.id === id);
+		const tab = chat.terminals.find(item => item.id === id);
 		setRenamingId(null);
 		if (!tab || tab.title === title) return;
 		send({ type: "terminal_rename", terminalId: id, title, workspaceId: tab.workspaceId });
 	};
+	const scroll = (direction: number) => {
+		const tabs = strip.current;
+		if (tabs) tabs.scrollBy({ left: direction * Math.max(72, tabs.clientWidth - 30) });
+	};
+	const scrollTab = (previous: boolean) => {
+		const label = t(previous ? "earlierTerminals" : "laterTerminals");
+		return <button className="tool-panel-action" type="button" aria-label={label} title={label}
+			disabled={previous ? !overflow.before : !overflow.after} onClick={() => scroll(previous ? -1 : 1)}>
+			{previous ? <FiChevronLeft /> : <FiChevronRight />}
+		</button>;
+	};
 
-
-	const requiredIds = new Set([activeId, renamingId].filter(Boolean));
-	const visibleIds = new Set(requiredIds);
-	for (const tab of chat.terminals) {
-		if (visibleIds.size >= 3) break;
-		visibleIds.add(tab.id);
-	}
-	const visibleTerminals = showAllTerminals ? chat.terminals : chat.terminals.filter(tab => visibleIds.has(tab.id));
-	const terminalList = <div className="term-tabs-block" role="group" aria-label={t("builtinTerminal")}>
-		<div className="panel-body">
-			{visibleTerminals.map((tab) => (
-				<div key={tab.id} className={`term-tab ${tab.id === activeId ? "active" : ""} ${renamingId === tab.id ? "renaming" : ""}`}>
-					{renamingId === tab.id ? (
-						<>
-							{/* Keep the run/exit dot visible while renaming: it is the only
-							    status cue on the row (green = live PTY). */}
-							<span className={`term-tab-dot ${tab.running ? "run" : "exit"}`} title={tab.running ? undefined : t("exited", { code: tab.exitCode === null ? "" : ` ${tab.exitCode}` })} />
-							<TabRenameInput
-								value={tab.title}
-								label={t("terminalRename")}
-								hint={t("terminalRenameKeys")}
-								onSubmit={(next) => commitRename(tab.id, next)}
-								onCancel={() => setRenamingId(null)}
-							/>
-						</>
-					) : (
-						<button
-							type="button"
-							className="term-tab-main"
-							aria-pressed={tab.id === activeId}
-							title={`${tab.cwd}${tab.command ? `\n> ${tab.command.command}` : ""}\n${t("terminalRenameHint")}`}
-							onClick={() => { setActiveId(tab.id); setSideOpen(false); }}
-							onDoubleClick={(event) => { event.preventDefault(); setRenamingId(tab.id); }}
-							onKeyDown={(event) => { if (event.key === "F2") { event.preventDefault(); setRenamingId(tab.id); } }}
-						>
-
-							<span className={`term-tab-dot ${tab.running ? "run" : "exit"}`} title={tab.running ? t("terminalConnected") : t("exited", { code: tab.exitCode === null ? "" : ` ${tab.exitCode}` })} />
-							<span className="term-tab-title">{tab.title}{!tab.running && <span className="term-tab-exit">{t("exited", { code: tab.exitCode === null ? "" : ` ${tab.exitCode}` })}</span>}</span>
-						</button>
-					)}
-					<button type="button" className="term-tab-close" title={t("closeTerminal")} aria-label={`${t("closeTerminal")} · ${tab.title}`} onClick={() => closeTab(tab.id)}><FiX /></button>
+	return <section className="terminal-view" aria-label={t("builtinTerminal")}>
+		<div className="term-tabs-block" role="group" aria-label={t("terminal")}>
+			{overflowing && scrollTab(true)}
+			<div className="term-tab-strip" ref={strip}>
+				<div className="term-tab-track">
+					{chat.terminals.length === 0 && <span className="term-tab-placeholder"><FiTerminal />{t("terminal")}</span>}
+					{chat.terminals.map(tab => {
+						// PTY metadata uses the server's default label even in an English UI.
+						const sequence = !tab.command && /^终端 ([1-9]\d*)$/.exec(tab.title);
+						const title = sequence ? t("terminalTitle", { n: sequence[1] }) : tab.title;
+						const status = tab.running ? t("terminalConnected") : t("exited", { code: tab.exitCode === null ? "" : ` ${tab.exitCode}` });
+						return <div key={tab.id} className={`term-tab ${tab.id === activeId ? "active" : ""} ${renamingId === tab.id ? "renaming" : ""}`}>
+							{renamingId === tab.id ? (
+								<TabRenameInput value={title} label={t("terminalRename")} hint={t("terminalRenameKeys")}
+									onSubmit={next => commitRename(tab.id, next)} onCancel={() => setRenamingId(null)} />
+							) : (
+								<button type="button" className="term-tab-main" aria-pressed={tab.id === activeId}
+									aria-label={`${title} · ${status}`} aria-keyshortcuts="F2"
+									title={`${tab.cwd}${tab.command ? `\n> ${tab.command.command}` : ""}\n${title} · ${status}\n${t("terminalRenameHint")}`}
+									onClick={() => {
+										setActiveId(tab.id);
+										if (tab.id === activeId) strip.current?.closest(".terminal-view")?.querySelector<HTMLTextAreaElement>(".term-xterm:not(.hidden) textarea")?.focus();
+									}}
+									onDoubleClick={() => setRenamingId(tab.id)}
+									onKeyDown={event => {
+										if (event.key === "F2") { event.preventDefault(); setRenamingId(tab.id); }
+									}}>
+									<span className={`term-tab-dot ${tab.running ? "run" : "exit"}`} title={status} />
+									<span className="term-tab-title">{title}</span>
+									{!tab.running && <span className="term-tab-exit">{status}</span>}
+								</button>
+							)}
+							{renamingId !== tab.id && <button type="button" className="term-tab-close" title={t("closeTerminal")}
+								aria-label={`${t("closeTerminal")} · ${title}`} onClick={() => closeTab(tab.id)}><FiX /></button>}
+						</div>;
+					})}
 				</div>
-			))}
-			{chat.terminals.length > 3 && <button type="button" className="term-list-toggle" aria-expanded={showAllTerminals} onClick={() => setShowAllTerminals(value => !value)}>{showAllTerminals ? t("terminalShowLess") : t("terminalShowAll", { n: chat.terminals.length })}<FiChevronDown aria-hidden="true" /></button>}
-			<button type="button" className="term-new-row panel-new" title={!workspacePathReady ? t("terminalChooseProject") : workspaceCwd ? `${t("newTerminal")} · ${workspaceCwd}` : t("newTerminal")} aria-label={t("newTerminal")} disabled={!chat.ready || !workspaceCwd || !workspacePathReady} onClick={openShell}><FiPlus /><span>{t("newTerminal")}</span></button>
-		</div>
-	</div>;
-
-	return (
-		<div className="terminal-view">
-			{/* ---------------- left: workspace + terminals ---------------- */}
-			<aside
-				className={`term-side term-commands term-navigation ${sideOpen ? "open" : ""}`}
-			>
-				<section className="term-workspace-section" aria-label={t("terminalWorkspace")}>
-					<div className="term-workspace-picker" ref={workspaceMenuRef} onKeyDown={event => {
-						if (event.key === "Escape") { setWorkspaceOpen(false); return; }
-						if (workspaceOpen && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
-							const buttons = Array.from(workspaceMenuRef.current?.querySelectorAll<HTMLButtonElement>(".term-workspace-menu button:not(:disabled)") ?? []);
-							if (!buttons.length) return;
-							event.preventDefault();
-							const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
-							buttons[(index + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length].focus();
-						}
-					}}>
-						<button type="button" className="term-workspace-trigger" aria-label={t("workspaceSelect")} aria-expanded={workspaceOpen} aria-haspopup="menu" title={selectedGroup?.name ?? t("workspaceNoneSelected")} onClick={() => setWorkspaceOpen(value => !value)}><WorkspaceBook /><span className="term-workspace-label"><small>{t("terminalWorkspace")}</small><strong>{selectedGroup?.name ?? t("workspaceNoneSelected")}</strong></span><FiChevronDown /></button>
-						{workspaceOpen && <div className="term-workspace-menu" role="menu" aria-label={t("workspaceSelect")}>
-							{chat.projectWorkspaces?.workspaces.map(group => <button type="button" key={group.id} role="menuitem" onClick={() => chooseWorkspace(group.id)}><WorkspaceBook /><span>{group.name}</span>{group.id === selectedWorkspace && <FiCheck />}</button>)}
-							{!chat.projectWorkspaces?.workspaces.length && <p>{t("workspaceNoneYet")}</p>}
-							<button type="button" role="menuitem" disabled={workspaceBusy} onClick={() => { setWorkspaceOpen(false); setNewWorkspaceName(""); setWorkspaceForm(true); }}><FiPlus /><span>{t("workspaceNew")}</span></button>
-						</div>}
-					</div>
-					{selectedGroup && <div className="term-project-section">
-						<div className="term-section-heading"><span>{t("workspaceProjects")}</span><button type="button" title={t("workspaceAddProject")} aria-label={t("workspaceAddProject")} disabled={workspaceBusy} onClick={() => { setWorkspaceError(""); setPicking(true); }}><FiFolderPlus /></button></div>
-						<div className="term-project-list">
-							{selectedGroup.paths.map(path => <div className="term-project-group" key={path}>
-								<button type="button" className={`term-project-row ${path === workspaceCwd ? "active" : ""}`} title={path} aria-current={path === workspaceCwd ? "true" : undefined} disabled={!chat.ready || !active} onClick={() => { send({ type: "set_cwd", path, source: "ui" }); setSideOpen(false); }}><ProjectBook /><span><strong>{projectName(path)}</strong><small>{projectPathHint(path)}</small></span>{path === workspaceCwd && <span className="term-project-total" aria-label={t("terminalCount", { n: chat.terminals.length })}>{chat.terminals.length}</span>}</button>
-								{path === workspaceCwd && terminalList}
-							</div>)}
-							{!selectedGroup.paths.length && <p className="term-project-empty">{t("workspaceEmpty")}</p>}
-						</div>
-						{workspaceCwd && !selectedGroup.paths.includes(workspaceCwd) && <p className="term-project-outside">{t("workspaceOutside")}</p>}
-					</div>}
-					{workspaceError && !workspaceForm && !picking && <p className="term-workspace-error" role="alert">{workspaceError}</p>}
-				</section>
-				{!workspacePathReady || !selectedGroup ? terminalList : null}
-
-			</aside>
-
-			{/* ---------------- right: terminals ---------------- */}
-			<div className="term-main">
-				{sideOpen && (
-					<div className="drawer-backdrop" onClick={() => setSideOpen(false)} />
-				)}
-				<button
-					type="button"
-					className="term-side-toggle"
-					title={t("terminal")}
-					onClick={() => setSideOpen((v) => !v)}
-				>
-					<FiMenu />
-				</button>
-				{chat.terminals.length === 0 ? (
-					<div className="term-empty">
-						<FiTerminal className="term-empty-icon" />
-						<div className="term-empty-title">{t("builtinTerminal")}</div>
-						<div className="term-empty-sub">{t("termEmptySub")}</div>
-					</div>
-				) : (
-					chat.terminals.map((t) => (
-						<TermXterm
-							key={`${t.workspaceId}:${t.id}`}
-							workspaceId={t.workspaceId}
-							terminalId={t.id}
-							cols={t.cols}
-							rows={t.rows}
-							command={t.command}
-							cwd={t.cwd}
-							active={active && t.id === activeId}
-							send={send}
-							register={terminal.register}
-						/>
-					))
-				)}
 			</div>
-			{workspaceForm && <div className="wiki-modal-backdrop"><form ref={workspaceDialogRef} className="wiki-confirm workspace-name-dialog" role="dialog" aria-modal="true" aria-label={t("workspaceNew")} onKeyDown={event => { if (event.key === "Escape") { event.stopPropagation(); setWorkspaceForm(false); } }} onSubmit={event => { event.preventDefault(); changeWorkspace({ kind: "create", name: newWorkspaceName.trim() }); }}>
-				<h2>{t("workspaceNew")}</h2>
-				<label className="workspace-name-field"><span>{t("workspaceName")}</span><input autoFocus value={newWorkspaceName} maxLength={80} placeholder={t("workspaceNameExample")} onChange={event => setNewWorkspaceName(event.target.value)} /></label>
-				{workspaceError && <p role="alert">{workspaceError}</p>}
-				<div className="workspace-name-actions"><button type="button" onClick={() => setWorkspaceForm(false)}>{t("cancel")}</button><button disabled={workspaceBusy || !newWorkspaceName.trim()}>{t("workspaceCreate")}</button></div>
-			</form></div>}
-			{picking && selectedGroup && <FolderPickerModal dirBrowse={chat.dirBrowse} initialPath={workspaceCwd || selectedGroup.paths[0]} busy={workspaceBusy} error={workspaceError} pickLabel={t("workspaceAddProject")} onBrowse={path => send({ type: "browse_dirs", path })} onPick={path => changeWorkspace({ kind: "add", id: selectedGroup.id, path }, path)} onClose={() => setPicking(false)} />}
+			{overflowing && scrollTab(false)}
+			<button type="button" className="term-new-row panel-new tool-panel-action" title={workspaceCwd ? `${t("newTerminal")} · ${workspaceCwd}` : t("newTerminal")}
+				aria-label={t("newTerminal")} disabled={!active || !chat.ready || !workspaceCwd || !workspaceId} onClick={openShell}><FiPlus /></button>
+			{actions}
 		</div>
-	);
+		<div className="term-main" onKeyDown={event => {
+			// Shell shortcuts (Ctrl+D, Ctrl+K, Escape, etc.) belong to the PTY.
+			event.stopPropagation();
+		}}>
+			{chat.terminals.length === 0 ? (
+				<div className="term-empty">
+					<FiTerminal className="term-empty-icon" />
+					<div className="term-empty-title">{t("noTerminal")}</div>
+					<div className="term-empty-sub">{t(workspaceCwd ? "termEmptySub" : "terminalChooseProject")}</div>
+				</div>
+			) : chat.terminals.map(tab => (
+				<TermXterm key={`${tab.workspaceId}:${tab.id}`} workspaceId={tab.workspaceId} terminalId={tab.id}
+					cols={tab.cols} rows={tab.rows} createShell={tab.createShell} cwd={tab.cwd} active={active && tab.id === activeId}
+					send={send} register={terminal.register} />
+			))}
+		</div>
+	</section>;
 }

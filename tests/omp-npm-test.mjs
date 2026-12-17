@@ -20,6 +20,7 @@ try {
 	await Promise.all([prefix, profile, cwd].map(path => mkdir(path, { recursive: true })));
 	const [pack] = JSON.parse(execFileSync(process.execPath, [npm, "pack", "--pack-destination", root, "--json"], { encoding: "utf8" }));
 	assert(pack.files.some(f => f.path === "runtime/omp-chat-extension.mjs"), "Pack the interactive OMP extension");
+	assert(pack.files.some(f => f.path === "runtime/omp-web-extension.mjs"), "Pack the desktop Web image adapter");
 	execFileSync(process.execPath, [npm, "install", "--prefix", prefix, "--no-audit", "--no-fund", "--registry=https://registry.npmjs.org", join(root, pack.filename)], { stdio: "inherit" });
 	const pkg = join(prefix, "node_modules", "@youweichen", "pi-harness");
 	const metadata = JSON.parse(await readFile(join(pkg, "package.json"), "utf8"));

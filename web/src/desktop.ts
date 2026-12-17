@@ -20,7 +20,9 @@ export interface BrowserState {
 	tabs: {
 		id: number;
 		title: string;
+		favicon?: string;
 		url: string;
+		loading?: boolean;
 		failure?: { ok: false; code: string; url: string; canRetry: boolean };
 		back: boolean;
 		forward: boolean;
@@ -28,6 +30,7 @@ export interface BrowserState {
 }
 export interface DesktopAPI {
 	browser?: (action: string, value?: unknown) => Promise<BrowserState>;
+	captureBrowser?: (owner: string, tab: number, url: string) => Promise<Uint8Array>;
 	onBrowser?: (callback: (state: BrowserState) => void) => () => void;
 	platform: string;
 	assistantVisibility?: (visible: boolean) => Promise<void>;

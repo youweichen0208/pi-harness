@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from "react";
 import { FiChevronDown, FiChevronRight, FiCopy, FiMousePointer } from "react-icons/fi";
 import { appendComposerText } from "../composer-text";
 import { copyText } from "../clipboard";
-import { useT } from "../i18n";
+import { executionText, useT } from "../i18n";
 
 type ElementRow = { id: number; role: string; label: string };
 type Snapshot = {
@@ -107,7 +107,7 @@ export function BrowserSnapshotCard({
 		<section className="snapshot-card">
 			<button type="button" className="snap-head" aria-expanded={open} onClick={() => setOpen(!open)}>
 				<span className="snap-page-copy">
-					<strong className="snap-title">{data ? title : t("browserActionSnapshot")}</strong>
+					<strong className="snap-title">{data ? title : executionText("browserActionSnapshot")}</strong>
 					{data?.url && <span className="snap-url" title={data.url}>{data.url}</span>}
 					{data && <span className="snap-counts">{counts}</span>}
 				</span>
@@ -115,7 +115,7 @@ export function BrowserSnapshotCard({
 			</button>
 			{open && (
 				<div className="snap-body">
-					<div className="snap-tabs" role="tablist" aria-label={t("browserActionSnapshot")}>
+					<div className="snap-tabs" role="tablist" aria-label={executionText("browserActionSnapshot")}>
 						{tabs
 							.filter(k => data || k !== "snapElements")
 							.map(k => (
