@@ -141,6 +141,10 @@ try {
 	for (const [width, height, zoom] of [[320, 390, 1], [1400, 950, 2]]) {
 		await page.setViewportSize({ width, height });
 		await page.evaluate(scale => { document.documentElement.style.zoom = String(scale); }, zoom);
+		if (zoom > 1) {
+			await page.locator('.drawer-right[data-fluid-drawer="overlay"]').waitFor({ state: 'attached' });
+			assert(await page.locator('main.main').evaluate(el => el.clientWidth >= 360), 'zoom preserves a readable chat column');
+		}
 		await send.click({ trial: true });
 		await usage.click();
 		await page.locator('.usage-popover').waitFor();

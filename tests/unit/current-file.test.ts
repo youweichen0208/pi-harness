@@ -5,6 +5,17 @@ import { join } from "node:path";
 import { validateEditorSnapshots } from "../../server/editor-snapshot.js";
 import { mergeCurrentFile } from "../../web/src/current-file.js";
 import { collectQuestionAttachments } from "../../web/src/question-attachments.js";
+it("measures the exact 512 KiB UTF-8 editor limit for both full documents and excerpts", () => {
+	const { cwd, att } = fixture();
+	for (const prefix of ["a".repeat(524287), "中".repeat(174762) + "a"]) {
+		for (const extra of ["", "x", "xx"]) {
+			const editorSnapshot = { ...att.editorSnapshot, text: prefix + extra };
+			const validate = () => validateEditorSnapshots(cwd, [{ ...att, editorSnapshot }]);
+			if (extra.length > 1) expect(validate).toThrow(/512 KiB/);
+			else expect(validate).not.toThrow();
+		}
+	}
+});
 const roots: string[] = [];
 afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })));
 function fixture() {

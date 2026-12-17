@@ -63,6 +63,7 @@ try {
 	};
 
 	// [1] Opening a file shows exactly one chip mirroring it.
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: "code.txt" }).click();
 	await page.locator(".fp-editor").waitFor();
 	await chip.waitFor();

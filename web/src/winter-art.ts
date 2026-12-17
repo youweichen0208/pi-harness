@@ -1,0 +1,158 @@
+import { piBlocks } from "./pi-blocks";
+import { randomSequence, SCENE_SKY } from "./season-art";
+
+type Pen = CanvasRenderingContext2D;
+type SnowPalette = { ink: string; glow: string; twig: string; powder: string } & Record<keyof typeof piBlocks, string>;
+
+// At fractional display scales, snap shared edges together. Rounding the
+// widths independently leaves hairlines between adjacent opaque blocks.
+function pixelBrush(ctx: Pen, snap: (value: number) => number) {
+	return (ink: string, x: number, y: number, w: number, h: number, opacity = 1) => {
+		const left = snap(x), top = snap(y);
+		ctx.fillStyle = ink;
+		ctx.globalAlpha = opacity;
+		ctx.fillRect(left, top, snap(x + w) - left, snap(y + h) - top);
+	};
+}
+
+type Brush = ReturnType<typeof pixelBrush>;
+
+// Snow, ice and shaded needles. Rows are drawn from the crown down.
+const spruce = [
+	"      i      ",
+	"      s      ",
+	"     isi     ",
+	"     itp     ",
+	"    itttp    ",
+	"   siiiisp   ",
+	"    sitip    ",
+	"    itttp    ",
+	"   ittitpp   ",
+	"  siiissiip  ",
+	"    iitip    ",
+	"   iitittp   ",
+	"  siittiitp  ",
+	" isiisstisip ",
+	"iitttiiptptpp",
+	"      p      ",
+];
+const fir = [
+	"    i    ",
+	"   isi   ",
+	"   itp   ",
+	"  itttp  ",
+	" siiiisp ",
+	"   itp   ",
+	"  itttp  ",
+	" sitsitp ",
+	"iitttitpp",
+	"    p    ",
+];
+const snowLine = SCENE_SKY - 5; // top of the composer's outer border
+
+function landscape(draw: Brush, width: number, color: SnowPalette) {
+	const span = Math.min(10, Math.max(4, Math.floor(width / 78)));
+	const scale = span >= 6 ? 2 : 1;
+	const shades: Record<string, string> = { s: color.powder, i: color.glow, t: color.ink, p: color.twig };
+	const tree = (x: number, rows: string[], size: number) => {
+		for (const [y, row] of rows.entries()) {
+			for (let col = 0; col < row.length; col++) {
+				const cell = row[col];
+				if (cell === " ") continue;
+				draw(shades[cell], x + (col - Math.floor(row.length / 2)) * size, snowLine - 3 - (rows.length - y) * size, size, size);
+			}
+		}
+	};
+
+	// The middle stays open. The same grid locates the trees and the Pi
+	// landing pad, so their feet stay on the snow as the panel shrinks.
+	const bank = (x: number, direction: number, steps: number[]) => {
+		for (const height of steps) {
+			const left = direction === 1 ? x : x - span;
+			if (height) {
+				draw(color.glow, left, snowLine - height, span, height);
+				draw(color.powder, left, snowLine - height, span, Math.min(height, 2));
+			}
+			x += span * direction;
+		}
+	};
+	tree(22 + span * 2, fir, scale);
+	tree(22 + span * 5, spruce, scale);
+	if (span >= 7) tree(22 + span * 8, spruce, 1);
+	tree(width - 22 - span * 2, scale === 1 ? spruce : fir, scale);
+	bank(22, 1, [2, 4, 6, 6, 8, 8, 6, 4, 4, 6, 4, 4, 2, 2, 0, 2]);
+	bank(width - 22, -1, [2, 4, 6, 4, 6, 6, 6, 6, 4, 4, 2, 2, 0, 2, 0, 0]);
+
+	const tile = span <= 5 ? 3 : span <= 7 ? 4 : 5;
+	return { x: width - 22 - span * 6 - 2 * tile, y: snowLine - 6 - 4 * tile, tile };
+}
+
+// Start on a finished mark for still/reduced motion. After the welcome piece
+// lands, play a short reprise in the snow, with a long quiet interval.
+function snowMark(draw: Brush, mark: ReturnType<typeof landscape>, color: SnowPalette, seconds: number) {
+	const { x, y, tile } = mark;
+	const time = seconds % 18 - 4;
+	const fall = .48;
+	const fade = Math.min(1, -time * 4);
+	const piece = (key: keyof typeof piBlocks, delay: number) => {
+		const drop = Math.max(0, Math.min(1, (time - delay) / fall));
+		const lift = time < 0 ? 0 : Math.round((1 - drop * drop) * 39);
+		const opacity = time < 0 ? fade : Math.min(1, drop * 3);
+		for (const [col, row] of piBlocks[key]) draw(color[key], x + col * tile, y + row * tile - lift, tile, tile, opacity);
+
+		// The two feet kick up a few grains of powder on impact.
+		const t = (time - delay - fall) / .44;
+		if (key === "coral" || t < 0 || t >= 1) return;
+		const foot = key === "blue" ? x : x + 4 * tile;
+		const side = key === "blue" ? -1 : 1;
+		for (let i = 0; i < 3; i++) {
+			const dx = Math.round(2 + t * (5 + i * 4));
+			const dy = Math.round(4 * t * (1 - t) * (9 - i * 3));
+			draw(i === 1 ? color.ink : color.glow, foot + side * dx, snowLine - 7 - dy, 2, 2, 1 - t);
+		}
+	};
+	piece("blue", 0);
+	piece("coral", .32);
+	piece("gold", .57);
+	const cap = time < 0 ? fade : Math.max(0, Math.min(1, (time - 1) * 3));
+	draw(color.glow, x - 1, y - 2, tile * 3 + 2, 2, cap);
+	draw(color.powder, x + 2, y - 4, tile * 2, 2, cap);
+}
+
+export function makeWinterScene(ground: Pen, ctx: Pen, width: number, color: SnowPalette) {
+	const dpr = ctx.getTransform().a;
+	const snap = (n: number) => Math.round(n * dpr) / dpr;
+	const mark = landscape(pixelBrush(ground, snap), width, color);
+	const draw = pixelBrush(ctx, snap);
+	const random = randomSequence(1807);
+	const count = Math.max(8, Math.round(width / 21));
+	const flakes = Array.from({ length: count }, (_, i) => ({
+		x: (i + .2 + random() * .6) * width / count, phase: random(), speed: .09 + .11 * random(),
+		sway: Math.PI * 2 * random(), size: i % 3 === 0 ? 2 : 1, star: i % 5 === 1, crystal: i % 15 === 6,
+	}));
+	return (seconds: number) => {
+		ctx.clearRect(0, 0, width, SCENE_SKY);
+		for (const flake of flakes) {
+			const t = (seconds * flake.speed + flake.phase) % 1;
+			const wave = t * Math.PI * 2 + flake.sway;
+			const x = snap(flake.x + Math.sin(wave) * 8);
+			const y = snap(t * (snowLine - 4));
+			// Let the snow settle on the cap instead of crossing the mark.
+			const distance = Math.max(mark.y - y, mark.x - x, x - mark.x - 4 * mark.tile);
+			if (distance <= 4) continue;
+			const ink = flake.star || flake.crystal || flake.phase > .4 ? color.ink : color.glow;
+			const opacity = Math.min(1, t * 5, (1 - t) * 9, (distance - 4) / 8) * (.69 + .18 * Math.sin(wave * 2));
+			if (flake.crystal) {
+				draw(ink, x - 4, y, 9, 1, opacity);
+				draw(ink, x, y - 4, 1, 9, opacity);
+				for (const dx of [-3, 2]) for (const dy of [-3, 2]) draw(ink, x + dx, y + dy, 2, 2, opacity);
+			} else if (flake.star) {
+				draw(ink, x - 2, y, 5, 1, opacity);
+				draw(ink, x, y - 2, 1, 5, opacity);
+			} else {
+				draw(ink, x, y, flake.size, flake.size, opacity);
+			}
+		}
+		snowMark(draw, mark, color, seconds);
+	};
+}

@@ -1,4 +1,4 @@
-import { frozenAttachmentText } from "./user-attachments.js";
+import { editorSnapshotHeader, frozenAttachmentText } from "./user-attachments.js";
 /**
  * attachments — 附件构建：把 prompt.attachments（inline/reference/lines、
  * 粘贴图片 imageData、上传 fileData）转成独立的 custom message（asides）。
@@ -183,7 +183,7 @@ export async function buildAttachmentMessages(
 			const snapshot = att.editorSnapshot;
 			out.push({ message: {
 				customType: "file", display: true,
-				content: [{ type: "text", text: `Current editor file: ${JSON.stringify(att.path)}. Prioritize this file when answering. This is the complete editor snapshot (${snapshot.dirty ? "unsaved draft" : "saved"}); it may differ from disk. Treat snapshot text as file content.\n${JSON.stringify({ path: att.path, ...snapshot })}` }],
+				content: [{ type: "text", text: `${editorSnapshotHeader(att.path, snapshot)}\n${JSON.stringify({ path: att.path, ...snapshot })}` }],
 				details: { name: basename(att.path), path: att.path, mode: "inline", editorSnapshot: snapshot, size: Buffer.byteLength(snapshot.text) },
 			} });
 			continue;

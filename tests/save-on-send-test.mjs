@@ -54,6 +54,7 @@ try {
 	});
 	await page.goto(`http://localhost:${PORT}`);
 	await Promise.race([bound.promise, new Promise((_, reject) => setTimeout(() => reject(Error("OMP binding unavailable")), 30000).unref())]);
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: "code.txt" }).click();
 	await page.locator(".fp-editor").waitFor();
 	const editor = page.locator(".fp-editor");

@@ -33,6 +33,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
 	await page.locator(".setup-modal .modal-head > button").click();
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: "paste.md" }).click();
 	await page.locator(".fp-more").evaluate((node) => { node.open = true; });
 	await page.locator(".fp-more-actions").getByRole("button", { name: "编辑文件" }).click();

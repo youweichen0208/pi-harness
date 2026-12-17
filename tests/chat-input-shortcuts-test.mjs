@@ -20,6 +20,7 @@ try {
 		page.setDefaultTimeout(8000);
 		await page.addInitScript(lang => localStorage.setItem("pi-harness:lang", lang), locale);
 		const prompts = [], errors = [], copies = [], audio = [], predictions = [], selectedRoles = [];
+		const copyRequest = Promise.withResolvers();
 		let lookup;
 		// Use a test clipboard. Never write to the user's system clipboard.
 		await page.addInitScript(() => Object.defineProperty(navigator, "clipboard", {
@@ -36,7 +37,7 @@ try {
 				else if (message.type === "set_model") selectedRoles.push(message);
 				else if (message.type === "omp_audio") audio.push(message);
 				else if (message.type === "omp_prediction") predictions.push(message);
-				else if (message.type === "omp_last_assistant") copies.push(message);
+				else if (message.type === "omp_last_assistant") { copies.push(message); copyRequest.resolve(); }
 				else if (message.type === "prompt") {
 					prompts.push(message);
 					route.send(JSON.stringify({ type: "prompt_result", requestId: message.requestId, ok: true }));
@@ -57,7 +58,7 @@ try {
 		const placeholder = async expected => {
 			await page.waitForFunction(value => document.querySelector(".inputbox textarea")?.placeholder === value, expected);
 		};
-		await placeholder((locale === "zh" ? "输入消息，@ 选择角色，/ 使用命令" : "Message OMP, @ for roles, / for commands"));
+		await placeholder((locale === "zh" ? "输入消息，@ 选择角色，/ 使用命令" : "Message pi-harness, @ for roles, / for commands"));
 		assert.equal(await page.locator(".composer-shortcuts").textContent(), locale === "zh" ? "Enter 发送 · Ctrl+Enter 换行" : "Enter to send · Ctrl+Enter for newline");
 		assert.equal(await page.locator(".composer-action.send").getAttribute("title"), await page.locator(".composer-shortcuts").textContent());
 		assert.equal(await page.locator(".composer-shortcuts").evaluate(el => el.offsetHeight), 1);
@@ -248,11 +249,19 @@ try {
 		await send("/help ", "Enter", false);
 		await send("/copy ", "Enter", false);
 		assert.equal(copies.length, 0);
+		const registered = page.locator(".slash-name").filter({ hasText: /^\/copy$/ });
+		await input.fill("/cop");
+		await registered.waitFor();
 		socket.send(JSON.stringify({ type: "slash_commands", commands: [] }));
+		await registered.waitFor({ state: "detached" });
 		await input.fill("/copy");
 		await input.press("Enter");
 		await page.waitForFunction(() => document.querySelector(".inputbox textarea").value === "");
+		// The field can clear before the browser hands the WebSocket frame to Playwright.
+		const copyTimeout = setTimeout(() => copyRequest.reject(Error("Missing native copy request")), 3500);
+		try { await copyRequest.promise; } finally { clearTimeout(copyTimeout); }
 		assert.equal(copies.length, 1);
+		assert.equal(prompts.length, beforeRole + 2);
 		assert.equal(copies[0].conversationId, state.conversationId);
 		const reply = { ...copies[0], type: "omp_last_assistant_result", text: "from OMP" };
 		socket.send(JSON.stringify({ ...reply, requestId: "stale", text: "wrong" }));
@@ -268,7 +277,7 @@ try {
 		}
 		await input.fill("");
 		emit({ isStreaming: true, messages: [], streamingMessage: null });
-		await placeholder((locale === "zh" ? "输入消息，@ 选择角色，/ 使用命令" : "Message OMP, @ for roles, / for commands"));
+		await placeholder((locale === "zh" ? "输入消息，@ 选择角色，/ 使用命令" : "Message pi-harness, @ for roles, / for commands"));
 		await send("steer", "Enter", false);
 		await send("queue", "Alt+Enter", true);
 		assert.equal(await page.locator(".delivery-control, .thinking-control").count(), 0);

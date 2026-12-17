@@ -1,8 +1,21 @@
 import { THEME_CHANGE_EVENT } from "./theme";
+import type { SceneMode } from "./composer-season";
 import { FOLLOW_KEY, LEGACY_KEY, THEME_KEY, readAppearanceState, resolveAppearance, type AppearanceState } from "./appearance-model";
 
 export { THEMES, lightThemeOf, type AppearanceState, type Theme } from "./appearance-model";
 export const APPEARANCE_EVENT = "pi-harness:appearance";
+
+const SCENE_KEY = "pi-harness:composer-season";
+export function getSceneMode(): SceneMode {
+	try {
+		const value = localStorage.getItem(SCENE_KEY);
+		return value === "still" || value === "off" ? value : "auto";
+	} catch { return "auto"; }
+}
+export function setSceneMode(mode: SceneMode) {
+	try { localStorage.setItem(SCENE_KEY, mode); } catch { /* private browsing */ }
+	window.dispatchEvent(new Event(APPEARANCE_EVENT));
+}
 
 export const BUBBLE_COLORS = ["paper", "lavender", "blue", "mint", "rose", "gray"] as const;
 export type BubbleColor = (typeof BUBBLE_COLORS)[number];
@@ -61,6 +74,7 @@ export function initAppearance() {
 		});
 	}
 	window.addEventListener("storage", event => {
+		if (event.key === SCENE_KEY) window.dispatchEvent(new Event(APPEARANCE_EVENT));
 		if (event.key === BUBBLE_KEY || event.key === THEME_KEY || event.key === FOLLOW_KEY || event.key === LEGACY_KEY || event.key === null) apply();
 	});
 }

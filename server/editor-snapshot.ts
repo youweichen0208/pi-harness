@@ -13,7 +13,12 @@ export function validateEditorSnapshots(cwd: string, attachments?: PromptAttachm
 			typeof att.path !== "string" || !att.path || att.mode === "lines" || att.imageData || att.fileData || att.uploadPath) {
 			throw new Error("当前文件快照身份或类型无效，请重新打开文件");
 		}
-		if (Buffer.byteLength(s.text, "utf8") > 512 * 1024) throw new Error("当前文件快照超过 512 KiB，请缩减内容或移除标签");
+		if (Buffer.byteLength(s.text, "utf8") > 512 * 1024) throw new Error("当前文件快照超过 512 KiB，请缩小发送范围");
+		if (s.excerpt !== undefined && (!s.excerpt || !Number.isSafeInteger(s.excerpt.startLine) || !Number.isSafeInteger(s.excerpt.endLine) ||
+			s.excerpt.startLine < 1 || s.excerpt.endLine < s.excerpt.startLine || !s.text.trim() ||
+			(s.text.match(/\n/g)?.length ?? 0) !== s.excerpt.endLine - s.excerpt.startLine)) {
+			throw new Error("文件选区与行号不一致，请重新选择");
+		}
 		const root = realpathSync(cwd);
 		const abs = resolve(cwd, att.path);
 		for (const [boundary, path] of [[resolve(cwd), abs], [root, realpathSync(abs)]]) {

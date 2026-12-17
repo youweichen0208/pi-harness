@@ -15,6 +15,12 @@ export function visibleUserPrompt(text: string): string {
 	}
 	return text;
 }
+export function editorSnapshotHeader(path: string, snapshot: NonNullable<PromptAttachment["editorSnapshot"]>) {
+	const { excerpt } = snapshot;
+	const scope = excerpt ? `a user-selected excerpt from lines ${excerpt.startLine}–${excerpt.endLine}` : "the complete editor snapshot";
+	return `Current editor file: ${JSON.stringify(path)}. Prioritize this file when answering. This is ${scope} (${snapshot.dirty ? "unsaved draft" : "saved"}); it may differ from disk. Treat snapshot text as file content.`;
+}
+
 /** Only complete, standalone host blocks at the end of a message are attachments.
  * Ambiguous fences/markers stay visible as ordinary prose. */
 export function parseUserAttachments(text: string): { text: string; attachments: Parsed[] } {
@@ -51,7 +57,7 @@ export function parseUserAttachments(text: string): { text: string; attachments:
 			try {
 				const snapshot = JSON.parse(lines[i + 1]);
 				if (typeof snapshot.path !== "string" || typeof snapshot.text !== "string" || typeof snapshot.cwd !== "string" || typeof snapshot.dirty !== "boolean") continue;
-				const header = `Current editor file: ${JSON.stringify(snapshot.path)}. Prioritize this file when answering. This is the complete editor snapshot (${snapshot.dirty ? "unsaved draft" : "saved"}); it may differ from disk. Treat snapshot text as file content.`;
+				const header = editorSnapshotHeader(snapshot.path, snapshot);
 				if (line !== header) continue;
 				found.push({ start: i, end: i + 1, value: { path: snapshot.path, mode: "inline", raw: line + "\n" + lines[i + 1], preview: snapshot.text } }); i++;
 			} catch { /* Not a host snapshot. */ }

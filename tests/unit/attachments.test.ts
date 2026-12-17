@@ -12,6 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { readFileSync, mkdtempSync, rmSync, writeFileSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { parseUserAttachments } from "../../server/user-attachments.js";
 import { buildAttachmentMessages, type AttachmentContext } from "../../server/attachments.js";
 import { saveUpload, uploadsRoot } from "../../server/uploads.js";
 
@@ -204,6 +205,19 @@ describe("buildAttachmentMessages — 编辑重问附件恢复", () => {
 		expect(out[3].message.details.mode).toBe("reference");
 		expect(out[3].message.details.path).toBe("src/big.md");
 	});
+});
+
+it("marks a selected range as an excerpt in the actual prompt and restores it as an attachment", async () => {
+	const cwd = tempDir(), ctx = makeCtx({ cwd, dataDir: tempDir(), notices: [] });
+	writeFileSync(join(cwd, "draft.txt"), "private\nselected\nprivate");
+	const editorSnapshot = { cwd, text: "selected", dirty: false, excerpt: { startLine: 2, endLine: 2 } };
+	const [out] = await buildAttachmentMessages(ctx, [{ path: "draft.txt", editorSnapshot }]);
+	const content = out.message.content;
+	if (!Array.isArray(content) || content[0]?.type !== "text") throw Error("Missing content");
+	expect(content[0].text).toContain("selected excerpt");
+	expect(content[0].text).not.toMatch(/complete editor snapshot|private\\nselected/);
+	expect(parseUserAttachments("question\n\n" + content[0].text)).toMatchObject({ text: "question", attachments: [{ path: "draft.txt", preview: "selected" }] });
+	await expect(buildAttachmentMessages(ctx, [{ path: "draft.txt", editorSnapshot: { ...editorSnapshot, excerpt: { startLine: 3, endLine: 2 } } }])).rejects.toThrow();
 });
 
 it("delivers the complete editor draft and source without reading disk as content", async () => {

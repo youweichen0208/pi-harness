@@ -1,6 +1,7 @@
 import { uploadAudioType } from "../../../server/upload-types.js";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ComposerQueue } from "./ComposerQueue";
+import { ComposerScene } from "./ComposerScene";
 import { useComposerChoices } from "./ComposerChoices";
 import { RemoteNodePicker } from "./RemoteNodePicker";
 import { privateCommand, useWorkbenchCommands } from "./WorkbenchCommands";
@@ -16,9 +17,10 @@ import { useExtensionEditor } from "../extension-editor";
 import { exceedsOmpHistoryLimit, useComposerAppend, useComposerModelSettings } from "../composer-text";
 import type { MutableRefObject, ReactNode } from "react";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "../current-file";
-import { mergeCurrentFile } from "../current-file";
+import { mergeCurrentFile, snapshotTooLarge } from "../current-file";
+import { WikiSnapshotRange, type WikiExcerpt } from "./WikiSnapshotRange";
 import { randomUuid } from "../uuid";
-import { memo, useCallback, useId, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useId, useImperativeHandle, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { FiAlertCircle, FiInfo, FiPlus, FiArrowUp, FiX } from "react-icons/fi";
 import type { ClientMessage, WikiProjectReference, PromptAttachment, ServerMessage, ModelInfo, OmpUsageLimit, SlashCommandInfo, UiState } from "../types";
 import { useT, useI18n } from "../i18n";
@@ -31,9 +33,12 @@ import { composeAnswers, isAnswered } from "../question-cards";
 
 /** Narrow props let this memoized composer skip streaming text deltas. */
 export interface ChatInputProps {
+	skillInputRef?: MutableRefObject<((command: string) => boolean) | null>;
+	browserInputRef?: MutableRefObject<((owner: string, screenshot?: File) => boolean) | null>;
 	continueShortcuts?: string;
 	bashRunning?: boolean;
 	ompReady?: boolean;
+	wikiNeedsModel?: boolean;
 	interactive?: NonNullable<UiState["omp"]>["interactive"];
 	hasGoal?: boolean;
 	desktopAudio?: boolean;
@@ -44,6 +49,8 @@ export interface ChatInputProps {
 	coordinator?: WikiCoordinator;
 	sessionId?: string;
 	wikiReferences?: string[];
+	/** Let a disconnected Wiki keep drafting without enabling send or tools. */
+	draftOnly?: boolean;
 	wikiProject?: WikiProjectReference | null;
 	onRemoveWikiProject?: () => void;
 	onCurrentFileIncluded?: (included: boolean) => void;
@@ -131,7 +138,10 @@ export interface ChatInputProps {
 }
 
 export const ChatInput = memo(function ChatInput({
-	remoteNode, continueShortcuts, bashRunning, ompReady, interactive, hasGoal, desktopAudio, webRtcAudio, tokensPerSecond, usageLimit, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
+	skillInputRef,
+	browserInputRef,
+	wikiNeedsModel,
+	remoteNode, continueShortcuts, bashRunning, ompReady, interactive, hasGoal, desktopAudio, webRtcAudio, tokensPerSecond, usageLimit, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, draftOnly, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
 	stats,
 	ready, promptResult, verifying, pendingCount = 0, queue, workingStatus,
@@ -160,6 +170,11 @@ export const ChatInput = memo(function ChatInput({
 	const [dismissed, setDismissed] = useState<Record<string, string>>({});
 	const autoFile = currentFile && (wikiReferences !== undefined || dismissed[activeConversationId] !== currentFile.id) ? currentFile : null;
 	useEffect(() => { onCurrentFileIncluded?.(!!autoFile); }, [!!autoFile, onCurrentFileIncluded]);
+	const [excerpt, setExcerpt] = useState<WikiExcerpt | null>(null);
+	const [limitReached, setLimitReached] = useState(false);
+	const range = excerpt && excerpt.id === autoFile?.id ? excerpt : null;
+	useEffect(() => { setExcerpt(null); setLimitReached(false); }, [autoFile?.id]);
+	useEffect(() => { if (!autoFile?.oversize) setLimitReached(false); }, [autoFile?.oversize]);
 	const preparing = useRef(false);
 	const owner = useRef({ cwd, activeConversationId, sessionId });
 	owner.current = { cwd, activeConversationId, sessionId };
@@ -221,6 +236,7 @@ export const ChatInput = memo(function ChatInput({
 			setReceiptWarning("acceptedElsewhere"); return;
 		}
 		if (pending.preserveDraft) return;
+		if (promptResult.attachmentsConsumed !== false) setExcerpt(null);
 		if (promptResult.attachmentsConsumed !== false) onSent(pending.conversation, pending.attachments);
 		if (pending.conversation === activeConversationId && pending.sessionId === sessionId) {
 			setText((value) => value === pending.text ? "" : value);
@@ -386,6 +402,35 @@ export const ChatInput = memo(function ChatInput({
 	// 4a: the newest reply's question cards are answered from here.
 	const questionState = useQuestionAnswers();
 	const answering = !streaming && questionState.active?.conversationId === activeConversationId ? questionState.active : null;
+	useImperativeHandle(browserInputRef, () => (owner: string, screenshot?: File) => {
+		const input = taRef.current;
+		if (!ordinaryChat || !active || !ready || !sessionId || owner !== activeConversationId + "/" + sessionId ||
+			!input || input.disabled || pendingSubmit.current || verifying || interactive?.panel || interactive?.review ||
+			answering || privateCommand(input.value) || /^\s*[!/]/.test(input.value)) return false;
+		if (screenshot) {
+			if (!modelState?.model?.vision) return false;
+			onAddImageFiles([screenshot]);
+			input.focus({ preventScroll: true });
+		} else {
+			const prefix = t("browserDraft");
+			if (!input.value.startsWith(prefix)) insertDraft(prefix, 0, 0);
+			else input.focus({ preventScroll: true });
+		}
+		return true;
+	});
+	// Skills are slash commands. Leave the draft and its attachments in the
+	// composer for review, including when switching from another workspace view.
+	useImperativeHandle(skillInputRef, () => (command: string) => {
+		const input = taRef.current;
+		const isSkill = (name: string) => catalog.some(c => c.source === "skill" && c.name === name);
+		if (!ordinaryChat || !ready || !activeConversationId || !input || input.disabled || pendingSubmit.current || verifying ||
+			interactive?.panel || interactive?.review || answering || privateCommand(input.value) || !isSkill(command)) return false;
+		const prefix = input.value.match(/^\/(\S+)(?:[ \t]|$)/);
+		const draft = prefix && isSkill(prefix[1]) ? input.value.slice(prefix[0].length) : input.value;
+		insertDraft(`/${command} ${draft}`, 0, input.value.length);
+		if (document.activeElement !== input) requestAnimationFrame(() => { if (taRef.current === input) input.focus({ preventScroll: true }); });
+		return true;
+	});
 	const [accepted, setAccepted] = useState(false);
 	useEffect(() => {
 		if (!questionState.acceptedAt) { setAccepted(false); return; }
@@ -416,6 +461,7 @@ export const ChatInput = memo(function ChatInput({
 		const preserveDraft = preset && override !== undefined;
 		const hasRawAttach = attachments.some((a) => a.imageData || a.fileData || a.audioRef || a.uploadPath);
 		if (attachments.some(a => a.pasteState) || pendingSubmit.current || !connected || (!trimmed && !hasRawAttach)) return;
+		if (wikiNeedsModel) { onManageModels(); return; }
 		// An OMP command or alias always takes precedence.
 		if (!command && trimmed === "/help") {
 			picker.showHelp();
@@ -455,6 +501,22 @@ export const ChatInput = memo(function ChatInput({
 		// Enter steers and Alt+Enter follows up. Replacement requires an explicit click.
 		const selectedProject = wikiProject;
 		const selectedReferences = wikiReferences ? [...wikiReferences] : [];
+		const readAttachment = (id: string) => {
+			const attachment = contextReader.current?.(id);
+			const snapshot = attachment?.editorSnapshot;
+			if (!attachment || !snapshot) { onNotice("error", t("currentFileUnavailable")); return null; }
+			if (range) {
+				if (range.source !== snapshot.text) {
+					setExcerpt(null); setLimitReached(true); onNotice("error", t("wikiRangeChanged")); return null;
+				}
+				return { ...attachment, editorSnapshot: { ...snapshot, text: range.text, excerpt: { startLine: range.startLine, endLine: range.endLine } } };
+			}
+			if (!snapshotTooLarge(snapshot.text)) return attachment;
+			const wikiRange = wikiReferences !== undefined && !/\.ipynb$/i.test(attachment.path);
+			if (wikiRange) setLimitReached(true);
+			onNotice("error", t(wikiRange ? "wikiRangeLimit" : /\.ipynb$/i.test(attachment.path) ? "nbLarge" : "currentFileTooLarge"));
+			return null;
+		};
 		const deliverPrompt = () => {
 			if (!mounted.current || (coordinator && !sendLease.current?.current())) return;
 			// SDK images follow the text block. Put marked uploads first, in reading order,
@@ -479,13 +541,10 @@ export const ChatInput = memo(function ChatInput({
 			// 当前文件 chip：发送时才取编辑器快照（含未保存修改），并取代同路径的
 			// 整文件附件 — chip 始终只指向当前打开的文件，不随历史累积。
 			if (autoFile && !retainFiles) {
-				const snapshot = contextReader.current?.(autoFile.id);
+				const snapshot = readAttachment(autoFile.id);
+				if (!snapshot) return;
 				if (!snapshot?.editorSnapshot || snapshot.path !== autoFile.path || snapshot.editorSnapshot.cwd !== autoFile.cwd) {
 					onNotice("error", t("currentFileUnavailable"));
-					return;
-				}
-				if (new TextEncoder().encode(snapshot.editorSnapshot.text).length > 512 * 1024) {
-					onNotice("error", t(/\.ipynb$/i.test(autoFile.path) ? "nbLarge" : "currentFileTooLarge"));
 					return;
 				}
 				if (wikiReferences !== undefined && /\.ipynb$/i.test(autoFile.path) && !snapshot.editorSnapshot.text.trim()) {
@@ -520,12 +579,9 @@ export const ChatInput = memo(function ChatInput({
 		// 模型的工作基准）。落盘冲突/失败由编辑器的冲突 UI 呈现且不回调 —
 		// 本次发送被挡住，输入内容保留；保存中无法启动同样阻止。
 		if (autoFile && !retainFiles) {
-			const preview = contextReader.current?.(autoFile.id);
-			// 尺寸预检放在落盘之前：发不出去的快照不值得写盘。
-			if (preview?.editorSnapshot && new TextEncoder().encode(preview.editorSnapshot.text).length > 512 * 1024) {
-				onNotice("error", t(/\.ipynb$/i.test(autoFile.path) ? "nbLarge" : "currentFileTooLarge"));
-				return;
-			}
+			// Check the selected scope before saving, then verify the same source again before delivery.
+			const preview = readAttachment(autoFile.id);
+			if (!preview) return;
 			if (preview?.editorSnapshot?.dirty && wikiReferences === undefined) {
 				const started = contextSaver.current?.(autoFile.id, dispatchPrompt);
 				if (!started) {
@@ -549,6 +605,9 @@ export const ChatInput = memo(function ChatInput({
 		if (!draftMode && e.key === "Enter" && e.shiftKey) { e.preventDefault(); return; }
 		if (picker.navigate(e)) return;
 		if (e.key === "Escape") {
+			// In a full-screen document overlay, Escape dismisses the panel
+			// without discarding a draft or interrupting the current request.
+			if (!draftMode && e.currentTarget.closest("[data-escape-to-document]")) return;
 			e.preventDefault();
 			e.stopPropagation();
 			// Holding Escape to collapse the editor must not also clear its contents.
@@ -674,6 +733,7 @@ export const ChatInput = memo(function ChatInput({
 			{wikiProject && <div className="wiki-reference-chips"><button title={wikiProject.path} onClick={onRemoveWikiProject}><span>{wikiProject.workspaceName} / {wikiProject.name}</span><span aria-hidden="true">×</span></button></div>}
 			{wikiReferences && wikiReferences.length > 0 && <div className="wiki-reference-chips">{wikiReferences.filter(path => path !== autoFile?.path).map(path => <button key={path} title={path} aria-label={`${t("removeAttachment")} ${path}`} onClick={() => onRemoveWikiReference?.(path)}><span>{path.split("/").at(-1)}</span><span aria-hidden="true">×</span></button>)}</div>}
 			<div className={`inputbox chat-composer${ordinaryChat ? " main-composer" : ""}${hasDraftContent ? " has-draft" : ""}`} data-input-mode={ordinaryChat ? mode : undefined}>
+				{active && <ComposerScene />}
 			{bashRunning ? <div className="composer-receipt-status" role="status">{t("ompBashBusy")}</div>
 				: shortcut ? <div className="composer-receipt-status" role="status">{t(streaming ? "ompInterruptAndContinue" : "ompShortcut")}</div>
 				: streaming && !interactive && !modelState?.wiki && wikiReferences === undefined && hasDraftContent && !/^[!/]/.test(text.trimStart()) &&
@@ -681,6 +741,9 @@ export const ChatInput = memo(function ChatInput({
 						onClick={() => submit(false, undefined, true)}>{t("ompReplace")}</button></div>}
 			{exceedsOmpHistoryLimit(text) && <div className="composer-receipt-status" role="status">{t("ompHistoryLimit")}</div>}
 			{receiptWarning && <div className="composer-receipt-status" role="status"><FiInfo aria-hidden="true" /> {t(receiptWarning === "unknown" ? "promptReceiptUnknown" : "promptReceiptAcceptedElsewhere")}</div>}
+			{wikiReferences !== undefined && autoFile && (autoFile.oversize || limitReached || range) &&
+				<WikiSnapshotRange key={autoFile.id} id={autoFile.id} disabled={!connected || !!pending}
+					read={() => contextReader.current?.(autoFile.id)?.editorSnapshot?.text} selection={range} onSelect={setExcerpt} />}
 				<ComposerAttachments attachments={attachments} autoFile={autoFile}
 					dismiss={autoFile && wikiReferences === undefined ? () => setDismissed(previous => ({ ...previous, [activeConversationId]: autoFile.id })) : undefined}
 					remove={a => {
@@ -708,8 +771,8 @@ export const ChatInput = memo(function ChatInput({
 						onSelect={e => picker.setCursor(e.currentTarget.selectionStart)}
 						value={text}
 						rows={1}
-						placeholder={t(!connected ? "placeholderConnecting" : interactive?.panel ? "ompPanelHint" : interactive?.review ? "ompReviewHint" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : draftMode ? "composerDraftPlaceholder" : ordinaryChat ? "composerPlaceholder" : "composerWikiPlaceholder")}
-						disabled={!connected}
+						placeholder={t(!connected && !draftOnly ? "placeholderConnecting" : interactive?.panel ? "ompPanelHint" : interactive?.review ? "ompReviewHint" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : draftMode ? "composerDraftPlaceholder" : ordinaryChat ? "composerPlaceholder" : "composerWikiPlaceholder")}
+						disabled={!connected && !draftOnly}
 						onChange={e => {
 							setText(e.currentTarget.value);
 							picker.setCursor(e.currentTarget.selectionStart);
@@ -718,7 +781,10 @@ export const ChatInput = memo(function ChatInput({
 						onPaste={onPaste}
 					/>
 				</div>
-				{modelUnavailable && <p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("modelUnavailableSelectAnother")}</p>}
+				{wikiNeedsModel ? <p className="composer-model-warning wiki-model-warning" role="status">
+					<FiAlertCircle aria-hidden="true" /><span>{t("wikiModelRequired")}</span>
+					<button type="button" onClick={() => onManageModels()}>{t("wikiConfigureModel")}</button>
+				</p> : modelUnavailable && <p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("modelUnavailableSelectAnother")}</p>}
 				{ordinaryChat && modelState?.model && !modelState.model.audio &&
 					attachments.some(a => a.audioRef || a.mimeType?.startsWith("audio/") || uploadAudioType(a.name)) &&
 					<p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("audioFileOnly")}</p>}
