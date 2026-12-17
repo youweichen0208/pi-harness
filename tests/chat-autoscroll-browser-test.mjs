@@ -39,6 +39,9 @@ try {
 		route.onMessage(wire => upstream.send(wire));
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
+			// A late startup snapshot or delta describes the empty server
+			// transcript, not the growing preview controlled by this test.
+			if (baseline && (message.type === 'snapshot' || message.type === 'snapshot_delta')) return;
 			if (message.type === 'snapshot') {
 				message.state = { ...message.state, omp: projectedOmp(message.state), messages, isStreaming: true, streamingMessage: { id: 'live', role: 'assistant', timestamp: at + 999999, content: [{ type: 'text', text: live }] } };
 				baseline = message.state;
@@ -58,9 +61,6 @@ try {
 		for (let i = 0; i < count; i++) { stream(`${filler} `); await page.waitForTimeout(120); }
 		await page.waitForTimeout(250);
 	};
-	const center = await page.locator('.messages').boundingBox();
-	await page.mouse.move(center.x + center.width / 2, center.y + center.height / 2);
-
 	// 1) 停在底部：每帧新内容都把视口带到最新（高度变高、距离为 0）。
 	const initial = await scrollState(page);
 	assert.equal(initial.distance, 0, '挂载后就在底部');
@@ -84,8 +84,18 @@ try {
 	assert.equal(followed.distance, 0, '停在底部时跟随流式内容');
 
 	// 2) 往上翻：新内容不再拉动视口。
+	await page.locator('.messages').hover();
 	await page.mouse.wheel(0, -900);
-	await page.waitForTimeout(300);
+	// Playwright returns before Chromium has applied the wheel input.
+	// Also let rows revealed by virtualization finish their height corrections.
+	await page.waitForFunction(() => {
+		const el = document.querySelector('.messages');
+		if (el.scrollHeight - el.scrollTop - el.clientHeight <= 200) return false;
+		const stable = window.previousChatTop === el.scrollTop;
+		window.previousChatTop = el.scrollTop;
+		window.stableChatFrames = stable ? window.stableChatFrames + 1 : 0;
+		return window.stableChatFrames >= 3;
+	}, null, { timeout: 5000 });
 	const escaped = await scrollState(page);
 	assert(escaped.distance > 200, '滚轮向上后离开底部');
 	await streamFrames(3);

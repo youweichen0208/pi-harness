@@ -4,8 +4,11 @@ import { expect, it } from "vitest";
 import { remoteSupervisor } from "../../server/remote-supervisor.js";
 const exec = promisify(execFile);
 const marker = "pi-test-supervisor-marker";
+// The node's timeout includes login-shell startup. Leave enough time for a
+// loaded runner to reach printf, but much less than the command's sleep.
+const partialOutput = () => remoteSupervisor("/tmp", "printf 'partial-output'; sleep 10", 1, marker);
 it.skipIf(process.platform === "win32")("does not signal an already killed process group again", async () => {
-	const script = remoteSupervisor("/tmp", "printf 'partial-output'; sleep 10", 0.1, marker).replace("child=None", `original_killpg=os.killpg
+	const script = partialOutput().replace("child=None", `original_killpg=os.killpg
 kill_count=0
 def checked_killpg(pid,sig):
  global kill_count
@@ -28,11 +31,10 @@ child=None`);
 	});
 });
 it.skipIf(process.platform === "win32")("enforces the deadline on the node and preserves partial output", async () => {
-	const script = remoteSupervisor("/tmp", "printf 'partial-output'; sleep 10", 0.1, marker);
-	const { stdout } = await exec("sh", ["-c", script]);
+	const { stdout } = await exec("sh", ["-c", partialOutput()]);
 	expect(stdout).toContain("partial-output");
 	const result = JSON.parse(stdout.slice(stdout.lastIndexOf(marker) + marker.length));
-	expect(result.state).toBe("timed_out");
+	expect(result).toEqual({ state: "timed_out", exitCode: -9 });
 });
 it.skipIf(process.platform === "win32")("uses explicit cwd and reports command failure separately", async () => {
 	const { stdout } = await exec("sh", ["-c", remoteSupervisor("/tmp", "pwd; exit 7", 5, marker)]);
