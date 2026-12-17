@@ -1,14 +1,14 @@
-// Delete active and inactive OMP histories. Forgetting a project only
+// Delete active and inactive Pi histories. Forgetting a project only
 // changes recents and cannot remove its transcript or workspace files.
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { seedHistory } from "./lib/pi-history-fixture.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { connectWorkbench } from "./lib/omp-workbench.mjs";
+import { connectWorkbench } from "./lib/pi-workbench.mjs";
 
-const root = realpathSync.native(mkdtempSync(join(tmpdir(), "omp-project-list-")));
+const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pi-project-list-")));
 const clientId = "history-delete", cwd = join(root, "project"), other = join(root, "other");
 mkdirSync(cwd);
 mkdirSync(other);
@@ -24,7 +24,7 @@ async function restart() {
 	await server?.stop();
 	server = await startIsolatedHarness({ env: { ...env, PI_WEB_CWD: cwd } });
 	wire = await connectWorkbench(server.port, { clientId });
-	await wire.ready("fixture");
+	await wire.ready("unused");
 }
 async function response(msg, type, matches = () => true) {
 	const after = wire.events.length;
@@ -36,7 +36,7 @@ try {
 	const sessions = await response({ type: "list_sessions" }, "sessions");
 	assert.deepEqual(sessions.sessions.map(s => s.path).sort(), [first, second].sort());
 	wire.send({ type: "switch_session", path: second });
-	await wire.wait(() => wire.state.sessionFile === second && wire.state.omp.ready, "second history loaded");
+	await wire.wait(() => wire.state.sessionFile === second && wire.state.runtime.ready, "second history loaded");
 	for (const path of [unrelated, foreign]) {
 		const notice = await response({ type: "delete_session", path }, "notice", e => e.level === "error");
 		assert.match(notice.text, /Unknown conversation/);

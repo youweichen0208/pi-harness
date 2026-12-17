@@ -1,12 +1,12 @@
-import { historyFixture } from "./lib/omp-history-fixture.mjs";
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+import { historyFixture } from "./lib/pi-history-fixture.mjs";
 /** Real persistent history + production browser: message virtualization,
  * scrolling, expansion, search and message navigation without model calls. */
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
-import { createServer } from "node:net";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { once } from "node:events";
 import WebSocket from "ws";
 import { chromium } from "playwright-core";
@@ -24,11 +24,9 @@ for (let i = 0; i < count; i++) messages.push(i % 2
 	? { role: "assistant", content: [{ type: "text", text: `answer-${i}` }], timestamp: i + 1, api: "openai-completions", provider: "fixture", model: "fixture", usage, stopReason: "stop" }
 	: { role: "user", content: [{ type: "text", text: `question-${i}-unique` }], timestamp: i + 1 });
 const fixture = historyFixture(root, "long-history-ui", [{ cwd, messages }]);
-const listener = createServer(); await new Promise(resolve => listener.listen(0, "127.0.0.1", resolve));
-const port = listener.address().port; await new Promise(resolve => listener.close(resolve)); assert(port >= 8900);
-const child = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), ...fixture, PI_WEB_CWD: cwd }, stdio: ["ignore", "pipe", "pipe"] });
 let output = "", browser, ws;
-child.stdout.on("data", c => { output = (output + c).slice(-8000); }); child.stderr.on("data", c => { output = (output + c).slice(-8000); });
+const child = await startIsolatedHarness({ env: testEnv({ ...fixture, PI_WEB_CWD: cwd }), onOutput: c => { output = (output + c).slice(-8000); } });
+const { port } = child;
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const received = [];
 async function waitFor(predicate) {
@@ -40,7 +38,7 @@ try {
 	for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) { ready = true; break; } } catch {} await sleep(100); }
 	assert(ready, output);
 	ws = new WebSocket(`ws://127.0.0.1:${port}/ws`); ws.on("message", raw => received.push(JSON.parse(raw)));
-	await once(ws, "open"); ws.send(JSON.stringify({ type: "hello", clientId: "long-history-ui" }));
+	await once(ws, "open"); ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "long-history-ui" }));
 	const { state } = await waitFor(m => m.type === "snapshot" && m.state.messages.length === count);
 	browser = await chromium.launch({ executablePath: CHROME_PATH || undefined });
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
@@ -83,7 +81,6 @@ try {
 	})));
 	throw error;
 } finally {
-	await browser?.close(); ws?.terminate(); child.kill("SIGTERM");
-	await Promise.race([once(child, "exit"), sleep(5000)]); if (child.exitCode === null) child.kill("SIGKILL");
+	await browser?.close(); ws?.terminate(); await child.stop();
 	rmSync(root, { recursive: true, force: true });
 }

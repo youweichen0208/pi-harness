@@ -1,5 +1,5 @@
 import type { Express, Request } from "express";
-import type { OmpWorkbench } from "./omp/workbench.js";
+import type { PiWorkbench } from "./pi/workbench.js";
 import type { NotebookRunEvent, NotebookRunResult, ProjectWorkspaceCatalog } from "./protocol.js";
 import { WikiHistoryError } from "./wiki-deletion.js";
 import { WikiService, WikiConflictError, wikiPath } from "./wiki-service.js";
@@ -9,7 +9,7 @@ import { statSync } from "node:fs";
 import { extname, basename } from "node:path";
 
 /** Wiki uses the same authenticated client and original SDK session as chat. */
-export function installWikiRoutes(app: Express, service: () => { get(id: string): OmpWorkbench | undefined; quiesceInfo(): { quiesced: boolean } }, dataDir: string, originAllowed: (req: Request) => boolean, projects: () => ProjectWorkspaceCatalog, sharedWiki?: WikiService) {
+export function installWikiRoutes(app: Express, service: () => { get(id: string): PiWorkbench | undefined; quiesceInfo(): { quiesced: boolean } }, dataDir: string, originAllowed: (req: Request) => boolean, projects: () => ProjectWorkspaceCatalog, sharedWiki?: WikiService) {
 	const seen = new Set<string>();
 	const notebooks = notebookKernels(dirname(dataDir));
 	const wiki = sharedWiki ?? new WikiService(dataDir);

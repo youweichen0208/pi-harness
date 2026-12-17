@@ -17,7 +17,7 @@ function EventSettings({ state, stream, disabled, send }: { state: UiState; stre
 	const t = useT();
 	const [draft, setDraft] = useState(stream);
 	const applied = JSON.stringify(stream);
-	const optionalEvents = state.omp?.activity?.optionalEvents?.filter(name => name !== "cache_warming_end") ?? [];
+	const optionalEvents = state.activity?.optionalEvents?.filter(name => name !== "cache_warming_end") ?? [];
 	useEffect(() => { setDraft(JSON.parse(applied) as OmpStreamSettings); }, [applied]);
 	const changed = draft.subagents !== stream.subagents || draft.messageUpdates !== stream.messageUpdates ||
 		draft.omitted.length !== stream.omitted.length || draft.omitted.some(name => !stream.omitted.includes(name));
@@ -73,11 +73,8 @@ export function OmpSessionActions({ state, connected, promptResult, send }: Prop
 	const [share, setShare] = useState(false);
 	const [pending, setPending] = useState<{ id: string; command?: string }>();
 	const [failed, setFailed] = useState(false);
-	const id = state.conversationId, info = state.omp;
-	const stream = info?.activity?.stream;
-	const shortcuts = info?.continueShortcuts?.length
-		? t("activityResumeHint", { keys: info.continueShortcuts.map(key => "“" + key + "”").join(t("activityOr")) })
-		: undefined;
+	const id = state.conversationId, info = state.runtime;
+	const stream = state.activity?.stream;
 	const locked = !connected || !info?.ready || !!info.tui || !!pending || !!info.bashRunning;
 	const submit = (operation: "resume" | "bash") => {
 		if (locked || !state.sessionId) return;
@@ -107,8 +104,6 @@ export function OmpSessionActions({ state, connected, promptResult, send }: Prop
 	}, [pending, connected, send]);
 	return <>
 		<div className="activity-commands">
-			<button disabled={locked || !state.messages.length && !state.isStreaming} title={shortcuts}
-				onClick={() => submit("resume")}><FiPlay />{t(state.isStreaming ? "ompInterruptAndContinue" : "ompContinue")}</button>
 			{info?.bashRunning && <button disabled={!connected} onClick={() => send({ type: "omp_activity", action: "abort_bash", conversationId: id })}><FiStopCircle />{t("ompAbortBash")}</button>}
 		</div>
 		{failed && <p role="alert">{t("ompOperationFailed")}</p>}

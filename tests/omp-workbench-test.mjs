@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Ordinary WebSocket entry, with the pinned runtime and a disposable OMP profile.
 import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
@@ -87,7 +88,7 @@ async function connect(id, wikiCwd, expectModel = true, wikiWindow = false) {
 		throw Error("Timed out " + name + ": " + JSON.stringify(events.filter(m => m.type === "notice").slice(-4)) + " state=" + JSON.stringify({ model: state?.model, error: state?.errorMessage, running: state?.isStreaming, messages: state?.messages.map(m => [m.role, m.content.map(b => b.text?.slice(0,120))]), requests, recent: events.slice(-12).map(e => [e.type, e.rev, e.baseRev, e.state?.isStreaming, e.appended?.length]) }) + " " + harness.logs);
 	};
 	await new Promise((r, j) => { ws.once("open", r); ws.once("error", j); });
-	send({ type: "hello", clientId: id, wikiCwd, wikiWindow: wikiWindow || undefined });
+	send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: id, wikiCwd, wikiWindow: wikiWindow || undefined });
 	await wait(() => events.some(m => m.type === "ready") && (expectModel ? state?.omp?.ready : state?.omp?.needsModel && state.errorMessage?.includes("model")), "initial model state");
 	return { ws, send, wait, events, get state() { return state; } };
 }

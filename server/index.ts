@@ -1,6 +1,6 @@
-import { ompVersion } from "#omp-runtime";
-import { OmpWorkbench } from "./omp/workbench.js";
-import type { ChatModelSource } from "./omp/shared-model.js";
+import { VERSION as piVersion } from "@earendil-works/pi-coding-agent";
+import { closeModels, type ChatModelSource } from "./pi/models.js";
+import { PiWorkbench } from "./pi/workbench.js";
 import { ClientStateStore } from "./client-state.js";
 import { clientIdleMsFromEnv } from "./client-eviction.js";
 import { configureRemoteConnections } from "./remote-context.js";
@@ -24,8 +24,8 @@ import { WikiService } from "./wiki-service.js";
  * Env:
  *   PORT            HTTP port (default 8787)
  *   PI_WEB_CWD      workspace the agent operates in (default: process.cwd())
- *   PI_WEB_DATA_DIR   workbench state and OMP conversation directories
- *   PI_WEB_OMP_HOME   ordinary OMP profile home (defaults to the user's home)
+ *   PI_WEB_DATA_DIR   workbench state and Pi workbench index
+ *   PI_CODING_AGENT_DIR   official Pi agent directory
  */
 import { createReadStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -52,7 +52,6 @@ import { isValidClientId } from "./client-id.js";
 import { securityHeaders } from "./security-headers.js";
 import { needsTokenCookie, tokenCookie, tokenMatches } from "./token-auth.js";
 import { installNotesRoutes } from "./notes.js";
-import { PlaygroundChat } from "./playground-chat.js";
 import { installPlaygroundRoutes } from "./playground.js";
 import { createOriginPolicy } from "./origin-policy.js";
 import { PluginManager, resolvePluginClientFile } from "./plugins.js";
@@ -159,40 +158,12 @@ installNoteAssets(app, join(DATA_DIR, "notes", "assets"), originAllowed);
 installLinkPreview(app, originAllowed);
 installNotesRoutes(app, join(DATA_DIR, "notes"), originAllowed);
 // Before the compression middleware below: gzip would buffer the event stream.
-const playgroundChat = new PlaygroundChat(DATA_DIR);
 const stopPlayground = installPlaygroundRoutes(app, { dataDir: DATA_DIR, allowed: originAllowed });
 const knowledgeLibrary = installKnowledgeLibraryRoutes(app, DATA_DIR, originAllowed);
-const closeNotebooks = installWikiRoutes(app, () => ({ get: id => ompClients.get(id), quiesceInfo: () => service.quiesceInfo() }), join(DATA_DIR, "wiki"), originAllowed, () => projectWorkspaces.read(), sharedWiki);
+const closeNotebooks = installWikiRoutes(app, () => ({ get: id => clientsById.get(id), quiesceInfo: () => service.quiesceInfo() }), join(DATA_DIR, "wiki"), originAllowed, () => projectWorkspaces.read(), sharedWiki);
 
 app.get("/api/health", (_req, res) => {
-	res.json({ ok: true, ompVersion, pid: process.pid });
-});
-
-// Serve only a clip already present in the active transcript. Browsers probe
-// the start and end of audio resources with single byte ranges before seeking.
-app.get("/api/message-audio", async (req, res) => {
-	res.set({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
-	if (!originAllowed(req)) { res.sendStatus(403); return; }
-	const { clientId, conversationId, messageId, id } = req.query;
-	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof messageId !== "string" || typeof id !== "string") {
-		res.sendStatus(400); return;
-	}
-	const client = workspaceClient(clientId);
-	if (!client || client.switchingWorkspace || client.conversationId !== conversationId) { res.sendStatus(403); return; }
-	try {
-		const { name, mimeType, bytes } = await client.messageAudio(conversationId, messageId, id);
-		if (client !== workspaceClient(clientId) || client.switchingWorkspace || client.conversationId !== conversationId) {
-			res.sendStatus(409); return;
-		}
-		if (req.query.download === "1") res.attachment(name);
-		res.type(mimeType).set("Accept-Ranges", "bytes");
-		const ranges = req.range(bytes.length);
-		if (ranges === -1) { res.status(416).set("Content-Range", `bytes */${bytes.length}`).end(); return; }
-		if (Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1) {
-			const { start, end } = ranges[0];
-			res.status(206).set("Content-Range", `bytes ${start}-${end}/${bytes.length}`).send(bytes.subarray(start, end + 1));
-		} else res.send(bytes);
-	} catch { res.sendStatus(404); }
+	res.json({ ok: true, piVersion, pid: process.pid });
 });
 
 app.get("/api/sqlite", async (req, res) => {
@@ -407,7 +378,9 @@ if (existsSync(webDist)) {
 			// 其余文件（index.html 及任何未带 hash 的静态文件）必须每次回源校验：
 			// 浏览器若沿用旧 index.html，它会继续引用旧 hash 的 JS/CSS，构建了却看不到新版。
 			setHeaders(res, filePath) {
-				if (filePath.includes(`${sep}assets${sep}`)) {
+				if (/\.html?$/i.test(filePath)) {
+					res.setHeader("Cache-Control", "no-store");
+				} else if (filePath.includes(`${sep}assets${sep}`)) {
 					res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
 				} else {
 					res.setHeader("Cache-Control", "no-cache");
@@ -418,7 +391,7 @@ if (existsSync(webDist)) {
 	app.get(/^\/(?!api\/|ws).*/, (_req, res) => {
 		// The SPA entry point must revalidate on every load, for the same reason:
 		// a stale copy pins the browser to the previous build's asset hashes.
-		res.setHeader("Cache-Control", "no-cache");
+		res.setHeader("Cache-Control", "no-store");
 		// Callback form: a failed stat here (npm i -g is mid-replacement of the
 		// package dir) responds 503 instead of crashing the request pipeline
 		// with an unhandled ENOENT stack trace.
@@ -515,19 +488,19 @@ const heartbeatTimer = setInterval(() => {
 class QuiesceRejectedError extends Error {}
 let quiescedSince: number | undefined;
 const service = {
-	get: (id: string) => ompClients.get(id),
+	get: (id: string) => clientsById.get(id),
 	quiesceInfo: () => ({ quiesced: quiescedSince !== undefined, quiescedSince }),
 	quiesce() { quiescedSince ??= Date.now(); },
 	unquiesce() { quiescedSince = undefined; },
 	serviceStatus() {
-		const clients = [...ompClients.values()];
+		const clients = [...clientsById.values()];
 		return { pid: process.pid, version: APP_VERSION, cwd: CWD, ...this.quiesceInfo(), connectedClients: wss.clients.size, clientSessions: clients.length,
-			activeConversations: clients.reduce((n, c) => n + c.activeCount, 0) + nodeWorkbench.activeAgents() + Number(playgroundChat.busy),
+			activeConversations: clients.reduce((n, c) => n + c.activeCount, 0) + nodeWorkbench.activeAgents(),
 			pendingMessages: clients.reduce((n, c) => n + c.queuedCount, 0) };
 	},
 };
 
-const ompClients = new Map<string, OmpWorkbench>();
+const clientsById = new Map<string, PiWorkbench>();
 // Each new window has a fresh client ID. Take a single server-side snapshot of
 // its opener's selection, even when several Chat windows are open at once.
 const wikiOpeners = new Map<string, { source: ChatModelSource; expires: number }>();
@@ -540,24 +513,24 @@ function takeWikiModel(clientId: string) {
 // Only reconnects for the same client need to wait for that shutdown.
 const closingClients = new Map<string, Promise<void>>();
 let shuttingDown = false;
-const ompPreferences = new ClientStateStore(join(DATA_DIR, "client-state.json"));
+const clientPreferences = new ClientStateStore(join(DATA_DIR, "client-state.json"));
 const clientIdleMs = clientIdleMsFromEnv(process.env.PI_WEB_CLIENT_IDLE_MINUTES);
-const ompReaper = setInterval(() => {
+const clientReaper = setInterval(() => {
 	const now = Date.now();
-	for (const [id, client] of ompClients) {
+	for (const [id, client] of clientsById) {
 		if (!client.evictable(now, clientIdleMs)) {
 			void client.reapIdle().catch(() => {});
 			continue;
 		}
-		ompClients.delete(id);
+		clientsById.delete(id);
 		const closing = client.close()
-			.catch(error => console.error("OMP client shutdown failed:", error.message))
+			.catch(error => console.error("Pi client shutdown failed:", error.message))
 			.finally(() => closingClients.delete(id));
 		closingClients.set(id, closing);
 	}
 }, clientIdleMs > 0 ? Math.min(60_000, Math.max(1000, clientIdleMs)) : 60_000);
-ompReaper.unref();
-const workspaceClient = (id: string) => ompClients.get(id);
+clientReaper.unref();
+const workspaceClient = (id: string) => clientsById.get(id);
 
 const nodeWorkbench = new NodeWorkbench(DATA_DIR);
 configureRemoteConnections(nodeWorkbench);
@@ -651,7 +624,8 @@ wss.on("connection", (ws) => {
 
 	let clientId: string | null = null;
 	let closed = false;
-	let unsubscribePlayground: (() => void) | undefined;
+	let removePluginSender: (() => void) | undefined;
+	let phase: "hello" | "blocked" | "attaching" | "attached" = "hello";
 	/** 最近一份全量 snapshot 的估算字节数（UTF-16 ×2），供背压相对阈值用（issue #11）。 */
 	let lastSnapshotBytes = 0;
 	/** Commands received while the session is still being created — replayed after attach. */
@@ -672,6 +646,10 @@ wss.on("connection", (ws) => {
 
 	const send = (msg: ServerMessage): void => {
 		if (closed || ws.readyState !== WebSocket.OPEN) return;
+		// A dropped revision invalidates all following deltas on this socket,
+		// including those produced after its kernel buffer has drained. Only a
+		// full snapshot can establish a new base.
+		if (snapshotRetryTimer && msg.type === "snapshot_delta") return;
 		// 发送背压（issue #11）：socket 消费不过来时（前端慢/网络差），堆里会堆积
 		// 每份可达 ~10MB 的全量 snapshot 字符串，低内存主机直接 OOM。snapshot 是全量
 		// 幂等的且稍后必有更新的一份，可以安全丢弃——在序列化之前丢，连
@@ -726,7 +704,11 @@ wss.on("connection", (ws) => {
 			detailed.count("uncompressed_json_bytes", wireBytes);
 			detailed.addBytes(msg.type, wireBytes);
 		}
-		if (msg.type === "snapshot") lastSnapshotBytes = wire.length * 2;
+		if (msg.type === "snapshot") {
+			if (snapshotRetryTimer) clearTimeout(snapshotRetryTimer);
+			snapshotRetryTimer = null;
+			lastSnapshotBytes = wire.length * 2;
+		}
 		const tsend = sampled ? performance.now() : 0;
 		ws.send(wire);
 		if (sampled && tsend) {
@@ -737,7 +719,7 @@ wss.on("connection", (ws) => {
 
 	// Plugins broadcast to every open socket; unregister on close below. The
 	// cid getter lets plugins target THIS socket via host.sendTo(clientId).
-	const removePluginSender = pluginMgr.addSender(send, () => clientId);
+
 	let detachNodes: (() => void) | undefined;
 
 	/** One malformed or unexpected message must never take the whole server (and every
@@ -752,14 +734,11 @@ wss.on("connection", (ws) => {
 	};
 
 	const dispatchUnsafe = (msg: ClientMessage): void => {
-		if (!clientId) {
-			pending.push(msg);
-			return;
-		}
+		if (!clientId || phase !== "attached") return;
 		switch (msg.type) {
 			case "prepare_wiki": {
-				const opener = ompClients.get(clientId);
-				if (!opener || opener.conversationId !== msg.conversationId || !isValidClientId(msg.wikiClientId) || ompClients.has(msg.wikiClientId)) return;
+				const opener = clientsById.get(clientId);
+				if (!opener || opener.conversationId !== msg.conversationId || !isValidClientId(msg.wikiClientId) || clientsById.has(msg.wikiClientId)) return;
 				const source = opener.chatModelSource;
 				if (!source) return;
 				const now = Date.now();
@@ -768,9 +747,7 @@ wss.on("connection", (ws) => {
 				return;
 			}
 			case "playground_chat":
-				if (service.quiesceInfo().quiesced && !["open", "receipt", "stop"].includes(msg.action)) { send({ type: "playground_chat_error", requestId: msg.requestId, error: "Service paused" }); return; }
-				unsubscribePlayground ??= playgroundChat.subscribe(send);
-				void playgroundChat.handle(clientId, msg, send, ompClients.get(clientId)?.chatModelSource);
+				send({ type: "playground_chat_error", requestId: msg.requestId, error: "Playground assistant unavailable in this preview" });
 				return;
 			case "node_request":
 				if (service.quiesceInfo().quiesced && ["connect", "trust", "credential_test", "xshell_unlock", "agent_start", "agent_prompt", "agent_new", "agent_model"].includes(msg.action)) {
@@ -813,9 +790,7 @@ wss.on("connection", (ws) => {
 				return;
 
 			}
-		const omp = ompClients.get(clientId);
-		if (omp) void omp.handle(msg, send);
-		else pending.push(msg);
+		void clientsById.get(clientId)?.handle(msg, send);
 	};
 
 	ws.on("message", (data) => {
@@ -826,6 +801,7 @@ wss.on("connection", (ws) => {
 			return;
 		}
 
+		if (!msg || typeof msg !== "object" || typeof msg.type !== "string" || phase === "blocked") return;
 		if (msg.type === "hello") {
 			if (msg.wikiWindow !== undefined && msg.wikiWindow !== true) { ws.close(4400, "invalid Wiki entry"); return; }
 			if (msg.wikiCwd !== undefined && (typeof msg.wikiCwd !== "string" || !msg.wikiCwd.trim())) { ws.close(4400, "invalid Wiki workspace"); return; }
@@ -836,12 +812,21 @@ wss.on("connection", (ws) => {
 			}
 			const cid = msg.clientId || randomUUID();
 			if (clientId && clientId !== cid) { ws.close(4400, "client identity changed"); return; }
+			if (phase !== "hello") return;
+			// Older pages use ready to display the refresh banner. Keep heartbeats
+			// alive, but never register an incompatible socket with any broadcaster.
+			send({ type: "ready", clientId: cid, serverVersion: APP_VERSION, protocolVersion: PROTOCOL_VERSION });
+			if (msg.protocolVersion !== PROTOCOL_VERSION) {
+				phase = "blocked";
+				return;
+			}
+			phase = "attaching";
 			clientId = cid;
 			const attach = async () => {
 				const closing = closingClients.get(cid);
 				if (closing) await closing;
 				if (closed || shuttingDown || ws.readyState !== WebSocket.OPEN) return;
-				let client = ompClients.get(cid);
+				let client = clientsById.get(cid);
 				if (!client) {
 					if (service.quiesceInfo().quiesced) throw new QuiesceRejectedError("service paused");
 					let cwd = msg.wikiCwd ?? CWD;
@@ -849,18 +834,19 @@ wss.on("connection", (ws) => {
 						const library = knowledgeLibrary.read();
 						if (library.available && library.cwd) cwd = library.cwd;
 						else {
-							cwd = join(DATA_DIR, "omp", "wiki-welcome");
+							cwd = join(DATA_DIR, "pi", "wiki-welcome");
 							mkdirSync(cwd, { recursive: true, mode: 0o700 });
 						}
 					}
-					client = new OmpWorkbench(cid, cwd, ompPreferences, () => service.quiesceInfo().quiesced, sharedWiki, wikiWindow, event => pluginMgr.emitToolEvent(event), cwd => pluginMgr.notifyCwd(cwd), (group, path) => projectWorkspaces.read().workspaces.some(w => w.id === group && w.paths.includes(path)), async sessionId => { for (const [otherId, other] of ompClients) if (otherId !== cid) await other.releaseDisconnectedChat(sessionId); }, async workspace => { for (const [otherId, other] of ompClients) if (otherId !== cid) await other.reclaimIdleWiki(workspace); }, wikiWindow ? takeWikiModel(cid) : undefined);
+					client = new PiWorkbench(cid, cwd, clientPreferences, () => service.quiesceInfo().quiesced, sharedWiki, wikiWindow, event => pluginMgr.emitToolEvent(event), cwd => pluginMgr.notifyCwd(cwd), (group, path) => projectWorkspaces.read().workspaces.some(w => w.id === group && w.paths.includes(path)), async sessionId => { for (const [otherId, other] of clientsById) if (otherId !== cid) await other.releaseDisconnectedChat(sessionId); }, async workspace => { for (const [otherId, other] of clientsById) if (otherId !== cid) await other.reclaimIdleWiki(workspace); }, wikiWindow ? takeWikiModel(cid) : undefined);
 					client.onSharedModelsSaved = () => {
 						nodeWorkbench.refreshModels();
-						for (const [id, other] of ompClients) if (id !== cid) other.modelsChanged();
+						for (const [id, other] of clientsById) if (id !== cid) other.modelsChanged();
 					};
-					ompClients.set(cid, client);
+					clientsById.set(cid, client);
 				}
 				if (client.wikiWindow !== wikiWindow) throw Error("Client entry type mismatch");
+				removePluginSender = pluginMgr.addSender(send, () => clientId);
 				client.attach(send);
 				void client.initialize().catch(error => send({ type: "notice", level: "error", text: (error as Error).message }));
 				return client;
@@ -870,12 +856,7 @@ wss.on("connection", (ws) => {
 					if (!cs || closed) return;
 					detachNodes?.();
 					detachNodes = nodeWorkbench.attach(cid, send);
-					send({
-						type: "ready",
-						clientId: cid,
-						serverVersion: APP_VERSION,
-						protocolVersion: PROTOCOL_VERSION,
-					});
+					phase = "attached";
 					cs.flushSnapshot();
 					// Plugin catalog: re-scan + activate new dirs on every attach so
 					// freshly dropped plugins show up without a server restart.
@@ -905,7 +886,6 @@ wss.on("connection", (ws) => {
 						if (ws.readyState === WebSocket.OPEN) {
 							ws.close(4403, "quiesced");
 						}
-						ws.terminate?.();
 						return;
 					}
 					// Real init failure (bad agent dir etc.) — keep the connection
@@ -919,22 +899,23 @@ wss.on("connection", (ws) => {
 			return;
 		}
 
-		dispatch(msg);
+		if (phase === "attached") dispatch(msg);
+		else if (phase === "attaching" && pending.length < 128) pending.push(msg);
 	});
 
 	ws.on("close", () => {
-		unsubscribePlayground?.();
+
 
 		closed = true;
 		pending = [];
-		removePluginSender();
+		removePluginSender?.();
 		workspaceSubscribers.delete(send);
 		detachNodes?.();
 		if (snapshotRetryTimer) {
 			clearTimeout(snapshotRetryTimer);
 			snapshotRetryTimer = null;
 		}
-		if (clientId) ompClients.get(clientId)?.detach(send);
+		if (clientId) clientsById.get(clientId)?.detach(send);
 	});
 });
 
@@ -964,11 +945,11 @@ if (process.env[RESTART_CHILD_ENV] === "1") {
 
 httpServer.listen(PORT, HOST, () => {
 	console.log("");
-	console.log("  ⚡ pi-harness — Oh My Pi workbench");
+	console.log("  ⚡ pi-harness — Pi workbench");
 	console.log(`    http://localhost:${PORT}`);
 	console.log(`    workspace   : ${CWD}`);
-	console.log(`    session dir : ${join(DATA_DIR, "omp", "conversations")}`);
-	console.log(`    OMP runtime : v${ompVersion}`);
+	console.log(`    session index : ${join(DATA_DIR, "pi")}`);
+	console.log(`    Pi runtime : v${piVersion}`);
 	// 泄漏排查：被 PI_WEB_PKG_ROOT 重定向时，这里一眼就能看出伺服的是哪份前端。
 	console.log(`    web dist    : ${webDist}${existsSync(webDist) ? "" : " (missing)"}`);
 	console.log(`    bind        : ${HOST}:${PORT}`);
@@ -987,10 +968,10 @@ async function shutdown(): Promise<void> {
 	shuttingDown = true;
 	console.log("\nshutting down…");
 	clearInterval(heartbeatTimer);
-	clearInterval(ompReaper);
+	clearInterval(clientReaper);
 	stopControl();
 	await closeNotebooks();
-	await playgroundChat.close();
+
 	await stopPlayground();
 	await nodeWorkbench.dispose();
 	pluginMgr.dispose();
@@ -1001,13 +982,14 @@ async function shutdown(): Promise<void> {
 	const timingsOut = process.env.PI_SNAPSHOT_TIMINGS_OUT;
 	if (timingsOut) {
 		try {
-			writeFileSync(timingsOut, JSON.stringify({ clients: Object.fromEntries([...ompClients].map(([id, client]) => [id, client.timings.report()])) }));
+			writeFileSync(timingsOut, JSON.stringify({ clients: Object.fromEntries([...clientsById].map(([id, client]) => [id, client.timings.report()])) }));
 		} catch (err) {
 			console.error("[server] failed to write snapshot timings:", err instanceof Error ? err.message : err);
 		}
 	}
 
-	await Promise.allSettled([...closingClients.values(), ...[...ompClients.values()].map(client => client.close())]);
+	await Promise.allSettled([...closingClients.values(), ...[...clientsById.values()].map(client => client.close())]);
+	await closeModels();
 	wss.close();
 	httpServer.close();
 	process.exit(0);

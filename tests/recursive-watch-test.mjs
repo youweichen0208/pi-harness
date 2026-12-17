@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * recursive-watch-test.mjs — 文件树递归 watcher 回归（零 token）。
  *
@@ -113,7 +114,7 @@ async function main() {
 				lastFileChanged = { path: msg.path, at: Date.now() };
 			}
 		});
-		send({ type: "hello", clientId: "" });
+		send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "" });
 		await sleep(600);
 
 		// 初始列根目录 → 建立 watcher

@@ -1,9 +1,9 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { cachedOmp, removeOmpFixture } from "./lib/remove-omp-fixture.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, existsSync, realpathSync } from "node:fs";
+import { rmSync, mkdtempSync, mkdirSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:net";
@@ -55,7 +55,7 @@ async function client(id) {
 		for (let i = 0; i < 500; i++) { const message = messages.find(test); if (message) return message; await sleep(20); }
 		throw new Error(`Message timeout: ${messages.slice(-5).map((m) => m.type)}\n${logs.slice(-2000)}`);
 	};
-	send({ type: "hello", clientId: id }); await wait((m) => m.type === "snapshot");
+	send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: id }); await wait((m) => m.type === "snapshot");
 	send({ type: "list_project_workspaces" }); await wait((m) => m.type === "project_workspaces");
 	return { send, wait, messages };
 }
@@ -341,5 +341,5 @@ try {
 	server.kill("SIGTERM");
 	await Promise.race([new Promise((r) => server.once("exit", r)), sleep(5000)]);
 	if (server.exitCode === null) { server.kill("SIGKILL"); await new Promise((r) => server.once("exit", r)); }
-	await removeOmpFixture(base, [env.PI_WEB_OMP_HOME], cachedOmp(env.PI_WEB_OMP_CACHE_DIR));
+	rmSync(base, { recursive: true, force: true, maxRetries: 8 });
 }

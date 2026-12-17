@@ -17,7 +17,7 @@ try {
 		messages.push({ id: `result-${i}`, role: "toolResult", toolCallId: `rd-${i}`, toolName: "read", content: [{ type: "text", text: "Navigation rule line 1\nNavigation rule line 2" }], durationMs: 100 });
 	}
 	const live = { id: "live", role: "assistant", content: [{ type: "thinking", thinking: "Internal text", displaySummary: "Wait — should I also check the navigation rules?" }] };
-	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, omp: base?.omp ? { ...base.omp, needsModel: false } : base?.omp, isStreaming: true, messages, streamingMessage: live } }));
+	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, runtime: { ...base.runtime, ready: true, needsModel: false }, isStreaming: true, messages, streamingMessage: live } }));
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		socket = route;
 		const upstream = route.connectToServer();
@@ -63,7 +63,7 @@ try {
 			requestAnimationFrame(tick);
 		});
 		// English token prefixes and technical lines occur during ordinary reasoning.
-		// Alternate OMP deltas with authoritative snapshots, as a real run does.
+		// Alternate Pi deltas with authoritative snapshots, as a real run does.
 		for (const chunk of Array.from({ length: 6 }, () => ["\nWait", " — should I check the next file?", "\nnpm", " run test", "\nNow", " I can verify the result."]).flat()) {
 			live.content[0].displaySummary += chunk;
 			socket.send(JSON.stringify({ type: "message_delta", conversationId: base.conversationId, seq: ++seq, messageId: "live", usage: null, assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: chunk, summaryDelta: true } }));

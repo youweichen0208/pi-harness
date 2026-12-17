@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("project-order", async c => {
 	const second = join(c.cwd, "..", "second");

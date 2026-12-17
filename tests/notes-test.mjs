@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

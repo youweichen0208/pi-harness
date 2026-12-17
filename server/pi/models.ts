@@ -1,0 +1,56 @@
+import { join } from "node:path";
+import { mkdirSync } from "node:fs";
+import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
+import type { Selection } from "./ipc.js";
+import { projectModel } from "./presentation.js";
+import { piPath } from "./session-file.js";
+
+export interface ChatModelSource {
+	profile: string;
+	provider: string;
+	id: string;
+	available?: readonly { provider: string; id: string; name: string }[];
+}
+
+const profiles = new Map<string, Promise<ModelRuntime>>();
+
+/** Ordinary agents and this host use the SDK's credential locks. All
+ * restricted workers share this host instance, never a copied auth file. */
+export function sharedModels(agentDir = getAgentDir()) {
+	const profile = piPath(agentDir);
+	const current = profiles.get(profile);
+	if (current) return current;
+	mkdirSync(profile, { recursive: true, mode: 0o700 });
+	const promise = ModelRuntime.create({
+		authPath: piPath(join(profile, "auth.json")),
+		modelsPath: piPath(join(profile, "models.json")),
+		allowModelNetwork: false,
+	}).catch(error => { profiles.delete(profile); throw error; });
+	profiles.set(profile, promise);
+	return promise;
+}
+
+export async function closeModels() {
+	await Promise.allSettled([...profiles.values()].map(async runtime => (await runtime).settleCredentialWrites()));
+	profiles.clear();
+}
+
+export async function loadModels(cwd: string, selection?: Selection, refresh = false) {
+	const profile = piPath(getAgentDir());
+	const registry = await sharedModels(profile);
+	if (refresh) await registry.refresh();
+	const available = await registry.getAvailable();
+	const models = available.flatMap(item => {
+		const model = projectModel(item);
+		return model ? [{ ...model, thinking: getSupportedThinkingLevels(item) }] : [];
+	});
+	const settings = SettingsManager.create(cwd, profile);
+	const provider = selection?.provider ?? settings.getDefaultProvider();
+	const modelId = selection?.modelId ?? settings.getDefaultModel();
+	const model = models.find(m => m.provider === provider && m.id === modelId) ?? models[0];
+	const accounts = registry.getProviders().filter(item => item.auth.oauth || registry.hasConfiguredAuth(item.id)).map(item => ({
+		provider: item.id, name: item.name, loggedIn: registry.hasConfiguredAuth(item.id), enabled: !!item.auth.oauth,
+	}));
+	return { profile, models, accounts, model, level: selection?.thinkingLevel ?? settings.getDefaultThinkingLevel() };
+}

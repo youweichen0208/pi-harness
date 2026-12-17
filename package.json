@@ -1,7 +1,7 @@
 {
   "name": "@youweichen/pi-harness",
-  "version": "2.13.2",
-  "description": "Web and desktop workbench for Oh My Pi with isolated agent sessions, terminals, SSH and Wiki",
+  "version": "3.0.0-alpha.1",
+  "description": "Pi SDK workbench with isolated conversations, project terminals, SSH and Wiki",
   "license": "MIT",
   "author": {
     "name": "youweichen",
@@ -17,7 +17,6 @@
   },
   "files": [
     "bin/",
-    "runtime/",
     "dist/",
     "web/dist/",
     "web/public/",
@@ -25,11 +24,14 @@
     "assets/notebook/",
     "assets/desktop-control/",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "!dist/server/omp/**",
+    "!dist/server/node-agent.js",
+    "!dist/server/playground-chat.js"
   ],
   "keywords": [
     "pi",
-    "oh-my-pi",
+    "pi-coding-agent",
     "coding-agent",
     "ai",
     "chat",
@@ -83,7 +85,9 @@
     "test:omp-interactive": "node tests/omp-interactive-test.mjs && node tests/omp-modes-presets-test.mjs && node tests/omp-interactive-browser-test.mjs && node tests/omp-plan-review-browser-test.mjs && node tests/omp-presets-browser-test.mjs && node tests/omp-message-audio-browser-test.mjs",
     "test:omp-native": "node tests/omp-advanced-test.mjs --scenario=auto-compact-off,auto-compact,fallback --max-requests=30 && node tests/omp-context-tools-test.mjs && node tests/omp-remote-test.mjs && npm run test:omp-conditional && npm run test:omp-audio",
     "test:omp-live": "node tests/omp-live-workbench-test.mjs",
-    "test:omp-web-live": "node tests/omp-web-live-test.mjs"
+    "test:omp-web-live": "node tests/omp-web-live-test.mjs",
+    "test:pi-contract": "node --test tests/pi-contract-test.mjs",
+    "test:pi-browser": "node tests/pi-version-browser-test.mjs && node tests/model-config-ui-test.mjs && node tests/model-protocol-browser-test.mjs && node tests/wiki-history-browser-test.mjs && node tests/wiki-links-browser-test.mjs && node tests/thinking-layout-stability-test.mjs && node tests/current-file-protocol-test.mjs --browser && node tests/extension-ui-test.mjs --browser && node tests/project-new-chat-test.mjs && node tests/project-switch-test.mjs && node tests/long-history-browser-test.mjs"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
@@ -94,6 +98,8 @@
     "@codemirror/search": "^6.7.2",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.43.15",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
     "@lezer/highlight": "^1.2.5",
     "@lezer/python": "1.1.19",
     "@vscode/ripgrep": "1.18.0",
@@ -137,6 +143,7 @@
     "electron": "^41.0.0",
     "electron-builder": "^26.15.3",
     "highlight.js": "^11.10.0",
+    "import-meta-resolve": "4.2.0",
     "lowlight": "3.3.0",
     "mermaid": "^11.17.2",
     "playwright-core": "^1.62.1",

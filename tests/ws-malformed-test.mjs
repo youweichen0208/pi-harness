@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * A malformed client message must never take the server down.
  * These types used to crash the whole process (TypeError in the handler):
@@ -19,7 +20,7 @@ const PORT = 8963;
 const root = mkdtempSync(join(tmpdir(), 'pi-malformed-'));
 const cwd = join(root, 'ws'); mkdirSync(cwd);
 const server = spawn(process.execPath, [join(REPO, 'dist', 'server', 'index.js')], {
-	env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') },
+	env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') },
 	stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
 });
 let exited = null, log = '';
@@ -45,7 +46,7 @@ try {
 	const notices = [];
 	await new Promise(resolve => ws.on('open', resolve));
 	ws.on('message', d => { const m = JSON.parse(d); if (m.type === 'notice') notices.push(m.text); });
-	ws.send(JSON.stringify({ type: 'hello', clientId: randomUUID() }));
+	ws.send(JSON.stringify({ type: 'hello', protocolVersion: PROTOCOL_VERSION, clientId: randomUUID() }));
 	await sleep(1500);
 	for (const [type, fields] of Object.entries(CRASHERS)) {
 		ws.send(JSON.stringify({ type, ...fields }));
@@ -65,7 +66,7 @@ try {
 		const evil = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
 		const closed = new Promise(resolve => evil.on('close', code => resolve(code)));
 		await new Promise(resolve => evil.on('open', resolve));
-		evil.send(JSON.stringify({ type: 'hello', clientId: bad }));
+		evil.send(JSON.stringify({ type: 'hello', protocolVersion: PROTOCOL_VERSION, clientId: bad }));
 		assert.equal(await closed, 4400, `clientId ${bad} must be rejected`);
 	}
 	console.log('PASS malformed messages are contained; server stays up; unsafe clientIds are refused');

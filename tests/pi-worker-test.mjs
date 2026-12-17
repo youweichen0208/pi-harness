@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, appendFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { setTimeout as pause } from "node:timers/promises";
+import { testEnv, scrubHostEnv } from "./lib/test-env.mjs";
+import { scriptedProvider } from "./lib/pi-contract-provider.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { test } from "node:test";
+import { WorkerConnection } from "../dist/server/pi/connection.js";
+
+scrubHostEnv();
+async function until(predicate) {
+	const deadline = Date.now() + 15000;
+	while (!(await predicate())) {
+		assert(Date.now() < deadline, "expected worker activity did not arrive");
+		await pause(15);
+	}
+}
+test("dedicated workers, capacity, ownership, crash recovery and idle eviction", { timeout: 90000 }, async () => {
+	const provider = await scriptedProvider();
+	const root = mkdtempSync(join(tmpdir(), "pi-worker-")),
+		cwd = join(root, "project");
+	Object.assign(process.env, profileEnv(root, { models: provider.models }));
+	mkdirSync(cwd);
+	const { ManagedSession } = await import("../dist/server/pi/managed-session.js");
+	const { WorkerPool } = await import("../dist/server/pi/pool.js");
+	const workers = [],
+		pool = new WorkerPool(2, 10000);
+	function config(clientId, id = randomUUID()) {
+		const events = [],
+			exit = Promise.withResolvers();
+		return {
+			clientId,
+			id,
+			entry: "chat",
+			cwd,
+			dataDir: root,
+			onEvent: (e) => events.push(e),
+			onExit: (err) => exit.resolve(err),
+			events,
+			exit,
+		};
+	}
+	async function start(options) {
+		const w = await ManagedSession.open(options, pool);
+		workers.push(w.session);
+		return w;
+	}
+	const hold = Promise.withResolvers();
+	try {
+		const a = config("a"),
+			b = config("b");
+		const [wa, wb] = await Promise.all([start(a), start(b)]);
+		assert.notEqual(wa.session.pid, wb.session.pid);
+		assert.equal(pool.size, 2);
+		provider.reply = () => hold.promise;
+		await Promise.all([wa.session, wb.session].map((session) => session.request({ kind: "prompt", text: "wait" })));
+		const before = Date.now();
+		await assert.rejects(
+			start(config("a")),
+			(err) => err.code === "worker_capacity" && err.busy.length === 1 && err.busy[0].sessionId === a.id,
+		);
+		assert(Date.now() - before < 250);
+		await assert.rejects(ManagedSession.open(config("a", a.id), new WorkerPool()), /exclusive/);
+		await until(() => provider.requests.length >= 2);
+		process.kill(wa.session.pid, "SIGKILL");
+		assert.match((await a.exit.promise).message, /exited/);
+		const recovery = await start({ ...config("a", a.id), file: wa.state.file });
+		assert.equal(recovery.state.messages.length, 1);
+		assert.equal(recovery.state.messages[0].role, "user");
+		assert.equal(provider.requests.length, 2);
+		hold.resolve("finished");
+		await until(() => b.events.some((e) => e.state?.idle && e.state?.messages?.length > 1));
+		assert(b.events.some((e) => e.state?.idle && e.state?.messages?.length > 1));
+		await start(config("c"));
+		assert(!recovery.session.available);
+		assert(wb.session.available);
+	} finally {
+		hold.resolve("finished");
+		await Promise.all(workers.map((w) => w.close()));
+		await provider.close();
+		rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+	}
+});
+test("prompt acceptance, native follow-up, fork and external CLI write isolation", { timeout: 90000 }, async () => {
+	const provider = await scriptedProvider();
+	const root = mkdtempSync(join(tmpdir(), "worker-")),
+		cwd = join(root, "project"),
+		dir = join(root, "sessions");
+	const env = testEnv(profileEnv(root, { models: provider.models }));
+	mkdirSync(cwd);
+	const events = [];
+	const identity = {
+		sessionId: randomUUID(),
+		clientId: "client",
+		entryType: "chat",
+		workspace: cwd,
+		runtimeId: randomUUID(),
+		allowedTools: new Set(),
+	};
+	const boot = {
+		id: identity.sessionId,
+		entry: "chat",
+		cwd,
+		dir,
+		agentDir: env.PI_CODING_AGENT_DIR,
+		runtimeId: identity.runtimeId,
+		dataDir: root,
+	};
+	const response = Promise.withResolvers(),
+		hold = Promise.withResolvers();
+	const conn = new WorkerConnection({ identity, operations: new Map(), env, event: (e) => events.push(e), exit: () => {} });
+	try {
+		const state = await conn.request({ kind: "start", boot }, 30000);
+
+		provider.reply = () => response.promise;
+		assert.equal(await conn.request({ kind: "prompt", text: "hello" }, 5000), "started");
+		await until(() => provider.requests.length > 0);
+		assert(readFileSync(state.file, "utf8").includes("hello"));
+		await conn.request({ kind: "prompt", text: "queued", mode: "followUp" });
+		provider.reply = () => "second";
+		response.resolve("first");
+		await until(async () => {
+			const now = await conn.request({ kind: "state" });
+			return now.idle && now.messages.length >= 4;
+		});
+		const final = await conn.request({ kind: "state" });
+		assert(final.idle);
+		assert.equal(final.messages.length, 4);
+		assert(events.some((e) => e.type === "delta"));
+		const result = await conn.request({ kind: "fork", id: randomUUID(), target: final.messages[2].entryId, position: "before" });
+		assert(!readFileSync(result.file, "utf8").includes("queued"));
+		provider.reply = () => hold.promise;
+		await conn.request({ kind: "prompt", text: "conflict" });
+		await until(() => provider.requests.length >= 3);
+		appendFileSync(final.file, "\n");
+		const original = readFileSync(final.file, "utf8");
+		hold.resolve("late answer");
+		await until(async () => {
+			const state = await conn.request({ kind: "state" });
+			return state.conflict && state.idle;
+		});
+		const conflict = await conn.request({ kind: "state" });
+		assert.equal(conflict.conflict, true);
+		assert.equal(conflict.idle, true);
+		assert.equal(readFileSync(final.file, "utf8"), original);
+		await assert.rejects(conn.request({ kind: "prompt", text: "should fail" }), /changed/);
+		const saved = await conn.request({ kind: "fork", id: randomUUID() });
+		assert(readFileSync(saved.file, "utf8").includes("late answer"));
+	} finally {
+		response.resolve("");
+		hold.resolve("");
+		await conn.close();
+		await provider.close();
+		rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+	}
+});

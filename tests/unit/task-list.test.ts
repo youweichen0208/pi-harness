@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { initialActivity } from "../../server/omp/activity.js";
+import { initialActivity } from "../../server/pi/chat.js";
 import type { OmpTodo, UiMessage, UiState } from "../../server/protocol.js";
 import { startsTaskList } from "../../web/src/task-list.js";
 
@@ -9,7 +9,7 @@ const result = (todos: OmpTodo[]): UiMessage => ({ id: "todo", role: "toolResult
 function snapshot(todos: OmpTodo[], { ready = true, streaming = true, pending = false, messages = [] as UiMessage[] } = {}) {
 	return {
 		conversationId: "chat", sessionId: "session", isStreaming: streaming, messages,
-		omp: { ready, version: "fixture", profile: "chat", activity: { ...initialActivity(), todos, pending } },
+		runtime: { ready, version: "fixture", profile: "chat" }, activity: { ...initialActivity(), todos, pending },
 	} as UiState;
 }
 

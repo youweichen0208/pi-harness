@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * 插件声明式设置协议测试（零 token、自包含）。
  *
@@ -54,7 +55,7 @@ function connect(clientId) {
 	return new Promise((resolve2, reject) => {
 		const sock = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
 		const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
-		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", clientId })));
+		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId })));
 		sock.on("message", (raw) => {
 			if (JSON.parse(raw.toString()).type === "ready") {
 				clearTimeout(timer);

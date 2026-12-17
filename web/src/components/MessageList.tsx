@@ -134,8 +134,8 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 	const history = useMemo(() => {
 		const barriers = new Set(timeGaps.keys());
 		for (const [i, item] of timeline.entries()) if (item.kind === "message" && timeline[i - 1]?.kind !== "message") barriers.add(item.index);
-		return buildTranscript(state.messages, barriers, state.omp?.activity?.agents);
-	}, [state.messages, timeGaps, timeline, state.omp?.activity?.agents]);
+		return buildTranscript(state.messages, barriers, state.activity?.agents);
+	}, [state.messages, timeGaps, timeline, state.activity?.agents]);
 	const model = useMemo(() => streamTranscript(history, state.streamingMessage), [history, state.streamingMessage]);
 	const turns = useReviewTurns();
 	const turnById = useMemo(() => new Map(turns.map(turn => [turn.id, turn])), [turns]);
@@ -149,11 +149,11 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 	const current = model.current;
 	// A completed tool does not end the run. Only the unbroken tail can still
 	// absorb the next thought or call, even when its owner is an older message.
-	const interaction = state.omp?.interactive;
+	const interaction = state.plan;
 	const continuing = state.isStreaming && !interaction?.review && !interaction?.panel ? model.tail : undefined;
 	const lastId = current.lastReply?.id;
 	const lastOwner = lastId && (model.owners.get(lastId) ?? repeatedErrors.hidden.get(lastId) ?? lastId);
-	const interactive = !state.isStreaming && !state.omp?.interactive && connected && !state.tree?.verifying && !state.tree?.busy && !state.tree?.externallyModified;
+	const interactive = !state.isStreaming && !state.plan && connected && !state.tree?.verifying && !state.tree?.busy && !state.tree?.externallyModified;
 	const visibleTimeline = state.streamingMessage?.content.length && !history.parts.has(state.streamingMessage.id)
 		? [...timeline, { kind: "message" as const, message: state.streamingMessage, index: state.messages.length }] : timeline;
 	// All user questions of the current conversation — the source for the
@@ -186,7 +186,7 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 		<ChatDisclosure.Provider value={choices}><SearchReveal.Provider value={reveal}><ChatFollowing.Provider value={following}>
 		<div className="messages-wrap">
 			<div className="messages normal-chat-tools" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
-				{timeline.length === 0 && !state.streamingMessage && !state.omp?.interactive && <ChatWelcome key={welcomeKey} />}
+				{timeline.length === 0 && !state.streamingMessage && !state.plan && <ChatWelcome key={welcomeKey} />}
 				{visibleTimeline.map((item) => {
 					if (item.kind === "reload") return <ReloadEvent key={`reload-${item.event.requestId}`} event={item.event} />;
 					if (item.kind === "cwd") return <div key={`cwd-${item.event.timestamp}`} className="goal-event cwd-event" role="status"><UiIcon name="turn" /><span>{t("cwdSwitchEvent", { path: item.event.cwd.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~") })}</span></div>;
@@ -230,8 +230,8 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 								<Message message={m} parts={parts} live={live} connected={connected}
 									turnId={user?.id} latestWork={turn?.lastWork} currentTurn={currentTurn && !state.wiki}
 									continuingWork={continuing?.owner === m.id ? continuing.key : undefined}
-									todos={currentTurn ? state.omp?.activity?.todos ?? turn?.todos : turn?.todos}
-									agents={currentTurn ? state.omp?.activity?.agents : undefined}
+									todos={currentTurn ? state.activity?.todos ?? turn?.todos : turn?.todos}
+									agents={currentTurn ? state.activity?.agents : undefined}
 									agentOwners={currentTurn ? model.agentOwners : undefined}
 									callOccurrences={currentTurn ? model.callOccurrences : undefined}
 									qnIndex={qIdx} qnActive={qIdx !== undefined ? qIdx === activeIdx : undefined} onJump={jumpTo}
@@ -240,10 +240,10 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 									onEdit={canAct ? onEdit : undefined} conversationId={state.conversationId}
 									questionAttachments={questionAttachments.get(m.id)} repeatCount={repeatedUsers.counts.get(m.id)}
 									errorRepeatCount={repeatedErrors.counts.get(m.id)} questionsActive={!state.isStreaming && m.id === lastOwner}
-									turnContinues={!endsTurn} canOpenSession={!!state.omp?.activity && !state.wiki} />
+									turnContinues={!endsTurn} canOpenSession={!!state.activity && !state.wiki} />
 								{summary && <ChangeSummaryCard turn={summary} latest={currentTurn} />}
 								{endsTurn && !running && reply && <ReplyActions message={reply} last={m.id === lastOwner}
-									branch={canAct && !state.wiki && state.omp?.ready ? state.conversationId : undefined}
+									branch={canAct && !state.wiki && state.runtime?.ready ? state.conversationId : undefined}
 									regenerate={canAct && user && onEdit ? () => {
 										const text = user.questionText ?? user.content.map(b => asText(b)?.text ?? "").join("\n");
 										onEdit(user.id, text, questionAttachments.get(user.id), { entryId: user.entryId });
@@ -265,7 +265,7 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 						<span className="pending-echo-tag" role="status">{t("sending")}</span>
 					</div>
 				)}
-				{state.omp?.interactive && !state.wiki && <OmpInteractive session={state.omp.interactive} conversationId={state.conversationId} connected={connected} />}
+				{state.plan && !state.wiki && <OmpInteractive session={state.plan} conversationId={state.conversationId} connected={connected} />}
 				{/* 贴底跟随的探测哨兵：被挤出视口即内容变高（见 IntersectionObserver）。 */}
 				<div className="messages-end" ref={endRef} aria-hidden="true" />
 

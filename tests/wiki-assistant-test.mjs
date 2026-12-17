@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Pinned OMP + local fake model; no external credentials or model calls.
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
@@ -177,7 +178,7 @@ try{
  otherSocket=new WebSocket(`ws://127.0.0.1:${port}/ws`);
  const otherState=await new Promise((resolve,reject)=>{
   const timer=setTimeout(()=>reject(new Error('second Wiki client timeout')),10000);
-  otherSocket.on('open',()=>otherSocket.send(JSON.stringify({type:'hello',clientId:'lifecycle-other',wikiCwd:cwd})));
+  otherSocket.on('open',()=>otherSocket.send(JSON.stringify({type:'hello', protocolVersion: PROTOCOL_VERSION,clientId:'lifecycle-other',wikiCwd:cwd})));
   otherSocket.on('message',wire=>{const message=JSON.parse(wire);if(message.type==='snapshot'){clearTimeout(timer);resolve(message.state);}});
   otherSocket.on('error',reject);
  });

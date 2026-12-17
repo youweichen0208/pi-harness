@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * PI_WEB_TOKEN authenticates browsers; it must not be inherited by terminals (or the
  * agent's bash tool), where `env` would put it into model context.
@@ -19,7 +20,7 @@ const TOKEN = 'tok-' + randomUUID();
 const root = mkdtempSync(join(tmpdir(), 'pi-envleak-'));
 const cwd = join(root, 'ws'); mkdirSync(cwd);
 const server = spawn(process.execPath, [join(REPO, 'dist', 'server', 'index.js')], {
-	env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent'), PI_WEB_TOKEN: TOKEN, SHELL: process.env.SHELL || '/bin/sh' },
+	env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent'), PI_WEB_TOKEN: TOKEN, SHELL: process.env.SHELL || '/bin/sh' },
 	stdio: 'ignore', windowsHide: true,
 });
 try {
@@ -28,7 +29,7 @@ try {
 	let output = '';
 	await new Promise(resolve => ws.on('open', resolve));
 	ws.on('message', d => { const m = JSON.parse(d); if (m.type === 'terminal_output') output += m.data; });
-	ws.send(JSON.stringify({ type: 'hello', clientId: randomUUID() }));
+	ws.send(JSON.stringify({ type: 'hello', protocolVersion: PROTOCOL_VERSION, clientId: randomUUID() }));
 	await sleep(1500);
 	ws.send(JSON.stringify({ type: 'terminal_create', terminalId: 'envcheck', cwd, cols: 120, rows: 30 }));
 	await sleep(1500);

@@ -426,7 +426,27 @@ export type OmpInteraction =
 	| { kind: "control"; revision: number; id: string; value?: string }
 	| { kind: "return" };
 
+export interface PiRuntime {
+	version: string;
+	profile: string;
+	ready: boolean;
+	runtimeId?: string;
+	needsModel?: boolean;
+	startupMs?: number;
+	tui?: "opening" | "active";
+	bashRunning?: boolean;
+	readOnly?: boolean;
+	conflict?: boolean;
+	interrupted?: boolean;
+	legacyData?: boolean;
+	permissions?: { browserGlobal: boolean; desktop: boolean; version: string };
+	tokensPerSecond?: number | null;
+}
+
 export interface UiState {
+	runtime?: PiRuntime;
+	activity?: OmpActivity;
+	plan?: OmpInteractiveState;
 	omp?: { interactive?: OmpInteractiveState; continueShortcuts?: string[]; bashRunning?: boolean; needsModel?: boolean; wikiUsesChatModel?: boolean; startupMs?: number; activity?: OmpActivity; desktopAudio?: boolean; webRtcAudio?: boolean; version: string; profile: string; executable?: string; permissions?: { browserGlobal: boolean; desktop: boolean; version: string }; ready: boolean; tui?: "opening" | "active"; tokensPerSecond?: number | null; usageLimit?: OmpUsageLimit | null };
 	/** In-flight native tools, also available to clients reconnecting mid-turn. */
 	activeTools?: { toolCallId: string; toolName: string; startedAt: number }[];
@@ -648,7 +668,10 @@ export interface OmpForm { context: string[]; fields: OmpFormField[] }
 export type OmpFormData = Record<string, string | number | string[]>;
 
 export type ClientMessage =
+	| { type: "provider_auth_response"; requestId: string; promptId: string; value: string }
+	| { type: "provider_auth_cancel"; requestId: string }
 	| PlaygroundChatRequest
+	| { type: "clear_queue"; conversationId: string }
 	| { type: "recall_queue"; conversationId: string; requestId: string }
 	| { type: "queue_recall_ack"; conversationId: string; requestId: string }
 	| { type: "remove_queued_message"; conversationId: string; message: string; queue: "steering" | "followUp" }
@@ -1233,6 +1256,8 @@ export interface UiSettingsState {
 }
 
 export type ServerMessage =
+	| { type: "worker_capacity"; limit: number; busy: { sessionId: string; entryType: string }[] }
+	| { type: "provider_auth"; state: ProviderAuthState | null }
 	| { type: "omp_activity_open"; conversationId: string; section?: "questions" | "agents" | "goal" | "session" }
 	| { type: "omp_subagent_transcript"; conversationId: string; unavailable?: boolean; subagentId: string; requestId?: string; before?: number; messages: UiMessage[] }
 	| { type: "omp_btw_history"; conversationId: string; requestId?: string; before?: string; records: { id: string; turns: OmpSideTurn[] }[] }

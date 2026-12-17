@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * 插件 HTTP 路由协议测试（零 token、自包含）。
  *
@@ -50,7 +51,7 @@ async function connectWs() {
 	return new Promise((resolve2, reject) => {
 		const sock = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
 		const timer = setTimeout(() => reject(new Error("ws connect timeout")), 15_000);
-		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", clientId: "http-test" })));
+		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "http-test" })));
 		sock.on("message", (raw) => {
 			if (JSON.parse(raw.toString()).type === "ready") {
 				clearTimeout(timer);

@@ -1,0 +1,195 @@
+import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { SlashCommandInfo, UiMessage } from "../protocol.js";
+import type { PiEvent, WorkerState } from "./ipc.js";
+import type { guardedSession } from "./session-file.js";
+import { displayArguments, isRecord, projectMessageWithMap, projectModel, transcript } from "./presentation.js";
+
+function commands(session: AgentSession): SlashCommandInfo[] {
+	const extensions = session.extensionRunner.getRegisteredCommands().map(command => ({
+		name: command.invocationName, description: command.description, source: "extension" as const,
+	}));
+	const skills = session.resourceLoader.getSkills().skills.map(skill => ({
+		name: "skill:" + skill.name, description: skill.description, source: "skill" as const,
+	}));
+	const prompts = session.promptTemplates.map(template => ({
+		name: template.name, description: template.description, source: "prompt" as const,
+	}));
+	return [...extensions, ...skills, ...prompts];
+}
+
+export class SessionEvents {
+	private active = new Map<string, { toolCallId: string; toolName: string; startedAt: number }>();
+	private durations = new Map<string, number>();
+	private messageIndex = 0;
+	private settled = true;
+	private live: UiMessage | null = null;
+	private unsubscribe: () => void;
+	private pending?: NodeJS.Immediate;
+	private changed = false;
+	private admissions = 0;
+	private completedThinking = new Map<number, Record<number, number>>();
+	private thinkingStarted = new Map<number, number>();
+	private thinkingDurations: Record<number, number> = {};
+
+	constructor(readonly session: AgentSession, readonly file: ReturnType<typeof guardedSession>, readonly send: (event: PiEvent) => void) {
+		this.unsubscribe = session.subscribe(event => this.receive(event));
+	}
+
+	get idle() {
+		return this.settled && !this.admissions && this.session.isIdle && !this.session.isBashRunning &&
+			!this.session.isCompacting && !this.session.isRetrying;
+	}
+
+	dispose() {
+		clearImmediate(this.pending);
+		this.unsubscribe();
+	}
+
+	async admitting<T>(run: () => Promise<T>): Promise<T> {
+		this.admissions++;
+		try { return await run(); }
+		finally {
+			this.admissions--;
+			this.publish(true);
+		}
+	}
+
+	snapshot(full = false, catalog = false): WorkerState {
+		const s = this.session;
+		const stats = s.getSessionStats();
+		const contextUsage = s.getContextUsage();
+		let messages;
+		if (full) {
+			messages = transcript(s.sessionManager, this.completedThinking);
+			for (const message of messages) {
+				if (message.role === "toolResult" && message.toolCallId && this.durations.has(message.toolCallId)) {
+					message.durationMs = this.durations.get(message.toolCallId);
+				}
+			}
+			this.messageIndex = messages.length;
+		}
+		return {
+			sessionId: s.sessionId, file: s.sessionFile!, stamp: this.file.stamp, conflict: this.file.detached,
+			idle: this.idle, isStreaming: !this.idle, bashRunning: s.isBashRunning, isCompacting: s.isCompacting,
+			isRetrying: s.isRetrying, streamingMessage: this.live, name: s.sessionName, messages,
+			activeTools: [...this.active.values()], model: projectModel(s.model) ?? null,
+			tools: s.getActiveToolNames(), thinkingLevel: s.thinkingLevel, availableThinkingLevels: s.getAvailableThinkingLevels(),
+			runSettings: { autoCompaction: s.autoCompactionEnabled, autoRetry: s.autoRetryEnabled,
+				steeringMode: s.steeringMode, followUpMode: s.followUpMode, cacheWarming: s.settingsManager.getCacheWarmingMode() },
+			queue: { steering: [...s.getSteeringMessages()], followUp: [...s.getFollowUpMessages()] },
+			stats: { totalMessages: stats.totalMessages, tokens: stats.tokens, cost: stats.cost,
+				contextUsage: contextUsage ?? { contextWindow: s.model?.contextWindow ?? 0, tokens: null, percent: null } },
+			...(catalog && { commands: commands(s) }),
+		};
+	}
+
+	publish(full = false) {
+		this.changed ||= full;
+		if (this.pending) return;
+		// The SDK publishes message_end before appending it to the manager.
+		// Coalesce the state read after this stack has committed the entry.
+		this.pending = setImmediate(() => {
+			this.pending = undefined;
+			this.flush();
+		});
+	}
+
+	private flush() {
+		this.send({ type: "state", state: this.snapshot(this.changed) });
+		this.changed = false;
+	}
+
+	private receive(event: AgentSessionEvent) {
+		switch (event.type) {
+			case "agent_start":
+				this.settled = false;
+				break;
+			case "agent_settled":
+				this.settled = true;
+				this.send({ type: "agent_settled" });
+				this.active.clear();
+				this.live = null;
+				this.publish(true);
+				return;
+			case "message_start":
+				if (event.message.role === "assistant") {
+					this.thinkingStarted.clear();
+					this.thinkingDurations = {};
+					this.changed = true;
+					this.messageIndex = transcript(this.session.sessionManager).length;
+					this.live = projectMessageWithMap(event.message, this.messageIndex)?.message ?? null;
+					this.flush();
+				}
+				return;
+			case "message_update": {
+				const delta = event.assistantMessageEvent;
+				if (delta.type === "thinking_start") this.thinkingStarted.set(delta.contentIndex, Date.now());
+				if (delta.type === "thinking_end") {
+					const start = this.thinkingStarted.get(delta.contentIndex);
+					if (start) this.thinkingDurations[delta.contentIndex] = Date.now() - start;
+				}
+				const projection = projectMessageWithMap(event.message, this.messageIndex, undefined, this.thinkingDurations);
+				if (!projection) return;
+				const last = this.live;
+				this.live = projection.message;
+				if ((delta.type === "text_delta" || delta.type === "thinking_delta") && last?.id === this.live.id) {
+					const contentIndex = projection.indexMap.get(delta.contentIndex);
+					if (contentIndex !== undefined && last.content[contentIndex]?.type === this.live.content[contentIndex]?.type) {
+						this.send({ type: "delta", messageId: this.live.id, delta: { type: delta.type, contentIndex, delta: delta.delta } });
+						return;
+					}
+				}
+				if (delta.type === "toolcall_delta") this.publish();
+				else this.flush();
+				return;
+			}
+			case "message_end":
+				if (event.message.role === "assistant") {
+					for (const [index, started] of this.thinkingStarted) {
+						this.thinkingDurations[index] ??= Date.now() - started;
+					}
+					this.completedThinking.set(event.message.timestamp, this.thinkingDurations);
+					this.live = null;
+				}
+				this.publish(true);
+				return;
+			case "tool_execution_start": {
+				const tool = { toolCallId: event.toolCallId, toolName: event.toolName, startedAt: Date.now() };
+				this.active.set(tool.toolCallId, tool);
+				this.send({ type: "tool_status", ...tool, running: true, isError: false, argumentsText: displayArguments(event.args).slice(0, 64000) });
+				break;
+			}
+			case "tool_execution_update": {
+				const partial = event.partialResult;
+				if (!isRecord(partial) || !Array.isArray(partial.content)) return;
+				const output = partial.content.flatMap(item => isRecord(item) && item.type === "text" && typeof item.text === "string" ? [item.text] : []);
+				if (output.length) this.send({ type: "tool_delta", toolCallId: event.toolCallId, toolName: event.toolName,
+					delta: output.join("\n").slice(-64000), replace: true });
+				return;
+			}
+			case "tool_execution_end": {
+				const start = this.active.get(event.toolCallId);
+				const completedAt = Date.now();
+				const durationMs = start && Math.max(0, completedAt - start.startedAt);
+				if (durationMs !== undefined) this.durations.set(event.toolCallId, durationMs);
+				const details = isRecord(event.result) && isRecord(event.result.details) ? event.result.details : undefined;
+				this.send({ type: "tool_status", toolCallId: event.toolCallId, toolName: event.toolName, isError: event.isError,
+					running: false, startedAt: start?.startedAt, completedAt, durationMs,
+					exitCode: typeof details?.exitCode === "number" ? details.exitCode : undefined });
+				this.active.delete(event.toolCallId);
+				break;
+			}
+			case "bash_execution_update":
+				if (event.id) this.send({ type: "tool_delta", toolCallId: event.id, toolName: "user_bash", delta: event.delta, replace: false });
+				return;
+			case "queue_update":
+			case "auto_retry_start":
+			case "auto_retry_end":
+			case "compaction_start":
+			case "compaction_end":
+				break;
+			default: return;
+		}
+		this.publish();
+	}
+}

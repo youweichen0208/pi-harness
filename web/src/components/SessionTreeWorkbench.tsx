@@ -141,7 +141,11 @@ export function SessionTreeWorkbench({ state, connected, send }: { state: UiStat
 			<header><FiGitBranch /><h2>{t(mode === "fork" ? "treeFork" : "treeTitle")}</h2><button onClick={() => setOpen(false)} aria-label={t("close")}><FiX /></button></header>
 			<div className="session-tree-controls"><select aria-label={t("treeFilter")} value={mode === "fork" ? "user-only" : filter} disabled={mode === "fork"} onChange={e => setFilter(e.target.value as TreeFilterMode)}>{(["default", "no-tools", "user-only", "labeled-only", "all"] as const).map(value => <option key={value} value={value}>{t(`treeFilter_${value}`)}</option>)}</select><input aria-label={t("treeSearch")} placeholder={t("treeSearch")} value={query} onChange={e => setQuery(e.target.value)} /></div>
 			{state?.tree?.verifying && <div role="status">{t("treeVerifying")}</div>}
-			{state?.tree?.externallyModified && <div className="tree-warning" role="alert"><p>{t("treeExternal")}</p><button disabled={!connected || waiting || state.isStreaming} onClick={() => mutate({ type: "session_reopen", ...context() })}>{t("treeReopen")}</button></div>}
+			{state?.tree?.externallyModified && <div className="tree-warning" role="alert">
+				<p>{t("treeExternal")}</p>
+				<button disabled={!connected || waiting || state.isStreaming} onClick={() => mutate({ type: "session_clone", ...context() })}>{t("treeSaveSeparate")}</button>
+				<button disabled={!connected || waiting || state.isStreaming} onClick={() => mutate({ type: "session_reopen", ...context() })}>{t("treeReopen")}</button>
+			</div>}
 			{error && <p role="alert" className="tree-warning">{error}</p>}
 			{truncated && <p className="tree-warning">{t("treeTruncated")}</p>}
 			<div className="session-tree-list" aria-busy={loading}>

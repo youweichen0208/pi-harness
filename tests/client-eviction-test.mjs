@@ -2,15 +2,14 @@
 // conversation must survive, and a second tab must remain connected throughout.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile, readFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { connectWorkbench } from "./lib/omp-workbench.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { cachedOmp, removeOmpFixture } from "./lib/remove-omp-fixture.mjs";
+import { connectWorkbench } from "./lib/pi-workbench.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "pi-evict-"));
 const data = join(root, "data"), cwd = join(root, "ws"), other = join(root, "other");
@@ -40,7 +39,7 @@ async function status() {
 
 async function connect(clientId, beforeReady) {
 	const wire = await connectWorkbench(harness.port, { clientId, check() {
-		if (wire.state?.errorMessage) throw Error("Rebinding OMP: " + wire.state.errorMessage);
+		if (wire.state?.errorMessage) throw Error("Rebinding Pi: " + wire.state.errorMessage);
 	} });
 	clients.add(wire);
 	await beforeReady?.(wire);
@@ -52,9 +51,9 @@ async function connect(clientId, beforeReady) {
 try {
 	await Promise.all([mkdir(cwd), mkdir(other)]);
 	const profile = profileEnv(data, { home });
-	// Pause the old RPC inside OMP's shutdown hook so removal from the
+	// Pause the old runtime inside Pi's shutdown hook so removal from the
 	// client map cannot accidentally be mistaken for release of ownership.
-	const extensions = join(home, ".omp", "agent", "extensions");
+	const extensions = join(home, ".pi", "agent", "extensions");
 	await mkdir(extensions);
 	await writeFile(join(extensions, "hold.ts"), `import { existsSync, writeFileSync, realpathSync } from "node:fs";
 		export default function(pi) {
@@ -73,7 +72,7 @@ try {
 	const leaveId = randomUUID();
 	const [stay, leave] = await Promise.all([connect(randomUUID()), connect(leaveId)]);
 	assert.equal((await status()).clientSessions, 2);
-	// Start the idle clock after binding. An opening OMP session is busy.
+	// Start the idle clock after binding. An opening Pi session is busy.
 	assert.equal(await leave.selectWorkspace(other), other);
 	assert.equal((await status()).activeConversations, 0);
 	const conversationId = leave.id;
@@ -88,13 +87,12 @@ try {
 	assert.equal(await readFile(closing, "utf8"), "draining");
 	const back = await connect(leaveId, async wire => {
 		try {
-			// A workspace listing does not require an OMP binding. The reply
-			// proves the server already received this socket's hello.
-			await wire.request({ type: "list_project_workspaces" }, e => e.type === "project_workspaces");
+			// v94 accepts the protocol before waiting for the previous lock.
+			await wire.wait(() => wire.events.some(e => e.type === "ready"), "handshake");
 			const during = await status();
 			assert.equal(during.connectedClients, 2);
-			assert.equal(during.clientSessions, 1, "must wait for the old OMP process to release ownership");
-			assert(!wire.events.some(e => e.type === "ready"));
+			assert.equal(during.clientSessions, 1, "must wait for the old Pi process to release ownership");
+			assert(!wire.events.some(e => e.type === "snapshot"));
 		} finally { await writeFile(released, "release"); }
 	});
 	assert.equal(await readFile(closing, "utf8"), "released");
@@ -106,5 +104,5 @@ try {
 } finally {
 	for (const wire of clients) wire.close();
 	await harness?.stop();
-	await removeOmpFixture(root, [home], cachedOmp(process.env.HARNESS_TEST_OMP_CACHE ?? join(tmpdir(), "pi-harness-test-omp")));
+	await rm(root, { recursive: true, force: true, maxRetries: 8 });
 }

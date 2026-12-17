@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Zero-token HTTP integration: authentication, real-path boundaries, PDF search, versioned edits and history.
 import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import assert from 'node:assert/strict';
@@ -26,7 +27,7 @@ try {
 	ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`);
 	const state = await new Promise((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error('snapshot timeout')), 10000);
-		ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', clientId, wikiCwd: workspace })));
+		ws.on('open', () => ws.send(JSON.stringify({ type: 'hello', protocolVersion: PROTOCOL_VERSION, clientId, wikiCwd: workspace })));
 		ws.on('message', wire => { const m = JSON.parse(wire); if (m.type === 'snapshot') { clearTimeout(timer); resolve(m.state); } }); ws.on('error', reject);
 	});
 	const cwd = state.cwd, endpoint = `http://127.0.0.1:${port}`;

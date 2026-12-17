@@ -1,8 +1,8 @@
-// Commands in .pi/commands.json belong to the Harness terminal, independently of OMP slash commands.
+// Commands in .pi/commands.json belong to the Harness terminal, independently of Pi slash commands.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("project-commands", async c => {
 	const second = join(c.cwd, "..", "second");

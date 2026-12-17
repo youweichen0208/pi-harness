@@ -46,8 +46,8 @@ export function WorkspaceTools({ host, tool, plugin, plugins, views, onPlugin, o
 		if (plugin) back.current?.focus({ preventScroll: true });
 	}, [plugin?.id]);
 	const session = chat.state?.conversationId === chat.activeConversationId ? chat.state : null;
-	const loading = !chat.ready || !session || (!chat.slashCommands.length && !session.omp?.ready &&
-		!session.omp?.needsModel && !session.errorMessage && !session.omp?.tui);
+	const loading = !chat.ready || !session || (!chat.slashCommands.length && !session.runtime?.ready &&
+		!session.runtime?.needsModel && !session.errorMessage && !session.runtime?.tui);
 	const label = tool === "skills" ? "Skills" : tool === "terminal" ? t("terminal") : t("navPlugins");
 	const large = tool === "terminal" || !!plugin;
 	const expandLabel = t(expanded ? "restoreToolPanel" : "expandToolPanel");
@@ -74,7 +74,7 @@ export function WorkspaceTools({ host, tool, plugin, plugins, views, onPlugin, o
 				}}>
 				<div className="tool-panel-content">
 					{tool && tool !== "terminal" && !plugin && <ResourceMenu key={tool} kind={tool} plugins={plugins} actions={actions}
-						commands={loading ? undefined : session.wiki || session.omp?.tui ? [] : chat.slashCommands}
+						commands={loading ? undefined : session.wiki || session.runtime?.tui ? [] : chat.slashCommands}
 						onPlugin={onPlugin} onSkill={onSkill}
 						pluginsEpoch={chat.pluginsEpoch} onReload={chat.ready ? () => send({ type: "plugins_reload" }) : undefined} />}
 					{plugin && <div className="tool-plugin-heading">

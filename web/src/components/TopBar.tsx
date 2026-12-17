@@ -1,3 +1,4 @@
+import { preview as available } from "../preview";
 import { BrandWordmark } from "./BrandWordmark";
 import { openSessionTree } from "../tree-events";
 
@@ -209,7 +210,7 @@ export function TopBar({
 			{entry.id === "review" && gitCount}
 		</button>
 	);
-	const openOmpTui = () => { if (chat.state) send({ type: "omp_tui", conversationId: chat.state.conversationId, action: "open" }); };
+	const openOmpTui = () => { if (available.tui && chat.state) send({ type: "omp_tui", conversationId: chat.state.conversationId, action: "open" }); };
 	const settingsMenu = (
 		<div className="topbar-more">
 			<Dropdown
@@ -234,12 +235,12 @@ export function TopBar({
 				>
 					<FiSettings aria-hidden="true" /><span className="workspace-menu-label">{t("allSettings")}</span>
 				</DropdownItem>
-				{chat.ready && chat.state?.omp && <DropdownItem onClick={() => { setSettingsOpen(false); onManageModels(); }}>
+				{chat.ready && chat.state?.runtime && <DropdownItem onClick={() => { setSettingsOpen(false); onManageModels(); }}>
 					<FiCpu aria-hidden="true" /><span className="workspace-menu-label" data-action="models">{t("modelSetup")}</span>
 				</DropdownItem>}
 				<div className="dd-header workspace-menu-section">{t("quickActions")}</div>
-				{chat.state?.omp?.ready && !chat.state.wiki && <DropdownItem onClick={() => { setSettingsOpen(false); openOmpTui(); }}><FiTerminal aria-hidden="true" /><span className="workspace-menu-label">OMP TUI</span></DropdownItem>}
-				{session?.omp?.activity && !session.wiki && <DropdownItem onClick={() => { setSettingsOpen(false); openActivity(session.conversationId, "session"); }}>
+				{chat.state?.runtime?.ready && !chat.state.wiki && <DropdownItem disabled={!available.tui} title={available.tui ? "Pi TUI" : t("previewDisabled")} onClick={() => { setSettingsOpen(false); openOmpTui(); }}><FiTerminal aria-hidden="true" /><span className="workspace-menu-label">Pi TUI</span></DropdownItem>}
+				{session?.activity && !session.wiki && <DropdownItem onClick={() => { setSettingsOpen(false); openActivity(session.conversationId, "session"); }}>
 					<FiSliders aria-hidden="true" /><span className="workspace-menu-label" data-action="session">{t("activitySession")}</span>
 				</DropdownItem>}
 				<DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("tasks", "open"); }}><FiCheckSquare aria-hidden="true" /><span className="workspace-menu-label" data-action="tasks">{t("openTasks")}</span></DropdownItem>
@@ -349,7 +350,7 @@ export function TopBar({
 				</div>
 				{/* Legacy desktop controls are hidden in the unified workspace. */}
 				<div className="topbar-desktop">
-					{chat.state?.omp?.ready && !chat.state.wiki && <button type="button" className="chip" onClick={openOmpTui} title="OMP TUI"><FiTerminal /><span>OMP TUI</span></button>}
+					{chat.state?.runtime?.ready && !chat.state.wiki && <button type="button" className="chip" disabled={!available.tui} onClick={openOmpTui} title={available.tui ? "Pi TUI" : t("previewDisabled")}><FiTerminal /><span>Pi TUI</span></button>}
 					<ModelPicker
 						state={chat.state ? { conversationId: chat.state.conversationId, runSettings: chat.state.runSettings, thinkingStatus: chat.state.thinkingStatus, model: chat.state.model, routedModel: chat.state.routedModel } : null}
 						models={chat.models}

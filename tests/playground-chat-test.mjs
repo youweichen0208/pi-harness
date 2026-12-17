@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 import { writeProfile } from "./lib/omp-profile.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -42,7 +43,7 @@ async function connect() {
 	ws = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
 	ws.on("message", data => { const m = JSON.parse(data); events.push(m); if (m.type === "playground_chat_state") state = m.state; if (m.type === "snapshot") main = m.state; });
 	await new Promise((r, j) => { ws.once("open", r); ws.once("error", j); });
-	ws.send(JSON.stringify({ type: "hello", clientId: "pg-test" }));
+	ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "pg-test" }));
 	await wait(() => main);
 }
 const send = (action, extra = {}) => ws.send(JSON.stringify({ type: "playground_chat", action, requestId: crypto.randomUUID(), conversationId: state?.id, ...extra }));

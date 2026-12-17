@@ -83,6 +83,7 @@ export interface ChatState {
 	 * supersede transient state while measured durations remain useful. */
 	toolStatuses: Map<string, ToolStatus>;
 	notices: Notice[];
+	providerAuth?: import("./types").ProviderAuthState | null;
 	serverVersion?: string;
 	/** Persisted session list for the left panel. */
 	sessions: SessionSummary[];
@@ -195,6 +196,7 @@ type Action =
 	| { type: "tool_delta"; receivedAt?: number; conversationId?: string; toolCallId: string; toolName: string; delta: string; replace?: boolean }
 	| { type: "message_delta"; msg: MessageDeltaMsg }
 	| { type: "tool_status"; status: ToolStatus }
+	| Extract<ServerMessage, { type: "provider_auth" }>
 	| { type: "notice"; notice: Notice }
 	| { type: "reload_status"; event: ReloadStatus }
 	| { type: "dismiss_notice"; id: number }
@@ -354,12 +356,8 @@ function reducer(state: ChatState, action: Action): ChatState {
 			return {
 				...state,
 				serverVersion: action.serverVersion,
-				ready: true,
-				// Old page + new server (or the reverse) after an in-place update:
-				// WS handling on either side may be stale — banner asks for refresh.
-				protocolMismatch:
-					action.protocolVersion !== undefined &&
-					action.protocolVersion !== PROTOCOL_VERSION,
+				ready: action.protocolVersion === PROTOCOL_VERSION,
+				protocolMismatch: action.protocolVersion !== PROTOCOL_VERSION,
 			};
 		case "snapshot":
 			return {
@@ -442,6 +440,7 @@ function reducer(state: ChatState, action: Action): ChatState {
 					action.status.running ? action.status : { ...state.toolStatuses.get(action.status.toolCallId), ...action.status },
 				),
 			};
+		case "provider_auth": return { ...state, providerAuth: action.state };
 		case "notice":
 			return { ...state, notices: appendNotice(state.notices, action.notice) };
 		case "reload_status": {
@@ -629,6 +628,7 @@ export function useChat() {
 	const switchRef = useRef(switching);
 	const confirmedCwd = useRef("");
 	const snapshotReady = useRef(false);
+	const negotiated = useRef<WebSocket | null>(null);
 	const [hasSnapshot, setHasSnapshot] = useState(false);
 	const acknowledged = useRef<string | null>(null);
 	const [switchError, setSwitchError] = useState<string | null>(null);
@@ -641,7 +641,7 @@ export function useChat() {
 		switchRef.current = null;
 		setSwitching(null);
 		const ws = wsRef.current;
-		if (pending.newChat && pending.path === cwd && ws?.readyState === WebSocket.OPEN) {
+		if (pending.newChat && pending.path === cwd && ws?.readyState === WebSocket.OPEN && negotiated.current === ws) {
 			ws.send(JSON.stringify({ type: "new_chat" } satisfies ClientMessage));
 		}
 	}, []);
@@ -683,7 +683,7 @@ export function useChat() {
 		resyncTimerRef.current = setTimeout(() => {
 			resyncTimerRef.current = null;
 			const ws = wsRef.current;
-			if (ws && ws.readyState === WebSocket.OPEN)
+			if (ws && ws.readyState === WebSocket.OPEN && negotiated.current === ws)
 				ws.send(
 					JSON.stringify({ type: "get_state" } satisfies ClientMessage),
 				);
@@ -720,7 +720,7 @@ export function useChat() {
 			pendingAbortRef.current = conversationId;
 			return true;
 		}
-		if (ws && ws.readyState === WebSocket.OPEN) {
+		if (ws && ws.readyState === WebSocket.OPEN && negotiated.current === ws) {
 			if (!snapshotReady.current && msg.type !== "get_state") return false;
 			const projectPath = msg.type === "new_chat" && "projectPath" in msg ? msg.projectPath : undefined;
 			if (projectPath !== undefined) {
@@ -774,6 +774,9 @@ export function useChat() {
 		dispatch({ type: "status", status: "connecting" });
 		const ws = new WebSocket(wsUrl());
 		wsRef.current = ws;
+		negotiated.current = null;
+		let verified = false;
+		let incompatible = false;
 
 		ws.onopen = () => {
 			if (wsRef.current !== ws) return; // stale socket
@@ -783,6 +786,7 @@ export function useChat() {
 			ws.send(
 				JSON.stringify({
 					type: "hello",
+					protocolVersion: PROTOCOL_VERSION,
 					clientId: getClientId(),
 					...(isWikiWindow ? { wikiWindow: true, wikiCwd: wikiWindowParams().cwd || undefined } : {}),
 				} satisfies ClientMessage),
@@ -798,6 +802,9 @@ export function useChat() {
 			} catch {
 				return;
 			}
+			// v93 can publish snapshots, plugins and commands before ready.
+			// Do not process or acknowledge them until this socket proves its version.
+			if (!msg || incompatible || !verified && msg.type !== "ready") return;
 			switch (msg.type) {
 				case "playground_chat_state": case "playground_chat_result": case "playground_chat_error":
 					playgroundChatEvent(msg); break;
@@ -805,16 +812,31 @@ export function useChat() {
 				case "omp_interaction_result": case "omp_session_preview_result": case "omp_activity_open": case "omp_btw_history": case "omp_subagent_transcript": case "omp_last_assistant_result": case "omp_prediction_result": case "omp_audio_event": case "logout_accounts": case "omp_model_picker_result":
 					window.dispatchEvent(new CustomEvent(msg.type, { detail: msg })); break;
 				case "omp_tui_output": window.dispatchEvent(new CustomEvent("omp-tui-output", { detail: msg })); break;
+				case "provider_auth": dispatch(msg); break;
+				case "worker_capacity":
+					pushNotice("warning", t("workerCapacity", { limit: msg.limit, busy: msg.busy.map(item => item.sessionId).join(", ") }));
+					break;
 				case "node_event":
 					window.dispatchEvent(new CustomEvent("pi-node-event", { detail: msg }));
 					break;
 				case "ready":
-					playgroundChatConnection(true);
+					if (verified) return;
 					dispatch({
 						type: "ready",
 						serverVersion: msg.serverVersion,
 						protocolVersion: msg.protocolVersion,
 					});
+					if (msg.protocolVersion !== PROTOCOL_VERSION) {
+						incompatible = true;
+						pendingAbortRef.current = null;
+						snapshotReady.current = false;
+						setHasSnapshot(false);
+						playgroundChatConnection(false);
+						return;
+					}
+					verified = true;
+					negotiated.current = ws;
+					playgroundChatConnection(true);
 					// Ensure a fresh snapshot on (re)connect.
 					ws.send(
 						JSON.stringify({ type: "get_state" } satisfies ClientMessage),
@@ -1031,10 +1053,6 @@ export function useChat() {
 					}
 					emitTreeResponse(msg);
 					break;
-				case "queue_recalled":
-					queueTreeDraft({ id: msg.requestId, conversationId: msg.conversationId, text: msg.text, images: msg.images, attachments: msg.attachments });
-					ws.send(JSON.stringify({ type: "queue_recall_ack", conversationId: msg.conversationId, requestId: msg.requestId }));
-					break;
 				case "extension_editor":
 					queueExtensionEditor(msg);
 					break;
@@ -1091,6 +1109,7 @@ export function useChat() {
 		ws.onclose = () => {
 			playgroundChatConnection(false);
 			if (wsRef.current === ws) wsRef.current = null;
+			if (negotiated.current === ws) negotiated.current = null;
 			// Terminals died with the server-side PTYs — drop writers/buffers.
 			bridgeRef.current.clear();
 			// Cleanup closed this socket on purpose — do not reconnect.
@@ -1104,6 +1123,7 @@ export function useChat() {
 			snapshotReady.current = false;
 			setHasSnapshot(false);
 			dispatch({ type: "status", status: "closed" });
+			if (incompatible) return;
 			// Reconnect with exponential backoff (1s → 2s → 4s → … capped at 10s).
 			const delay = Math.min(1000 * 2 ** retryRef.current, 10_000);
 			retryRef.current += 1;

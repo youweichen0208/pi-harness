@@ -458,7 +458,7 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 	// settlement. Follow its actual layout before paint, and leave a reader
 	// who scrolled away, jumped or opened search exactly where they are.
 	const liveRow = state.streamingMessage?.content.length ? state.streamingMessage.id : undefined;
-	const hasInteraction = !!state.omp?.interactive;
+	const hasInteraction = !!state.plan;
 	useLayoutEffect(() => {
 		const root = scrollRef.current;
 		if (!root || searchOpen) return;

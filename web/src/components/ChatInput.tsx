@@ -1,3 +1,4 @@
+import { preview as available } from "../preview";
 import { uploadAudioType } from "../../../server/upload-types.js";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ComposerQueue } from "./ComposerQueue";
@@ -14,7 +15,7 @@ import { UiIcon } from "./UiIcon";
 import { appendChatReference, takeChatReference, type ChatReferenceRequest } from "../chat-reference";
 import { TreeDraftRestore } from "./TreeDraftRestore";
 import { useExtensionEditor } from "../extension-editor";
-import { exceedsOmpHistoryLimit, useComposerAppend, useComposerModelSettings } from "../composer-text";
+import { useComposerAppend, useComposerModelSettings } from "../composer-text";
 import type { MutableRefObject, ReactNode } from "react";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "../current-file";
 import { mergeCurrentFile, snapshotTooLarge } from "../current-file";
@@ -39,7 +40,7 @@ export interface ChatInputProps {
 	bashRunning?: boolean;
 	ompReady?: boolean;
 	wikiNeedsModel?: boolean;
-	interactive?: NonNullable<UiState["omp"]>["interactive"];
+	interactive?: UiState["plan"];
 	hasGoal?: boolean;
 	desktopAudio?: boolean;
 	webRtcAudio?: boolean;
@@ -192,13 +193,23 @@ export const ChatInput = memo(function ChatInput({
 
 	const { locale } = useI18n();
 	const drafts = useRef(new Map<string, string>());
+	const storageKey = (id: string) => id && !id.startsWith("pending:") ? "pi-chat-draft:" + getClientId() + ":" + id : undefined;
+	const readDraft = (id: string) => {
+		try { const key = storageKey(id); return key ? sessionStorage.getItem(key) ?? "" : ""; }
+		catch { return ""; }
+	};
 	const draftKey = useRef(activeConversationId);
-	const [text, setText] = useState(() => { try { return draftStorageKey ? sessionStorage.getItem(draftStorageKey) ?? "" : ""; } catch { return ""; } });
-	useEffect(() => {
-		if (!draftStorageKey) return;
-		try { if (text && !privateCommand(text)) sessionStorage.setItem(draftStorageKey, text); else sessionStorage.removeItem(draftStorageKey); } catch { /* Optional draft persistence. */ }
-	}, [text, draftStorageKey]);
-	const recallQueue = () => send({ type: "recall_queue", conversationId: activeConversationId, requestId: randomUuid() });
+	const [text, setText] = useState(() => { try { return draftStorageKey ? sessionStorage.getItem(draftStorageKey) ?? "" : readDraft(activeConversationId); } catch { return ""; } });
+	useLayoutEffect(() => {
+		// A version mismatch may require a manual page reload. Persist under
+		// the original conversation only, never under an incoming project.
+		const key = draftStorageKey ?? storageKey(draftKey.current);
+		if (!key) return;
+		try {
+			if (text && !privateCommand(text)) sessionStorage.setItem(key, text);
+			else sessionStorage.removeItem(key);
+		} catch { /* Private browsing may disable storage. Keep the in-memory draft. */ }
+	}, [text, draftStorageKey, activeConversationId]);
 	const stop = () => {
 		const accepted = send({ type: "abort" });
 		if (!connected) onNotice(accepted ? "warning" : "error", t(accepted ? "stopQueuedAfterReconnect" : "stopUnavailable"));
@@ -212,7 +223,7 @@ export const ChatInput = memo(function ChatInput({
 			if (text && !privateCommand(text)) drafts.current.set(draftKey.current, text);
 			else drafts.current.delete(draftKey.current);
 			draftKey.current = activeConversationId;
-			setText(drafts.current.get(activeConversationId) ?? "");
+			setText(drafts.current.get(activeConversationId) ?? readDraft(activeConversationId));
 			drafts.current.delete(activeConversationId);
 		}
 	}, [activeConversationId, text, draftStorageKey]);
@@ -316,7 +327,7 @@ export const ChatInput = memo(function ChatInput({
 	const slashCommands = ordinaryChat ? workbench.commands : catalog;
 	const picker = useComposerChoices({
 		active: ready && active, conversationId: activeConversationId, text, insertDraft, send, input: taRef, slashCommands,
-		roles: ordinaryChat && !!ompReady && !interactive, onNotice,
+		roles: false, onNotice,
 	});
 	// Fetch from the active native session. Visible history may be paged or truncated.
 	const copyRequest = useRef<{ id: string; targeted: boolean } | null>(null);
@@ -618,9 +629,6 @@ export const ChatInput = memo(function ChatInput({
 			else if (streaming) stop();
 			return;
 		}
-		if (e.key === "ArrowUp" && !text && pendingCount === 1) {
-			e.preventDefault(); recallQueue(); return;
-		}
 		if (e.key === "Enter" && !e.shiftKey) {
 			if (draftMode && !e.ctrlKey && !e.metaKey && !(streaming && e.altKey)) return;
 			e.preventDefault();
@@ -654,7 +662,7 @@ export const ChatInput = memo(function ChatInput({
 		</div>
 	);
 
-	const toolbar = (add?: ReactNode, microphone?: ReactNode) => (
+	const toolbar = (add?: ReactNode) => (
 		<div className="input-tools">
 			<div className="input-tools-left">
 				{add ?? <button type="button" className="btn composer-attach" title={t("uploadFile")} aria-label={t("uploadFile")} disabled={!connected} onClick={upload}><FiPlus aria-hidden="true" /></button>}
@@ -670,24 +678,21 @@ export const ChatInput = memo(function ChatInput({
 						? () => submit(false, "/modelpreset") : undefined}
 					compact
 				/>
-				{ordinaryChat && ompReady && <OmpModePicker key={activeConversationId} connected={connected} session={interactive} send={send}
+				{ordinaryChat && ompReady && !available.plan && <button type="button" className="chip" disabled title={t("previewDisabled")} aria-label={"Plan · " + t("previewDisabled")}>Plan</button>}
+				{ordinaryChat && ompReady && available.plan && <OmpModePicker key={activeConversationId} connected={connected} session={interactive} send={send}
 					goal={!!hasGoal} streaming={streaming} conversationId={activeConversationId} notify={onNotice} />}
 			</div>
 			<div className="input-tools-right">
 				<UsagePopover stats={stats} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} usageLimit={usageLimit} send={send} />
-				{microphone}
 				{renderActions()}
 			</div>
 		</div>
 	);
 	const renderTools = (onAssociate?: () => void) => (
-		<OmpComposerTools conversationId={activeConversationId} startLive={workbench.startLive}
-			audio={desktopAudio} webRtcAudio={webRtcAudio} ready={!!ompReady && connected && !interactive} text={privateCommand(text) ? "" : text}
+		<OmpComposerTools ready={!!ompReady && connected && !interactive}
 			renderDraftBar={draftMode ? renderDraftBar : undefined}
 			toolbar={ompReady ? toolbar : () => toolbar()} onModeChange={toggleMode}
-			onUpload={upload} onAssociate={onAssociate} send={send}
-			cursor={() => taRef.current?.selectionEnd ?? text.length}
-			insert={insertDraft}
+			onUpload={upload} onAssociate={onAssociate}
 		/>
 	);
 	return (
@@ -723,7 +728,7 @@ export const ChatInput = memo(function ChatInput({
 			}))} restoreAttachments={onRestoreAttachments} />
 			{workingStatus && <div className="composer-working">{workingStatus}</div>}
 			{pendingCount > 0 && <ComposerQueue key={activeConversationId + streaming} queue={queue} activeConversationId={activeConversationId}
-				send={send} streaming={streaming} pendingCount={pendingCount} connected={connected} recallQueue={recallQueue} />}
+				send={send} pendingCount={pendingCount} connected={connected} />}
 			{answering && <div className="question-answer-bar" role="group" aria-label={t("questionSend")}>
 				<strong>{t("questionSelected", { n: answeredCount, total: choices.length })}</strong>
 				{unanswered.length > 0 && <span>{t("questionPending", { ids: unanswered.slice(0, 3).join("、") + (unanswered.length > 3 ? "…" : "") })}</span>}
@@ -739,7 +744,6 @@ export const ChatInput = memo(function ChatInput({
 				: streaming && !interactive && !modelState?.wiki && wikiReferences === undefined && hasDraftContent && !/^[!/]/.test(text.trimStart()) &&
 					<div className="omp-replace"><button type="button" className="queue-item-action" disabled={!connected || verifying || !!pendingSubmit.current || attachments.some(a => a.pasteState)}
 						onClick={() => submit(false, undefined, true)}>{t("ompReplace")}</button></div>}
-			{exceedsOmpHistoryLimit(text) && <div className="composer-receipt-status" role="status">{t("ompHistoryLimit")}</div>}
 			{receiptWarning && <div className="composer-receipt-status" role="status"><FiInfo aria-hidden="true" /> {t(receiptWarning === "unknown" ? "promptReceiptUnknown" : "promptReceiptAcceptedElsewhere")}</div>}
 			{wikiReferences !== undefined && autoFile && (autoFile.oversize || limitReached || range) &&
 				<WikiSnapshotRange key={autoFile.id} id={autoFile.id} disabled={!connected || !!pending}

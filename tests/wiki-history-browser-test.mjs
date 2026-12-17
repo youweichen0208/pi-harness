@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "wiki-history-"));
@@ -21,7 +21,7 @@ writeFileSync(file("group/note.md"), "other");
 writeFileSync(file("test.md"), "test");
 let server, browser;
 try {
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, "data")) } });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(base, "data")) } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const main = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 	const errors = [];

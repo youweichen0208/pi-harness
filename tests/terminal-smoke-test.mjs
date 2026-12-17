@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /* Smoke test: boots the real (compiled) server and exercises the terminal +
  * commands protocol over WebSocket (no browser needed).
  * Run:  npm run build:server && node terminal-smoke-test.mjs */
@@ -8,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
 import { scrubHostEnv } from "./lib/test-env.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
 
 scrubHostEnv();
@@ -18,11 +19,11 @@ const workdir = mkdtempSync(join(tmpdir(), "piweb-term-"));
 const workspaceId = realpathSync.native(workdir);
 installPtyProbe(workdir);
 const dataDir = mkdtempSync(join(tmpdir(), "piweb-term-data-"));
-const agentDir = join(dataDir, "agent");
+const agentDir = join(dataDir, "omp");
 process.env.PORT = String(PORT);
 process.env.PI_WEB_CWD = workdir;
 Object.assign(process.env, profileEnv(dataDir, { settings: { tools: { commands: false } } }));
-process.env.PI_CODING_AGENT_DIR = agentDir; // Legacy profile must remain unread.
+
 
 // realpathSync: fnm multishell shim 路径可能失效；fileURLToPath: URL.pathname 在 Windows 下非法
 const NODE = realpathSync(process.execPath);
@@ -124,7 +125,7 @@ async function main() {
 	await open;
 	console.log("ws connected");
 
-	send({ type: "hello", clientId: "smoke-test-client" });
+	send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "smoke-test-client" });
 
 	await new Promise((res, rej) => {
 		const timer = setTimeout(
@@ -143,10 +144,10 @@ async function main() {
 		});
 	});
 	console.log("ready received");
-	check("OMP has bound the isolated model and read tool", await waitFor(() =>
-		snapshotReply?.omp?.ready && snapshotReply.model?.id === "unused" && snapshotReply.tools.includes("read"), 30000));
+	check("Pi has bound the isolated model and read tool", await waitFor(() =>
+		snapshotReply?.runtime?.ready && snapshotReply.model?.id === "unused" && snapshotReply.tools.includes("read"), 30000));
 	check("agent has no WebUI terminal tools", !snapshotReply.tools.some(name => name.startsWith("terminal_")));
-	check("native todo is available and legacy task_plan is absent", snapshotReply.tools.includes("todo") && !snapshotReply.tools.includes("task_plan"));
+	check("native file tools are available", ["read", "edit", "write"].every(name => snapshotReply.tools.includes(name)));
 
 	// -- commands: list (fresh dir -> empty), save, list again -----------------
 	send({ type: "list_commands" });
@@ -189,7 +190,7 @@ async function main() {
 	);
 
 	// Folder references are checked against the actual provider request in
-	// slash-commands-test. Keep the old Pi layout here as a negative fixture.
+	// slash-commands-test. A JSONL file inside the legacy data directory must be ignored.
 	{
 		const { writeFileSync, mkdirSync } = await import("node:fs");
 		const safePath = `--${workdir.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
@@ -235,7 +236,7 @@ async function main() {
 		send({ type: "list_sessions" });
 		await waitFor(() => sessionsReply !== null);
 		check(
-			"old Pi history is isolated from OMP conversations",
+			"legacy history is isolated from Pi conversations",
 			Array.isArray(sessionsReply) && !sessionsReply.some(
 				(s) => s.path === tuiFile || s.firstMessage === "TUI 会话标题",
 			),
@@ -414,7 +415,9 @@ async function main() {
 			send({ type: "terminal_create", terminalId: id, cwd: workdir, cols: 40, rows: 12 });
 		}
 		check("history fixture starts with 16 live terminals", await waitFor(() => histIds.every(isLive)));
-		send({ type: "terminal_input", terminalId: "hist-0", data: "exit\r" }); // → history
+		send({ type: "terminal_input", terminalId: "hist-0", data: probeCommand("history") + "\r" });
+		check("history terminal accepts input at capacity", await waitFor(() => probeRan("hist-0", "history")));
+		send({ type: "terminal_input", terminalId: "hist-0", data: "exit 0\r" }); // → history
 		check("hist-0 exited and moved to history", await waitFor(() => exits.get("hist-0") === 0));
 		send({ type: "terminal_create", terminalId: "hist-fill", cwd: workdir, cols: 40, rows: 12 }); // back to 16 live
 		check("replacement refills the live slots", await waitFor(() => isLive("hist-fill") && histIds.slice(1).every(isLive)));

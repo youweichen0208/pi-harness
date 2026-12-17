@@ -1,3 +1,4 @@
+import { preview as available } from "./preview";
 import { readUploadBase64 } from "./file-upload";
 import { MAX_UPLOAD_BYTES } from "../../server/upload-types.js";
 import { LoadingIndicator } from "./components/LoadingIndicator";
@@ -78,6 +79,7 @@ import {
 	type LoadedPluginView,
 } from "./plugin-loader";
 import { OmpTui } from "./components/OmpTui";
+import { ProviderAuthModal } from "./components/ProviderAuthModal";
 import { OmpSetupModal } from "./components/OmpSetupModal";
 
 import { SettingsModal } from "./components/SettingsModal";
@@ -466,7 +468,7 @@ export function App() {
 		setManageProvider(provider);
 		setManageModelsOpen(true);
 	}, []);
-	const manageModels = chat.ready && chat.state?.omp ? openManageModels : undefined;
+	const manageModels = chat.ready && chat.state?.runtime ? openManageModels : undefined;
 	const notes = useNotes(notesOpen, chat.status === "open");
 	// Where execution is allowed is a server answer, so it is fetched once and
 	// refreshed on focus/online/reconnect rather than derived from local state.
@@ -574,7 +576,7 @@ export function App() {
 			// (by then settled) current id covers that race.
 			let result: { conversationId: string; sessionId?: string };
 			try {
-				result = restricted || (!wikiFileRequest?.previewOnly && wikiFileRequest?.cwd === wikiCwd && wikiFileRequest.conversationId === activeId && wikiFileRequest.path === (path ?? "")) || (media && chat.state?.wiki === true)
+				result = !available.wiki || restricted || (!wikiFileRequest?.previewOnly && wikiFileRequest?.cwd === wikiCwd && wikiFileRequest.conversationId === activeId && wikiFileRequest.path === (path ?? "")) || (media && chat.state?.wiki === true)
 					? { conversationId: activeId, sessionId: chat.state?.sessionId }
 					: media
 						? await create(activeId)
@@ -607,7 +609,7 @@ export function App() {
 				} catch { /* replaceState 不可用（异常 origin 等）时跳过，仅影响刷新恢复 */ }
 			}
 			setWikiFileRequest({ cwd: wikiCwd, conversationId: result.conversationId, path: path ?? "", token: randomUuid(), location, previewOnly: restricted });
-			if (!restricted) wikiPersist({ client: wikiWindowClient(), cwd: wikiCwd, conversationId: result.conversationId, sessionId: result.sessionId, path, anchor });
+			if (available.wiki && !restricted) wikiPersist({ client: wikiWindowClient(), cwd: wikiCwd, conversationId: result.conversationId, sessionId: result.sessionId, path, anchor });
 			setView("wiki");
 			return true;
 		} catch (e) {
@@ -623,7 +625,7 @@ export function App() {
 	}, [switching, view, wikiFileRequest, pushNotice, wikiPersist, chat.state?.sessionId, wikiCoordinator]);
 	useEffect(() => {
 		setWikiContext(null); setWikiContextFailed(false); setWikiReferences([]);
-		if (!chat.ready || !wikiFileRequest || wikiFileRequest.previewOnly || !chat.state?.wiki || chat.activeConversationId !== wikiFileRequest.conversationId) return;
+		if (!available.wiki || !chat.ready || !wikiFileRequest || wikiFileRequest.previewOnly || !chat.state?.wiki || chat.activeConversationId !== wikiFileRequest.conversationId) return;
 		const controller = new AbortController();
 		void wikiRequest<{ sessionId: string; references: string[]; documentPath?: string }>(wikiFileRequest.cwd, "chat-context", { conversationId: wikiFileRequest.conversationId },
 			AbortSignal.any([controller.signal, AbortSignal.timeout(30000)])).then(result => {
@@ -781,7 +783,7 @@ export function App() {
 	const enterWikiMode = useCallback(() => {
 		if (view === "wiki") return;
 		const wikiClientId = randomUuid();
-		if (chat.activeConversationId) send({ type: "prepare_wiki", conversationId: chat.activeConversationId, wikiClientId });
+		if (available.wiki && chat.activeConversationId) send({ type: "prepare_wiki", conversationId: chat.activeConversationId, wikiClientId });
 		openKnowledgeLibrary(wikiClientId);
 	}, [view, send, chat.activeConversationId]);
 	useEffect(() => {
@@ -1780,6 +1782,7 @@ export function App() {
 				{switchError && <AppBanner warning key={switchError}><button onClick={() => send({ type: "set_cwd", path: switchError, source: "ui" })}>{t("retryProjectSwitch")}</button> {switchError}</AppBanner>}
 				{switching && <AppBanner key={switching}>{t("switchingProject")} {switching}</AppBanner>}
 				{chat.protocolMismatch && <AppBanner warning>{t("protocolMismatch")}</AppBanner>}
+				{chat.state?.runtime?.legacyData && <AppBanner>{t("legacyData")}</AppBanner>}
 				</div>
 				{view !== "chat" && view !== "wiki" && chat.notices.length > 0 && <div className="notices notices-overlay">
 					{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
@@ -1825,10 +1828,10 @@ export function App() {
 							{view !== "wiki" && chat.notices.length > 0 && <div className="notices">
 								{chat.notices.map((n) => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}
 							</div>}
-							{view === "chat" && conversationState && !conversationState.wiki && conversationState.omp?.activity?.goal && <div className="omp-goal-banner" role="status">
-								<button type="button" className="omp-goal-badge" onClick={() => openActivity(conversationState.conversationId, "goal")}>{t("ompGoal")} · {activityStatus(t, conversationState.omp.activity.goal.status)}</button>
-								<span className="omp-goal-text" title={conversationState.omp.activity.goal.objective}>{conversationState.omp.activity.goal.objective}</span>
-								<GoalActions className="queue-item-action" status={conversationState.omp.activity.goal.status} connected={chat.ready}
+							{view === "chat" && conversationState && !conversationState.wiki && conversationState.activity?.goal && <div className="omp-goal-banner" role="status">
+								<button type="button" className="omp-goal-badge" onClick={() => openActivity(conversationState.conversationId, "goal")}>{t("ompGoal")} · {activityStatus(t, conversationState.activity.goal.status)}</button>
+								<span className="omp-goal-text" title={conversationState.activity.goal.objective}>{conversationState.activity.goal.objective}</span>
+								<GoalActions className="queue-item-action" status={conversationState.activity.goal.status} connected={chat.ready}
 									onAction={op => send({ type: "omp_goal", conversationId: conversationState.conversationId, op })} />
 							</div>}
 							{/* 扩展问卷：非模态内联面板，插在输入框上方，对话内容保持可见 */}
@@ -1838,18 +1841,14 @@ export function App() {
 								browserInputRef={browserInputRef}
 								sessions={chat.sessions}
 								sessionFile={conversationState?.sessionFile}
-								interactive={conversationState?.omp?.interactive}
-								hasGoal={["active","paused"].includes(conversationState?.omp?.activity?.goal?.status ?? "")}
-								continueShortcuts={!conversationState?.omp?.interactive ? conversationState?.omp?.continueShortcuts?.join("") : undefined}
-								bashRunning={conversationState?.omp?.bashRunning}
-								ompReady={!!conversationState?.omp?.ready && !conversationState.omp.tui && !switching}
-								wikiNeedsModel={!!conversationState?.wiki && !!conversationState.omp?.needsModel}
-								desktopAudio={conversationState?.omp?.desktopAudio}
-								webRtcAudio={conversationState?.omp?.webRtcAudio}
-								tokensPerSecond={conversationState?.omp?.tokensPerSecond}
-								usageLimit={conversationState?.omp?.usageLimit}
-								remoteNode={view === "chat" && !switching && !wikiFileRequest && !chat.state?.wiki
-									&& chat.state?.omp?.ready && !chat.state.omp.tui && !chat.state.omp.interactive && chat.state.conversationId === chat.activeConversationId
+								interactive={conversationState?.plan}
+								hasGoal={["active","paused"].includes(conversationState?.activity?.goal?.status ?? "")}
+								bashRunning={conversationState?.runtime?.bashRunning}
+								ompReady={!!conversationState?.runtime?.ready && !conversationState.runtime.tui && !switching}
+								wikiNeedsModel={!!conversationState?.wiki && !!conversationState.runtime?.needsModel}
+								tokensPerSecond={conversationState?.runtime?.tokensPerSecond}
+								remoteNode={available.ssh && view === "chat" && !switching && !wikiFileRequest && !chat.state?.wiki
+									&& chat.state?.runtime?.ready && !chat.state.runtime.tui && !chat.state.plan && chat.state.conversationId === chat.activeConversationId
 									&& conversationState?.sessionId === chat.state.sessionId ? {
 										revision: chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp,
 										onOpenWorkbench: () => changeWorkspaceView("nodes"),
@@ -1928,9 +1927,9 @@ export function App() {
 							onChatAction={wikiChatAction}
 							empty={!conversationState?.messages.some(message => message.role === "user") && !conversationState?.isStreaming}
 							notices={chat.notices.length > 0 && <div className="notices wiki-status-notices">{chat.notices.map(n => <NoticeToast key={n.id} notice={n} onDismiss={dismissNotice} onSelectDirectory={() => setCwdNoticePicker(n.id)} />)}</div>}
-							assistantDisabled={wikiFileRequest.previewOnly}
+							assistantDisabled={!available.wiki || wikiFileRequest.previewOnly}
 							onRetryContext={wikiContextFailed ? () => setWikiContextAttempt(n => n + 1) : undefined}
-							chatOpen={wikiChatOpen && !wikiFileRequest.previewOnly}
+							chatOpen={available.wiki && wikiChatOpen && !wikiFileRequest.previewOnly}
 							chatWidth={wikiChatWidth}
 							onChatOpen={setWikiChatOpen}
 							onChatResize={resizeWikiChat}
@@ -1961,7 +1960,7 @@ export function App() {
 							className={`panel-drawer drawer-right ${showAgentTabs ? "has-agent-tabs" : ""} ${agentHere ? "has-agent" : ""} ${!filesOverlay && !inlinePreviewHere && !agentHere ? "has-file-tree" : ""} ${inlinePreviewHere ? "preview-open" : ""} ${rightOpen ? "open" : ""}`}
 						>
 							{!!roster.tabs.length && conversationState && <SubagentPanel key={roster.scope} roster={roster} overlay={filesOverlay}
-								state={conversationState} send={send} connected={chat.ready && !switching && !conversationState.omp?.tui}
+								state={conversationState} send={send} connected={chat.ready && !switching && !conversationState.runtime?.tui}
 								visible={agentHere && !changesOpen && !codePreview && !documentPreview && rightOpen}
 								onFiles={() => visitPanel({ conversationId: activityId ?? "", section: "files" })} onClose={closeAgent} />}
 							<div className="file-list-host" id="agent-files-pane" hidden={inlinePreviewHere || agentHere}
@@ -2028,11 +2027,12 @@ export function App() {
 				<div><button onClick={() => { wikiInterrupt.operation.release(); setWikiInterrupt(null); }}>{t("cancel")}</button><button onClick={() => void confirmWikiInterrupt()}>{t("wikiInterruptConfirm")}</button></div>
 			</section></div>}
 
-			{chat.state?.omp?.tui === "active" && <OmpTui id={chat.state.conversationId} send={send} />}
-			{chat.ready && chat.state?.omp && (manageModelsOpen || !isWikiWindow && !chat.state.wiki && chat.state.omp.needsModel && !setupDismissed) &&
+			{chat.state?.runtime?.tui === "active" && <OmpTui id={chat.state.conversationId} send={send} />}
+			{chat.ready && chat.state?.runtime && (manageModelsOpen || !isWikiWindow && !chat.state.wiki && chat.state.runtime.needsModel && !setupDismissed) &&
 				<OmpSetupModal key={chat.state.conversationId} state={chat.state} models={chat.models} notices={chat.notices} initialProvider={manageProvider}
 					initialProfile={manageModelsOpen && !manageProvider ? modelProfile : undefined}
 					accounts={chat.accounts} send={send} close={() => { setSetupDismissed(true); setManageProvider(undefined); setManageModelsOpen(false); }} />}
+			<ProviderAuthModal state={chat.providerAuth ?? null} send={send} />
 			<SessionTreeWorkbench state={conversationState} connected={chat.ready} send={send} />
 			{settingsOpen && (
 				<SettingsModal

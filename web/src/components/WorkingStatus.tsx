@@ -22,12 +22,12 @@ function WaitingIndicator({ stage, onStop }: { stage: WaitStage; onStop?: () => 
 
 /** Shared presentation; native retry, compaction and silence notices take precedence. */
 export function ConversationWorkingStatus({ state, connected, silenceNotified, toolStatuses, onStop }: {
-	state: Pick<UiState, "messages" | "streamingMessage" | "isStreaming" | "conversationId" | "omp"> & Partial<Pick<UiState, "queue">>;
+	state: Pick<UiState, "messages" | "streamingMessage" | "isStreaming" | "conversationId" | "activity"> & Partial<Pick<UiState, "queue">>;
 	connected: boolean; silenceNotified: boolean; toolStatuses: ReadonlyMap<string, ToolStatus>; onStop?: () => void;
 }) {
 	const t = useT();
 	if (!state.isStreaming || silenceNotified) return null;
-	if (connected && (state.omp?.activity?.compacting || state.omp?.activity?.retrying || state.omp?.activity?.advisorWaiting?.length)) return <div className="working-status" role="status">{executionText(state.omp.activity.compacting ? "ompCompacting" : state.omp.activity.retrying ? "ompRetrying" : "ompAdvisorWaiting")}</div>;
+	if (connected && (state.activity?.compacting || state.activity?.retrying || state.activity?.advisorWaiting?.length)) return <div className="working-status" role="status">{executionText(state.activity.compacting ? "ompCompacting" : state.activity.retrying ? "ompRetrying" : "ompAdvisorWaiting")}</div>;
 	if (!connected) return <div className="agent-working disconnected" role="status">{t("workDisconnected")}</div>;
 	const completed = new Map([...toolStatuses].filter(([, s]) => !s.running && (!s.conversationId || s.conversationId === state.conversationId)));
 	const messages = state.streamingMessage ? [...state.messages.filter(m => m.id !== state.streamingMessage?.id), { ...state.streamingMessage, role: "assistant" }] : state.messages;
@@ -35,6 +35,6 @@ export function ConversationWorkingStatus({ state, connected, silenceNotified, t
 		<span>{executionText("waitRepeatedGoal")}</span>
 		<button className="waiting-stop" type="button" onClick={onStop}>{executionText("waitStop")}</button>
 	</div>;
-	const stage = conversationWait(messages, completed, state.streamingMessage?.id, state.omp?.activity);
+	const stage = conversationWait(messages, completed, state.streamingMessage?.id, state.activity);
 	return stage && <WaitingIndicator key={`${state.conversationId}:${stage.key}:${stage.label}`} stage={stage} onStop={onStop} />;
 }

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("export", async c => {
 	c.reply = () => "EXPORT_DONE";
@@ -10,7 +10,7 @@ await offlineCase("export", async c => {
 	const owner = first.id;
 	const other = await c.connect({ clientId: "export-other" });
 	await other.ready(c.model);
-	const files = () => readdirSync(join(c.data, "omp", "exports"));
+	const files = () => readdirSync(join(c.data, "pi", "exports"));
 	const prepare = async () => {
 		const at = first.events.length;
 		await first.submit("/export jsonl");
@@ -39,11 +39,11 @@ await offlineCase("export", async c => {
 	await first.wait(() => !files().length, "cancelled download cleanup", 3000);
 	const stale = await prepare();
 	first.send({ type: "new_chat" });
-	await first.wait(() => first.id !== owner && first.state.omp.ready, "new chat");
+	await first.wait(() => first.id !== owner && first.state.runtime.ready, "new chat");
 	assert.equal((await fetch(stale())).status, 404);
 	await first.wait(() => !files().length, "undownloaded export removal on session switch", 3000);
 	first.send({ type: "switch_conversation", id: owner });
-	await first.wait(() => first.id === owner && first.state.omp.ready, "original conversation");
+	await first.wait(() => first.id === owner && first.state.runtime.ready, "original conversation");
 	assert.equal((await fetch(stale())).status, 404, "Switching back revived an expired export");
 	assert.equal(c.requests.length, 1);
 	c.evidence.push("ownership, one concurrent delivery, replay, cancellation and switch cleanup");

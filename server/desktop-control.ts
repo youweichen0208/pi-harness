@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
-import { desktopAction } from "./omp/desktop-action.js";
+import { desktopAction } from "./pi/desktop-action.js";
 import { isLoopbackBind } from "./origin-policy.js";
 
 export const desktopSupported = () => ["darwin", "win32"].includes(process.platform) && isLoopbackBind(process.env.PI_WEB_HOST ?? "127.0.0.1");

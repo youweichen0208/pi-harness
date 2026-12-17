@@ -3,15 +3,16 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { testOmpModel } from "../dist/server/omp/model-test.js";
-import { configuredProviders } from "../dist/server/omp/model-config.js";
+import { testPiModel } from "../dist/server/pi/model-test.js";
+import { configuredProviders } from "../dist/server/pi/model-config.js";
+import { writeProfile } from "./lib/pi-profile.mjs";
 import { listenIsolated } from "./lib/isolated-server.mjs";
 
 const profile = mkdtempSync(join(tmpdir(), "pi-probe-"));
-const file = join(profile, "models.yml"), key = randomUUID();
+const file = join(profile, "models.json"), key = randomUUID();
 let count = 0, mode = "ok";
 const server = createServer(async (req, res) => {
 	count++;
@@ -39,11 +40,11 @@ const server = createServer(async (req, res) => {
 try {
 	const baseUrl = "http://127.0.0.1:" + await listenIsolated(server) + "/v1";
 	const api = "openai-completions", settings = { api, baseUrl, apiKey: key, models: [{ id: "chat", name: "Chat" }] };
-	const save = entry => writeFileSync(file, JSON.stringify({ providers: { fixture: entry } }));
+	const save = entry => writeProfile(profile, { providers: { fixture: entry } });
 	save(settings);
 	const original = readFileSync(file, "utf8");
 	const req = { type: "omp_test_model", requestId: randomUUID(), conversationId: randomUUID(), provider: "fixture", modelId: "chat" };
-	const probe = (partial = {}, signal) => testOmpModel(profile, { ...req, ...partial }, signal);
+	const probe = (partial = {}, signal) => testPiModel(profile, { ...req, ...partial }, signal);
 	assert.deepEqual(configuredProviders(profile), [{ provider: "fixture", api, baseUrl, modelIds: ["chat"] }]);
 	for (const [response, status] of [["ok", "ok"], [401,"auth"], [403,"auth"], [404,"missing"], [429,"limited"], [500,"http"],
 		["redirect","network"], ["html","response"], ["large","response"], ["error","response"], ["empty","response"], ["broken-stream","response"], ["stream-error","response"], ["timeout","timeout"]]) {

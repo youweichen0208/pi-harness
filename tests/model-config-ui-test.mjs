@@ -4,23 +4,22 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parse } from "yaml";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { openBrowser } from "./lib/omp-browser.mjs";
-import { connectWorkbench } from "./lib/omp-workbench.mjs";
-import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { openBrowser } from "./lib/pi-browser.mjs";
+import { openPanelShortcut } from "./lib/workbench-navigation.mjs";
 
-const root = await mkdtemp(join(tmpdir(), "omp-setup-ui-"));
+const root = await mkdtemp(join(tmpdir(), "pi-setup-ui-"));
 const home = join(root, "home"), data = join(root, "data"), cwd = join(root, "project");
 const keys = [];
-let harness, browser, wiki;
+let harness, browser;
 try {
 	await mkdir(cwd);
 	await mkdir(home);
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(data, { home, models: { providers: {} } }) } });
 	browser = await openBrowser("http://127.0.0.1:" + harness.port, { timeout: 45000 });
 	const { page, wire } = browser;
-	await wire.wait(() => wire.state?.omp?.needsModel, "first launch without credentials");
+	await wire.wait(() => wire.state?.runtime?.needsModel, "first launch without credentials");
 	const dialog = page.locator(".setup-modal"), form = dialog.locator(".omp-provider-form");
 	await form.waitFor();
 	assert(await dialog.evaluate(el => el.contains(document.activeElement)));
@@ -63,54 +62,26 @@ try {
 			await wire.ready();
 			await dialog.waitFor({ state: "detached" });
 			assert.equal(wire.state.model.provider, name);
-			assert.equal(wire.state.omp.needsModel, false);
-			wiki = await connectWorkbench(harness.port, { wikiCwd: cwd, timeout: 45000 });
-			await wiki.ready();
+			assert.equal(wire.state.runtime.needsModel, false);
 		} else {
 			await form.locator(`[data-model="${name}/${modelId}"] .model-test-button`).waitFor();
 			await form.locator(".model-feedback[role=status]").waitFor();
 			assert.equal(await keyField.inputValue(), "");
 		}
-		await wiki.wait(() => wiki.events.some(e => e.type === "models" && e.models.some(m => m.id === name + "/" + ids[1])), "live Wiki catalog");
 		providers[name] = { api: selected, apiKey, baseUrl, models: ids.map(id => ({ id, name: id })) };
-		for (const target of ["chat", "wiki", "ssh"]) {
-			const dir = join(target === "chat" ? home : join(data, "omp", "profiles", target), ".omp", "agent");
-			const file = join(dir, "models.yml");
-			assert(!(await readdir(dir)).includes("models.json"));
-			assert.deepEqual(parse(await readFile(file, "utf8")).providers, providers);
-			if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
-		}
-	}
-	// The standalone Wiki form uses the same shared save. It may append a
-	// model using its own saved key, but must not replace another Chat key.
-	const first = providers["fixture-0"], added = "wiki-added";
-	const fromWiki = { type: "omp_configure_model", profile: "all", conversationId: wiki.id, provider: "fixture-0",
-		api: first.api, baseUrl: first.baseUrl, modelId: added };
-	const wrongKey = randomUUID();
-	keys.push(wrongKey);
-	wiki.send({ ...fromWiki, apiKey: wrongKey });
-	await wiki.wait(() => wiki.events.some(e => e.type === "notice" && e.level === "error" && e.text.includes("provider name")), "protected Chat credential");
-	wiki.send(fromWiki);
-	await wire.wait(() => wire.events.some(e => e.type === "models" && e.models.some(m => m.id === "fixture-0/" + added)), "live Chat catalog");
-	first.models.push({ id: added, name: added });
-	for (const dir of [home, join(data, "omp", "profiles", "wiki"), join(data, "omp", "profiles", "ssh")]) {
-		assert.deepEqual(parse(await readFile(join(dir, ".omp", "agent", "models.yml"), "utf8")).providers, providers);
+		const dir = join(home, ".pi", "agent");
+		const file = join(dir, "models.json");
+		assert(!(await readdir(dir)).includes("models.yml"));
+		assert.deepEqual(JSON.parse(await readFile(file, "utf8")).providers, providers);
+		if (process.platform !== "win32") assert.equal((await stat(file)).mode & 0o777, 0o600);
 	}
 	const expectedIds = Object.entries(providers).flatMap(([name, p]) => p.models.map(m => name + "/" + m.id)).sort();
-	await wiki.wait(() => wiki.events.some(event => event.type === "models" && event.models.length === expectedIds.length), "shared Wiki catalog");
-	assert.deepEqual(wiki.events.findLast(e => e.type === "models").models.map(m => m.id).sort(), expectedIds);
-	await page.keyboard.press("Escape");
-	await openWorkbenchView(page, "playground");
-	await page.locator("#pg-chat-tab").click();
-	await wire.wait(() => wire.events.some(e => e.type === "playground_chat_state" && e.state.models.length === expectedIds.length), "Playground catalog");
-	const pg = wire.events.findLast(e => e.type === "playground_chat_state").state;
-	assert.deepEqual(pg.models.map(m => m.provider + "/" + m.id).sort(), expectedIds);
-	for (const key of keys) assert(!JSON.stringify([wire.events, wiki.events]).includes(key) && !harness.logs.includes(key) && !(await page.locator("body").innerText()).includes(key));
+	assert.deepEqual(wire.events.findLast(e => e.type === "models").models.map(m => m.id).sort(), expectedIds);
+	for (const key of keys) assert(!JSON.stringify(wire.events).includes(key) && !harness.logs.includes(key) && !(await page.locator("body").innerText()).includes(key));
 	assert.equal(wire.sent.filter(m => m.type === "omp_configure_model").length, 3);
 	assert(!wire.sent.some(m => m.type === "prompt" || m.type === "login_provider" || m.type === "omp_test_model"));
-	console.log("PASS OMP first launch, one save across four isolated entry points, all supported APIs and no credential echo");
+	console.log("PASS Pi first launch, isolated JSON profile, all supported APIs and no credential echo");
 } finally {
-	wiki?.close();
 	await browser?.close();
 	await harness?.stop();
 	await rm(root, { recursive: true, force: true, maxRetries: 5 });

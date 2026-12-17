@@ -53,12 +53,12 @@ function useExistingFiles(cwd: string | undefined, turns: ReviewTurn[], send: Se
 export function useWorkspaceArtifacts(state: UiState | null, turns: ReviewTurn[], active: boolean, send: Send,
 	checked: Checked | null, changed: { path: string } | null) {
 	const conversationId = state?.conversationId;
-	const review = state?.omp?.interactive?.review;
+	const review = state?.plan?.review;
 	const [local, setLocal] = useState<string[]>([]);
 	const listed = useRef<string>();
 	const files = useExistingFiles(active ? state?.cwd : undefined, turns, send, checked, changed);
 	useEffect(() => {
-		if (!active || !conversationId || !state?.sessionFile || state.omp?.tui) return;
+		if (!active || !conversationId || !state?.sessionFile || state.runtime?.tui) return;
 		// A page first opened mid-turn still needs the files from prior turns.
 		// Once loaded, refresh on settlement instead of every stream update.
 		const sessionFile = state.sessionFile;
@@ -73,6 +73,6 @@ export function useWorkspaceArtifacts(state: UiState | null, turns: ReviewTurn[]
 		window.addEventListener("omp_session_preview_result", receive);
 		send({ type: "omp_session_preview", conversationId, requestId, kind: "local" });
 		return () => window.removeEventListener("omp_session_preview_result", receive);
-	}, [active, send, conversationId, state?.isStreaming, state?.sessionFile, state?.omp?.tui, review?.id]);
+	}, [active, send, conversationId, state?.isStreaming, state?.sessionFile, state?.runtime?.tui, review?.id]);
 	return useMemo(() => workspaceArtifacts(files, local, review), [files, local, review]);
 }

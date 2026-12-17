@@ -1,5 +1,5 @@
-// Exercise native command effects and lost receipts with real OMP and Chromium.
-// An unfinished durable claim models the crash boundary without killing OMP.
+// Exercise native command effects and lost receipts with real Pi and Chromium.
+// An unfinished durable claim models the crash boundary without killing Pi.
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { existsSync, readFileSync } from "node:fs";
@@ -7,12 +7,12 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { PromptReceipts } from "../dist/server/prompt-receipts.js";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("receipts", async c => {
 	const directory = join(c.profile, "extensions");
 	const count = join(c.cwd, "calls");
-	const ledger = join(c.data, "omp");
+	const ledger = join(c.data, "pi");
 	await Promise.all([directory, ledger].map(dir => mkdir(dir, { recursive: true })));
 	const orphan = { type: "prompt", requestId: "unfinished", text: "/receipt-test orphan" };
 	assert.equal(new PromptReceipts(ledger).begin(c.clientId, orphan.requestId, { text: orphan.text }), null);

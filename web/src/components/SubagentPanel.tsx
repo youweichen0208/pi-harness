@@ -26,7 +26,7 @@ interface PanelProps {
 function AgentConversation({ agent, state, visible, connected, send }: Pick<PanelProps, "state" | "visible" | "connected" | "send"> & { agent: OmpAgent }) {
 	const t = useT();
 	const { id, durationMs } = agent;
-	const activity = state.omp?.activity;
+	const activity = state.activity;
 	const running = runningAgent(agent);
 	const steerable = running && activity?.agents.includes(agent);
 	const events = activity?.agentEvents?.filter(event => event.id === id);

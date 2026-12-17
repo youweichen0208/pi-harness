@@ -1,7 +1,7 @@
 // Branching before a question must not copy that question into a hidden sibling.
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { textOf } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { textOf } from "./lib/pi-workbench.mjs";
 
 await offlineCase("edit-reask-fork", async c => {
 	c.reply = (_, n) => "answer-" + n;
@@ -28,13 +28,13 @@ await offlineCase("edit-reask-fork", async c => {
 	assert.deepEqual(questions(), [edited]);
 	const choices = await wire.request({ type: "tree_get", filter: "user-only", conversationId: wire.id, reqId: "choices" },
 		m => m.type === "tree" && m.reqId === "choices");
-	assert.deepEqual(choices.nodes.map(row => row.preview), [edited], "OMP branch excludes the edited question");
+	assert.deepEqual(choices.nodes.map(row => row.preview), [edited], "Pi branch excludes the edited question");
 	assert.equal(c.requests.length, 3);
 	for (const old of initial) assert(!JSON.stringify(c.requests.at(-1).messages).includes(old));
 	const result = await wire.request({ type: "list_sessions" }, e => e.type === "sessions" && e.sessions.length === 2);
 	assert.equal(new Set(result.sessions.map(s => s.path)).size, 2);
 	wire.send({ type: "switch_conversation", id: original });
-	await wire.wait(() => wire.id === original && wire.state.omp?.ready && textOf(wire.messages.at(-1)) === "answer-2", "unchanged parent");
+	await wire.wait(() => wire.id === original && wire.state.runtime?.ready && textOf(wire.messages.at(-1)) === "answer-2", "unchanged parent");
 	assert.deepEqual(questions(), initial);
 	const second = await wire.wait(() => wire.messages.find(m => m.role === "user" && textOf(m) === initial[1] && m.entryId),
 		"persisted entry for the second question");
@@ -43,7 +43,7 @@ await offlineCase("edit-reask-fork", async c => {
 	assert.equal(branch.status, "ok");
 	assert.equal(branch.editorText, initial[1]);
 	assert.notEqual(branch.conversationId, original);
-	await wire.wait(() => wire.id === branch.conversationId && wire.state.omp?.ready && textOf(wire.messages.at(-1)) === "answer-1", "native before branch");
+	await wire.wait(() => wire.id === branch.conversationId && wire.state.runtime?.ready && textOf(wire.messages.at(-1)) === "answer-1", "native before branch");
 	assert.deepEqual(questions(), [initial[0]]);
 	const tree = await wire.request({ type: "tree_get", filter: "user-only", conversationId: wire.id, reqId: "before-choices" },
 		m => m.type === "tree" && m.reqId === "before-choices");

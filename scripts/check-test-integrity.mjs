@@ -3,7 +3,8 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { isBuiltin, createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { resolve as resolveImport } from "import-meta-resolve";
 import ts from "typescript";
 import { parse } from "yaml";
 
@@ -28,8 +29,12 @@ function* sources(dir) {
 	}
 }
 
-function validModule(root, file, specifier) {
-	if (/^@(?:mariozechner|earendil-works)\/pi(?:-|$)/.test(specifier)) return false;
+function validModule(root, file, specifier, commonJS) {
+	// This also rejects private files reached via a relative node_modules path.
+	const name = specifier.replaceAll("\\", "/");
+	if (/(?:^|\/)@mariozechner\/pi(?:-|$)/.test(name)
+		|| /(?:^|\/)node_modules\/@earendil-works\/pi-/.test(name)
+		|| /^@earendil-works\/pi-[^/]+\/(?:src|dist|node_modules)(?:\/|$)/.test(name)) return false;
 	if (isBuiltin(specifier)) return true;
 	if (specifier.startsWith(".")) {
 		const path = resolve(dirname(file), specifier);
@@ -40,11 +45,13 @@ function validModule(root, file, specifier) {
 	}
 	// TS tests import source with NodeNext .js specifiers and may import
 	// types-only packages. Plain JS must have a real module at runtime.
-	if (/\.[cm]?tsx?$/.test(file)) {
+	if (!commonJS && /\.[cm]?tsx?$/.test(file)) {
 		return !!ts.resolveModuleName(specifier, file, { moduleResolution: ts.ModuleResolutionKind.Bundler }, ts.sys).resolvedModule;
 	}
-	try { return isFile(createRequire(file).resolve(specifier)); }
-	catch { return false; }
+	try {
+		const resolved = commonJS ? createRequire(file).resolve(specifier) : fileURLToPath(resolveImport(specifier, pathToFileURL(file).href));
+		return isFile(resolved);
+	} catch { return false; }
 }
 
 export function checkTestIntegrity(root) {
@@ -77,7 +84,7 @@ export function checkTestIntegrity(root) {
 		}
 	}
 	for (const [name, command] of Object.entries(scripts)) commands("package.json#" + name, command);
-	for (const name of ["test", "test:unit", "test:smoke", "test:omp-advanced", "test:omp-stability", "test:omp-workbench", "test:omp-binary",
+	for (const name of ["test", "test:unit", "test:smoke", "test:pi-contract", "test:pi-browser", "test:omp-advanced", "test:omp-stability", "test:omp-workbench", "test:omp-binary",
 		"test:omp-native", "test:omp-audio", "test:omp-conditional"]) {
 		if (Object.hasOwn(scripts, name)) requireOffline("package.json#" + name, "npm run " + name, "offline defaults");
 	}
@@ -132,7 +139,13 @@ export function checkTestIntegrity(root) {
 			if (ts.isCallExpression(node) && /(?:^|\.)(?:writeFileSync|writeFile)$/.test(node.expression.getText(source))) {
 				const target = node.arguments[0];
 				if (target && /(?:^|[/\\"'])models\.json["'\x60]\s*\)*$/.test(target.getText(source))) {
-					error(node, "retired SDK fixture write models.json");
+					const block = node.parent.parent;
+					const guarded = file === "tests/lib/pi-profile.mjs" && ts.isBlock(block)
+						&& ts.isFunctionDeclaration(block.parent) && block.parent.name?.text === "writeProfile"
+						&& target.getText(source) === 'join(agentDir, "models.json")'
+						&& block.statements.some(stmt => stmt.end < node.getStart(source)
+							&& ts.isExpressionStatement(stmt) && stmt.expression.getText(source) === "isolatedDirectory(agentDir)");
+					if (!guarded) error(node, "write models.json only through the isolated Pi fixture");
 				}
 			}
 			if (ts.isStringLiteralLike(node) || ts.isTemplateHead(node) || ts.isTemplateTail(node) || ts.isTemplateMiddle(node)) {
@@ -145,7 +158,7 @@ export function checkTestIntegrity(root) {
 				}
 				const imported = (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node
 					|| ts.isCallExpression(parent) && parent.arguments[0] === node && ["import", "require"].includes(parent.expression.getText(source));
-				if (imported && !validModule(root, path, node.text)) error(node, "unresolved or retired import " + node.text);
+				if (imported && !validModule(root, path, node.text, ts.isCallExpression(parent) && parent.expression.getText(source) === "require")) error(node, "unresolved or retired import " + node.text);
 				const dispatch = ts.isCaseClause(parent) ? parent.parent.parent.expression : undefined;
 				if (retired.has(node.text) && (
 					ts.isPropertyAssignment(parent) && parent.name.text === "type" ||

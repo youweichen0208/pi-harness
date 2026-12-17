@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "wiki-jumps-"));
@@ -27,7 +27,7 @@ const example = Array.from({ length: 220 }, (_, i) => "line-" + i + (i === 199 ?
 writeFileSync(file("samples.md"), "# Samples\n\n~~~text\n" + example + "\n~~~\n\n" + paragraphs + "\n\nA second example.\n");
 let server, browser;
 try {
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, "data")) } });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(base, "data")) } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const main = await browser.newPage({ viewport: { width: 1440, height: 960 } });
 	const errors = [];
@@ -170,9 +170,19 @@ try {
 	await modal.getByRole("button", { name: "正文", exact: true }).click();
 	await hit("reference.md").waitFor();
 	await input.press("ControlOrMeta+Enter");
-	await modal.waitFor({ state: "detached" });
-	await page.waitForFunction(() => document.activeElement?.matches(".wiki-assistant textarea") && document.activeElement.value.includes("Second mention"));
-	assert.match(await page.locator(".wiki-assistant textarea").inputValue(), /reference\.md/);
+	if (process.argv.includes("--assistant")) {
+		await modal.waitFor({ state: "detached" });
+		await page.waitForFunction(() => document.activeElement?.matches(".wiki-assistant textarea") && document.activeElement.value.includes("Second mention"));
+		assert.match(await page.locator(".wiki-assistant textarea").inputValue(), /reference\.md/);
+	} else {
+		assert(await modal.isVisible());
+		await page.keyboard.press("Escape");
+		await modal.waitFor({ state: "detached" });
+		const toggle = page.locator(".wiki-ask-toggle");
+		assert(await toggle.isDisabled());
+		assert.match(await toggle.getAttribute("title"), /预览版/);
+		assert.equal(chats.length, 0);
+	}
 	assert.deepEqual(errors, []);
 	console.log("PASS Wiki ambiguity resolution and restricted previews");
 } finally {

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * 编辑器插件（vscode-editor，含 Remote-SSH）协议冒烟测试（零 token、自包含）。
  *
@@ -16,8 +17,7 @@
  * 运行：先 npm run build:server，再 node tests/ssh-plugin-test.mjs
  */
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { cachedOmp, removeOmpFixture } from "./lib/remove-omp-fixture.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,7 +62,7 @@ function connect(clientId = "ssh-test") {
 	return new Promise((resolve, reject) => {
 		const sock = new WebSocket(`ws://127.0.0.1:${harness.port}/ws`);
 		const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
-		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", clientId })));
+		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId })));
 		sock.on("message", (raw) => {
 			if (JSON.parse(raw.toString()).type === "ready") {
 				clearTimeout(timer);
@@ -430,7 +430,7 @@ try {
 		sshServer?.close();
 	} finally {
 		await harness?.stop();
-		await removeOmpFixture(dataDir, [env.PI_WEB_OMP_HOME], cachedOmp(env.PI_WEB_OMP_CACHE_DIR));
+		rmSync(dataDir, { recursive: true, force: true, maxRetries: 8 });
 	}
 }
 process.exit(process.exitCode ?? 0);

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Exercise the runtime shipped in an unpacked Electron application without a network install.
 import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
@@ -33,7 +34,7 @@ try {
 		sockets.add(ws);
 		const state = await new Promise((ok, fail) => {
 			const timer = setTimeout(() => fail(Error("Packaged " + entry + " session did not become ready")), 60000);
-			ws.once("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "packaged-" + entry, wikiCwd: entry === "wiki" ? dir : undefined })));
+			ws.once("open", () => ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "packaged-" + entry, wikiCwd: entry === "wiki" ? dir : undefined })));
 			ws.on("message", bytes => {
 				const m = JSON.parse(bytes);
 				if (m.state?.omp?.ready && m.state.model?.id === "fixture") { clearTimeout(timer); ok(m.state); }

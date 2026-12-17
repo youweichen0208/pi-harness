@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * 全局搜索（search_files / search_files_result）协议冒烟。
  * 零 token：自起编译后的 server（隔离端口 8962 + 临时 data-dir），
@@ -86,7 +87,7 @@ function connect() {
 			},
 		};
 		ws.onopen = () => {
-			api.send({ type: "hello", clientId: "gs-test" });
+			api.send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "gs-test" });
 			resolve(api);
 		};
 		ws.onmessage = (ev) => {

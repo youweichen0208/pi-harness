@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Two servers with separate data dirs share one workspace file (desktop + CLI):
 // an older per-app catalog is merged once, and a change in one shows up in the other.
 import assert from "node:assert/strict";
@@ -28,7 +29,7 @@ async function freePort() {
 const servers = [];
 async function start(dataDir, workspacesFile) {
 	const port = await freePort();
-	const env = { ...testEnv(), PORT: String(port), PI_WEB_CWD: project, PI_WEB_DATA_DIR: join(base, dataDir), PI_WEB_OMP_HOME: join(base, "agent"), PI_WEB_TOKEN: "" };
+	const env = { ...testEnv(), PORT: String(port), PI_WEB_CWD: project, PI_WEB_DATA_DIR: join(base, dataDir), PI_CODING_AGENT_DIR: join(base, "agent"), PI_WEB_TOKEN: "" };
 	delete env.PI_WEB_WORKSPACES_FILE;
 	if (workspacesFile) env.PI_WEB_WORKSPACES_FILE = workspacesFile;
 	const server = spawn(process.execPath, ["dist/server/index.js"], { env, stdio: ["ignore", "pipe", "pipe"] });
@@ -54,7 +55,7 @@ async function client({ port, logs }, id) {
 		for (let i = 0; i < 300; i++) { const message = messages.findLast(test); if (message) return message; await sleep(20); }
 		throw new Error(`Message timeout: ${messages.slice(-5).map((m) => m.type)}\n${logs.slice(-2000)}`);
 	};
-	send({ type: "hello", clientId: id }); await wait((m) => m.type === "snapshot");
+	send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: id }); await wait((m) => m.type === "snapshot");
 	send({ type: "list_project_workspaces" });
 	return { send, wait };
 }

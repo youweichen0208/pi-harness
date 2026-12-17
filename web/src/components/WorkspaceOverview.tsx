@@ -136,7 +136,7 @@ export function TaskOverview({ state, roster, active, send, checked, changed, on
 		}} />
 		<OverviewGroup name="artifacts" label={t("overviewArtifacts")} entries={artifacts} initialOpen render={item => {
 			const Icon = /^(?:walkthrough|guide|readme)\b/i.test(item.title) ? LuBookOpenText : LuFileText;
-			return <button type="button" key={item.kind + ":" + item.path} className="overview-row" disabled={item.kind !== "plan" && (!active || (item.kind === "local" && !!state?.omp?.tui))}
+			return <button type="button" key={item.kind + ":" + item.path} className="overview-row" disabled={item.kind !== "plan" && (!active || (item.kind === "local" && !!state?.runtime?.tui))}
 				title={item.kind === "plan" ? item.title : (item.kind === "local" ? "local://" : "") + item.path} onClick={() => openArtifact(item)}>
 				<Icon aria-hidden="true" /><ArtifactName title={item.kind === "local" && item.path === "PLAN.md" ? t("overviewPlan") : item.title} />
 			</button>;

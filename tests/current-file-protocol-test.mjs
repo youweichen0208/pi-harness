@@ -1,22 +1,20 @@
-// Locked OMP and local mock provider: frozen editor drafts, queue delivery and history reask.
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+// Locked Pi and local mock provider: frozen editor drafts, queue delivery and history reask.
 import assert from "node:assert/strict";
-import { portUp } from "./lib/port-utils.mjs";
+import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { writeProfile } from "./lib/pi-profile.mjs";
 import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { realpathSync } from "node:fs";
-import { spawn } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import WebSocket from "ws";
 import { testEnv } from "./lib/test-env.mjs";
 
-const PORT = 8988;
-const MOCK_PORT = PORT + 1;
 const base = mkdtempSync(join(tmpdir(), "pi-web-switch-session-"));
 const workdir = join(base, "work");
 const dataDir = join(base, "data");
-const agentDir = join(base, "home", ".omp", "agent");
+const agentDir = join(base, "home", ".pi", "agent");
 mkdirSync(workdir, { recursive: true });
 mkdirSync(dataDir, { recursive: true });
 mkdirSync(agentDir, { recursive: true });
@@ -31,10 +29,9 @@ mkdirSync(join(agentDir, "prompts"));
 writeFileSync(join(agentDir, "prompts", "draft-review-fixture.md"), "Review carefully: $@");
 const requests = [];
 writeFileSync(join(workdir, "note.txt"), "disk original");
-assert.equal(await portUp(PORT), false);
-assert.equal(await portUp(MOCK_PORT), false);
 const mock = createServer(async (req, res) => {
 	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end('{"data":[{"id":"switch-session-mock","object":"model"}]}'); return; }
+	req.setEncoding("utf8");
 	let body = "";
 	for await (const chunk of req) body += chunk;
 	let payload;
@@ -82,55 +79,19 @@ const mock = createServer(async (req, res) => {
 	res.write("data: [DONE]\n\n");
 	res.end();
 });
-await new Promise((resolve) => mock.listen(MOCK_PORT, "127.0.0.1", resolve));
-
-writeFileSync(
-	join(agentDir, "models.yml"),
-	JSON.stringify({
-		providers: {
-			main: {
-				api: "openai-completions",
-				baseUrl: `http://127.0.0.1:${MOCK_PORT}`,
-				apiKey: "switch-session-test",
-				models: [{
-					id: "switch-session-mock",
-					name: "Switch Session Mock",
-					input: ["text"],
-					contextWindow: 32000,
-					maxTokens: 4096,
-				}],
-			},
-		},
-	}),
-);
-
-const repoRoot = realpathSync(new URL("../", import.meta.url));
-const server = spawn(process.execPath, ["dist/server/index.js"], {
-	cwd: repoRoot,
-	env: {
-		...testEnv(),
-		PORT: String(PORT),
-		PI_WEB_DATA_DIR: dataDir,
-		PI_WEB_CWD: workdir,
-		PI_WEB_OMP_HOME: join(base, "home"),
-	},
-	stdio: "ignore",
-	windowsHide: true,
+const MOCK_PORT = await listenIsolated(mock);
+writeProfile(agentDir, {
+	providers: { main: {
+		api: "openai-completions",
+		baseUrl: "http://127.0.0.1:" + MOCK_PORT,
+		apiKey: "switch-session-test",
+		models: [{ id: "switch-session-mock", name: "Switch Session Mock", input: ["text"], reasoning: true, contextWindow: 32000, maxTokens: 4096 }],
+	} },
 });
-
-const waitForPort = async (port, timeout = 15000) => {
-	const started = Date.now();
-	while (Date.now() - started < timeout) {
-		try {
-			const response = await fetch(`http://127.0.0.1:${port}/health`);
-			if (response.ok) return;
-		} catch {
-			/* starting */
-		}
-		await sleep(100);
-	}
-	throw new Error(`server did not start on ${port}`);
-};
+const server = await startIsolatedHarness({ env: testEnv({
+	PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: workdir, PI_CODING_AGENT_DIR: agentDir, HOME: join(base, "home"), USERPROFILE: join(base, "home"),
+}) });
+const PORT = server.port;
 
 class Client {
 	constructor(ws) {
@@ -195,13 +156,12 @@ class Client {
 
 let client;
 try {
-	await waitForPort(PORT);
 	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
 	await new Promise((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
 	client = new Client(ws);
-	client.send({ type: "hello", clientId: "current-file-protocol" });
+	client.send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "current-file-protocol" });
 	await client.waitForType("ready");
-	await client.waitForState((s) => Boolean(s.conversationId));
+	await client.waitForState((s) => Boolean(s.conversationId && s.runtime?.ready));
 	client.send({ type: "set_model", modelId: "main/switch-session-mock" });
 	await client.waitForState((s) => s.model?.id === "switch-session-mock");
 	const sendDraft = (requestId, draft, queue = false) => client.send({ type: "prompt", requestId, queue, text: requestId, attachments: [{ path: "note.txt", editorSnapshot: { cwd: workdir, text: draft, dirty: true } }, { path: "guide.md", mode: "inline" }] });
@@ -251,36 +211,26 @@ try {
 	client.send({ type: "prompt", requestId: "queued-skill", queue: true, text: "/skill:queue-ops 检查状态" });
 	assert.equal((await client.waitForType("prompt_result", m => m.requestId === "queued-skill")).ok, true);
 	await client.waitForState(s => s.queue.followUp.some(text => text.includes("queue-ops") && text.includes("检查状态")));
-	assert(!client.state.queue.followUp.some(text => text.includes("Queue skill instructions")));
+	assert(client.state.queue.followUp.some(text => text.includes(queueSkillBody.trim())), "Pi expands a queued skill before admission");
 	const conversationId = client.state.conversationId;
-	client.send({ type: "recall_queue", conversationId: "wrong", requestId: "wrong-recall" });
-	await sleep(50);
+	client.send({ type: "clear_queue", conversationId: "wrong" });
+	await client.waitForType("notice", m => m.level === "error" && /changed/.test(m.text));
 	assert(client.state.queue.followUp.length > 0);
-	client.send({ type: "recall_queue", conversationId, requestId: "recall" });
-	const recalled = await client.waitForType("queue_recalled", m => m.requestId === "recall");
-	assert(recalled.text.includes("RECALLED_DRAFT"));
-	assert(recalled.text.includes("/skill:queue-ops") || recalled.text.includes(queueSkillBody.trim()), "restore the native skill invocation or its complete expansion");
-	assert(recalled.text.includes("检查状态"));
-	client.send({ type: "recall_queue", conversationId, requestId: "recall" });
-	assert.deepEqual(await client.waitForType("queue_recalled", m => m.requestId === "recall"), recalled);
+	client.send({ type: "clear_queue", conversationId });
+	await client.waitForState(s => s.queue.followUp.length === 0 && s.queue.steering.length === 0);
 	const reconnect = async () => {
 		const closed = new Promise(resolve => client.ws.once("close", resolve));
 		client.ws.close(); await closed;
 		const socket = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
 		await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
 		client = new Client(socket);
-		client.send({ type: "hello", clientId: "current-file-protocol" });
+		client.send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "current-file-protocol" });
 		await client.waitForType("ready");
 		client.send({ type: "get_state" });
 	};
 	await reconnect();
-	assert.deepEqual(await client.waitForType("queue_recalled", m => m.requestId === "recall"), recalled, "unacknowledged recall survives reconnect");
-	client.send({ type: "queue_recall_ack", conversationId, requestId: "recall" });
-	await client.waitForState(s => !s.isStreaming && s.queue.followUp.length === 0);
-	await reconnect();
-	await client.waitForState(s => s.conversationId === conversationId);
-	await sleep(200);
-	assert(!client.received.some(m => m.type === "queue_recalled"), "acknowledged recall is not replayed");
+	await client.waitForState(s => s.conversationId === conversationId && !s.isStreaming && s.queue.followUp.length === 0);
+	assert(!JSON.stringify(requests).includes("Queue skill instructions"));
 	assert(!JSON.stringify(requests).includes("RECALLED_DRAFT"));
 
 	writeFileSync(join(workdir, "guide.md"), markdown);
@@ -293,7 +243,7 @@ try {
 		assert.equal(requests.length, count + 1);
 		const content = requests.at(-1).messages.at(-1).content;
 		const text = typeof content === "string" ? content : content.filter(b => b.type === "text").map(b => b.text).join("\n");
-		assert(text.split("\n").some(line => line.startsWith("Review carefully: one two three")), "OMP expanded the template and preserved quoted arguments"); assert(text.includes(markdown), "OMP preserved the attachment bytes through template expansion");
+		assert(text.split("\n").some(line => line.startsWith("Review carefully: one two three")), "Pi expanded the template and preserved quoted arguments"); assert(text.includes(markdown), "Pi preserved the attachment bytes through template expansion");
 		await client.waitForMessage(m => m.role === "user" && JSON.stringify(m.content).includes("Review carefully"));
 		await client.waitForState(s => !s.isStreaming && !s.tree?.verifying);
 	}
@@ -317,11 +267,10 @@ try {
 			assert.equal(await page.locator(".msg-editor-img.file-chip").count(), 2);
 		} finally { await browser.close(); }
 	}
-	console.log("PASS OMP provider protocol: ordinary, steer, followUp receive frozen editor snapshots and source; history/reask preserved; disk unchanged");
+	console.log("PASS Pi provider protocol: ordinary, steer, followUp receive frozen editor snapshots and source; history/reask preserved; disk unchanged");
 } finally {
 	client?.ws.close();
-	server.kill("SIGTERM");
-	await new Promise((resolve) => server.once("exit", resolve));
+	await server.stop();
 	await new Promise((resolve) => mock.close(resolve));
 	rmSync(base, { recursive: true, force: true });
 }

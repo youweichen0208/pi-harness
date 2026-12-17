@@ -1,11 +1,11 @@
 import type { Express, Request } from "express";
-import type { OmpWorkbench } from "./omp/workbench.js";
+import type { PiWorkbench } from "./pi/workbench.js";
 import type { NodeWorkbench } from "./node-workbench.js";
 import type { RemoteNodeState } from "./protocol.js";
 import { associateRemoteNode, remoteAssociation } from "./remote-context.js";
 
 
-export function installRemoteRoutes(app: Express, service: { get(id: string): OmpWorkbench | undefined; quiesceInfo(): { quiesced: boolean } }, nodes: NodeWorkbench, allowed: (req: Request) => boolean) {
+export function installRemoteRoutes(app: Express, service: { get(id: string): PiWorkbench | undefined; quiesceInfo(): { quiesced: boolean } }, nodes: NodeWorkbench, allowed: (req: Request) => boolean) {
 	app.post("/api/remote-node", (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		if (!allowed(req) || !req.is("application/json")) { res.sendStatus(403); return; }

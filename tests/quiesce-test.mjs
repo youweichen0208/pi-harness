@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * Smoke test for the security hardening changes (issue #3):
  *   1. loopback-only binding + Origin/Host admission (cross-origin WS rejected)
@@ -113,7 +114,7 @@ function openWs(origin, path = "/ws") {
 			opened = true;
 			clearTimeout(timer);
 			// handshake + attach
-			ws.send(JSON.stringify({ type: "hello", clientId: "tester" }));
+			ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "tester" }));
 			// 首次创建 ClientSession 含 runtime 初始化，负载高时可能超 1s ——
 			// 给足握手+首帧 snapshot 时间（总上限仍由外层 4s timer 兒底）。
 			setTimeout(() => resolvePromise({ opened, closed, code: undefined, messages }), 2500);
@@ -145,7 +146,7 @@ async function sendPromptAndCheck(origin) {
 	const notices = [];
 	let ready = false;
 	await new Promise((resolvePromise) => {
-		ws.on("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "tester" })));
+		ws.on("open", () => ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "tester" })));
 		ws.on("message", (d) => {
 			const m = JSON.parse(d.toString());
 			if (m.type === "ready") {
@@ -210,7 +211,7 @@ async function main() {
 			});
 			const msgs = [];
 			w.on("open", () => {
-				w.send(JSON.stringify({ type: "hello", clientId: "tester" }));
+				w.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "tester" }));
 			});
 			w.on("message", (d) => {
 				const m = JSON.parse(d.toString());
@@ -259,7 +260,7 @@ async function main() {
 				let closed = false;
 				let code = undefined;
 				w.on("open", () => {
-					w.send(JSON.stringify({ type: "hello", clientId: "brand-new-client" }));
+					w.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "brand-new-client" }));
 				});
 				w.on("close", (c) => {
 					closed = true;

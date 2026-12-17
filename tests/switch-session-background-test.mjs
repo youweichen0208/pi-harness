@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { textOf } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { textOf } from "./lib/pi-workbench.mjs";
 
 await offlineCase("background-switch", async c => {
 	const gate = Promise.withResolvers();
@@ -16,7 +16,7 @@ await offlineCase("background-switch", async c => {
 		const request = await wire.submit(requests[0]);
 		await wire.wait(() => wire.state.isStreaming && c.requests.length === 1, "in-flight conversation");
 		wire.send({ type: "new_chat" });
-		await wire.wait(() => wire.id !== first && wire.state.omp?.ready, "second conversation");
+		await wire.wait(() => wire.id !== first && wire.state.runtime?.ready, "second conversation");
 		const second = wire.id;
 		assert(!wire.state.isStreaming);
 		const offset = wire.events.length;

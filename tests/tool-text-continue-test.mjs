@@ -3,9 +3,9 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { call, nonce } from "./lib/omp-case-utils.mjs";
-import { resultFor, toolCalls } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { call, nonce } from "./lib/pi-case-utils.mjs";
+import { resultFor, toolCalls } from "./lib/pi-workbench.mjs";
 
 await offlineCase("tool-text", async c => {
 	const code = nonce(), path = "action.txt";
@@ -28,24 +28,17 @@ await offlineCase("tool-text", async c => {
 	c.evidence.push("text never executed, next explicit turn performed one real write");
 });
 
-// Exercise the locked model's own repeated-tool guard in both configurations.
-// Only the fixture repeats a read. The workbench must never add another turn.
-for (const enabled of [true, false]) await offlineCase("native-tool-loop-" + enabled, async c => {
+// Repeated structured reads must not be converted to an extra user turn.
+await offlineCase("repeated-reads", async c => {
 	const marker = nonce();
 	await writeFile(join(c.cwd, "fact.txt"), marker);
-	c.reply = (body, n) => {
-		const redirects = JSON.stringify(body.messages).split("tool_call_loop_detected").length - 1;
-		assert.equal(redirects, enabled && n === 4 ? 1 : 0, "Unexpected native redirect count at step " + n);
-		if (n <= 3) return call("read", { path: "fact.txt" });
-		return marker;
-	};
-	const wire = await c.start({ settings: { model: { toolCallLoopGuard: { enabled, threshold: 3 } } } });
+	c.reply = (_, n) => n <= 3 ? call("read", { path: "fact.txt" }) : marker;
+	const wire = await c.start();
 	assert.equal(await wire.turn("Read fact.txt and return the value."), marker);
 	assert.equal(c.requests.length, 4);
 	assert.equal(toolCalls(wire.messages).length, 3);
 	assert.equal(wire.messages.filter(m => m.role === "user").length, 1);
 	const entries = (await readFile(wire.state.sessionFile, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-	assert.equal(entries.filter(e => e.customType === "tool-call-loop-redirect").length, enabled ? 1 : 0);
-	assert(!wire.sent.some(m => m.type === "abort" || m.type === "omp_activity"));
-	c.evidence.push(enabled ? "native loop guard redirected a repeated read" : "OMP disabled the guard without a host substitute");
+	assert.equal(entries.filter(e => e.type === "message" && e.message.role === "toolResult").length, 3);
+	assert(!wire.sent.some(m => m.type === "abort"));
 });

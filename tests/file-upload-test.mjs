@@ -1,9 +1,9 @@
-// Upload through the public socket. OMP stores attachment tags in the user entry.
+// Upload through the public socket. Pi stores attachment tags in the user entry.
 import assert from "node:assert/strict";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { textOf } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { textOf } from "./lib/pi-workbench.mjs";
 
 await offlineCase("file-upload", async c => {
 	c.reply = () => "upload received";

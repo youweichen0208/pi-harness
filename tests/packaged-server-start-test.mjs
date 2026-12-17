@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Exercise the shipped server with the shipped Electron runtime, without using
 // the checkout's node_modules. No model calls or user configuration are needed.
 import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
@@ -183,7 +184,7 @@ try {
 		await new Promise((resolve, reject) => {
 			const timer = setTimeout(() => reject(new Error("Packaged session startup timed out")), 15000);
 			ws.on("error", error => { clearTimeout(timer); reject(error); });
-			ws.on("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "packaged-local-extensions" })));
+			ws.on("open", () => ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "packaged-local-extensions" })));
 			ws.on("message", data => { if (JSON.parse(data).type === "snapshot") { clearTimeout(timer); resolve(); } });
 		});
 	} finally { ws.terminate(); }

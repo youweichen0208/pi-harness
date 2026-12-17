@@ -1,14 +1,14 @@
 // Issue #139. A rejected provider request must leave the conversation editable.
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { textOf } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { textOf } from "./lib/pi-workbench.mjs";
 
 await offlineCase("request-413", async c => {
 	c.reply = (_, n) => n === 1 ? { httpError: 413, type: "request_too_large", message: "413 fixture request too large" } : "reply-" + n;
 	const wire = await c.start();
 	const conversationId = wire.id;
 	await wire.submit("rejected-413");
-	await wire.wait(() => !wire.state.isStreaming && wire.state.errorMessage?.includes("413") && wire.activity.events.some(e => e.name === "session_settled"), "provider rejection");
+	await wire.wait(() => !wire.state.isStreaming && wire.state.errorMessage?.includes("413") && wire.activity.events.some(e => e.name === "agent_settled"), "provider rejection");
 	assert.match(wire.state.errorMessage, /413|fixture request too large/);
 	assert(!wire.activity.pending);
 	assert.equal(c.requests.length, 1, "payload rejections must not replay");

@@ -1,3 +1,4 @@
+import { preview as available } from "../preview";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ActivitySection, ActivityTarget } from "../activity-links";
 import { stepStatus } from "../activity-labels";
@@ -66,7 +67,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 	}, []);
 	const groups = { expanded, setOpen, full, setFull };
 	const [destination, setDestination] = useState<Pick<ActivityTarget, "section" | "agentId" | "jobId">>();
-	const a = state.omp?.activity;
+	const a = state.activity;
 	const [todoText, setTodoText] = useState(""), [todoPhase, setTodoPhase] = useState("");
 	const [addingTodo, setAddingTodo] = useState(false);
 	const todoFormId = useId();
@@ -109,7 +110,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 		}
 	}, [destination]);
 	useEffect(() => {
-		if (active && connected && target && !target.revealOnly) send({ type: "omp_activity", action: "refresh", conversationId: id });
+		if ((available.tasks || available.agents) && active && connected && target && !target.revealOnly) send({ type: "omp_activity", action: "refresh", conversationId: id });
 	}, [active, connected, id, send, target]);
 	const dismiss = useCallback(() => {
 		close();
@@ -146,8 +147,13 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [target, active, id, !!a, jump, setOpen]);
+	if (!available.tasks && !available.agents) return <section className="activity-panel" aria-label={t("workspaceTasks")}>
+		<header>{title ?? t("workspaceTasks")}</header>
+		<p className="panel-empty">{t("workspaceTasks")} · {t("previewDisabled")}</p>
+		<p className="panel-empty">{t("activityAgents")} · {t("previewDisabled")}</p>
+	</section>;
 	if (!a) return <EmptyTaskPanel title={title} />;
-	const status = !connected ? "toolLiveDisconnected" : state.omp?.bashRunning ? "ompBashBusy" : a.compacting ? "ompCompacting"
+	const status = !connected ? "toolLiveDisconnected" : state.runtime?.bashRunning ? "ompBashBusy" : a.compacting ? "ompCompacting"
 		: a.retrying ? "ompRetrying" : a.advisorWaiting?.length ? "ompAdvisorWaiting" : a.warming ? "ompWarming"
 		: a.pending ? "ompPending" : state.isStreaming ? "ompRunning" : "ompSettled";
 	function showResult(messageId: string) {
@@ -166,9 +172,9 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 	// The socket can be connected before OMP can accept edits. Keep the draft
 	// editable during startup, but don't clear it by submitting too early.
 	const todoBlocker = !connected ? t("toolLiveDisconnected")
-		: state.omp?.tui ? t("ompReturnWeb")
-		: state.omp?.interactive ? t("slashLimit_normal")
-		: !state.omp?.ready ? t(state.omp?.needsModel ? "ompSetupTitle" : "loadingSession") : undefined;
+		: state.runtime?.tui ? t("ompReturnWeb")
+		: state.plan ? t("slashLimit_normal")
+		: !state.runtime?.ready ? t(state.runtime?.needsModel ? "ompSetupTitle" : "loadingSession") : undefined;
 	const saveTodos = (next: TodoItem[]) => !todoBlocker && send({ type: "omp_set_todos", conversationId: id, phases: toPhases(next) });
 	// OMP uses "Tasks" for an ungrouped list. Preserve it in writes and in
 	// mixed lists, but don't repeat the section heading for a single default phase.

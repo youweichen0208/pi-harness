@@ -1,10 +1,10 @@
-// Old clients, restored uploads and fresh attachments when editing an OMP entry.
+// Old clients, restored uploads and fresh attachments when editing an Pi entry.
 import assert from "node:assert/strict";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { nonce } from "./lib/omp-case-utils.mjs";
-import { textOf } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { nonce } from "./lib/pi-case-utils.mjs";
+import { textOf } from "./lib/pi-workbench.mjs";
 
 await offlineCase("edit-attachments", async c => {
 	const original = nonce(), fresh = nonce(), local = nonce();
@@ -15,7 +15,7 @@ await offlineCase("edit-attachments", async c => {
 	c.reply = (_, n) => "answer-" + n;
 	const wire = await c.start({ vision: true });
 	assert.equal(await wire.turn("Original question", { attachments: [upload("original.txt", original)] }), "answer-1");
-	// session_settled can precede the history refresh that binds native references.
+	// agent_settled can precede the history refresh that binds native references.
 	const parent = await wire.wait(() => wire.messages.find(m => m.role === "user" && m.entryId), "persisted original entry");
 	assert.equal(parent.userAttachments?.length, 1);
 	assert.deepEqual(parent.userAttachments[0].nativeRef, { entryId: parent.entryId, index: 0 });
@@ -30,7 +30,7 @@ await offlineCase("edit-attachments", async c => {
 		{ text: "", attachments: files },
 	]) {
 		const notice = await wire.request({ ...edit, ...extra }, e => e.type === "notice" && e.level === "error");
-		assert.match(notice.text, /Original OMP entry unavailable/);
+		assert.match(notice.text, /Original Pi entry unavailable/);
 		assert.equal(c.requests.length, 1);
 		assert.equal((await readdir(join(c.data, "uploads", c.clientId))).length, 1);
 		assert.equal(textOf(wire.messages.at(-1)), "answer-1");

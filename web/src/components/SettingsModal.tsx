@@ -20,7 +20,7 @@ export function SettingsModal({ chat, send, onClose, onModels, initialTab }: {
 		document.addEventListener("keydown", key); return () => document.removeEventListener("keydown", key);
 	}, [ref, onClose]);
 	useEffect(() => { send({ type: "get_settings" }); }, [send]);
-	const state = chat.state, runtime = state?.omp;
+	const state = chat.state, runtime = state?.runtime;
 	const tabs = { runtime: "Oh My Pi", prompt: t("settingsSystemPrompt"), appearance: t("settingsAppearance") };
 	return <div className="modal-backdrop" onClick={onClose}><div ref={ref} role="dialog" aria-modal="true" aria-label={t("settingsTitle")} tabIndex={-1} className="modal settings-modal" onClick={e => e.stopPropagation()}>
 		<div className="modal-head"><button className="icon-btn" aria-label={t("close")} onClick={onClose}><FiX /></button></div>
@@ -34,7 +34,6 @@ export function SettingsModal({ chat, send, onClose, onModels, initialTab }: {
 				<FiChevronRight aria-hidden="true" />
 			</button>
 			<dl><dt>{t("ompProfile")}</dt><dd><code>{runtime.profile}</code></dd>
-			{runtime.executable && <><dt>{t("ompExecutable")}</dt><dd><code>{runtime.executable}</code></dd></>}
 			{runtime.startupMs !== undefined && <><dt>{t("ompStartup")}</dt><dd>{runtime.startupMs} ms</dd></>}
 			<dt>{t("modelIdentifier")}</dt><dd>{state?.model ? state.model.provider + "/" + state.model.id : t("modelNoSelection")}</dd></dl>
 			{state?.errorMessage && <p role="status">{state.errorMessage}</p>}

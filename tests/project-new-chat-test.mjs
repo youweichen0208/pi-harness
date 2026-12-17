@@ -1,4 +1,5 @@
-import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+import { seedHistory } from "./lib/pi-history-fixture.mjs";
 /** Switching projects must also change the owner of every new-chat entry point. */
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmdirSync, rmSync } from "node:fs";
@@ -26,7 +27,7 @@ try {
 	socket.on("message", raw => messages.push(JSON.parse(raw)));
 	await new Promise((resolve, reject) => { socket.once("open", resolve); socket.once("error", reject); });
 	const send = message => socket.send(JSON.stringify(message));
-	send({ type: "hello", clientId: "project-setup" });
+	send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "project-setup" });
 	await wait(() => messages.some(m => m.type === "ready"), "setup ready");
 	send({ type: "project_workspace_action", revision: 0, requestId: "create", action: { kind: "create", name: "Work" } });
 	await wait(() => messages.some(m => m.requestId === "create"), "workspace created");

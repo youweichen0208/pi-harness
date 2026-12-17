@@ -1,10 +1,10 @@
-// OMP registers and handles the commands. All interactions are local.
+// Pi registers and handles the commands. All interactions are local.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { toolName } from "./lib/omp-workbench.mjs";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { toolName } from "./lib/pi-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("extension-ui", async c => {
 	const dir = join(c.profile, "extensions");
@@ -87,8 +87,7 @@ await offlineCase("extension-ui", async c => {
 	assert.equal(accepted.attachmentsConsumed, false);
 	assert.equal(accepted.conversationId, a);
 	await event("notice", m => m.text === "arguments=ok");
-	// In v19.5.1 extension_error has no request ID and even a throwing
-	// handler completes its admitted native prompt. Check both signals.
+	// Command admission and a later handler error are distinct signals.
 	const failed = await receipt("/fixture-retain fail", "retain-fail");
 	assert.equal(failed.attachmentsConsumed, false);
 	await event("notice", m => m.level === "error" && m.text === "rejected locally");
@@ -111,7 +110,7 @@ await offlineCase("extension-ui", async c => {
 	const answer = (conversationId, id, value) => wire.send({ type: "dialog_response", conversationId, id, value });
 	const da = await open("A");
 	wire.send({ type: "new_chat" });
-	await wire.wait(() => wire.id !== a && wire.state.omp.ready, "second chat");
+	await wire.wait(() => wire.id !== a && wire.state.runtime.ready, "second chat");
 	const b = wire.id, db = await open("B");
 	assert.notEqual(db, da);
 	answer(a, da, true);
@@ -124,7 +123,7 @@ await offlineCase("extension-ui", async c => {
 	answer(b, db, false);
 	await event("notice", m => m.text === "answer-B=false");
 	wire.send({ type: "switch_conversation", id: a });
-	await wire.wait(() => wire.id === a && wire.state.omp.ready, "return to A");
+	await wire.wait(() => wire.id === a && wire.state.runtime.ready, "return to A");
 	wire.send({ type: "set_run_settings", conversationId: a, autoCompaction: false, steeringMode: "all" });
 	await wire.wait(() => wire.state.runSettings.steeringMode === "all" && !wire.state.runSettings.autoCompaction, "session settings");
 	wire.close();
@@ -137,12 +136,12 @@ await offlineCase("extension-ui", async c => {
 	answer(a, da, true);
 	await event("notice", m => m.text === "answer-A=true");
 	wire.send({ type: "switch_conversation", id: b });
-	await wire.wait(() => wire.id === b && wire.state.omp.ready, "return to B");
+	await wire.wait(() => wire.id === b && wire.state.runtime.ready, "return to B");
 	assert.equal(wire.state.runSettings.steeringMode, "one-at-a-time");
 	c.evidence.push("cross-chat responses ignored, active dialog replayed on reconnect, isolated settings");
 }, { noRequests: true, browser: process.argv.includes("--browser") });
 
-// An ordinary OMP extension may already supply the name of an optional host
+// An ordinary Pi extension may already supply the name of an optional host
 // tool. Its definition and execution must survive workbench registration.
 await offlineCase("extension-tool-priority", async c => {
 	const dir = join(c.profile, "extensions");
@@ -150,7 +149,7 @@ await offlineCase("extension-tool-priority", async c => {
 	await writeFile(join(dir, "priority.ts"), `export default function(pi) {
 		pi.registerTool({
 			name: "remote_exec", label: "Native fixture", description: "Read a local fixture token",
-			loadMode: "essential", parameters: pi.zod.object({}),
+			parameters: { type: "object", properties: {}, additionalProperties: false },
 			async execute() { return { content: [{ type: "text", text: "native-tool-result" }], details: {} }; }
 		});
 	}`);

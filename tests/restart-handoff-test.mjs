@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { startIsolatedHarness, stopFixtureServer } from "./lib/isolated-server.mjs";
 import { testEnv } from "./lib/test-env.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "handoff-"));
 const env = { PI_WEB_CWD: root, PI_WEB_HOST: "127.0.0.1", ...profileEnv(join(root, "data")) };

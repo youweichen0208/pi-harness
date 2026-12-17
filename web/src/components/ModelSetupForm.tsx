@@ -118,7 +118,7 @@ export function ModelSetupForm({ state, send, close, notices, models, children, 
 	const endpoint = modelEndpoint(fields.baseUrl, api);
 	// The file-backed catalog can arrive before the native session is ready.
 	// First-launch setup must remain available when no model is configured.
-	const starting = !state.omp?.ready && !state.omp?.needsModel && !state.errorMessage;
+	const starting = !state.runtime?.ready && !state.runtime?.needsModel && !state.errorMessage;
 	const busy = !!pending || state.isStreaming || starting;
 	const saved = feedback?.saved;
 	const available = saved && saved.provider + "/" + selected;

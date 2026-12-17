@@ -22,7 +22,7 @@
 import assert from "node:assert/strict";
 import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { seedHistory } from "./lib/pi-history-fixture.mjs";
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -79,7 +79,7 @@ class Client {
 			await sleep(50);
 		}
 		throw new Error("Timed out waiting for " + predicate + " with " + this.state?.sessionFile + " " +
-			JSON.stringify([this.state?.errorMessage, this.state?.omp?.needsModel, this.received.filter(m => m.type === "notice").slice(-2)]));
+			JSON.stringify([this.state?.errorMessage, this.state?.runtime?.needsModel, this.received.filter(m => m.type === "notice").slice(-2)]));
 	}
 	/** Everything still queued in the inbox (drains nothing). */
 	peek() { return [...this.received]; }
@@ -111,7 +111,7 @@ const connect = async (clientId) => {
 	// The browser requests a FULL snapshot after ready (a same-client-id socket
 	// would otherwise only receive snapshot_delta frames).
 	client.send({ type: "get_state" });
-	await client.waitForState((state) => Boolean(state.conversationId && state.omp?.ready));
+	await client.waitForState((state) => Boolean(state.conversationId && state.runtime?.ready));
 	return client;
 };
 

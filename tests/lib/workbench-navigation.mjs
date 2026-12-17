@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { ProjectWorkspaceStore } from "../../dist/server/project-workspaces.js";
-import { profileEnv } from "./omp-profile.mjs";
+import { profileEnv } from "./pi-profile.mjs";
 
 // Start with the same persisted catalog the desktop and browser share.
 export function seedWorkspaceCatalog(data, paths) {

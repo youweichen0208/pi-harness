@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FiCpu, FiX } from "react-icons/fi";
 import { isTopDialog, useDialogFocus } from "../use-dialog-focus";
 import { randomUuid } from "../uuid";
+import { preview } from "../preview";
 import { useT } from "../i18n";
 import type { ClientMessage, ModelAccount, ModelInfo, ServerMessage, UiState } from "../types";
 import type { Notice } from "../notices";
@@ -21,7 +22,7 @@ export function OmpSetupModal({ state, accounts, initialProvider, initialProfile
 	const { conversationId } = state;
 	const expandedProvider = inspection?.conversationId === conversationId ? inspection.provider : undefined;
 	const result = inspection?.result;
-	const runtime = state.omp!;
+	const runtime = state.runtime!;
 	const loggedInAccounts = (accounts ?? []).filter(a => a.loggedIn);
 
 	useEffect(() => {
@@ -54,11 +55,11 @@ export function OmpSetupModal({ state, accounts, initialProvider, initialProfile
 		<section className="modal setup-modal" role="dialog" aria-modal="true" aria-labelledby="omp-setup-title" tabIndex={-1} ref={ref}>
 			<div className="modal-head">
 				<FiCpu aria-hidden="true" /><h2 id="omp-setup-title">{t("modelSetup")}</h2>
-				<span className="model-sharing">{t("modelSharing")}</span>
+				<span className="model-sharing">{t(preview.wiki ? "modelSharing" : "previewModelSharing")}</span>
 				<button type="button" className="icon-btn" aria-label={t("close")} onClick={close}><FiX /></button>
 			</div>
 			<ModelSetupForm state={state} models={models} notices={notices} send={send} close={close} initialProfile={initialProfile}>
-				{state.wiki && runtime.wikiUsesChatModel && state.model && <p>{t("wikiUsingChatModel", { model: state.model.name })}</p>}
+				{state.wiki && state.model && <p>{t("wikiUsingChatModel", { model: state.model.name })}</p>}
 				{!state.wiki && loggedInAccounts.length > 0 && <section className="omp-accounts-section">
 					<h3>{t("ompConnectedAccounts")}</h3>
 					<ul className="omp-accounts-list">{loggedInAccounts.map(account => <li key={account.provider}>
@@ -77,7 +78,7 @@ export function OmpSetupModal({ state, accounts, initialProvider, initialProfile
 				</section>}
 				{state.errorMessage && <p role="status">{state.wiki && runtime.needsModel ? t("wikiModelRequired") : state.errorMessage}</p>}
 				<details className="model-runtime">
-					<summary>{t("ompProfile")} · OMP {runtime.version}</summary>
+					<summary>{t("ompProfile")} · Pi {runtime.version}</summary>
 					<code>{runtime.profile}</code>
 				</details>
 			</ModelSetupForm>

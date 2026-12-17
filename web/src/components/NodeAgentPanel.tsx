@@ -1,3 +1,4 @@
+import { preview as available } from "../preview";
 import { ThinkingLabel } from "./ThinkingLabel";
 import { FiArrowUp, FiTerminal } from "react-icons/fi";
 import { AssistantModelPicker } from "./AssistantModelPicker";
@@ -14,7 +15,14 @@ import type { NodeAgentState, ServerMessage, UiMessage } from "../types";
 const RemoteMarkdown = memo(function RemoteMarkdown({ text }: { text: string }) { return <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => /^https?:\/\//.test(href ?? "") ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <span>{children}</span>, img: ({ alt }) => <span>{alt}</span>, th: ({ children }) => <th>{children}</th>, td: ({ children }) => <td>{children}</td> }}>{text}</ReactMarkdown>; });
 
 type Request = (action: string, nodeId?: string, payload?: Record<string, unknown>, terminalId?: string, conversationId?: string) => string | null;
-export function NodeAgentPanel({ nodeId, defaultDir, connected, agent, request, draft, setDraft, consumedEditors, onViewTerminal, thinkingWrap, manageModels }: { manageModels?: () => void; onViewTerminal: (terminalId: string, commandId: string) => void; draft: string; setDraft: Dispatch<SetStateAction<string>>; consumedEditors: Record<string, string>; nodeId: string; defaultDir: string; connected: boolean; agent?: NodeAgentState; request: Request; thinkingWrap?: boolean }) {
+export function NodeAgentPanel(props: Parameters<typeof LiveNodeAgentPanel>[0]) {
+	const t = useT();
+	return available.ssh ? <LiveNodeAgentPanel {...props} /> : <section className="node-agent-panel">
+		<header>{t("nodeAgentTitle")}</header>
+		<p className="panel-empty">{t("previewDisabled")}</p>
+	</section>;
+}
+function LiveNodeAgentPanel({ nodeId, defaultDir, connected, agent, request, draft, setDraft, consumedEditors, onViewTerminal, thinkingWrap, manageModels }: { manageModels?: () => void; onViewTerminal: (terminalId: string, commandId: string) => void; draft: string; setDraft: Dispatch<SetStateAction<string>>; consumedEditors: Record<string, string>; nodeId: string; defaultDir: string; connected: boolean; agent?: NodeAgentState; request: Request; thinkingWrap?: boolean }) {
 	const t = useT();
 	const refreshUsage = useCallback(() => { if (connected && agent?.phase === "ready") request("agent_status", nodeId, undefined, undefined, agent.id); }, [request, nodeId, connected, agent?.id, agent?.phase]);
 	const [cwd, setCwd] = useState(defaultDir);

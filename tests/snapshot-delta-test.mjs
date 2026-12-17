@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { read } from "./lib/omp-case-utils.mjs";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { read } from "./lib/pi-case-utils.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("snapshot-delta", async c => {
 	await writeFile(join(c.cwd, "sample.txt"), "delta content");

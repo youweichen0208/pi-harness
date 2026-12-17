@@ -13,7 +13,7 @@ const PORT = 8970;
 const root = mkdtempSync(join(tmpdir(), 'pi-headers-'));
 const cwd = join(root, 'ws'); mkdirSync(cwd);
 const server = spawn(process.execPath, [join(REPO, 'dist', 'server', 'index.js')], {
-	env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent'), PI_WEB_TOKEN: 'secret' },
+	env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent'), PI_WEB_TOKEN: 'secret' },
 	stdio: 'ignore', windowsHide: true,
 });
 try {

@@ -214,3 +214,42 @@ test("checks retired operations in switch dispatch and interpolated HTTP paths",
 	assert.match(result, /retired HTTP endpoint .*extensions/);
 	assert.doesNotMatch(result, /trace_get/);
 });
+
+test("resolves public Pi imports with ESM exports, retaining the CJS and private path boundaries", t => {
+	const sdk = {};
+	for (const pkg of ["@earendil-works/pi-coding-agent", "@earendil-works/pi-ai", "@mariozechner/pi-ai"]) {
+		sdk["node_modules/" + pkg + "/package.json"] = JSON.stringify({ type: "module", exports: {
+			".": { import: "./index.mjs" }, "./dist/index.js": "./dist/index.js",
+		} });
+		sdk["node_modules/" + pkg + "/index.mjs"] = "export {}";
+		sdk["node_modules/" + pkg + "/dist/index.js"] = "export {}";
+	}
+	assert.equal(fixture(t, {
+		...sdk,
+		"tests/example-test.mjs": 'import "@earendil-works/pi-ai"; await import("@earendil-works/pi-coding-agent");',
+	}), "");
+	const rejected = fixture(t, {
+		...sdk,
+		"tests/example-test.mjs": [
+			'import "@mariozechner/pi-ai";',
+			'import "@earendil-works/pi-ai/dist/index.js";',
+			'await import("../node_modules/@earendil-works/pi-ai/index.mjs");',
+			'require("@earendil-works/pi-coding-agent");',
+			'import "@earendil-works/pi-missing";',
+		].join("\n"),
+	});
+	assert.equal(rejected.match(/unresolved or retired import/g)?.length, 5, rejected);
+});
+
+test("only the isolated profile writer can update Pi models.json", t => {
+	const writer = 'writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));';
+	const guarded = "function writeProfile(agentDir, models) { isolatedDirectory(agentDir); " + writer + " }";
+	assert.equal(fixture(t, { "tests/lib/pi-profile.mjs": guarded }), "");
+	assert.match(fixture(t, { "tests/lib/pi-profile.mjs": writer }), /models\.json/);
+	for (const path of ["tests/lib/other.mjs", "tests/example-test.mjs"]) {
+		assert.match(fixture(t, { [path]: writer }), /models\.json/);
+	}
+	assert.match(fixture(t, {
+		"tests/lib/pi-profile.mjs": 'writeFileSync(join(homedir(), ".pi", "agent", "models.json"), "{}");',
+	}), /models\.json/);
+});

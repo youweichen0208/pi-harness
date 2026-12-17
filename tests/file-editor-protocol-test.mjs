@@ -1,9 +1,9 @@
-// Versioned files and forbidden editor context over a bound OMP socket.
+// Versioned files and forbidden editor context over a bound Pi socket.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("file-editor-protocol", async c => {
 	const note = join(c.cwd, "note.txt");

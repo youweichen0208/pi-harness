@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Exercise a consumer installation from the actual npm tarball in an empty prefix.
 import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
@@ -34,7 +35,7 @@ try {
 	ws = new WebSocket("ws://127.0.0.1:" + harness.port + "/ws");
 	const native = await new Promise((resolve, reject) => {
 		const deadline = setTimeout(() => reject(Error("Installed CLI failed its first OMP startup")), 600000);
-		ws.once("open", () => ws.send(JSON.stringify({ type: "hello", clientId: "consumer" })));
+		ws.once("open", () => ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "consumer" })));
 		ws.once("error", error => { clearTimeout(deadline); reject(error); });
 		ws.once("close", () => { clearTimeout(deadline); reject(Error("Installed CLI closed the connection")); });
 		ws.on("message", raw => {

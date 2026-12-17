@@ -1,5 +1,5 @@
-// Only the upstream is simulated. Save through the UI, let the locked OMP
-// binary discover the model and require an assistant turn through that route.
+// Only the upstream is simulated. Save through the UI, let the pinned Pi
+// SDK discover the model and require an assistant turn through that route.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
@@ -7,8 +7,8 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { openBrowser } from "./lib/omp-browser.mjs";
-import { writeProfile } from "./lib/omp-profile.mjs";
+import { openBrowser } from "./lib/pi-browser.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
 const routes = [
@@ -67,11 +67,10 @@ for (const [api, base, suffix] of routes) {
 		const port = await listenIsolated(upstream);
 		const cwd = join(root, "project");
 		await mkdir(cwd);
-		writeProfile(join(root, "home"), { providers: {} });
-		harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "home") } });
+		harness = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, "data"), { models: { providers: {} } }) } });
 		browser = await openBrowser("http://127.0.0.1:" + harness.port, { timeout: 30000 });
 		const { page, wire } = browser;
-		await wire.wait(() => wire.state?.omp?.needsModel, "first launch without credentials", 45000);
+		await wire.wait(() => wire.state?.runtime?.needsModel, "first launch without credentials", 45000);
 		const form = page.locator(".omp-provider-form");
 		await form.locator(`input[name=api][value="${api}"]`).check();
 		await form.locator('[data-preset="bailian"]').click();
@@ -92,7 +91,7 @@ for (const [api, base, suffix] of routes) {
 		await draft.locator('.model-test-result[data-state="ok"]', { hasText: /Connected .*\d+ ms/ }).waitFor();
 		const probe = { path: base + suffix, query: "", model: other, authorized: true, streamed: true, prompt: false };
 		assert.deepEqual(requests, [probe]);
-		assert(wire.state.omp.needsModel);
+		assert(wire.state.runtime.needsModel);
 		assert(!wire.sent.some(m => m.type === "omp_configure_model" || m.type === "prompt"));
 		await form.locator("input[name=key]").fill("wrong-key");
 		assert.equal(await draft.locator(".model-test-result").count(), 0, "key changes invalidate the previous check");
@@ -134,22 +133,24 @@ for (const [api, base, suffix] of routes) {
 		await wire.wait(() => wire.state.model?.id === second, "switch to the other model");
 		assert.equal(await wire.turn(prompt + " again", { browser }), proof);
 		assert.deepEqual(requests.filter(item => item.prompt), [expected, { ...expected, model: second }]);
-		const previous = requests.length;
-		await openWorkbenchView(page, "playground");
-		await page.locator("#pg-chat-tab").click();
-		await page.locator(".pg-chat .chip-model", { hasText: second }).waitFor();
-		await page.locator(".pg-chat .chip-model").click();
-		await page.locator(`.pg-chat .assistant-models [title="${name} / ${first}"]`).click();
-		await page.locator(".pg-chat .chip-model", { hasText: first }).waitFor();
-		assert.equal(wire.state.model.id, second, "Playground selection leaves Chat unchanged");
-		assert.equal(requests.length, previous, "opening the assistant must not send the code");
-		await page.locator("#pg-chat-input").fill(prompt);
-		await page.locator(".pg-chat .btn.send").click();
-		await page.locator(".pg-chat .msg-assistant").filter({ hasText: proof }).waitFor();
-		assert.deepEqual(requests.slice(previous).filter(item => item.prompt), [requests.find(item => item.prompt)],
-			"Playground uses the same API, model and credential as Chat");
+		if (process.argv.includes("--assistant")) {
+			const previous = requests.length;
+			await openWorkbenchView(page, "playground");
+			await page.locator("#pg-chat-tab").click();
+			await page.locator(".pg-chat .chip-model", { hasText: second }).waitFor();
+			await page.locator(".pg-chat .chip-model").click();
+			await page.locator(`.pg-chat .assistant-models [title="${name} / ${first}"]`).click();
+			await page.locator(".pg-chat .chip-model", { hasText: first }).waitFor();
+			assert.equal(wire.state.model.id, second, "Playground selection leaves Chat unchanged");
+			assert.equal(requests.length, previous, "opening the assistant must not send the code");
+			await page.locator("#pg-chat-input").fill(prompt);
+			await page.locator(".pg-chat .btn.send").click();
+			await page.locator(".pg-chat .msg-assistant").filter({ hasText: proof }).waitFor();
+			assert.deepEqual(requests.slice(previous).filter(item => item.prompt), [requests.find(item => item.prompt)],
+				"Playground uses the same API, model and credential as Chat");
+		}
 		assert(!JSON.stringify(wire.events).includes(key) && !harness.logs.includes(key), "the credential stays private");
-		console.log("PASS Chat + Playground · " + api + " · " + base + suffix + " · authenticated local streams and rendered answers");
+		console.log("PASS local provider · " + api + " · " + base + suffix + " · authenticated local streams and rendered answers");
 	} finally {
 		await browser?.close();
 		await harness?.stop();

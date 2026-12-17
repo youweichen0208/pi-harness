@@ -22,7 +22,7 @@
  *              %APPDATA%\pi-harness\
  *
  * 环境变量（前台与系统服务均适用）：PORT / PI_WEB_CWD / PI_WEB_DATA_DIR /
- * PI_WEB_OMP_HOME。
+ * PI_CODING_AGENT_DIR。
  */
 import { spawnSync } from "node:child_process";
 import { createConnection } from "node:net";
@@ -102,10 +102,10 @@ server 选项:
                 --force 目标已存在时覆盖
 
 环境变量（前台与系统服务均适用）:
-  PORT / PI_WEB_CWD / PI_WEB_DATA_DIR / PI_WEB_OMP_HOME
+  PORT / PI_WEB_CWD / PI_WEB_DATA_DIR / PI_CODING_AGENT_DIR
 `;
 
-/** Minimum Node supported by the OMP workbench and its SQLite session registry. */
+/** Minimum Node supported by the Pi workbench and its SQLite session registry. */
 const NODE_MIN = [22, 19, 0];
 function checkNodeVersion() {
 	const v = process.versions.node.split(".").map(Number);
@@ -116,7 +116,7 @@ function checkNodeVersion() {
 	if (tooOld) {
 		console.error(
 			`✖ pi-harness 需要 Node.js >= ${NODE_MIN.join(".")}（当前 ${process.versions.node}）。\n` +
-				`  工作台通过 Node 内置 SQLite 管理 OMP 会话。\n` +
+				`  工作台通过 Node 内置 SQLite 管理 Pi 会话。\n` +
 				`  请升级 Node：https://nodejs.org（或 nvm-windows / fnm）后重装：npm i -g @youweichen/pi-harness`,
 		);
 		process.exit(1);
@@ -970,7 +970,7 @@ function serviceEnv(port, cwd, dataDir) {
 	if (!isWin && process.env.LANG) env.LANG = process.env.LANG;
 	if (!isWin && process.env.LC_ALL) env.LC_ALL = process.env.LC_ALL;
 	if (dataDir) env.PI_WEB_DATA_DIR = dataDir;
-	if (process.env.PI_WEB_OMP_HOME) env.PI_WEB_OMP_HOME = resolve(process.env.PI_WEB_OMP_HOME);
+	if (process.env.PI_CODING_AGENT_DIR) env.PI_CODING_AGENT_DIR = resolve(process.env.PI_CODING_AGENT_DIR);
 	return env;
 }
 

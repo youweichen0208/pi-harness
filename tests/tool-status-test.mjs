@@ -1,9 +1,9 @@
 // End status must reach the browser before the next model response. Hold that
 // response until both the native result and its matching status are visible.
 import assert from "node:assert/strict";
-import { call, nonce } from "./lib/omp-case-utils.mjs";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { resultFor, textOf } from "./lib/omp-workbench.mjs";
+import { call, nonce } from "./lib/pi-case-utils.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { resultFor, textOf } from "./lib/pi-workbench.mjs";
 
 await offlineCase("tool-status", async c => {
 	const code = nonce();
@@ -31,7 +31,7 @@ await offlineCase("tool-status", async c => {
 	} finally {
 		reply.resolve("complete");
 	}
-	await wire.wait(() => !wire.state.isStreaming && wire.activity.events.some(e => e.name === "session_settled") && textOf(wire.messages.at(-1)) === "complete", "settlement");
+	await wire.wait(() => !wire.state.isStreaming && wire.activity.events.some(e => e.name === "agent_settled") && textOf(wire.messages.at(-1)) === "complete", "settlement");
 	assert.equal(resultFor(wire.messages, "bash", { contains: code }).toolCallId, wire.events.find(e => e.type === "tool_status").toolCallId);
 	assert.equal(c.requests.length, 2);
 });

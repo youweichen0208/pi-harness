@@ -2,9 +2,9 @@ import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
-import { profileEnv } from "./omp-profile.mjs";
+import { profileEnv } from "./pi-profile.mjs";
 import { startIsolatedHarness } from "./isolated-server.mjs";
-import { cachedOmp, removeOmpFixture } from "./remove-omp-fixture.mjs";
+import { rm } from "node:fs/promises";
 import { testEnv } from "./test-env.mjs";
 export async function playgroundFixture(extra = {}) {
 	const root = mkdtempSync(join(tmpdir(), "pi-python-test-"));
@@ -22,7 +22,7 @@ export async function playgroundFixture(extra = {}) {
 	};
 	async function stop() {
 		await harness.stop();
-		await removeOmpFixture(root, [env.PI_WEB_OMP_HOME, join(dataDir, "omp", "profiles", "playground")], cachedOmp(env.PI_WEB_OMP_CACHE_DIR));
+		await rm(root, { recursive: true, force: true, maxRetries: 8 });
 	}
 	return { root, dataDir, base, token, api, run, stop };
 }

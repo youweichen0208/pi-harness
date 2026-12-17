@@ -1,10 +1,11 @@
-import { historyFixture } from "./lib/omp-history-fixture.mjs";
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
+import { historyFixture } from "./lib/pi-history-fixture.mjs";
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import WebSocket from "ws";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
@@ -26,21 +27,16 @@ for (const [i, project] of projects.entries()) {
 }
 assert.equal(spawnSync("git", ["init", "-q", projects[2]]).status, 0);
 const fixture = historyFixture(base, "switch-ui", histories);
-const probe = createServer();
-await new Promise((r) => probe.listen(0, "127.0.0.1", r));
-const port = probe.address().port;
-await new Promise((r) => probe.close(r));
-assert(port >= 8900);
 mkdirSync(join(base, "data"), { recursive: true });
 writeFileSync(join(base, "data", "project-workspaces.json"), JSON.stringify({ revision: 1, workspaces: [{ id: "switch-fixture", name: "Projects", paths: projects }] }));
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: projects[0], ...fixture }, stdio: ["ignore", "pipe", "pipe"] });
-let logs = ""; server.stderr.on("data", (d) => { logs += d; });
+const server = await startIsolatedHarness({ env: testEnv({ PI_WEB_CWD: projects[0], ...fixture }) });
+const { port } = server;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let ws, browser;
 try {
 	for (let n = 0; n < 100; n++) {
 		try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch {}
-		if (n === 99) throw new Error(logs);
+		if (n === 99) throw new Error(server.logs);
 		await sleep(100);
 	}
 	ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
@@ -52,7 +48,7 @@ try {
 		for (let n = 0; n < 300; n++) { const m = messages.find(test); if (m) return m; await sleep(20); }
 		throw new Error("message timeout: " + messages.slice(-3).map((m) => m.type));
 	};
-	send({ type: "hello", clientId: "switch-protocol" });
+	send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "switch-protocol" });
 	await wait((m) => m.type === "snapshot");
 	for (let n = 0; n < 12; n++) send({ type: "set_cwd", path: projects[n % 3], requestId: `rapid-${n}` });
 	const last = await wait((m) => m.type === "cwd_result" && m.requestId === "rapid-11");
@@ -159,7 +155,6 @@ try {
 } finally {
 	ws?.close();
 	await browser?.close();
-	server.kill("SIGTERM");
-	await new Promise((r) => { if (server.exitCode !== null) r(); else server.once("exit", r); });
+	await server.stop();
 	rmSync(base, { recursive: true, force: true });
 }

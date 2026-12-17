@@ -4,27 +4,22 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv, writeProfile } from "./lib/pi-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
-test("temporary OMP profiles skip unrelated catalog discovery and keep the fixture's own providers", t => {
-	const root = mkdtempSync(join(tmpdir(), "omp-catalog-"));
+test("temporary Pi profiles opt out of live discovery and keep only the fixture providers", t => {
+	const root = mkdtempSync(join(tmpdir(), "pi-catalog-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
-	const models = { providers: { anthropic: { baseUrl: "http://127.0.0.1:1" }, fixture: {} } };
-	const settings = home => JSON.parse(readFileSync(join(home, ".omp", "agent", "config.yml"), "utf8"));
-	const { PI_WEB_OMP_HOME: home } = profileEnv(root, { models, entries: ["chat", "wiki"] });
-	for (const dir of [home, join(root, "omp", "profiles", "wiki")]) {
-		const disabled = settings(dir).disabledProviders;
-		assert(Array.isArray(disabled));
-		assert(disabled.includes("openai") && disabled.includes("opencode-zen"));
-		assert(!disabled.includes("anthropic") && !disabled.includes("fixture"));
-	}
-	profileEnv(root, { models, settings: { disabledProviders: ["fixture"] } });
-	assert.deepEqual(settings(home).disabledProviders, ["fixture"]);
+	const models = { providers: { fixture: { baseUrl: "http://127.0.0.1:1" } } };
+	const env = testEnv(profileEnv(root, { models }));
+	assert.equal(env.PI_OFFLINE, "1");
+	assert.equal(env.AWS_EC2_METADATA_DISABLED, "true");
+	const config = join(env.PI_CODING_AGENT_DIR, "models.json");
+	assert.deepEqual(JSON.parse(readFileSync(config, "utf8")), models);
 });
 
 test("fresh test profiles disable desktop control and background browser access", t => {
-	const root = mkdtempSync(join(tmpdir(), "omp-permissions-"));
+	const root = mkdtempSync(join(tmpdir(), "pi-permissions-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const data = join(root, "data");
 	const settings = join(data, "document-extensions.json");
@@ -51,6 +46,7 @@ test("child snapshots remove host model credentials/settings without mutating pa
 	check(`
 		const env = testEnv();
 		for (const key of ['ANTHROPIC_API_KEY','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_BASE_URL','ANTHROPIC_MODEL','OPENAI_API_KEY','GEMINI_API_KEY','HF_TOKEN','COPILOT_GITHUB_TOKEN','AWS_PROFILE','GOOGLE_APPLICATION_CREDENTIALS','GOOGLE_CLOUD_PROJECT']) assert.equal(env[key], undefined, key);
+		assert.equal(env.AWS_EC2_METADATA_DISABLED, "true");
 		assert.equal(process.env.ANTHROPIC_API_KEY, 'host-key');
 		assert.equal(env.GITHUB_TOKEN, 'tooling-token');
 		assert.equal(env.ELECTRON_RUN_AS_NODE, '1');
@@ -70,4 +66,31 @@ test("scrub clears host credentials once and preserves subsequent explicit fixtu
 		assert.equal(env.ANTHROPIC_BASE_URL, 'http://127.0.0.1:8999');
 		assert.equal(env.GITHUB_TOKEN, 'tooling-token');
 	`);
+});
+
+test("Pi fixtures isolate HOME and reject unsafe directories or hard-linked profile files", async t => {
+	const { existsSync, mkdirSync, linkSync, symlinkSync } = await import("node:fs");
+	const root = mkdtempSync(join(tmpdir(), "pi-profile-"));
+	t.after(() => rmSync(root, { force: true, recursive: true, maxRetries: 5 }));
+	const env = profileEnv(root);
+	assert.equal(env.PI_CODING_AGENT_DIR, join(env.HOME, ".pi", "agent"));
+	assert.equal(env.HOME, env.USERPROFILE);
+	const settings = JSON.parse(readFileSync(join(env.PI_CODING_AGENT_DIR, "settings.json"), "utf8"));
+	assert.equal(settings.defaultProvider, "fixture");
+	assert.equal(settings.defaultModel, "unused");
+	assert.equal(settings.retry.enabled, false);
+	assert.throws(() => writeProfile(tmpdir()), /isolated temporary/);
+	const source = join(root, "existing");
+	mkdirSync(source);
+	const sentinel = join(source, "fixture");
+	writeFileSync(sentinel, "preserved");
+	const another = join(root, "unsafe");
+	mkdirSync(another);
+	linkSync(sentinel, join(another, "models.json"));
+	assert.throws(() => writeProfile(another), /Unsafe fixture/);
+	assert.equal(readFileSync(sentinel, "utf8"), "preserved");
+	const symlink = join(root, "symlink");
+	symlinkSync(source, symlink, "junction");
+	assert.throws(() => writeProfile(symlink), /Unsafe fixture/);
+	assert(!existsSync(join(source, "models.json")));
 });

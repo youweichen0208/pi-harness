@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { nonce } from "./lib/omp-case-utils.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { nonce } from "./lib/pi-case-utils.mjs";
 
 await offlineCase("system-prompt", async c => {
 	const first = nonce(), next = nonce(), foreign = nonce();
@@ -35,5 +35,5 @@ await offlineCase("system-prompt", async c => {
 	assert.equal(c.requests.length, 1);
 	const system = JSON.stringify(c.requests[0].system);
 	assert(system.includes(next) && !system.includes(first) && !system.includes(foreign));
-	c.evidence.push("active OMP context, explicit reload in same conversation, updated provider instructions");
+	c.evidence.push("active Pi context, explicit reload in same conversation, updated provider instructions");
 });

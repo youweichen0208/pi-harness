@@ -1,7 +1,7 @@
 // A real, local vision-capable fixture observes exactly one accepted image.
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("image-paste", async c => {
 	c.reply = () => "image received";

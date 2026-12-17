@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /* SCM v2 features protocol test: lazy history, remote branches, and the
  * git-dir watcher (external change → scm_changed push).
  * Run: npm run build && node scm-features-test.mjs */
@@ -107,7 +108,7 @@ async function main() {
 		});
 
 	await new Promise((r) => ws.on("open", r));
-	ws.send(JSON.stringify({ type: "hello", clientId: "scmfeat-test" }));
+	ws.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "scmfeat-test" }));
 	await sleep(600);
 
 	// -- status: local branch current, remote branch listed with flag ----

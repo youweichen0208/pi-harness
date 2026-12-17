@@ -4,7 +4,6 @@ import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { FiEdit3, FiImage, FiX } from "react-icons/fi";
 import { useT, type Translate } from "../i18n";
 import type { PromptAttachment, UiMessage } from "../types";
-import { exceedsOmpHistoryLimit } from "../composer-text";
 import { parseAnswerSummary } from "../answer-history";
 import { isRasterImage, fileToProcessedImage } from "../image-paste";
 import { questionTitle } from "../question-markers";
@@ -275,7 +274,6 @@ export function UserMessage({ message, onEdit, questionAttachments, qnIndex, qnA
 							}
 						}}
 					/>
-					{exceedsOmpHistoryLimit(draft) && <div className="composer-receipt-status" role="status">{t("ompHistoryLimit")}</div>}
 					<div className="msg-editor-actions">
 						<details className="tree-edit-menu"><summary>{t("treeEditOptions")}</summary><button disabled={!canSubmitEdit} onClick={() => submitEdit(true)}>{t("treeFork")}</button></details>
 						<span className="msg-editor-hint">

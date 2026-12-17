@@ -33,7 +33,7 @@ export function ActivityDialog({ state, section, select, connected, send, prompt
 	send: (message: ClientMessage) => boolean;
 	promptResult: PromptResult | null;
 }) {
-	const t = useT(), id = state.conversationId, a = state.omp?.activity;
+	const t = useT(), id = state.conversationId, a = state.activity;
 	const ref = useDialogFocus(!!section && !!a);
 	const close = () => select(undefined);
 	const [goalInput, setGoalInput] = useState(""), [goalBudget, setGoalBudget] = useState("");
@@ -71,9 +71,9 @@ export function ActivityDialog({ state, section, select, connected, send, prompt
 						{a.advisorWaiting && a.advisorWaiting.length > 0 && <p>{t("ompAdvisorWaiting")}: <code>{a.advisorWaiting.join(", ")}</code></p>}
 						{a.ttsrRules && a.ttsrRules.length > 0 && <p>{t("ompTtsrRules")}: <code>{a.ttsrRules.join(", ")}</code></p>}
 						<div className="activity-commands">
-							<button disabled={!connected || state.isStreaming || state.omp?.bashRunning} onClick={() => action("compact")}><FiMinimize2 />{t("ompCompact")}</button>
-							<button className="activity-destructive" disabled={!connected || state.isStreaming || state.omp?.bashRunning} onClick={() => action("clear_context")}><FiTrash2 />{t("ompClearContext")}</button>
-							{state.isStreaming && !state.omp?.bashRunning && <button disabled={!connected} onClick={() => action("abort_bash")}><FiStopCircle />{t("ompAbortBash")}</button>}
+							<button disabled={!connected || state.isStreaming || state.runtime?.bashRunning} onClick={() => action("compact")}><FiMinimize2 />{t("ompCompact")}</button>
+							<button className="activity-destructive" disabled={!connected || state.isStreaming || state.runtime?.bashRunning} onClick={() => action("clear_context")}><FiTrash2 />{t("ompClearContext")}</button>
+							{state.isStreaming && !state.runtime?.bashRunning && <button disabled={!connected} onClick={() => action("abort_bash")}><FiStopCircle />{t("ompAbortBash")}</button>}
 							{a.retrying && <button disabled={!connected} onClick={() => action("abort_retry")}><FiStopCircle />{t("ompAbortRetry")}</button>}
 						</div>
 						<OmpSessionActions key={"actions-" + id} state={state} promptResult={promptResult} connected={connected} send={send} />
@@ -84,7 +84,7 @@ export function ActivityDialog({ state, section, select, connected, send, prompt
 								if (action("handoff", undefined, handoffNote.trim() || undefined)) setHandoffNote("");
 							}}>
 								<input aria-label={t("ompHandoffHint")} placeholder={t("ompHandoffHint")} maxLength={4000} value={handoffNote} onChange={e => setHandoffNote(e.target.value)} />
-								<button className="btn" type="submit" disabled={!connected || state.isStreaming || state.omp?.bashRunning}>{t("ompHandoff")}</button>
+								<button className="btn" type="submit" disabled={!connected || state.isStreaming || state.runtime?.bashRunning}>{t("ompHandoff")}</button>
 							</form>
 						</details>
 						<details className="omp-options">

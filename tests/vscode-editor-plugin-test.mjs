@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * vscode-editor 插件协议冒烟测试（零 token、自包含）。
  *
@@ -18,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
 import { testEnv } from "./lib/test-env.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
 const PORT = 8967;
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -56,7 +57,7 @@ function connect(clientId = "vsc-test") {
 	return new Promise((resolve, reject) => {
 		const sock = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
 		const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
-		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", clientId })));
+		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId })));
 		sock.on("message", (raw) => {
 			if (JSON.parse(raw.toString()).type === "ready") {
 				clearTimeout(timer);

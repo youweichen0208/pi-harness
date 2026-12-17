@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Type } from "typebox";
-import { desktopAction } from "./omp/desktop-action.js";
+import { desktopAction } from "./pi/desktop-action.js";
 import { getDocumentSettings } from "./document-extension-settings.js";
 
 const observationActions = ["read", "view", "find", "tabs"];

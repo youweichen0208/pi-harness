@@ -30,6 +30,9 @@ function isolateModelSources(env) {
 	env.PI_WEB_OMP_CACHE_DIR ??= process.env.HARNESS_TEST_OMP_CACHE || join(tmpdir(), "pi-harness-test-omp");
 	env.PI_WEB_OMP_HOME ??= join(tmpdir(), `pi-test-no-external-omp-${process.pid}`);
 	const root = join(tmpdir(), `pi-test-no-external-sources-${process.pid}`);
+	env.PI_CODING_AGENT_DIR ??= join(root, "agent");
+	env.PI_SKIP_VERSION_CHECK = "1";
+	env.PI_OFFLINE = "1";
 	for (const key of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "XDG_CONFIG_HOME", "XDG_DATA_HOME"]) env[key] = join(root, key);
 }
 
@@ -41,6 +44,7 @@ function isolateModelCredentials(env) {
 	for (const key of Object.keys(env)) {
 		if (/_API_KEY$/.test(key) || /^(ANTHROPIC_|OPENAI_|AZURE_OPENAI_|AWS_|GOOGLE_CLOUD_|GCLOUD_)/.test(key) || ["HF_TOKEN", "COPILOT_GITHUB_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS"].includes(key)) delete env[key];
 	}
+	env.AWS_EC2_METADATA_DISABLED = "true";
 }
 
 

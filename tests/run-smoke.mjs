@@ -6,7 +6,7 @@
  * 结束时自行清理）。任何一个失败不中断后续，最后汇总并以非零码退出。
  *
  * 默认清单只使用本地夹具。浏览器、打包应用、需已有服务的脚本与真实模型
- * 验收分开运行。OMP 的各个入口见 package.json 中的 test:omp-* 脚本。
+ * 验收分开运行。SDK 公共契约另见 npm run test:pi-contract。
  *
  * 用法：node tests/run-smoke.mjs [name1 name2 …]   # 无参 = 全量
  */
@@ -24,26 +24,28 @@ const here = dirname(fileURLToPath(import.meta.url));
 const WIN32_KNOWN_ENV_FAIL = new Set(["terminal-smoke-test", "restart-handoff-test"]);
 
 const ALL = [
-	"test-env-test", "test-integrity-test", "smoke-runner-test", "isolated-server-test",
-	"model-config-preservation-test", "model-connectivity-test",
-	"omp-relay-guard-test", "omp-evidence-test", "session-export-protocol-test", "handoff-runtime-test",
-	"settings-test", "omp-todo-test", "context-edit-contract-test", "extension-ui-test",
-	"model-sources-protocol-test", "automatic-thinking-entries-test", "omp-mcp-recovery-test", "omp-task-control-test",
-	"omp-native-input-test", "omp-activity-stream-test", "omp-interactive-test", "omp-modes-presets-test",
-	"client-eviction-test", "session-413-test", "switch-session-background-test", "system-prompt-test", "slash-commands-test",
-	"omp-knowledge-boundary-test", "tool-text-continue-test", "steer-queue-smoke", "left-panel-delete-test",
-	"conv-cwd-test", "title-jsonl-test", "snapshot-delta-test",
-	"file-upload-test", "image-paste-test", "projects-test", "commands-test",
-	"edit-reask-test", "edit-attachments-test", "tool-status-test", "terminal-workspace-scope-test",
-	"omp-workbench-test", "playground-chat-test", "playground-model-admission-test", "playground-shared-model-test",
-	"node-workbench-test", "node-agent-test", "node-terminal-pty-test",
-	"notes-test", "playground-test", "playground-methods-test", "playground-python-tools-test",
-	"project-workspaces-test", "shared-workspaces-test", "app-updater-test",
-	"desktop-server-auth-test", "ws-malformed-test", "security-headers-test", "token-env-leak-test",
-	"embedded-browser-frames-test", "omp-web-extension-test", "file-editor-protocol-test", "current-file-protocol-test",
-	"plugin-cwd-test", "plugin-http-test", "plugin-settings-test", "plugin-test", "plugin-update-test",
-	"preview-test", "quiesce-test", "recursive-watch-test", "restart-handoff-test",
-	"scm-features-test", "ssh-plugin-test", "terminal-smoke-test", "version-handshake-test", "vscode-editor-plugin-test",
+	"pi-lifecycle-test", "pi-worker-test", "pi-auth-test", "test-env-test",
+	"test-integrity-test", "smoke-runner-test", "isolated-server-test",
+	"model-config-preservation-test", "model-connectivity-test", "pi-workbench-test",
+	"session-export-protocol-test", "settings-test", "context-edit-contract-test",
+	"extension-ui-test", "model-sources-protocol-test", "pi-extension-test",
+	"client-eviction-test", "session-413-test", "switch-session-background-test",
+	"system-prompt-test", "slash-commands-test", "tool-text-continue-test",
+	"steer-queue-smoke", "left-panel-delete-test", "conv-cwd-test",
+	"title-jsonl-test", "snapshot-delta-test", "file-upload-test",
+	"image-paste-test", "projects-test", "commands-test",
+	"edit-reask-test", "edit-attachments-test", "tool-status-test",
+	"terminal-workspace-scope-test", "node-workbench-test", "node-terminal-pty-test",
+	"notes-test", "playground-test", "playground-methods-test",
+	"playground-python-tools-test", "project-workspaces-test", "shared-workspaces-test",
+	"app-updater-test", "desktop-server-auth-test", "ws-malformed-test",
+	"security-headers-test", "token-env-leak-test", "embedded-browser-frames-test",
+	"file-editor-protocol-test", "current-file-protocol-test", "plugin-cwd-test",
+	"plugin-http-test", "plugin-settings-test", "plugin-test",
+	"plugin-update-test", "preview-test", "quiesce-test",
+	"recursive-watch-test", "restart-handoff-test", "scm-features-test",
+	"ssh-plugin-test", "terminal-smoke-test", "version-handshake-test",
+	"vscode-editor-plugin-test",
 ];
 
 async function main() {

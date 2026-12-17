@@ -1,5 +1,30 @@
 # pi-harness
 
+## 3.0.0-alpha.1 · Web 和 Node CLI 预览版
+
+此版本使用官方 Pi SDK 1.10.0。安装本地预览包后，在项目目录用 Node.js 22.19.0 或更高版本启动。
+
+```sh
+npm install --prefix ./preview ./youweichen-pi-harness-3.0.0-alpha.1.tgz
+./preview/node_modules/.bin/pi-harness --cwd . --no-browser
+```
+
+浏览器打开 `http://127.0.0.1:8787`。首次使用可在 **设置 → 模型配置** 添加模型。已有的 Pi 配置默认在 `~/.pi/agent`，项目对话使用 Pi 的 JSONL 目录。工作台在 `~/.pi-web/pi` 保存索引、发送回执和独占锁。环境变量 `PI_CODING_AGENT_DIR` 和 `PI_WEB_DATA_DIR` 可以分别指定这两个目录。
+
+- 已开放普通对话、流式工具结果、附件、模型设置、对话树、导出、文件、终端、Wiki 文档、SSH 终端和 Playground 执行。首次打开项目会新建对话，之后恢复上次选择。中断时请检查草稿并手动重发。
+- 预览版暂未开放规划、子代理、任务、Wiki / SSH / Playground 助手、宿主自动操作和内置 TUI。桌面安装包将在后续阶段单独验证。
+- 与 2.x 的页面协议不兼容。服务切换后请刷新页面。旧版 OMP 数据保留在原处。要回退，请先停止预览服务，再使用 2.13.2 安装包。旧版无法看到 Pi 新建的对话。
+
+## Web and CLI preview
+
+Run the local package with Node 22.19.0 or newer. Pi SDK 1.10.0 uses the official Pi profile and session directories. Refresh browser tabs after upgrading or rolling back. The preview supports ordinary chat, file editing, terminals, Wiki documents, SSH terminals and Playground execution. Planning, subagents, tasks, restricted assistants, host automation and the TUI are pending. Stop the preview and reopen 2.13.2 to access earlier OMP data.
+
+---
+
+## 2.x 历史使用说明
+
+以下运行时、模型设置、桌面和部署步骤仅适用于旧版。The remaining reference describes version 2.x.
+
 pi-harness 是 Oh My Pi（OMP）的 Web 和 Electron 工作台。在同一窗口里与模型对话、查看和编辑文件、运行终端、浏览 Git 改动、操作 SSH 节点和维护 Wiki。普通聊天、Wiki、节点助手和 Playground 助手共享仓库锁定的 OMP 版本，各自使用独立会话。
 
 ## 从源码运行
