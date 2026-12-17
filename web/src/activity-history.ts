@@ -37,7 +37,7 @@ function legacyWait(message: UiMessage): OmpJob[] | undefined {
 
 /** Native job IDs are local to a runtime. Each launch owns its subsequent
  * delivery, even when a restored session allocates the same ID again. */
-export function activityHistory(messages: readonly UiMessage[], streaming = true, roster: readonly OmpAgent[] = []) {
+export function activityHistory(messages: readonly UiMessage[], streaming = true, roster: readonly OmpAgent[] = [], background: readonly OmpJob[] = []) {
 	const latest = new Map<string, HistoryJob>();
 	const byResult = new Map<string, HistoryJob[]>();
 	const jobs: HistoryJob[] = [];
@@ -46,7 +46,7 @@ export function activityHistory(messages: readonly UiMessage[], streaming = true
 	const current = messages.findLastIndex(m => m.role === "user");
 	const launches = new Map<string, number>();
 	for (const message of messages) {
-		const report = message.role === "toolResult" && message.toolName === "wait";
+		const report = message.role === "toolResult" && ["wait", "task_status", "task_output", "task_wait", "task_cancel"].includes(message.toolName ?? "");
 		const entries = message.jobs ?? (report ? legacyWait(message) : undefined);
 		if (!entries?.length) continue;
 		const delivery = message.customType === "async-result";
@@ -75,6 +75,13 @@ export function activityHistory(messages: readonly UiMessage[], streaming = true
 			batch.push(record);
 		}
 		if (!delivery) byResult.set(message.id, batch);
+	}
+	// A background command can outlive the turn that created it or be
+	// compacted out of the chat. Keep one row per registered launch.
+	for (const job of background.slice().reverse()) {
+		const prior = latest.get(job.id);
+		if (prior) Object.assign(prior, job);
+		else jobs.push({ ...job, source: "" });
 	}
 	const children = new Map(roster.map(agent => [agent.id, agent]));
 	for (const [index, message] of messages.entries()) {
@@ -133,7 +140,7 @@ export function jobKey(source: string, id: string) {
 }
 
 export function jobState(job: OmpJob, streaming: boolean) {
-	return job.status === "running" && !streaming ? "interrupted" : job.status;
+	return job.status === "running" && !streaming && !(job.type === "bash_task" && job.outputUrl) ? "interrupted" : job.status;
 }
 
 export const jobLabels = {

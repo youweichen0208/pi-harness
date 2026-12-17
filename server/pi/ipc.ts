@@ -18,6 +18,7 @@ export interface WorkerBoot {
 }
 export interface WorkerState extends Pick<UiState, "plan" | "isStreaming" | "stats" | "model" | "thinkingLevel" | "availableThinkingLevels" |
 	"runSettings" | "tools" | "queue" | "activeTools" | "streamingMessage"> {
+	tasks: ReturnType<import("./extensions/tasks.js").Tasks["view"]>;
 	children: ReturnType<import("./extensions/subagents.js").Subagents["view"]>;
 	sessionId: string;
 	file: string;
@@ -35,6 +36,8 @@ export type WorkerAction =
 	| { kind: "start"; boot: WorkerBoot }
 	| { kind: "state" | "systemPrompt" | "cycleModel" | "cycleThinking" | "close" | "abort" | "clearQueue" | "reload" | "checkFile" }
 	| { kind: "prompt"; text: string; images?: ImageContent[]; mode?: "steer" | "followUp" }
+	| { kind: "todos"; phases: unknown }
+	| { kind: "job_cancel"; id: string }
 	| { kind: "child"; action: "steer" | "cancel"; id?: string; text?: string }
 	| { kind: "bash"; command: string; excludeFromContext: boolean }
 	| { kind: "plan"; generation: string; action: import("../protocol.js").OmpInteraction; key?: string; nextRuntimeId?: string }

@@ -35,7 +35,7 @@ interface Tab {
 export function useSubagentTabs(state: UiState | null) {
 	const scope = JSON.stringify([state?.conversationId, state?.sessionId, state?.cwd]);
 	const live = state?.activity?.agents;
-	const history = useMemo(() => activityHistory(state?.messages ?? [], state?.isStreaming, live), [state?.messages, state?.isStreaming, live]);
+	const history = useMemo(() => activityHistory(state?.messages ?? [], state?.isStreaming, live, state?.activity?.jobs), [state?.messages, state?.isStreaming, live, state?.activity?.jobs]);
 	const merged = useMemo(() => visibleAgents(live ?? [], history.agents, !!state?.isStreaming), [live, history.agents, state?.isStreaming]);
 	const agents = useAgentRows(merged);
 	const byId = useMemo(() => new Map(agents.map(agent => [agent.id, agent])), [agents]);

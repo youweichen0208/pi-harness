@@ -25,6 +25,7 @@ export function chatToolState(view: ToolView) {
 	if (files?.some(file => file.unchanged || file.isError) && files.some(file => !file.unchanged && !file.isError)) return "partial";
 	if (result?.isError || details?.isError || files?.some(item => item.isError)) return "failed";
 	if (details?.unchanged || files?.some(file => file.unchanged)) return "unchanged";
+	if (jobs?.some(job => job.type === "bash_task" && job.outputUrl && job.status === "running")) return "background";
 	if (jobs?.some(job => job.status === "running")) return streaming ? "background" : "interrupted";
 	if (jobs?.some(job => job.status === "failed" || job.exitCode)) return "failed";
 	if (jobs?.some(job => job.status === "cancelled")) return "cancelled";

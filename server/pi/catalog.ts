@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { JobRegistry } from "./job-registry.js";
 import { PlanJournal } from "./plan-journal.js";
 import { DatabaseSync } from "node:sqlite";
 import { officialDirectory, readSession, sameWorkspace, validSessionId } from "./session-file.js";
@@ -36,6 +37,7 @@ function fromRow(row: Record<string, unknown>): ChatIdentity {
 export class ConversationIndex {
 	readonly db: DatabaseSync;
 	readonly plans: PlanJournal;
+	readonly jobs: JobRegistry;
 	constructor(dir: string) {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		this.db = new DatabaseSync(join(dir, "workbench.sqlite"), { allowExtension: false, timeout: 2000 });
@@ -51,6 +53,7 @@ export class ConversationIndex {
 			);
 		`);
 		this.plans = new PlanJournal(this, dir);
+		this.jobs = new JobRegistry(this.db);
 	}
 	noteLegacy(owner: string) {
 		return this.db.prepare("INSERT OR IGNORE INTO legacy_notice(owner) VALUES (?)").run(owner).changes === 1;
@@ -79,9 +82,15 @@ export class ConversationIndex {
 		if (select) this.db.prepare("INSERT INTO selections VALUES (?,?,?) ON CONFLICT(owner,cwd) DO UPDATE SET id=excluded.id").run(owner, cwd, id);
 	}
 	remove(item: ChatIdentity) {
-		this.transaction(() => {
+		return this.transaction(() => {
 			this.db.prepare("DELETE FROM selections WHERE owner=? AND id=?").run(item.owner, item.id);
 			this.db.prepare("DELETE FROM conversations WHERE owner=? AND id=?").run(item.owner, item.id);
+			if (!item.planParent) return;
+			const parent = this.list(item.owner).find(entry => entry.id === item.planParent && entry.foldedUnder === item.id && entry.cwd === item.cwd);
+			if (!parent) return;
+			delete parent.foldedUnder;
+			this.save(parent);
+			return parent;
 		});
 	}
 	/** List official CLI files without claiming them until the user opens one.

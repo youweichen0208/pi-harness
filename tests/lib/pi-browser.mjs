@@ -11,11 +11,12 @@ export async function openBrowser(url, options, lang = "en") {
 		const context = await browser.newContext({ viewport: { width: 1480, height: 950 }, reducedMotion: "reduce" });
 		const page = await context.newPage();
 		page.setDefaultTimeout(15000);
-		await page.addInitScript(({ lang, clientId }) => {
+		await page.addInitScript(({ lang, clientId, theme }) => {
+			if (theme) localStorage.setItem("pi-harness:theme", theme);
 			if (lang && !localStorage.getItem("pi-harness:lang")) localStorage.setItem("pi-harness:lang", lang);
 			// Reopen the same isolated client when a case restarts the server.
 			if (clientId) sessionStorage.setItem("pi-web-client-id", clientId);
-		}, { lang, clientId: options?.clientId });
+		}, { lang, clientId: options?.clientId, theme: options?.theme });
 		const wire = observeWorkbench(options);
 		page.on("pageerror", wire.fail);
 		await page.routeWebSocket("**/ws", route => {

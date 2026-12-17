@@ -141,6 +141,15 @@ export function guardedSession(source: SessionManager, conflict: () => void) {
 				const writes = name.startsWith("append") || name === "branchWithSummary";
 				if (writes && changed()) detach();
 				const result = Reflect.apply(Reflect.get(current, name), current, args);
+				// Pi defers the first write until a conversation message. Explicit
+				// checklist edits and mode changes can precede any prompt. Persist
+				// those entries without inventing a message or sending a request.
+				if (current === source && name === "appendCustomEntry" && !stamp &&
+					(args[0] === "harness:todos" || args[0] === "harness:plan")) {
+					const rows = [source.getHeader(), ...source.getEntries()];
+					writeFileSync(file, rows.map(row => JSON.stringify(row) + "\n").join(""), { flag: "wx", mode: 0o600 });
+					source.setSessionFile(file);
+				}
 				if (writes && current === source) stamp = fingerprint(file);
 				return result;
 			};

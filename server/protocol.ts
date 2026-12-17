@@ -272,6 +272,8 @@ export interface OmpAgent {
 	durationMs?: number;
 }
 export interface OmpJob {
+	truncated?: boolean;
+	outputUrl?: string;
 	id: string;
 	type: string;
 	status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
@@ -373,6 +375,7 @@ export interface OmpActivity {
 	questionCount?: number;
 	events: { name: string; at: number }[];
 	todos: OmpTodo[];
+	jobs?: OmpJob[];
 	agents: OmpAgent[];
 	questions: (OmpSideTurn & { id: string; turnCount?: number; truncated?: boolean })[];
 	pending: boolean;
@@ -704,6 +707,7 @@ export type ClientMessage =
 	| { type: "omp_stream_settings"; conversationId: string; settings: OmpStreamSettings }
 	| { type: "omp_activity"; conversationId: string; action: "refresh" | "btw_history" | "steer" | "cancel" | "transcript" | "btw" | "btw_cancel" | "compact" | "abort_retry" | "clear_context" | "handoff" | "abort_bash"; id?: string; text?: string; inject?: boolean; before?: number; requestId?: string }
 	| { type: "omp_goal"; conversationId: string; op: "get" | "create" | "resume" | "pause" | "drop"; objective?: string; tokenBudget?: number }
+	| { type: "job_cancel"; conversationId: string; id: string }
 	| { type: "omp_set_todos"; conversationId: string; phases: { name: string; tasks: { content: string; status: "pending" | "in_progress" | "completed" | "abandoned" }[] }[] }
 	| { type: "omp_model_picker"; conversationId: string; requestId: string; query?: string; limit?: number }
 	| { type: "omp_last_assistant"; conversationId: string; requestId: string; target?: "code" | "cmd" | "link" | "local" }

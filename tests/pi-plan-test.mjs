@@ -112,6 +112,13 @@ await offlineCase("read-only plan, branch review, restart and exactly one fresh 
 	assert.equal(wire.state.planParent, id);
 	assert.equal(c.requests.length, 3);
 	assert.equal(wire.events.filter(e => e.type === "sessions").at(-1).sessions.length, 1);
+	wire.send({ type: "delete_session", path: child });
+	await wire.wait(() => wire.id !== child && !indexed(c).rows.some(row => row.id === child), "remove only execution");
+	assert.equal(indexed(c).rows.find(row => row.id === id)?.foldedUnder, undefined);
+	wire = await c.restart();
+	wire.send({ type: "switch_conversation", id });
+	await wire.wait(() => wire.id === id && wire.messages.some(m => textOf(m).includes(secret)), "retained plan is reachable");
+	assert.equal(c.requests.length, 3);
 });
 
 for (const strategy of ["keep", "compact"]) {

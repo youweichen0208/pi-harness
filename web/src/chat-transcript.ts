@@ -158,9 +158,9 @@ function append(state: Transcript, message: UiMessage, live = false) {
 	state.parts.set(message.id, parts);
 }
 
-export function buildTranscript(messages: readonly UiMessage[], barriers = new Set<number>(), roster?: readonly OmpAgent[]): Transcript {
+export function buildTranscript(messages: readonly UiMessage[], barriers = new Set<number>(), roster?: readonly OmpAgent[], jobs?: readonly OmpJob[]): Transcript {
 	const results = matchToolResults(messages);
-	const { byResult, agentOwners } = activityHistory(messages, true, roster);
+	const { byResult, agentOwners } = activityHistory(messages, true, roster, jobs);
 	const state: Transcript = {
 		parts: new Map(), owners: new Map(), toolOwners: new Map(), turns: new Map(), callOccurrences: new Map(),
 		results, retried: retriedEditIds(results), jobs: byResult, agentOwners, current: {},

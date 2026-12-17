@@ -87,7 +87,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 		returnToAdd.current = true;
 		setAddingTodo(false);
 	}
-	const history = useMemo(() => activityHistory(state.messages, state.isStreaming, a?.agents), [state.messages, state.isStreaming, a?.agents]);
+	const history = useMemo(() => activityHistory(state.messages, state.isStreaming, a?.agents, a?.jobs), [state.messages, state.isStreaming, a?.agents, a?.jobs]);
 	const jump = useCallback((name: ActivitySection, agentId?: string, jobId?: string) => {
 		setOpen(name, true);
 		if (agentId || jobId) setFull(name, true);
@@ -285,9 +285,13 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 						<div className="job-info">
 							<small>{status}{job.exitCode !== undefined && " · exit " + job.exitCode}</small>
 							{job.label && job.label !== title && <p dir="auto">{job.label}</p>}
-							<button type="button" onClick={() => showResult(job.delivery ?? job.report ?? job.source)}>
+							{job.truncated && <small>{t("jobTruncated")}</small>}
+							{job.outputUrl && <a href={job.outputUrl} download>{t("downloadFile")}</a>}
+							{job.outputUrl && job.status === "running" && <button type="button" disabled={!!todoBlocker}
+								onClick={() => send({ type: "job_cancel", conversationId: id, id: job.id })}>{t("stop")}</button>}
+							{job.source && <button type="button" onClick={() => showResult(job.delivery ?? job.report ?? job.source)}>
 								<FiCornerUpRight aria-hidden="true" />{t("activityBack")}
-							</button>
+							</button>}
 						</div>
 					</details>;
 				})}

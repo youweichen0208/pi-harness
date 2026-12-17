@@ -4,6 +4,7 @@ import { readTree } from "./tree.js";
 import { configuredProviders, configurePiModel } from "./model-config.js";
 import { testPiModel } from "./model-test.js";
 import { type ChatModelSource, sharedModels } from "./models.js";
+import { readJobOutput } from "./job-output.js";
 import { PiDownloads, nativeToolText } from "./downloads.js";
 import { ConversationIndex, type ChatIdentity } from "./catalog.js";
 import { RequestRejected } from "./connection.js";
@@ -154,7 +155,7 @@ export class PiWorkbench {
 				this.catalogs();
 				this.flushSnapshot(true);
 			},
-		});
+		}, this.index.jobs);
 		this.chats.set(identity.id, chat);
 		return chat;
 	}
@@ -518,6 +519,21 @@ export class PiWorkbench {
 						requestId: msg.requestId, recent: 0, total: available.length, rows });
 					return;
 				}
+				case "omp_set_todos":
+				case "job_cancel": {
+					if (msg.conversationId !== this.conversationId || this.navigating || this.paused() || chat.identity.wiki ||
+						chat.state.runtime?.tui || chat.state.plan || chat.plans.busy) throw Error("Tasks unavailable");
+					if (msg.type === "job_cancel") {
+						if (!chat.isOpen || !chat.state.activity?.jobs?.some(j => j.id === msg.id && j.status === "running")) throw Error("Unknown job");
+						await chat.request({ kind: "job_cancel", id: msg.id });
+					} else {
+						await chat.open();
+						if (chat !== this.active || chat.identity.id !== msg.conversationId) throw Error("Conversation changed");
+						await chat.request({ kind: "todos", phases: msg.phases });
+					}
+					await chat.refresh();
+					return;
+				}
 				case "omp_activity":
 					if (msg.conversationId !== this.conversationId || this.navigating || this.paused()) throw Error("Conversation changed");
 					if (msg.action === "transcript" && msg.id) {
@@ -694,7 +710,9 @@ export class PiWorkbench {
 								readSession(target.file, target.cwd, target.id);
 								rmSync(target.file);
 							}
-							this.index.remove(target);
+							const parent = this.index.remove(target);
+							if (parent) this.identities.set(parent.id, parent);
+							this.index.jobs.forget(this.store.dataDir, this.clientId, target.id);
 							this.identities.delete(target.id);
 						} finally { lock.release(); }
 					}
@@ -823,6 +841,12 @@ export class PiWorkbench {
 			}
 		} catch (error) { this.report(chat, error); }
 	}
+	jobOutput(id: string) {
+		if (this.activeIsWiki || !this.active.state.activity?.jobs?.some(job => job.id === id) ||
+			!this.index.jobs.owns(this.clientId, this.conversationId, id)) throw Error("Unknown job");
+		return readJobOutput(this.store.dataDir, id);
+	}
+
 	toolOutput(conversationId: string, toolCallId: string, resultId?: string) {
 		if (conversationId !== this.conversationId) throw Error("Unknown conversation");
 		return nativeToolText(this.active, toolCallId, resultId);

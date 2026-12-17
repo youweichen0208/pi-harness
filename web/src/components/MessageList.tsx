@@ -135,8 +135,8 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 	const history = useMemo(() => {
 		const barriers = new Set(timeGaps.keys());
 		for (const [i, item] of timeline.entries()) if (item.kind === "message" && timeline[i - 1]?.kind !== "message") barriers.add(item.index);
-		return buildTranscript(state.messages, barriers, state.activity?.agents);
-	}, [state.messages, timeGaps, timeline, state.activity?.agents]);
+		return buildTranscript(state.messages, barriers, state.activity?.agents, state.activity?.jobs);
+	}, [state.messages, timeGaps, timeline, state.activity?.agents, state.activity?.jobs]);
 	const model = useMemo(() => streamTranscript(history, state.streamingMessage), [history, state.streamingMessage]);
 	const turns = useReviewTurns();
 	const turnById = useMemo(() => new Map(turns.map(turn => [turn.id, turn])), [turns]);

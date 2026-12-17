@@ -45,7 +45,7 @@ export async function offlineCase(name, run, { browser = false, noRequests = fal
 		clients.add(wire);
 		return wire;
 	}
-	async function start({ entry = "chat", lang = "en", settings, cycleModels = false, port, overrides } = {}) {
+	async function start({ entry = "chat", lang = "en", theme, settings, cycleModels = false, port, overrides } = {}) {
 		if (!env) {
 			if (cycleModels) models.providers.fixture.models.push({ ...target, id: c.model + "-second", name: "Alternate fixture" });
 			env = testEnv({ ...profileEnv(data, { models, home, settings }), PI_WEB_CWD: cwd, ...overrides });
@@ -54,13 +54,18 @@ export async function offlineCase(name, run, { browser = false, noRequests = fal
 		c.url = "http://127.0.0.1:" + server.port;
 		if (browser) {
 			const { openBrowser } = await import("./pi-browser.mjs");
-			c.browser = ui = await openBrowser(c.url, options, lang);
+			c.browser = ui = await openBrowser(c.url, { ...options, theme }, lang);
 			c.wire = ui.wire;
 		} else c.wire = await connect(entry === "wiki" ? { wikiCwd: cwd } : {});
 		await c.wire.ready();
 		return c.wire;
 	}
-	Object.assign(c, { start, connect, async restart(whileOffline) {
+	Object.assign(c, { start, connect,
+		crashHost() {
+			assert(server?.child?.pid && server.child.exitCode === null && server.child.signalCode === null);
+			assert(server.child.kill("SIGKILL"));
+		},
+		async restart(whileOffline) {
 		const port = server.port;
 		await stop();
 		if (whileOffline) await whileOffline();

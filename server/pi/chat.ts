@@ -7,6 +7,8 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { projectRootKey } from "../terminal-registry.js";
 import type { ModelAccount, OmpActivity, ServerMessage, SlashCommandInfo, UiMessage, UiState } from "../protocol.js";
 import type { ChatIdentity } from "./catalog.js";
+import { savedTasks } from "./extensions/task-state.js";
+import type { JobRegistry } from "./job-registry.js";
 import { childHistory, savedAgents } from "./extensions/agent-history.js";
 import { PlanHost, type PlanBindings } from "./plan-host.js";
 import { RequestRejected } from "./connection.js";
@@ -42,8 +44,19 @@ export class PiChat {
 		Object.assign(this.state.runtime!, { runtimeId, interrupted: false });
 	}
 
+	get background() { return this.state.activity?.jobs?.some(job => job.status === "running") ?? false; }
+
+	private showTasks(tasks: ReturnType<typeof savedTasks>) {
+		const { id: conversationId, owner: clientId } = this.identity;
+		this.state.activity!.todos = tasks.todos;
+		this.state.activity!.jobs = tasks.jobs.slice(0, 256).map(job => {
+			const query = new URLSearchParams({ conversationId, clientId, jobId: job.id });
+			return { ...job, outputUrl: "/api/job-output?" + query };
+		});
+	}
+
 	private pin() {
-		this.worker?.pin(this.conflict || !!this.dialogs.size || !!this.state.plan?.review || !!this.state.plan?.panel || !!this.state.activity?.pending);
+		this.worker?.pin(this.background || this.conflict || !!this.dialogs.size || !!this.state.plan?.review || !!this.state.plan?.panel || !!this.state.activity?.pending);
 	}
 	models: Awaited<ReturnType<typeof loadModels>>["models"] = [];
 	accounts: ModelAccount[] = [];
@@ -87,7 +100,7 @@ export class PiChat {
 	}
 
 	constructor(public identity: ChatIdentity, private dataDir: string, private emit: Emit,
-		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, plans: PlanBindings) {
+		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, plans: PlanBindings, private jobs: JobRegistry) {
 		this.plans = new PlanHost(this, () => this.worker, plans);
 		const { id, cwd, owner } = identity;
 		this.state = {
@@ -102,7 +115,7 @@ export class PiChat {
 	}
 
 	get running() { return this.admissions > 0 || this.state.isStreaming; }
-	get busy() { return this.running || this.plans.busy || !!this.state.plan?.review && !!this.worker || !!this.opening || this.conflict || this.dialogs.size > 0; }
+	get busy() { return this.running || this.background || this.plans.busy || !!this.state.plan?.review && !!this.worker || !!this.opening || this.conflict || this.dialogs.size > 0; }
 	get initializing() { return this.opening ?? this.viewing; }
 	get isOpen() { return !!this.worker?.available; }
 	get reusableBlank() { return !this.identity.wiki && !this.busy && !this.identity.count && !this.identity.file; }
@@ -176,6 +189,7 @@ export class PiChat {
 		await this.refreshModels();
 		this.plans.cold();
 		this.state.activity!.agents = savedAgents(source.getBranch());
+		this.showTasks(savedTasks(source.getBranch()));
 		if (this.closed || this.worker) return;
 		Object.assign(this.state.runtime!, { ready: true, readOnly: true, runtimeId: undefined });
 		this.stamp = stamp;
@@ -220,7 +234,11 @@ export class PiChat {
 		const { id, cwd, file, owner, model } = this.identity;
 		const { session, state } = await ManagedSession.open({
 			id, cwd, file, clientId: owner, dataDir: this.dataDir, entry: this.identity.wiki ? "wiki" : "chat",
-			model: file ? undefined : model, operations: this.identity.wiki ? undefined : this.plans.operations,
+			model: file ? undefined : model, operations: this.identity.wiki ? undefined : new Map([
+				...this.plans.operations,
+				...this.jobs.operations(who => who.sessionId === this.identity.id && who.runtimeId === this.worker?.runtimeId &&
+					who.clientId === this.identity.owner && who.workspace === this.identity.cwd, this.dataDir),
+			]),
 			onEvent: event => this.event(event), onExit: error => this.exited(error),
 		});
 		if (this.closed) { await session.close(); throw Error("Conversation closed"); }
@@ -237,6 +255,7 @@ export class PiChat {
 	}
 
 	private exited(error?: Error) {
+		if (this.worker) this.jobs.recover(this.worker.runtimeId);
 		this.worker = undefined;
 		this.ui({ type: "extension_ui_reset", conversationId: this.identity.id });
 		if (this.closed) return;
@@ -247,6 +266,7 @@ export class PiChat {
 		runtime.bashRunning = false;
 		this.state.activeTools = [];
 		this.state.activity!.pending = false;
+		this.state.activity!.jobs = this.state.activity!.jobs?.map(j => j.status === "running" ? { ...j, status: "interrupted" } : j);
 		this.state.activity!.agents = this.state.activity!.agents.map(a => a.status === "running" ? { ...a, status: "interrupted" } : a);
 		this.state.queue = { steering: [], followUp: [] };
 		this.state.streamingMessage = null;
@@ -319,6 +339,7 @@ export class PiChat {
 			"queue", "streamingMessage", "activeTools"] as const) Object.assign(state, { [key]: data[key] });
 		this.plans.view(data.plan);
 		Object.assign(state.runtime!, { bashRunning: data.bashRunning, needsModel: !data.model });
+		this.showTasks(data.tasks);
 		Object.assign(state.activity!, data.children, {
 			pending: data.children.agents.some(a => a.status === "running"),
 			stream: { subagents: "events", messageUpdates: "delta", omitted: [] },
@@ -397,7 +418,7 @@ export class PiChat {
 	}
 
 	async reload(preserveModel = false) {
-		if (this.running) throw Error("Wait for the conversation to settle");
+		if (this.running || this.background) throw Error("Wait for the conversation to settle");
 		this.epoch++;
 		await this.opening;
 		await this.worker?.close();

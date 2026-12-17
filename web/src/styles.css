@@ -16253,7 +16253,7 @@ main.main, .wiki-assistant .main {
 .activity-job .job-chevron { grid-column: 4; width: 14px; height: 14px; }
 .activity-job[open] .job-chevron { transform: rotate(90deg); }
 .activity-job[open] > summary { background: var(--chat-raised); }
-.activity-job > summary:is(:hover,:focus-visible), .job-info button:hover { background: var(--row-hover); }
+.activity-job > summary:is(:hover,:focus-visible), .job-info :is(button, a):hover { background: var(--row-hover); }
 .job-info {
 	display: grid;
 	gap: 4px;
@@ -16262,7 +16262,7 @@ main.main, .wiki-assistant .main {
 	border-inline-start: 1px solid var(--chat-rule);
 	font: var(--chat-meta);
 }
-.job-info button {
+.job-info :is(button, a) {
 	display: flex;
 	align-items: center;
 	gap: 5px;

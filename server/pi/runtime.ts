@@ -5,6 +5,7 @@ import {
 	createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
 	createMcpExtension, SessionManager, ModelRuntime, type AgentSession, type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
+import { Tasks } from "./extensions/tasks.js";
 import { Subagents } from "./extensions/subagents.js";
 import { PlanExtension } from "./extensions/plan.js";
 import { executionPrompt } from "./extensions/plan-state.js";
@@ -32,6 +33,7 @@ function selected(models: ModelRuntime, value: Selection) {
 export class SessionRuntime {
 	private runtime!: AgentSessionRuntime;
 	private plan!: PlanExtension;
+	private tasks!: Tasks;
 	private children!: Subagents;
 	private switching?: { key: string; model: Selection; generation: string };
 	private approving = false;
@@ -81,6 +83,7 @@ export class SessionRuntime {
 				authPath: piPath(join(agentDir, "auth.json"), dataDir),
 				allowModelNetwork: false,
 			});
+			this.tasks = new Tasks({ dataDir, host: this.host }, () => this.events?.publish(), () => !this.plan.planning && !this.closing && !this.changed);
 			this.children = new Subagents({ dataDir, agentDir, modelRuntime,
 				changed: () => this.events?.publish(), canLaunch: () => !this.plan.planning && !this.closing && !this.changed });
 			const services = await createAgentSessionServices({
@@ -91,6 +94,7 @@ export class SessionRuntime {
 						{ name: "mcp", factory: createMcpExtension(), builtin: true, replaceable: true },
 						{ name: "harness-plan", factory: this.plan.factory },
 						{ name: "harness-subagents", factory: this.children.factory },
+						{ name: "harness-tasks", factory: this.tasks.factory },
 						pi => {
 							pi.on("before_provider_request", async (_, ctx) => {
 								if (!this.commit) return;
@@ -116,7 +120,7 @@ export class SessionRuntime {
 
 	private async bind(session: AgentSession) {
 		this.changed = false;
-		this.events = new SessionEvents(session, this.guard, this.send, this.plan, this.children);
+		this.events = new SessionEvents(session, this.guard, this.send, this.plan, this.children, this.tasks);
 		this.unwatch = watchSession(session.sessionFile!, () => {
 			if (this.guard.changed()) this.conflict();
 		});
@@ -256,6 +260,10 @@ export class SessionRuntime {
 		if (this.guard.changed()) this.conflict();
 		if (action.kind === "checkFile") return this.changed;
 		if (this.changed) throw Error("Pi session changed externally. Reload or save a separate branch first.");
+		if (action.kind === "job_cancel") return this.tasks.cancel(action.id);
+		if (action.kind === "todos") return this.tasks.edit(action.phases);
+		if (this.tasks.running && (action.kind === "navigate" || action.kind === "reload" || action.kind === "plan" ||
+			action.kind === "prompt" && /^\s*\/plan(?:-review)?(?:\s|$)/.test(action.text))) throw Error("Finish background commands first");
 		if (action.kind === "child") return this.children.control(action.action, action.id, action.text);
 		if (action.kind === "plan") return this.interact(action);
 		if (this.approving) throw Error("Plan handoff in progress");
