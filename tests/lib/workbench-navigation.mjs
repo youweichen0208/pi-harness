@@ -43,18 +43,50 @@ export async function openRuntimeSettings(page) {
 	return modal;
 }
 
+// Toolbar buttons toggle. The menu can also focus an already open panel.
+export async function openPanelShortcut(page, panel) {
+	const button = page.locator(".workspace-" + panel + "-toggle");
+	if (await button.isVisible()) {
+		if (await button.getAttribute("aria-expanded") === "true") {
+			if (panel === "files") {
+				const heading = page.locator('.workspace-file-panel .pane-toggle[aria-expanded="false"]');
+				if (await heading.isVisible()) await heading.click();
+				return;
+			}
+			await button.click();
+		}
+		await button.click();
+		return;
+	}
+	await page.locator(".unified-nav .nav-settings").click();
+	await page.locator('.workspace-settings-menu [data-action="' + panel + '"]').click();
+}
+
+export async function openSessionControls(page) {
+	await openPanelShortcut(page, "session");
+	const dialog = page.locator(".activity-dialog:visible");
+	await dialog.locator('[data-control="session"][aria-pressed="true"]').waitFor();
+	return dialog;
+}
+
 // The same destination appears directly or under More depending on width.
 // Use its localized accessible name from the rendered (possibly hidden) button.
 export async function openWorkbenchView(page, id) {
+	if (id.startsWith("plugin:")) {
+		await openWorkbenchView(page, "plugins");
+		await page.locator('.resource-menu [data-plugin-id="' + id.slice("plugin:".length) + '"]').click();
+		return;
+	}
 	const nav = page.locator(".unified-nav");
 	// ResizeObserver may move a command out of More on the next paint.
 	await nav.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+	if (id === "trace") return openPanelShortcut(page, "tasks");
 	const button = nav.locator('[data-nav-id="' + id + '"]');
 	await button.waitFor({ state: "attached" });
 	if (await button.isVisible()) await button.click();
 	else {
 		const name = await button.getAttribute("aria-label");
-		await nav.locator(".dropdown > .chip").click();
+		await nav.locator(".nav-more").click();
 		await nav.locator(".dd-menu").getByRole("button", { name, exact: true }).click();
 	}
 }

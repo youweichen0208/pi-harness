@@ -427,7 +427,7 @@ export type OmpInteraction =
 	| { kind: "return" };
 
 export interface UiState {
-	omp?: { interactive?: OmpInteractiveState; continueShortcuts?: string[]; bashRunning?: boolean; needsModel?: boolean; startupMs?: number; activity?: OmpActivity; desktopAudio?: boolean; webRtcAudio?: boolean; version: string; profile: string; executable?: string; permissions?: { browserGlobal: boolean; desktop: boolean; version: string }; ready: boolean; tui?: "opening" | "active"; tokensPerSecond?: number | null; usageLimit?: OmpUsageLimit | null };
+	omp?: { interactive?: OmpInteractiveState; continueShortcuts?: string[]; bashRunning?: boolean; needsModel?: boolean; wikiUsesChatModel?: boolean; startupMs?: number; activity?: OmpActivity; desktopAudio?: boolean; webRtcAudio?: boolean; version: string; profile: string; executable?: string; permissions?: { browserGlobal: boolean; desktop: boolean; version: string }; ready: boolean; tui?: "opening" | "active"; tokensPerSecond?: number | null; usageLimit?: OmpUsageLimit | null };
 	/** In-flight native tools, also available to clients reconnecting mid-turn. */
 	activeTools?: { toolCallId: string; toolName: string; startedAt: number }[];
 	tree?: UiTreeState;
@@ -573,7 +573,11 @@ export interface SlashCommandInfo {
 export interface PromptAttachment {
 	audioRef?: AudioReference;
 	nativeRef?: { entryId: string; index: number };
-	editorSnapshot?: { cwd: string; text: string; dirty: boolean; version?: string };
+	editorSnapshot?: {
+		cwd: string; text: string; dirty: boolean; version?: string;
+		/** User-selected text only, with inclusive 1-based source line numbers. */
+		excerpt?: { startLine: number; endLine: number };
+	};
 	path: string;
 	mode?: "inline" | "reference" | "lines";
 	/** 1-based inclusive line range (mode "lines" only). */
@@ -653,6 +657,7 @@ export type ClientMessage =
 	| TreeRequest
 	| { type: "node_request"; requestId: string; action: string; nodeId?: string; terminalId?: string; conversationId?: string; payload?: Record<string, unknown> }
 	| { type: "hello"; clientId: string; protocolVersion?: number; wikiWindow?: true; wikiCwd?: string }
+	| { type: "prepare_wiki"; conversationId: string; wikiClientId: string }
 	/** Re-request the slash-command catalog (also pushed on attach / cwd change). */
 	| { type: "get_commands" }
 	| { type: "omp_recheck" }
@@ -666,7 +671,14 @@ export type ClientMessage =
 	| { type: "omp_prediction"; conversationId: string; requestId: string; text: string; cursor: number; feedback?: { accepted: boolean; suggestion: string } }
 	| { type: "omp_audio"; conversationId: string; action: "dictation_start" | "dictation_stop" | "live_start" | "live_stop" | "live_connect" | "live_mute"; captureId: string; sdpOffer?: string; voice?: string; instructions?: string; muted?: boolean }
 	| { type: "omp_permission"; conversationId: string; key: "browserGlobal" | "desktop"; enabled: boolean; version: string }
-	| { type: "omp_configure_model"; profile?: "chat" | "wiki" | "ssh" | "playground"; conversationId: string; provider: string; api: "openai-completions" | "openai-responses" | "anthropic-messages"; modelId: string; baseUrl: string; apiKey?: string }
+	| { type: "omp_model_catalog"; conversationId: string; requestId: string }
+	| { type: "omp_test_model"; conversationId: string; requestId: string; provider: string; modelId: string;
+		/** Omit for a saved model. Credentials are resolved on the host. */
+		connection?: OmpModelEndpoint & { apiKey?: string } }
+	| ({
+		type: "omp_configure_model"; profile?: "all" | "chat" | "wiki" | "ssh" | "playground"; conversationId: string;
+		provider: string; apiKey?: string;
+	} & OmpModelEndpoint & ({ modelId: string; modelIds?: never } | { modelIds: string[]; modelId?: never }))
 	| { type: "omp_interaction"; conversationId: string; requestId: string; generation?: string; action: OmpInteraction }
 	| { type: "omp_tui"; conversationId: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
 	| { type: "query_prompt_receipt"; requestId: string }
@@ -1034,6 +1046,20 @@ export interface ModelInfo {
 	audio?: boolean;
 }
 
+export interface OmpModelEndpoint {
+	api: "openai-completions" | "openai-responses" | "anthropic-messages";
+	baseUrl: string;
+}
+
+/** Allowlisted display fields only. No login, headers or key material. */
+export interface OmpConfiguredProvider extends OmpModelEndpoint {
+	provider: string;
+	modelIds: string[];
+}
+
+export type OmpModelTestStatus = "ok" | "invalid" | "credentials" | "auth" | "missing" | "limited" | "http"
+	| "network" | "timeout" | "response" | "busy";
+
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
 
@@ -1218,6 +1244,8 @@ export type ServerMessage =
 	| { type: "omp_tui_output"; conversationId: string; data: string; reset?: boolean }
 	| { type: "logout_accounts"; conversationId: string; requestId: string; error?: string; provider: string; accounts: { credentialId: number; provider: string; label: string; detail?: string; type: "api_key" | "oauth"; active: boolean }[] }
 	| { type: "omp_model_picker_result"; conversationId: string; error?: string; requestId: string; recent: number; total: number; rows: OmpModelPickerRow[] }
+	| { type: "omp_model_catalog_result"; conversationId: string; requestId: string; providers: OmpConfiguredProvider[]; unavailable?: boolean }
+	| { type: "omp_test_model_result"; conversationId: string; requestId: string; status: OmpModelTestStatus; httpStatus?: number; elapsedMs: number }
 
 	| PlaygroundChatEvent
 	| SessionExportResult
@@ -1563,13 +1591,17 @@ export interface WikiLink { path: string; snippet: string; line: number }
 /** Responses for document-content and write; references load independently. */
 export interface WikiDocumentContent {
 	entry: WikiEntry;
+	/** Canonical, library-relative path for an in-library symbolic link. */
+	sourcePath?: string;
+	readOnlyReason?: "symlink" | "manifest" | "evidence";
 	text?: string;
 	version: string;
 	editable: boolean;
 }
 export interface WikiDocumentReferences { backlinks: WikiLink[] }
 export interface WikiDocument extends WikiDocumentContent, WikiDocumentReferences {}
-export interface WikiSearchResult extends WikiLink { kind: WikiEntry["kind"]; page?: number }
+export type WikiSearchScope = "all" | "name" | "body";
+export interface WikiSearchResult extends WikiLink { kind: WikiEntry["kind"]; page?: number; nameMatch?: boolean }
 export interface WikiChange {
 	path: string;
 	before: string | null;
@@ -1578,9 +1610,19 @@ export interface WikiChange {
 	undone: boolean;
 	additions: number;
 	deletions: number;
+	approximate?: boolean;
 	truncated?: boolean;
 }
-export interface WikiApiError { error: string; code?: "version_conflict"; }
+export interface WikiDeletion {
+	path: string;
+	kind: "file" | "directory";
+	files: number;
+	folders: number;
+	bytes: number;
+	restoredPath?: string;
+}
+export interface WikiDeletionPreview extends WikiDeletion { version: string }
+export interface WikiApiError { error: string; code?: "version_conflict" | "deletion_changed" | "deletion_limit" | "deletion_protected" | "restore_exists" | "restore_incomplete"; }
 export interface WikiRevision {
 	/** Stable native Wiki session identity; absent on legacy changes. */
 	sessionId?: string;
@@ -1593,6 +1635,7 @@ export interface WikiRevision {
 	author: "pi" | "omp" | "user";
 	title: string;
 	changes: WikiChange[];
+	deletion?: WikiDeletion;
 	skipped: string[];
 }
 export interface WikiIndexIssue {
