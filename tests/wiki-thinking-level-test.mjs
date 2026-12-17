@@ -53,6 +53,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
 	// The native configuration supplies thinking; no manual UI is needed.
+	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.file-name', { hasText: 'note.md' }).waitFor();
 	await page.locator('.inputbar .chip-model', { hasText: 'GLM test' }).waitFor({ timeout: 30000 });
 	await page.locator('.input-tools-left > .dropdown .chip').click();
@@ -65,7 +66,7 @@ try {
 	const wiki = await popupPromise;
 	wiki.setDefaultTimeout(20000);
 	await wiki.locator('.wiki-prose .fp-rich-document').waitFor();
-	await wiki.getByRole('button', { name: '问 OMP', exact: true }).click();
+	await wiki.getByRole('button', { name: '问 pi-harness', exact: true }).click();
 	await wiki.locator('.wiki-assistant .chip-model', { hasText: 'GLM test' }).waitFor({ timeout: 30000 });
 	await wiki.locator('.wiki-assistant .inputbar textarea').fill('可以帮我读一下吗');
 	await wiki.locator('.wiki-assistant .inputbar button.send').click();

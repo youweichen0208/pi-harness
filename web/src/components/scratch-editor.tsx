@@ -14,21 +14,11 @@ import { THEME_CHANGE_EVENT } from "../theme";
 
 export const PLAYGROUND_TAB_SIZE = 4;
 
-/**
- * Build a CodeMirror theme from the Playground's own --pg-code-* tokens.
- *
- * The editor deliberately does not reuse the app's --bg/--code-* variables: the
- * Playground reads like a printed code page (soft paper, recessed gutter, hairline
- * indentation rails), which the shared chat code-island palette cannot express.
- * Tokens live in styles.css next to `.scratch-page`.
- */
+/** CodeMirror and the minimap read the shared editor palette from the Playground. */
 function buildEditorTheme(surface: HTMLElement): Extension {
 	const cs = getComputedStyle(surface);
 	const v = (name: string) => cs.getPropertyValue(name).trim();
-	// "dark" must match what the stylesheet actually applied, not the stored
-	// preference: light/dark decided by luminance of the resolved background.
-	const [r, g, b] = [0, 2, 4].map(i => parseInt(v("--bg").slice(1 + i * 2, 3 + i * 2), 16) || 0);
-	const dark = 0.299 * r + 0.587 * g + 0.114 * b < 128;
+	const dark = cs.colorScheme === "dark";
 	const paper = v("--pg-code-bg") || v("--bg-elev");
 	const ink = v("--pg-code-fg") || v("--text");
 	return EditorView.theme({
@@ -47,14 +37,12 @@ function buildEditorTheme(surface: HTMLElement): Extension {
 			border: `1px solid ${v("--border")}`,
 			borderRadius: v("--r-md"),
 			color: v("--text"),
-			shadow: "var(--card-shadow)",
+			boxShadow: "var(--card-shadow)",
 		},
 		".cm-tooltip-autocomplete ul li[aria-selected]": { backgroundColor: v("--accent-soft"), color: v("--accent") },
 	}, { dark });
 }
 
-/** Syntax colors come from the reference sheet: purple keywords, navy strings,
- * teal types, green numbers, violet call names, grey italic comments. */
 const highlightStyle = HighlightStyle.define([
 	{ tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.self], color: "var(--pg-code-kw)" },
 	{ tag: [t.string, t.special(t.string), t.docString], color: "var(--pg-code-str)" },

@@ -26,7 +26,19 @@ try {
 	await entries.waitFor();
 	assert.equal(await entries.getByRole('button').count(), 4);
 	assert.equal(await page.locator('.node-simple-start > details').getAttribute('open'), null);
+	assert.equal(await page.locator('.node-inventory').count(), 0, 'no duplicate empty list');
+	const connect = entries.getByRole('button', { name: /^SSH/ });
+	await connect.click();
+	assert(await page.locator('.node-ssh-modal input').first().evaluate(input => input === document.activeElement));
+	await page.locator('.node-password-field button').click();
+	await page.keyboard.press('Escape');
+	await page.locator('.node-ssh-modal').waitFor({ state: 'detached' });
+	assert(await connect.evaluate(button => button === document.activeElement));
+	await entries.getByRole('button', { name: /^导入 SSH/ }).click();
+	await page.keyboard.press('Escape');
+	await page.locator('.node-import-modal').waitFor({ state: 'detached' });
 	await entries.getByRole('button', { name: /^SSH/ }).click();
+	assert.equal(await page.locator('.node-password-field input').getAttribute('type'), 'password');
 	await page.screenshot({ path: '/tmp/pi-nodes-ssh-form.png' });
 	await page.getByRole('dialog').locator('details > summary').click();
 	await page.getByRole('dialog').getByRole('button', { name: '导入 SSH config', exact: true }).click();
@@ -81,6 +93,13 @@ try {
 		await page.setViewportSize({ width, height: 900 });
 		await page.locator('.node-simple-start').evaluate(el => el.scrollTop = 0);
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no horizontal overflow');
+		assert(await page.locator('.node-sidebar').evaluate(rail => {
+			const frame = rail.getBoundingClientRect();
+			return ['header', '.node-list', 'footer'].every(selector => {
+				const bounds = rail.querySelector(selector).getBoundingClientRect();
+				return bounds.top >= frame.top && bounds.bottom <= frame.bottom && bounds.right <= frame.right;
+			});
+		}), 'the sidebar and its footer stay clear of the SSH overview');
 		await page.screenshot({ path: `/tmp/pi-nodes-simple-${width}.png` });
 	}
 	await page.setViewportSize({ width: 1440, height: 900 });

@@ -2,7 +2,7 @@
  * 编辑器插件（vscode-editor，含 Remote-SSH）— 浏览器 UI 冒烟测试（零 token、自包含）。
  *
  * 起隔离端口 server（临时 data-dir）+ 内嵌 mock SSH 远端，Chrome headless：
- * - 顶栏插件 tab → 编辑器视图挂载
+ * - 顶栏插件菜单 → 编辑器视图挂载
  * - 侧栏「＋」新建主机弹层 → 主机出现在列表
  * - 点击主机连接 → 远端目录树展开；底部终端面板开 xterm
  * - 点击远端文件 → CodeMirror 加载内容；编辑 + Ctrl+S 保存回远端（磁盘核对）
@@ -61,8 +61,10 @@ try {
 	await page.goto(`http://127.0.0.1:${server.port}`);
 
 	// -- 1. 插件 tab 出现并切换 -------------------------------------------------
-	await openWorkbenchView(page, "plugin:vscode-editor");
-	check("插件入口使用清单名称", await page.locator('[data-nav-id="plugin:vscode-editor"]').getAttribute("aria-label") === "编辑器");
+	await openWorkbenchView(page, "plugins");
+	const editorEntry = page.locator('.resource-menu [data-plugin-id="vscode-editor"]');
+	check("插件入口使用清单名称", await editorEntry.getAttribute("aria-label") === "编辑器");
+	await editorEntry.click();
 	await page.waitForSelector(".vsc", { timeout: 15000 });
 	check("插件视图挂载", await page.locator(".vsc").isVisible());
 

@@ -1,8 +1,9 @@
 import { copyText } from "../clipboard";
 import { NodeKeyPicker } from "./NodeKeyPicker";
 import { FolderPickerModal } from "./FolderPickerModal";
-import { FiAlertCircle, FiLayers, FiFileText, FiRefreshCw, FiTerminal, FiFolder, FiPlus, FiArrowRight, FiSearch, FiX, FiEye, FiEyeOff } from "react-icons/fi";
-import { useDialogFocus } from "../use-dialog-focus";
+import { FiAlertCircle, FiLayers, FiFileText, FiRefreshCw, FiTerminal, FiFolder, FiPlus, FiArrowRight, FiSearch, FiX, FiEye, FiEyeOff, FiMoreHorizontal, FiSliders, FiChevronDown, FiLock, FiEdit2 } from "react-icons/fi";
+import { LuNetwork } from "react-icons/lu";
+import { isTopDialog, useDialogFocus } from "../use-dialog-focus";
 import { NodeAgentPanel } from "./NodeAgentPanel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { randomUuid } from "../uuid";
@@ -30,7 +31,7 @@ function authLabel(node: NodeProfile) {
 
 const draftNode = (): Partial<Node> => ({ name: "", group: "默认", host: "", port: 22, username: "root", auth: "password", defaultDir: "/" });
 
-export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send: (msg: ClientMessage) => boolean; active: boolean; dirBrowse: DirBrowse | null; thinkingWrap?: boolean }) {
+export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap, manageModels }: { manageModels?: () => void; send: (msg: ClientMessage) => boolean; active: boolean; dirBrowse: DirBrowse | null; thinkingWrap?: boolean }) {
 	const t = useT();
 	const [sources, setSources] = useState<NodeSource[]>([]);
 	const [detected, setDetected] = useState<Partial<NodeSource>[]>([]);
@@ -110,6 +111,14 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 
 	useEffect(() => { if (!active || !workspace) return; const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, [active, workspace]);
 	const node = nodes.find((n) => n.id === selected);
+	const selectedAgent = agents[selected];
+	useEffect(() => {
+		if (!active || connections[selected] !== "connected" || selectedAgent?.phase !== "ready"
+			|| selectedAgent.running || selectedAgent.model || selectedAgent.models.length) return;
+		const refresh = () => request("agent_start", selected, undefined, undefined, selectedAgent.id);
+		window.addEventListener("pi:ssh-model-saved", refresh);
+		return () => window.removeEventListener("pi:ssh-model-saved", refresh);
+	}, [active, connections, selected, selectedAgent, request]);
 	const currentTabs = tabs[selected] ?? [];
 	const activeTab = currentTabs.find((t) => t.id === activeTabs[selected]) ?? currentTabs.at(-1);
 
@@ -117,6 +126,15 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 	const sourceDialogRef = useDialogFocus<HTMLFormElement>(!!sourceDraft);
 	const credentialDialogRef = useDialogFocus<HTMLFormElement>(!!credentialNode);
 	const nodeDialogRef = useDialogFocus<HTMLFormElement>(!!draft);
+	const cancelDraft = () => {
+		setDraft(null); setSecret(""); setShowSecret(false); setError("");
+	};
+	const cancelCredential = () => {
+		if (credentialNode) opening.current.delete(credentialNode.id);
+		setCredential(null); setSecret(""); setMasterPassword(""); setError("");
+		credentialAttempt.current = null;
+	};
+	useEffect(() => { setShowSecret(false); }, [draft?.auth, draft?.id, credentialNode?.id]);
 	const source = sources.find((s) => s.id === node?.sourceId);
 	const entries = listings[selected]?.path === path ? listings[selected].entries : [];
 
@@ -228,25 +246,43 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 	};
 
 	const addButton = <button onClick={() => setSourceView(true)} aria-label={t("nodeAdd")} title={t("nodeAdd")}><FiPlus aria-hidden="true" /></button>;
-	const importButton = <label className="node-secondary">{t("nodeImportJson")}<input type="file" accept="application/json,.json" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; try { const data = JSON.parse(await f.text()); request("import", undefined, { nodes: data.nodes }); } catch { setError(t("nodeInvalidJson")); } e.target.value = ""; }} /></label>;
-	const sourceCards = <div className={`node-source-page node-simple-start ${manageOpen ? "managing" : ""}`}>
-		<header className="node-overview-heading"><FiTerminal aria-hidden="true" /><div><h2>{t("nodeOverviewTitle")}</h2><p>{t("nodeOverviewIntro")}</p></div></header>
+	const importButton = <label className="node-secondary" tabIndex={0} role="button" onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.querySelector("input")?.click(); } }}>{t("nodeImportJson")}<input type="file" accept="application/json,.json" hidden onChange={async (e) => { const f = e.target.files?.[0]; if (!f) return; try { const data = JSON.parse(await f.text()); request("import", undefined, { nodes: data.nodes }); } catch { setError(t("nodeInvalidJson")); } e.target.value = ""; }} /></label>;
+	const options = [
+		{ title: "nodeSshEntry", hint: "nodeSshHint", icon: FiTerminal, run: () => { setDraft(draftNode()); setSecret(""); } },
+		{ title: "nodeSshConfig", hint: "nodeConfigHint", icon: FiFileText, run: () => {
+			setSourceSync(true); setSourceDraft({ kind: "ssh", path: detected.find(s => s.kind === "ssh")?.path ?? "" });
+		} },
+		{ title: "nodeXshellEntry", hint: "nodeXshellHint", icon: FiFolder, run: () => {
+			setSourceSync(true); setSourceDraft({ kind: "xshell", path: detected.find(s => s.kind === "xshell")?.path ?? "" });
+		} },
+		{ title: "nodeScan", hint: "nodeScanHint", icon: FiRefreshCw, run: () => { setManageOpen(true); request("source_detect"); } },
+	] as const;
+	const sourceCards = <div className={`node-source-page node-simple-start ${manageOpen ? "managing" : ""}`} data-empty={!nodes.length}>
+		<header className="node-overview-heading">
+			<LuNetwork aria-hidden="true" />
+			<div>
+				<h2>{t(nodes.length ? "nodeWorkbench" : "nodeOverviewTitle")}</h2>
+				<p>{nodes.length ? t("nodeOverviewCount", { total: nodes.length, connected: nodes.filter(n => connections[n.id] === "connected").length }) : t("nodeOverviewIntro")}</p>
+			</div>
+		</header>
 		<div className="node-entry-options">
-			<button onClick={() => { setDraft(draftNode()); setSecret(""); }}><FiTerminal aria-hidden="true" /><FiArrowRight className="node-entry-arrow" aria-hidden="true" /><strong>{t("nodeSshEntry")}</strong><span>{t("nodeSshHint")}</span></button>
-			<button onClick={() => { setSourceSync(true); setSourceDraft({ kind: "ssh", path: detected.find(s => s.kind === "ssh")?.path ?? "" }); }}><FiFileText aria-hidden="true" /><strong>{t("nodeSshConfig")}</strong><span>{t("nodeConfigHint")}</span></button>
-			<button onClick={() => { setSourceSync(true); setSourceDraft({ kind: "xshell", path: detected.find(s => s.kind === "xshell")?.path ?? "" }); }}><FiFolder aria-hidden="true" /><strong>{t("nodeXshellEntry")}</strong><span>{t("nodeXshellHint")}</span></button>
-			<button onClick={() => { setManageOpen(true); request("source_detect"); }}><FiRefreshCw aria-hidden="true" /><strong>{t("nodeScan")}</strong><span>{t("nodeScanHint")}</span></button>
+			{options.map(({ title, hint, icon: Icon, run }) => <button key={title} type="button" onClick={run}>
+				<Icon aria-hidden="true" />
+				<strong>{t(title)}</strong>
+				<span>{t(hint)}</span>
+				<FiArrowRight className="node-entry-arrow" aria-hidden="true" />
+			</button>)}
 		</div>
-		{detectedDone && !detected.length && !sources.length && <p className="node-muted">{t("nodeNoSources")}</p>}
 		{[...sources, ...detected.filter(d => !sources.some(s => s.path === d.path))].map(s => <section className="node-source-card" key={s.path}>
 			<header><strong>{s.kind === "xshell" ? "Xshell" : "SSH config"}</strong><small>{t("nodeSyncInfo", { n: s.count ?? 0, g: s.groups ?? 0 })}</small>{s.id && <span className={`node-sync-badge ${s.error ? "error" : s.enabled ? "enabled" : ""}`}>{t(s.error ? "nodeSyncFailed" : s.enabled ? "nodeSyncActive" : "nodeSyncPaused")}</span>}</header><code>{s.path}</code>
 			{s.error && <p className="node-error" role="alert">{s.error}</p>}
 			<div className="node-actions">{s.id ? <><button onClick={() => request("source_sync", undefined, { id: s.id })}>{t("nodeSyncNow")}</button><button onClick={() => request("source_toggle", undefined, { id: s.id, enabled: !s.enabled })}>{t(s.enabled ? "nodeSyncPause" : "nodeSyncResume")}</button></> : <button onClick={() => { setSourceSync(true); setSourceDraft({ kind: s.kind ?? "ssh", path: s.path ?? "" }); }}>{t("nodeAddSource")}</button>}</div>
 		</section>)}
-		<details className="node-advanced" open={manageOpen}><summary onClick={e => { e.preventDefault(); setManageOpen(!manageOpen); }}>{t("nodeSourceManage")}</summary>
+		<details className="node-advanced" open={manageOpen}><summary onClick={e => { e.preventDefault(); setManageOpen(!manageOpen); }}><FiChevronDown aria-hidden="true" />{t("nodeMoreImports")}</summary>
+			{detectedDone && !detected.length && !sources.length && <p className="node-muted" role="status">{t("nodeNoSources")}</p>}
 			<div className="node-actions">{importButton}<button onClick={() => request("import_legacy")}>{t("nodeImportLegacy")}</button></div>
 		</details>
-		<section className="node-inventory">
+		{!!nodes.length && <section className="node-inventory">
 			<h3>{t("nodeInventory")} <small>{filtered.length}</small></h3>
 			{filtered.length ? <div className="node-inventory-scroll"><table>
 				<thead><tr>{(["nodeName", "nodeAddress", "nodeGroup", "nodeConnectionStatus", "nodeSourceLabel", "nodeConnect"] as const).map(key => <th scope="col" key={key}>{t(key)}</th>)}</tr></thead>
@@ -262,13 +298,21 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 					</tr>;
 				})}</tbody>
 			</table></div> : <p className="node-muted">{t(search.trim() ? "nodeSearchEmpty" : "nodeListEmpty")}</p>}
-		</section>
+		</section>}
 	</div>;
 	const selectedAuth = node && authLabel(node);
-	return <div className={`node-workbench node-agent-open ${workspace && node ? "node-workspace-open" : ""}`}>
+	return <div className={`node-workbench node-agent-open ${workspace && node ? "node-workspace-open" : ""}`}
+		onKeyDown={event => {
+			if (event.key !== "Escape" || event.nativeEvent.isComposing || event.defaultPrevented || browseSource || browseKey) return;
+			if (isTopDialog(nodeDialogRef.current) && !saveBusy) cancelDraft();
+			else if (isTopDialog(sourceDialogRef.current) && !sourceBusy) setSourceDraft(null);
+			else if (isTopDialog(credentialDialogRef.current) && !testing) cancelCredential();
+			else return;
+			event.preventDefault(); event.stopPropagation();
+		}}>
 		{error && !credentialNode && <div className="node-global-message node-error" role="alert">{error}<button aria-label={t("close")} onClick={() => setError("")}>×</button></div>}
 		{notice && !error && !credentialNode && <div className="node-global-message node-notice" role="status">{notice}<button aria-label={t("close")} onClick={() => setNotice("")}>×</button></div>}
-		{!workspace && <aside className="node-sidebar"><header><strong>{t("nodeWorkbench")}</strong>{addButton}</header><div className="node-search-field"><FiSearch aria-hidden="true" /><input aria-label={t("nodeSearch")} placeholder={t("nodeSearch")} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+		{!workspace && <aside className="node-sidebar" data-empty={!nodes.length} aria-label={t("nodeWorkbench")}><header><strong>{t("nodeWorkbench")}</strong>{addButton}</header><div className="node-search-field"><FiSearch aria-hidden="true" /><input type="search" aria-label={t("nodeSearch")} placeholder={t("nodeSearch")} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
 			<button className="node-all" aria-current={sourceView || !node ? "page" : undefined} onClick={() => { setSourceView(true); setSearch(""); }}><FiLayers aria-hidden="true" />{t("nodeAll")}<span>{nodes.length}</span></button>
 			{sources.map((s) => <button className={`node-source-status ${s.enabled && !s.error ? "enabled" : ""}`} key={s.id} onClick={() => { setSourceView(true); setManageOpen(true); }}><span className={`node-dot ${s.error ? "connecting" : s.enabled ? "connected" : "offline"}`} />{s.kind === "xshell" ? "Xshell" : "SSH config"}<small>{s.error || (s.lastSync ? new Date(s.lastSync).toLocaleTimeString() : "…")}</small></button>)}
 			<div className="node-list">{!filtered.length && <p className="node-list-empty" role="status">{t(search.trim() ? "nodeSearchEmpty" : "nodeListEmpty")}</p>}{groups.map((group) => <section key={group}><h3>{group}<span>{filtered.filter((n) => n.group === group).length}</span></h3>{filtered.filter((n) => n.group === group).map(n => {
@@ -281,16 +325,16 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 						<small>{n.username}@{n.host}:{n.port}</small>
 						{warning && <span className="node-badge"><FiAlertCircle aria-hidden="true" />{t(warning)}</span>}
 					</button>
-					{!n.sourceId && <button title={t("nodeEdit")} onClick={() => { setDraft(n); setSecret(""); }}>⋯</button>}
+					{!n.sourceId && <button title={t("nodeEdit")} aria-label={t("nodeEdit")} onClick={() => { setDraft(n); setSecret(""); }}><FiEdit2 aria-hidden="true" /></button>}
 				</div>;
 			})}</section>)}</div>
-			<footer><button onClick={() => { setSourceView(true); setManageOpen(true); }}>{t("nodeSourceManage")}</button><details><summary aria-label={t("nodeMoreActions")}>⋯</summary>{importButton}<button onClick={() => request("import_legacy")}>{t("nodeImportLegacy")}</button><button onClick={() => { const clean = nodes.map(({ hasSecret, fingerprint, sourceId, sourceKey, sourceMissing, ...rest }) => rest); const url = URL.createObjectURL(new Blob([JSON.stringify({ nodes: clean }, null, 2)], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = "pi-nodes.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>{t("nodeExport")}</button></details></footer>
+			<footer><button onClick={() => { setSourceView(true); setManageOpen(true); }}><FiSliders aria-hidden="true" />{t("nodeSourceManage")}</button><details><summary aria-label={t("nodeMoreActions")}><FiMoreHorizontal aria-hidden="true" /></summary>{importButton}<button onClick={() => request("import_legacy")}>{t("nodeImportLegacy")}</button><button onClick={() => { const clean = nodes.map(({ hasSecret, fingerprint, sourceId, sourceKey, sourceMissing, ...rest }) => rest); const url = URL.createObjectURL(new Blob([JSON.stringify({ nodes: clean }, null, 2)], { type: "application/json" })); const a = document.createElement("a"); a.href = url; a.download = "pi-nodes.json"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }}>{t("nodeExport")}</button></details></footer>
 		</aside>}
 		{!workspace && (sourceView || !node ? sourceCards : <section className="node-detail">
-			<header className="node-detail-head"><div><div className="node-eyebrow">{node.group}</div><h2>{node.name}</h2><code>{node.username}@{node.host}:{node.port}</code></div><div className="node-actions"><button className="node-primary" disabled={hardUnsupported(node) || node.sourceMissing || connections[node.id] === "connecting"} onClick={() => openNode(node)}>{t("nodeOpenWorkbench")}</button></div></header>
+			<header className="node-detail-head"><div><div className="node-eyebrow">{node.group}</div><h2>{node.name}</h2><code>{node.username}@{node.host}:{node.port}</code></div><div className="node-actions"><button className="node-primary" disabled={hardUnsupported(node) || node.sourceMissing || connections[node.id] === "connecting"} onClick={() => openNode(node)}><FiTerminal aria-hidden="true" />{t("nodeOpenWorkbench")}</button></div></header>
 			<div className="node-detail-summary"><div><span>{t("nodeConnectionStatus")}</span><strong><i className={`node-dot ${connections[node.id] ?? "offline"}`} />{t(connections[node.id] === "connected" ? "nodeConnected" : connections[node.id] === "connecting" ? "nodeConnecting" : "nodeDisconnected")}</strong></div><div><span>{t("nodeAuth")}</span><strong>{t(node.auth === "key" ? "nodeKey" : node.auth === "agent" ? "nodeAgentAuth" : "nodePassword")}</strong></div><div><span>{t("nodeDefaultDir")}</span><code>{node.defaultDir}</code></div></div>
 			{node.sourceMissing && <p className="node-warning">{t("nodeSourceMissing")}</p>}{!!node.unsupported?.length && <p className="node-warning">{t("nodeUnsupported")}: {node.unsupported.join(", ")}</p>}
-			<details className="node-advanced" key={node.id}><summary>{t("nodeConnectionSettings")}</summary><div className="node-actions">{source && <button onClick={() => request("source_reveal", undefined, { id: source.id })}>{t("nodeRevealSource")}</button>}{!node.sourceId && <button onClick={() => { setDraft(node); setSecret(""); }}>{t("nodeEdit")}</button>}</div>
+			<details className="node-advanced" key={node.id}><summary><FiChevronDown aria-hidden="true" />{t("nodeConnectionSettings")}</summary><div className="node-actions">{source && <button onClick={() => request("source_reveal", undefined, { id: source.id })}>{t("nodeRevealSource")}</button>}{!node.sourceId && <button onClick={() => { setDraft(node); setSecret(""); }}>{t("nodeEdit")}</button>}</div>
 			{<div className={selectedAuth && selectedAuth !== "nodeAuthSource" && selectedAuth !== "nodeAuthLocal" ? "node-warning" : "node-credential-note"}><div><strong>{t(node.auth === "agent" ? "nodeAgentAuth" : node.auth === "password" ? "nodePassword" : "nodePassphrase")}{selectedAuth && ` · ${t(selectedAuth)}`}</strong><p>{t("nodeCredentialHint")}</p></div><button onClick={() => { setError(""); showCredential(node); }}>{t("nodeFillSecret")}</button></div>}
 			<dl><dt>{t("nodeAuth")}</dt><dd>{t(node.auth === "key" ? "nodeKey" : node.auth === "agent" ? "nodeAgentAuth" : "nodePassword")}</dd>{(node.localKeyPath || node.keyPath) && <><dt>{t("nodeKeyPath")}</dt><dd><code>{node.localKeyPath || node.keyPath}</code></dd></>}{source && <><dt>{t("nodeSourceLocation")}</dt><dd><code>{source.path}{source.kind === "xshell" ? `/${node.sourceKey}` : ` · ${node.sourceKey}`}</code><small>{t("nodeSourceReadonly")}</small><button title={t("nodeSourceOpenHint")} onClick={event => void copyText(source.kind === "xshell" ? `${source.path}/${node.sourceKey}` : source.path, event.currentTarget.ownerDocument).then(() => setNotice(t("nodeCopied"))).catch((e) => setError(String(e)))}>{t("nodeCopy")}</button></dd></>}<dt>{t("nodeLastConnected")}</dt><dd>{node.lastConnected ? new Date(node.lastConnected).toLocaleString() : t("nodeNever")}</dd><dt>{t("nodeDefaultDir")}</dt><dd><code>{node.defaultDir}</code></dd></dl>
 			</details>
@@ -305,7 +349,7 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 			{showFiles && <><div className="node-filebar"><input value={path} onChange={(e) => setPath(e.target.value)} aria-label={t("nodeDefaultDir")} /><button disabled={connections[selected] !== "connected"} onClick={() => listFiles(path)}>{t("nodeBrowse")}</button></div><div className="node-files">{entries.map((entry) => { const target = `${path.replace(/\/$/, "")}/${entry.name}`; return <button key={entry.name} onClick={() => entry.type === "dir" ? (setPath(target), listFiles(target)) : openFile(target)}>{entry.type === "dir" ? "▸" : "·"} {entry.name}</button>; })}</div></>}
 			{file?.nodeId === selected && <div className="node-file-editor"><span>{file.path}</span><button onClick={saveFile}>{t("save")}</button><button onClick={() => setFile(null)}>{t("close")}</button><textarea aria-label={file.path} spellCheck={false} value={file.text} onChange={(e) => setFile({ ...file, text: e.target.value })} /></div>}
 			</div>
-			<div className="node-agent-container"><NodeAgentPanel key={selected} nodeId={selected} defaultDir={node.defaultDir} connected={connections[selected] === "connected"} agent={agents[selected]} request={request} thinkingWrap={thinkingWrap} draft={agentDrafts[selected] ?? ""} setDraft={value => setAgentDrafts(all => ({ ...all, [selected]: typeof value === "function" ? value(all[selected] ?? "") : value }))} consumedEditors={consumedAgentEditors.current} onViewTerminal={(terminalId, commandId) => {
+			<div className="node-agent-container"><NodeAgentPanel key={selected} manageModels={manageModels} nodeId={selected} defaultDir={node.defaultDir} connected={connections[selected] === "connected"} agent={agents[selected]} request={request} thinkingWrap={thinkingWrap} draft={agentDrafts[selected] ?? ""} setDraft={value => setAgentDrafts(all => ({ ...all, [selected]: typeof value === "function" ? value(all[selected] ?? "") : value }))} consumedEditors={consumedAgentEditors.current} onViewTerminal={(terminalId, commandId) => {
 				setActiveTabs(all => ({ ...all, [selected]: terminalId }));
 				requestAnimationFrame(() => window.dispatchEvent(new CustomEvent("pi-node-terminal-jump", { detail: { nodeId: selected, terminalId, commandId } })));
 			}} /></div>
@@ -313,7 +357,7 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 		</section></div>
 		</div>}
 		{sourceDraft && <div className="node-modal-backdrop"><form className="node-modal node-import-modal" ref={sourceDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("nodeAddSource")} onSubmit={e => { e.preventDefault(); if (!preview || (sourceDraft.kind !== "xshell" && !chosenKeys.length) || sourceBusy) return; setSourceBusy(true); sourceRequest.current = request("source_add", undefined, { ...sourceDraft, enabled: sourceSync, ...(sourceDraft.kind === "ssh" ? { selectedKeys: chosenKeys } : {}) }); if (!sourceRequest.current) { setSourceBusy(false); setPreviewError(t("nodeOffline")); } }}>
-			<header className="node-modal-heading"><h2>{t(sourceDraft.kind === "xshell" ? "nodeXshellEntry" : "nodeSshConfig")}</h2><button type="button" disabled={sourceBusy} aria-label={t("close")} onClick={() => setSourceDraft(null)}><FiX /></button></header>
+			<header className="node-modal-heading"><FiFolder aria-hidden="true" /><h2>{t(sourceDraft.kind === "xshell" ? "nodeXshellEntry" : "nodeSshConfig")}</h2><button type="button" disabled={sourceBusy} aria-label={t("close")} onClick={() => setSourceDraft(null)}><FiX /></button></header>
 			<p className="node-muted">{t(sourceDraft.kind === "xshell" ? "nodeXshellAll" : "nodePreviewIntro")}</p>
 			<div className="node-source-path"><label>{t("nodeSourcePath")}<input required autoFocus disabled={sourceBusy} value={sourceDraft.path} onChange={e => { setPreview(null); setChosenKeys([]); previewRequest.current = null; setSourceDraft({ ...sourceDraft, path: e.target.value }); }} /></label>{sourceDraft.kind === "xshell" && <button type="button" disabled={sourceBusy} onClick={() => setBrowseSource(true)}>{t("nodeBrowse")}</button>}</div>
 			{previewError && <p className="node-error" role="alert">{previewError}</p>}
@@ -334,7 +378,7 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 			credentialAttempt.current = { nodeId: credentialNode.id, payload };
 			if (!request("credential_test", credentialNode.id, payload)) { setTesting(false); credentialAttempt.current = null; setError(t("nodeOffline")); }
 		}}>
-			<header className="node-modal-heading"><h2>{t(credentialMode === "unlock" ? "nodeUnlockTitle" : "nodeAuthenticationTitle")}</h2><button type="button" disabled={testing} aria-label={t("close")} onClick={() => { opening.current.delete(credentialNode.id); setCredential(null); setSecret(""); setMasterPassword(""); credentialAttempt.current = null; }}><FiX /></button></header>
+			<header className="node-modal-heading"><FiLock aria-hidden="true" /><h2>{t(credentialMode === "unlock" ? "nodeUnlockTitle" : "nodeAuthenticationTitle")}</h2><button type="button" disabled={testing} aria-label={t("close")} onClick={cancelCredential}><FiX /></button></header>
 			<strong>{credentialNode.name}</strong><code>{credentialNode.host}:{credentialNode.port}</code>
 			{credentialMode === "unlock" ? <>
 				<p className="node-muted">{t("nodeUnlockHint")}</p>
@@ -352,28 +396,28 @@ export function NodeWorkbench({ send, active, dirBrowse, thinkingWrap }: { send:
 				{credentialNode.sourceCredential && <button type="button" disabled={testing} onClick={() => { setCredentialMode("unlock"); setSecret(""); setError(""); }}>{t("nodeUnlockTitle")}</button>}
 			</>}
 			{error && <p className="node-error" role="alert">{error}</p>}
-			<div className="node-modal-actions"><button type="button" disabled={testing} onClick={() => { opening.current.delete(credentialNode.id); setCredential(null); setSecret(""); setMasterPassword(""); credentialAttempt.current = null; }}>{t("cancel")}</button><button disabled={testing} className="node-primary">{t(testing ? "nodeTesting" : credentialMode === "unlock" ? "nodeUnlockConnect" : "nodeTestSave")}</button></div>
+			<div className="node-modal-actions"><button type="button" disabled={testing} onClick={cancelCredential}>{t("cancel")}</button><button disabled={testing} className="node-primary">{t(testing ? "nodeTesting" : credentialMode === "unlock" ? "nodeUnlockConnect" : "nodeTestSave")}</button></div>
 		</form></div>}
 		{browseKey && credentialNode && <NodeKeyPicker request={request} onPick={path => { setCredentialKeyPath(path); setBrowseKey(false); }} onClose={() => setBrowseKey(false)} />}
 
 
 		{draft && <div className="node-modal-backdrop"><form className="node-modal node-ssh-modal" ref={nodeDialogRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("nodeAdd")} onSubmit={e => { e.preventDefault(); if (saveBusy) return; setError(""); setSaveBusy(true); const id = request("save", draft.id, { ...draft, secret: secret || undefined }); saveRequest.current = draft.id ? null : id; if (!id) { setSaveBusy(false); setError(t("nodeOffline")); } }}>
-			<header className="node-modal-heading"><h2>{t(draft.id ? "nodeEdit" : "nodeSshEntry")}</h2><button type="button" disabled={saveBusy} aria-label={t("close")} onClick={() => setDraft(null)}><FiX /></button></header>
+			<header className="node-modal-heading"><FiTerminal aria-hidden="true" /><h2>{t(draft.id ? "nodeEdit" : "nodeSshEntry")}</h2><button type="button" disabled={saveBusy} aria-label={t("close")} onClick={cancelDraft}><FiX /></button></header>
 			<p className="node-muted">{t("nodeSshFormIntro")}</p>
-			<label>{t("nodeName")}<input required disabled={saveBusy} value={draft.name ?? ""} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
-			<div className="node-host-row"><label>{t("nodeAddress")}<input required disabled={saveBusy} value={draft.host ?? ""} onChange={e => setDraft({ ...draft, host: e.target.value })} /></label><label>{t("nodePort")}<input type="number" required min={1} max={65535} disabled={saveBusy} value={draft.port ?? 22} onChange={e => setDraft({ ...draft, port: Number(e.target.value) })} /></label></div>
+			<label>{t("nodeName")}<input required autoFocus autoComplete="off" placeholder={t("nodeNameExample")} disabled={saveBusy} value={draft.name ?? ""} onChange={e => setDraft({ ...draft, name: e.target.value })} /></label>
+			<div className="node-host-row"><label>{t("nodeAddress")}<input required placeholder="server.example.com" spellCheck={false} disabled={saveBusy} value={draft.host ?? ""} onChange={e => setDraft({ ...draft, host: e.target.value })} /></label><label>{t("nodePort")}<input type="number" required min={1} max={65535} disabled={saveBusy} value={draft.port ?? 22} onChange={e => setDraft({ ...draft, port: Number(e.target.value) })} /></label></div>
 			<label>{t("nodeUsername")}<input required autoComplete="username" disabled={saveBusy} value={draft.username ?? ""} onChange={e => setDraft({ ...draft, username: e.target.value })} /></label>
 			{draft.auth !== "agent" && <label>{t(draft.auth === "key" ? "nodePassphrase" : "nodePassword")}<div className="node-password-field"><input type={showSecret ? "text" : "password"} autoComplete="new-password" disabled={saveBusy} required={draft.auth === "password" && !draft.hasSecret} value={secret} onChange={e => setSecret(e.target.value)} placeholder={draft.hasSecret ? t("nodeKeepSecret") : ""} /><button type="button" aria-label={t(showSecret ? "nodeHidePassword" : "nodeShowPassword")} aria-pressed={showSecret} onClick={() => setShowSecret(!showSecret)}>{showSecret ? <FiEyeOff /> : <FiEye />}</button></div></label>}
-			<p className="node-muted">{t("nodeSecretLocal")}</p>
-			<details className="node-advanced" open={draft.auth !== "password" || undefined}><summary>{t("nodeAdvancedOptions")}</summary>
+			<p className="node-muted node-local-credentials"><FiLock aria-hidden="true" />{t("nodeSecretLocal")}</p>
+			<details className="node-advanced" open={draft.auth !== "password" || undefined}><summary><FiChevronDown aria-hidden="true" />{t("nodeAdvancedOptions")}</summary>
 			<label>{t("nodeAuth")}<select disabled={saveBusy} value={draft.auth} onChange={e => { setDraft({ ...draft, auth: e.target.value as Node["auth"] }); setSecret(""); }}><option value="password">{t("nodePassword")}</option><option value="key">{t("nodeKey")}</option><option value="agent">{t("nodeAgentAuth")}</option></select></label>
 			{draft.auth === "key" && <label>{t("nodeKeyPath")}<input required disabled={saveBusy} value={draft.keyPath ?? ""} onChange={e => setDraft({ ...draft, keyPath: e.target.value })} /></label>}
 			<label>{t("nodeGroup")}<input disabled={saveBusy} value={draft.group ?? ""} onChange={e => setDraft({ ...draft, group: e.target.value })} /></label><label>{t("nodeDefaultDir")}<input required disabled={saveBusy} value={draft.defaultDir ?? "/"} onChange={e => setDraft({ ...draft, defaultDir: e.target.value })} /></label>
-			{!draft.id && <button type="button" className="node-text-action" onClick={() => { setDraft(null); setSourceDraft({ kind: "ssh", path: detected.find(s => s.kind === "ssh")?.path ?? "" }); }}>{t("nodeSshConfig")}</button>}
+			{!draft.id && <button type="button" className="node-text-action" onClick={() => { cancelDraft(); setSourceDraft({ kind: "ssh", path: detected.find(s => s.kind === "ssh")?.path ?? "" }); }}>{t("nodeSshConfig")}</button>}
 			{draft.id && draft.fingerprint && <button type="button" onClick={() => { if (window.confirm(t("nodeForgetHostKeyConfirm", { name: draft.name ?? "" }))) request("forget_host_key", draft.id); }}>{t("nodeForgetHostKey")}</button>}
-			{draft.id && <button type="button" onClick={() => { if (window.confirm(t("nodeDeleteConfirm", { name: draft.name ?? "" }))) { request("delete", draft.id); setDraft(null); } }}>{t("nodeDelete")}</button>}
+			{draft.id && <button type="button" onClick={() => { if (window.confirm(t("nodeDeleteConfirm", { name: draft.name ?? "" }))) { request("delete", draft.id); cancelDraft(); } }}>{t("nodeDelete")}</button>}
 			</details>{error && <p className="node-error" role="alert">{error}</p>}
-			<div className="node-modal-actions"><button type="button" disabled={saveBusy} onClick={() => setDraft(null)}>{t("cancel")}</button><button type="submit" className="node-primary" disabled={saveBusy}>{t(saveBusy ? "nodeSaving" : draft.id ? "save" : "nodeConnectSave")}</button></div>
+			<div className="node-modal-actions"><button type="button" disabled={saveBusy} onClick={cancelDraft}>{t("cancel")}</button><button type="submit" className="node-primary" disabled={saveBusy}>{t(saveBusy ? "nodeSaving" : draft.id ? "save" : "nodeConnectSave")}</button></div>
 		</form></div>}
 	</div>;
 }

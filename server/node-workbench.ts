@@ -96,6 +96,9 @@ export class NodeWorkbench {
 		for (const sink of this.sinks.get(clientId) ?? []) sink(msg);
 	}
 	activeAgents(): number { return [...this.connections.values()].filter(connection => connection.agentStarting || connection.agent?.busy).length; }
+	refreshModels() {
+		for (const connection of this.connections.values()) void connection.agent?.reloadModels();
+	}
 	private authStatus(clientId: string, node: Node): Node["authStatus"] {
 		if (unsupportedOptions(node).some(reason => !["key", "authentication", "authentication-profile"].includes(reason))) return "unsupported";
 		if (this.authStates.has(identity(clientId, node.id))) return this.authStates.get(identity(clientId, node.id));
@@ -136,7 +139,14 @@ export class NodeWorkbench {
 	private async startAgent(clientId: string, req: Request) {
 		const connection = this.connection(clientId, req.nodeId);
 		if (connection.agentStarting) throw new Error("节点 Agent 正在准备");
-		if (connection.agent && connection.agent.snapshot().phase !== "closed") return connection.agent.snapshot();
+		const current = req.conversationId ? this.agent(clientId, req) : connection.agent;
+		if (current && current.snapshot().phase !== "closed") {
+			if (req.conversationId && !current.snapshot().models.length) {
+				await current.start();
+				this.ensureCurrent(connection);
+			}
+			return current.snapshot();
+		}
 		const cwd = safePath(req.payload?.cwd ?? this.node(req.nodeId).defaultDir);
 		connection.agentStarting = true;
 		try {

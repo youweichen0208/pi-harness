@@ -139,6 +139,17 @@ try {
 	assert(menuBounds && menuBounds.height > 60 && menuBounds.y >= 0 && menuBounds.y + menuBounds.height <= 844);
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	await page.screenshot({ path: 'tests/scratch/playground-functions-mobile.png' });
+	await page.keyboard.press("Escape");
+	for (let i = 0; i < 5; i++) {
+		const tabs = page.locator(".pg-files button");
+		const count = await tabs.count();
+		await page.locator(".pg-files + button + button").click();
+		await tabs.nth(count).waitFor();
+		assert(await tabs.nth(count).evaluate(tab => {
+			const bounds = tab.parentElement.getBoundingClientRect(), rect = tab.getBoundingClientRect();
+			return tab.getAttribute("aria-pressed") === "true" && rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+		}), "new file tab is visible even with horizontal overflow");
+	}
 	assert.deepEqual(errors, []);
 	console.log("PASS Playground layout: empty/error/success, persistent results, keyboard run, cursor, stale results, mobile, English and dark");
 } finally { await browser?.close(); await fixture.stop(); }

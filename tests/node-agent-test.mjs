@@ -170,6 +170,7 @@ try {
 	assert.deepEqual(native.dumpTools.map(t => t.name).sort(), ["remote_command", "remote_read", "remote_write"]);
 	assert.equal(native.sessionId, agent.snapshot().sessionId);
 	const agentId = agent.id;
+	assert.equal((await call("agent_start", nodeId, {}, "stale")).event, "failure");
 	assert.equal((await call("agent_prompt", nodeId, { text: "wrong instance" }, "stale")).event, "failure");
 	service.attach("b", message => wire.push(message));
 	assert.equal((await call("agent_prompt", nodeId, { text: "wrong client" }, agentId, "b")).event, "failure");
@@ -217,6 +218,10 @@ try {
 	assert(!JSON.stringify(commands).includes("local-only-secret"));
 	assert(commands.every(command => !command.includes("pi --mode rpc")));
 	assert.equal((await call("agent_model", nodeId, { provider: "local", modelId: "other" }, agentId)).event, "result");
+	assert.equal(agent.snapshot().model.id, "other");
+	const session = agent.session;
+	assert.equal((await call("agent_start", nodeId, {}, agentId)).event, "result");
+	assert.equal(agent.session, session, "checking a configured SSH agent must not restart it");
 	assert.equal(agent.snapshot().model.id, "other");
 	assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "models.yml"))), models, "SSH switching preserves the ordinary model profile");
 	const second = await call("save", undefined, { name: "Second", host: "127.0.0.1", port, username: "tester", auth: "password", secret: "ssh-only-secret", defaultDir: "/srv/ops" });
@@ -290,6 +295,13 @@ try {
 		const input = page.getByRole("textbox", { name: "让 Agent 在此节点执行任务…", exact: true });
 		await input.waitFor();
 		await page.locator(".node-agent-input .dropdown", { hasText: "Local fixture" }).waitFor();
+		const modelButton = page.locator(".node-agent-input .dropdown > .chip");
+		await modelButton.press("ArrowDown");
+		await page.locator('.assistant-models [aria-current="true"]:focus').waitFor();
+		await page.keyboard.press("End");
+		assert(await page.locator(".assistant-model-setup:focus").count(), "model setup is keyboard accessible");
+		await page.keyboard.press("Escape");
+		assert(await modelButton.evaluate(el => el === document.activeElement));
 		assert.equal(requests, before, "connecting must not make a model request");
 		assert.equal(await page.getByText("npm install -g @earendil-works/pi-coding-agent@1.0.4", { exact: true }).count(), 0);
 		// Actual xterm focus reporting must not leave a completed manual command busy.
@@ -326,5 +338,5 @@ try {
 	await browser?.close(); if (web) { web.kill("SIGTERM"); if (web.exitCode === null) await new Promise(resolve => web.once("exit", resolve)); }
 	await service.dispose(); for (const child of children) child.kill(); for (const client of clients) client.end();
 	await new Promise(resolve => ssh.close(resolve)); model.closeAllConnections(); await new Promise(resolve => model.close(resolve));
-	rmSync(root, { recursive: true, force: true });
+	rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 }

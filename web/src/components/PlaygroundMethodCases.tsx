@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { FiCheck, FiCode } from "react-icons/fi";
+import { FiCheck, FiCode, FiInfo } from "react-icons/fi";
 import { Dropdown } from "./Dropdown";
 import { useT } from "../i18n";
 import type { PlaygroundCase, PlaygroundMethod, PlaygroundValue } from "../types";
@@ -58,11 +58,14 @@ export function PlaygroundMethodCases({ methods, selected, cases, onSelect, onCh
 				{!methods.length && <p className="method-picker-empty">{t("pgNoMethods")}</p>}
 			</Dropdown>
 		</div>
-		{!methods.length && !selected && <p className="playground-hint">{t("pgNoMethods")}</p>}
-		{selected && !method && <p className="playground-notice">{t("pgMissingMethod")}</p>}
+		{!methods.length && !selected && <p className="playground-hint"><FiInfo aria-hidden="true" />{t("pgNoMethods")}</p>}
+		{selected && !method && <p className="playground-hint" role="status"><FiInfo aria-hidden="true" />{t("pgMissingMethod")}</p>}
 		{method?.unsupported && <p className="playground-notice">{methodErrorText(method.unsupported, t)}</p>}
-		{active && <div className="lc-case-panel"><p className="scratch-parameter-hint">{t(active.args.length ? "pgParameterHint" : "pgNoParameters")}</p><div className="method-parameters">
+		{active && method && <div className="lc-case-panel"><div className="method-parameters">
 			{active.args.map((value, i) => <ValueInput key={i} type={method?.parameters[i]?.type ?? "JSON"} label={method?.parameters[i]?.name || `arg${i + 1}`} value={value} onChange={next => onChange([{ ...active, args: active.args.map((v, j) => j === i ? next : v) }, ...cases.slice(1)])} />)}
-		</div>{error && active.args.some(value => value.text.trim()) && <p className="method-validation" role="status">{methodErrorText(error, t)}</p>}</div>}
+		</div>
+			{error && active.args.some(value => value.text.trim()) && <p className="method-validation" role="status">{methodErrorText(error, t)}</p>}
+			<p className="scratch-parameter-hint"><FiInfo aria-hidden="true" />{t(active.args.length ? "pgParameterHint" : "pgNoParameters")}</p>
+		</div>}
 	</section>;
 }

@@ -64,9 +64,15 @@ try {
 				right: el.getBoundingClientRect().right,
 				padding: parseFloat(getComputedStyle(el).paddingRight),
 			}));
-			assert.equal(Math.round(controls.x + controls.width), Math.round(header.right - header.padding));
 			const ask = await page.locator(".wiki-ask-toggle").boundingBox();
-			assert(ask.x + ask.width <= controls.x, `${platform}/${width}: Wiki actions clear the caption buttons`);
+			if (platform === "win32") {
+				assert.deepEqual(controls, { x: 13, y: 10, width: 72, height: 28 });
+				assert(ask.x >= controls.x + controls.width, "Wiki actions clear the leading Windows controls");
+				assert((await page.locator("#wiki-modal-toolbar").boundingBox()).x >= controls.x + controls.width);
+			} else {
+				assert.equal(Math.round(controls.x + controls.width), Math.round(header.right - header.padding));
+				assert(ask.x + ask.width <= controls.x, "Wiki actions clear the trailing Linux controls");
+			}
 			for (const button of await page.locator(".wiki-window-header .desktop-window-controls button").all()) {
 				assert(await button.evaluate(el => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "window control is reachable");
 				await button.click();
@@ -74,7 +80,7 @@ try {
 			mkdirSync("tests/scratch", { recursive: true });
 			await page.locator(".wiki-window-header").screenshot({ path: `tests/scratch/wiki-controls-${platform}-${width}.png` });
 		}
-		assert.deepEqual(await page.evaluate(() => window.windowActions), Array(3).fill(["minimize", "toggle-maximize", "close"]).flat());
+		assert.deepEqual(await page.evaluate(() => window.windowActions), Array(3).fill(platform === "win32" ? ["close", "minimize", "toggle-maximize"] : ["minimize", "toggle-maximize", "close"]).flat());
 		await page.close();
 	}
 	// #114: while OMP is starting, never render ordinary chat.

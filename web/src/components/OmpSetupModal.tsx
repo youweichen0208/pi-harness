@@ -1,18 +1,22 @@
 import { useEffect, useState } from "react";
-import { FiCpu, FiRefreshCw, FiX } from "react-icons/fi";
+import { FiCpu, FiX } from "react-icons/fi";
 import { isTopDialog, useDialogFocus } from "../use-dialog-focus";
 import { randomUuid } from "../uuid";
 import { useT } from "../i18n";
-import type { ClientMessage, ModelAccount, ServerMessage, UiState } from "../types";
+import type { ClientMessage, ModelAccount, ModelInfo, ServerMessage, UiState } from "../types";
+import type { Notice } from "../notices";
+import { ModelSetupForm } from "./ModelSetupForm";
+import type { ModelRequest } from "../model-setup";
 
-type ModelRequest = Extract<ClientMessage, { type: "omp_configure_model" }>;
 type AccountList = Extract<ServerMessage, { type: "logout_accounts" }>;
 type Inspection = Pick<AccountList, "provider" | "conversationId" | "requestId"> & { result?: AccountList };
 
-export function OmpSetupModal({ state, accounts, initialProvider, send, close }: { state: UiState; initialProvider?: string; accounts?: ModelAccount[]; send(msg: ClientMessage): boolean; close(): void }) {
+export function OmpSetupModal({ state, accounts, initialProvider, initialProfile, send, close, models, notices }: {
+	state: UiState; models: ModelInfo[]; notices: Notice[]; initialProvider?: string; initialProfile?: ModelRequest["profile"];
+	accounts?: ModelAccount[]; send(msg: ClientMessage): boolean; close(): void;
+}) {
 	const t = useT();
 	const ref = useDialogFocus<HTMLElement>();
-	const [api, setApi] = useState<ModelRequest["api"]>("anthropic-messages");
 	const [inspection, setInspection] = useState<Inspection>();
 	const { conversationId } = state;
 	const expandedProvider = inspection?.conversationId === conversationId ? inspection.provider : undefined;
@@ -46,40 +50,37 @@ export function OmpSetupModal({ state, accounts, initialProvider, send, close }:
 		setInspection(sent ? query : undefined);
 	}
 
-	return <div className="modal-backdrop">
+	return <div className="modal-backdrop model-backdrop">
 		<section className="modal setup-modal" role="dialog" aria-modal="true" aria-labelledby="omp-setup-title" tabIndex={-1} ref={ref}>
-			<div className="modal-head"><FiCpu aria-hidden="true" /><h2 id="omp-setup-title">{t("ompSetupTitle")}</h2><button type="button" className="icon-btn" aria-label={t("close")} onClick={close}><FiX /></button></div>
-			<div className="modal-body"><p>{t("ompProfile")} · OMP {runtime.version}</p><code>{runtime.profile}</code>
-			{!state.wiki && loggedInAccounts.length > 0 && <section className="omp-accounts-section">
-				<h3>{t("ompConnectedAccounts")}</h3>
-				<ul className="omp-accounts-list">{loggedInAccounts.map(account => <li key={account.provider}>
-					<div className="omp-account-row">
-						<span>{account.name}</span>
-						<button type="button" className="btn" disabled={state.isStreaming} onClick={() => expandedProvider === account.provider ? setInspection(undefined) : inspectProvider(account.provider)}>{t(expandedProvider === account.provider ? "close" : "ompManageCredentials")}</button>
-					</div>
-					{expandedProvider === account.provider && <div className="omp-credentials-list">
-						{!result ? <p>{t("loading")}</p> : result.error ? <p role="alert">{result.error} <button type="button" className="btn" onClick={() => inspectProvider(account.provider)}>{t("retry")}</button></p>
-							: !result.accounts.length ? <p>{t("ompNoStoredCredentials")}</p> : result.accounts.map(cred => <div key={cred.credentialId} className="omp-credential-row">
-							<span><strong>{cred.label}</strong>{cred.detail ? ` · ${cred.detail}` : ""} ({cred.type}){cred.active ? " ✓" : ""}</span>
-							<button type="button" className="btn" disabled={state.isStreaming} onClick={() => inspectProvider(account.provider, cred.credentialId)}>{t("ompLogout")}</button>
-						</div>)}
-					</div>}
-				</li>)}</ul>
-			</section>}
-			<form className="omp-provider-form" onSubmit={e => {
-				e.preventDefault(); const f = e.currentTarget, data = new FormData(f);
-				if (send({ type: "omp_configure_model", profile: String(data.get("profile")) as ModelRequest["profile"], conversationId: state.conversationId, provider: String(data.get("provider")), baseUrl: String(data.get("url")), modelId: String(data.get("modelId")), api, apiKey: String(data.get("key")) || undefined })) f.reset();
-			}}>
-				<label>{t("ompProfileTarget")}<select name="profile">{(state.wiki ? ["wiki"] : ["chat","wiki","ssh","playground"]).map(v => <option key={v} value={v}>{v === "chat" ? t("ompChatProfile") : v === "ssh" ? "SSH" : v === "wiki" ? "Wiki" : "Playground"}</option>)}</select></label>
-				<label>{t("ompProviderName")}<input name="provider" required pattern="[a-zA-Z0-9][a-zA-Z0-9_\-]*" maxLength={64} /></label>
-				<label>API<select value={api} onChange={e => setApi(e.target.value as ModelRequest["api"])}>{["anthropic-messages","openai-completions","openai-responses"].map(v => <option key={v}>{v}</option>)}</select></label>
-				<label>Base URL<input name="url" type="url" required /></label>
-				<label>{t("modelIdReq")}<input name="modelId" required maxLength={240} /></label>
-				<label>{t("apiKey")}<input name="key" type="password" placeholder={t("ompKeepProviderKey")} autoComplete="off" maxLength={8192} /></label>
-				<button className="btn primary" disabled={state.isStreaming} type="submit">{t("save")}</button>
-			</form>
-			{state.errorMessage && <p role="status">{state.errorMessage}</p>}
-			<button type="button" className="btn" onClick={() => send({ type: "omp_recheck" })}><FiRefreshCw /> {t("ompRecheck")}</button></div>
+			<div className="modal-head">
+				<FiCpu aria-hidden="true" /><h2 id="omp-setup-title">{t("modelSetup")}</h2>
+				<span className="model-sharing">{t("modelSharing")}</span>
+				<button type="button" className="icon-btn" aria-label={t("close")} onClick={close}><FiX /></button>
+			</div>
+			<ModelSetupForm state={state} models={models} notices={notices} send={send} close={close} initialProfile={initialProfile}>
+				{state.wiki && runtime.wikiUsesChatModel && state.model && <p>{t("wikiUsingChatModel", { model: state.model.name })}</p>}
+				{!state.wiki && loggedInAccounts.length > 0 && <section className="omp-accounts-section">
+					<h3>{t("ompConnectedAccounts")}</h3>
+					<ul className="omp-accounts-list">{loggedInAccounts.map(account => <li key={account.provider}>
+						<div className="omp-account-row">
+							<span>{account.name}</span>
+							<button type="button" className="btn" aria-expanded={expandedProvider === account.provider} disabled={state.isStreaming} onClick={() => expandedProvider === account.provider ? setInspection(undefined) : inspectProvider(account.provider)}>{t(expandedProvider === account.provider ? "close" : "ompManageCredentials")}</button>
+						</div>
+						{expandedProvider === account.provider && <div className="omp-credentials-list">
+							{!result ? <p>{t("loading")}</p> : result.error ? <p role="alert">{result.error} <button type="button" className="btn" onClick={() => inspectProvider(account.provider)}>{t("retry")}</button></p>
+								: !result.accounts.length ? <p>{t("ompNoStoredCredentials")}</p> : result.accounts.map(cred => <div key={cred.credentialId} className="omp-credential-row">
+								<span><strong>{cred.label}</strong>{cred.detail ? ` · ${cred.detail}` : ""} ({cred.type}){cred.active ? " ✓" : ""}</span>
+								<button type="button" className="btn" disabled={state.isStreaming} onClick={() => inspectProvider(account.provider, cred.credentialId)}>{t("ompLogout")}</button>
+							</div>)}
+						</div>}
+					</li>)}</ul>
+				</section>}
+				{state.errorMessage && <p role="status">{state.wiki && runtime.needsModel ? t("wikiModelRequired") : state.errorMessage}</p>}
+				<details className="model-runtime">
+					<summary>{t("ompProfile")} · OMP {runtime.version}</summary>
+					<code>{runtime.profile}</code>
+				</details>
+			</ModelSetupForm>
 		</section>
 	</div>;
 }

@@ -18,6 +18,7 @@ import { existsSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { CacheWarmingMode, ModelAccount, ClientMessage, OmpModelPickerRow, OmpStreamSettings, UiState, ServerMessage, SlashCommandInfo, UiMessage, UiTextBlock, UiThinkingBlock, UiToolCallBlock } from "../protocol.js";
 import { initialOmpProfile, openManagedSession } from "./managed-session.js";
+import type { ChatModelSource } from "./shared-model.js";
 import { readOmpHistory, listOmpModels } from "./history.js";
 import { isRecord } from "./framing.js";
 import { displayArguments, projectMessageWithMap, projectModel, projectThinkingStatus, type OmpModel } from "./presentation.js";
@@ -29,6 +30,8 @@ export interface ChatIdentity {
 	cwd: string;
 	owner: string;
 	wiki?: boolean;
+	/** On the next open the model may come from another Chat or a new Wiki profile. */
+	wikiUsesChatModel?: boolean;
 	documentPath?: string;
 	references?: string[];
 	created: number;
@@ -79,7 +82,7 @@ export class OmpChat {
 	private deadlines = new Map<string, NodeJS.Timeout>();
 	private toolTimes = new Map<string, { startedAt: number; completedAt?: number }>();
 
-	constructor(readonly identity: ChatIdentity, private dataDir: string, private emit: Emit, private update: (save?: boolean, checkpoint?: boolean) => void, private wikiService: WikiService, private active: () => boolean) {
+	constructor(readonly identity: ChatIdentity, private dataDir: string, private emit: Emit, private update: (save?: boolean, checkpoint?: boolean) => void, private wikiService: WikiService, private active: () => boolean, private wikiModel?: ChatModelSource) {
 		const { id, cwd, owner } = identity;
 		this.audio = new OmpAudio(id, (action, payload) => this.command(action, payload));
 		this.state = { clientId: owner, cwd, workspaceId: projectRootKey(cwd) ?? cwd, conversationId: id, sessionId: id, sessionFile: identity.file,
@@ -98,14 +101,14 @@ export class OmpChat {
 	get generation() { return this.native?.generation ?? this.runtime?.transport.generation; }
 	get sessionDir() { return join(this.dataDir, "omp", "conversations", this.identity.storageId ?? this.identity.id); }
 	get isOpen() { return !!this.runtime; }
-	open() {
+	open(restoreModel?: { provider: string; modelId: string }) {
 		if (this.ended) return Promise.reject(Error("Conversation closed"));
 		if (this.opening) return this.opening;
 		if (this.runtime) return Promise.resolve();
-		this.opening = this.start().finally(() => { this.opening = undefined; });
+		this.opening = this.start(restoreModel).finally(() => { this.opening = undefined; });
 		return this.opening;
 	}
-	private async start() {
+	private async start(restoreModel?: { provider: string; modelId: string }) {
 		const generation = ++this.epoch;
 		this.toolTimes.clear();
 		this.state.activeTools = [];
@@ -119,6 +122,9 @@ export class OmpChat {
 			if (!wiki) this.remote = new OmpRemote(owner, id, this.emit, this.active, () => this.state.model?.vision === true);
 			const hasSessionFile = !!file && existsSync(file) || (!this.identity.count && existsSync(this.sessionDir) && readdirSync(this.sessionDir).some(name => name.endsWith("_" + this.nativeId + ".jsonl")));
 			const runtime = await openManagedSession({ id, nativeId: this.nativeId, cwd: wiki ? join(this.dataDir, "omp", "wiki-workspaces", id) : cwd, workspace: cwd, owner: wiki ? cwd : owner, entry: wiki ? "wiki" : "chat", dataDir: this.dataDir,
+				chatModel: wiki ? this.wikiModel : undefined,
+				restoreModel,
+				resumeWithStartupModel: this.identity.wikiUsesChatModel,
 				onProfile: profile => { if (!this.ended && generation === this.epoch) this.state.omp!.profile = profile; },
 				systemPrompt: wiki ? "Assist the user in their Wiki library. Read and search documents using the registered Wiki tools. Only change a document when the user requests it. For updates, read its current version before writing." : undefined,
 				sessionDir: this.sessionDir, askDialog: true, resume: hasSessionFile, tools: wiki?.tools ?? this.remote!.tools, schemes: wiki?.schemes ?? [],
@@ -133,6 +139,10 @@ export class OmpChat {
 			});
 			if (this.ended || generation !== this.epoch) { await runtime.close().catch(() => {}); return; }
 			this.runtime = runtime;
+			if (wiki) {
+				this.identity.wikiUsesChatModel = runtime.usesChatModel;
+				this.state.omp!.wikiUsesChatModel = runtime.usesChatModel;
+			}
 			this.state.omp!.executable = runtime.executable;
 			this.apply(runtime.state);
 			await this.subscribe();
@@ -593,6 +603,12 @@ export class OmpChat {
 	async refreshModels() {
 		if (this.native) return;
 		const revision = ++this.catalogRevision;
+		if (this.runtime?.usesChatModel) {
+			// This temporary profile exposes exactly one model. No catalog discovery needed.
+			this.models = this.activeModel ? [this.activeModel] : [];
+			this.accounts = [];
+			return;
+		}
 		const transport = this.runtime?.transport;
 		if (!transport) return;
 		const [models, login] = await Promise.all([listOmpModels(transport), this.identity.wiki ? undefined : transport.request("get_login_providers")]);
@@ -736,7 +752,7 @@ export class OmpChat {
 		if (!this.active() || typeof msg.requestId !== "string" || !msg.requestId || msg.requestId.length > 128) throw Error("OMP model picker unavailable");
 		const query = typeof msg.query === "string" ? msg.query.slice(0, 240) : undefined;
 		const limit = typeof msg.limit === "number" && Number.isInteger(msg.limit) && msg.limit >= 1 && msg.limit <= 200 ? msg.limit : 50;
-		if (this.native) {
+		if (this.native || this.runtime?.usesChatModel) {
 			const key = query?.trim().toLowerCase() ?? "";
 			const selected = this.state.model;
 			const models = this.models.filter(m => (m.provider + "/" + m.id + " " + m.name).toLowerCase().includes(key));
@@ -798,6 +814,8 @@ export class OmpChat {
 		await this.refresh();
 	}
 	async setModel(payload: Record<string, unknown>) {
+		if (this.runtime?.usesChatModel && (payload.provider !== this.activeModel?.provider || payload.modelId !== this.activeModel?.id))
+			throw Error("Select the model in Chat or configure a Wiki model");
 		if (this.native) {
 			if (payload.role || payload.thinkingLevel) throw Error("Use a model name in interactive mode");
 			await this.native.configure("model", { provider: payload.provider, modelId: payload.modelId });
@@ -1123,14 +1141,15 @@ export class OmpChat {
 		} finally { delete info.tui; this.tuiBuffer = ""; this.update(true); }
 	}
 
-	async reload() {
+	async reload(preserveModel = false) {
 		if (this.busy) throw Error("OMP session busy");
+		const model = preserveModel && !this.runtime?.usesChatModel && this.state.model;
 		this.cancelEpoch++; this.epoch++; this.clearDialogs(); this.deltaAssembler.clear();
 		this.wiki?.close(); this.remote?.close();
 		const runtime = this.runtime; this.runtime = undefined;
 		this.state.omp!.ready = false;
 		await runtime?.close();
-		await this.open();
+		await this.open(model ? { provider: model.provider, modelId: model.id } : undefined);
 	}
 	async close() {
 		this.remote?.close(); this.wiki?.close(); this.audio.closed(); this.ended = true; this.cancelEpoch++; this.epoch++; this.deltaAssembler.clear();

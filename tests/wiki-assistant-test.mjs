@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
@@ -17,6 +17,8 @@ mkdirSync(cwd);
 const knowledge=join(base,'knowledge');mkdirSync(knowledge);writeFileSync(join(knowledge,'source.md'),'# Reference evidence');
 mkdirSync(data);writeFileSync(join(data,'project-workspaces.json'),JSON.stringify({revision:1,workspaces:[{id:'research',name:'Research',paths:[knowledge]}]}));
 for(const [name,text] of [['note.md','# First document\n\nOriginal passage.\n'],['other.md','# Second document\n\nOther evidence.\n'],['third.txt','Third source.\n']]) writeFileSync(join(cwd,name),text);
+const large = "# Large file\n\n选中的段落\n\n" + "not-in-excerpt ".repeat(36000);
+writeFileSync(join(cwd, "enormous.md"), large);
 const requests=[];
 const mock=createServer(async(req,res)=>{
 	if(req.method==='GET'){res.writeHead(200,{'content-type':'application/json'});res.end('{"data":[{"id":"fixture"}]}');return;}
@@ -66,12 +68,10 @@ try{
  };
  const original=(await api('chat-context')).body.sessionId;
  const choose=async()=>{
-  if(!await page.locator('.wiki-assistant-context').count()) {
-   const draft=await input.inputValue();await sendQuestion('Summarize this document');
-   await input.fill(draft);
-  }
+  assert(await page.locator('.wiki-assistant-context').isVisible(), 'project picker is available before the first question');
   await page.locator('.wiki-assistant-context').click();await page.locator('.wiki-project-list .wiki-sheet-row').filter({hasText:'knowledge'}).click();await page.locator('.wiki-assistant-sheet').waitFor({state:'detached'});};
  await choose();await page.locator('.wiki-reference-chips').filter({hasText:'knowledge'}).waitFor();
+	assert.equal(requests.length, 0, "selecting the first project does not send the draft");
  assert.equal((await api('chat-validate-project',{workspaceId:'research',path:cwd})).status,400);
  await page.screenshot({path:'/tmp/pi-wiki-document-analysis.png'});
  await page.locator('.wiki-tree-row[title="other.md"]').click();
@@ -80,7 +80,7 @@ try{
  const second=(await api('chat-context')).body.sessionId;assert.notEqual(second,original);
  assert.equal(await page.locator('.wiki-reference-chips').count(),0,'switch clears project');
  await page.locator('.wiki-tree-row[title="note.md"]').click();
- await page.waitForFunction(()=>document.querySelector('.wiki-assistant textarea')?.value==='Keep this draft');
+ await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('pi-wiki-view'))?.path==='note.md' && document.querySelector('.wiki-assistant textarea')?.value==='Keep this draft');
  assert.equal((await api('chat-context')).body.sessionId,original,'blank document chat restored');
  assert.equal(await page.locator('.wiki-reference-chips').count(),0,'returning does not restore project');
  await choose();await sendQuestion('Analyze the project with this document');
@@ -94,10 +94,41 @@ try{
  const selectedChips=await page.locator('.wiki-reference-chips').filter({hasText:'knowledge'}).count();
  assert(selectedChips===1,'the selected knowledge-library source stays visible as a reference chip');
  assert(selectedUserMessage.includes('note.md'),'the active document snapshot reaches the wiki prompt');
- await input.fill('Saved draft');
- await page.locator('.wiki-tree-row[title="other.md"]').click();
- await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('pi-wiki-view'))?.path==='other.md');
+	// A validated project can finish loading after the picker and its document have closed.
+	await page.locator(".wiki-reference-chips button").click();
+	const pending = Promise.withResolvers(), release = Promise.withResolvers(), delivered = Promise.withResolvers();
+	const deadline = setTimeout(() => pending.reject(new Error("Missing project validation")), 10_000);
+	const deferProject = async route => {
+		if (route.request().postDataJSON().action !== "chat-validate-project") return route.continue();
+		const response = await route.fetch();
+		pending.resolve(response.status());
+		await release.promise;
+		await route.fulfill({ response }).catch(() => {}); // the picker may abort on dismissal
+		delivered.resolve();
+	};
+	await page.route("**/api/wiki", deferProject);
+	await page.locator(".wiki-assistant-context").click();
+	await page.locator(".wiki-project-list .wiki-sheet-row").filter({ hasText: "knowledge" }).click();
+	try {
+		assert.equal(await pending.promise, 200);
+		await page.locator("dialog.wiki-assistant-sheet header button").click();
+		await input.fill("Saved draft");
+		await page.locator('.wiki-tree-row[title="other.md"]').click();
+		await page.locator(".attach-chip.current-file").filter({ hasText: "other.md" }).waitFor();
+		await page.waitForFunction(() => JSON.parse(sessionStorage.getItem("pi-wiki-view"))?.path === "other.md");
+		await page.waitForFunction(() => !document.querySelector(".wiki-assistant textarea")?.disabled);
+		assert.equal(await page.locator(".wiki-reference-chips").count(), 0);
+	} finally {
+		clearTimeout(deadline);
+		release.resolve();
+	}
+	await Promise.race([delivered.promise, page.waitForTimeout(2500).then(() => { throw new Error("Validation response timeout"); })]);
+	await page.waitForFunction(() => document.querySelector(".wiki-assistant textarea")?.value === "");
+	await page.locator(".wiki-reference-chips").waitFor({ state: "visible", timeout: 500 }).catch(() => {});
+	await page.unroute("**/api/wiki", deferProject);
+	assert.equal(await page.locator(".wiki-reference-chips").count(), 0, "late validation must be ignored");
  await sendQuestion('Only this document',true);
+	assert.equal(await page.locator(".wiki-reference-chips").count(), 0, "a late project choice must not follow us to another document");
  assert.deepEqual(declared(), wikiTools, 'source tools expire on document switch');
  const secondMessages=JSON.stringify(requests.at(-1).messages),previousProject=JSON.stringify(knowledge).slice(1,-1);
  assert(!secondMessages.includes(previousProject),'previous project path must not enter another document chat');
@@ -107,13 +138,35 @@ try{
  assert.equal((await api('chat-list',{path:'note.md'})).body.length,1);
  assert.equal((await api('chat-list',{path:'other.md'})).body.length,1);
  assert.equal((await api('chat-open',{id:original,path:'other.md'})).status,400);
+	await page.locator('.wiki-tree-main[title="enormous.md"]').click();
+	await page.locator(".attach-chip.current-file", { hasText: "enormous.md" }).waitFor();
+	const sizeWarning = page.locator(".wiki-snapshot-range");
+	await sizeWarning.filter({ hasText: "512 KiB" }).waitFor();
+	const countBeforeLimit = requests.length;
+	await input.fill("Only this document");
+	await input.press("Enter");
+	assert.equal(await input.inputValue(), "Only this document");
+	assert.equal(requests.length, countBeforeLimit);
+	await sizeWarning.getByRole("button", { name: "选择范围" }).click();
+	const excerptDialog = page.getByRole("dialog", { name: "选择发送范围" });
+	await excerptDialog.getByLabel("起始行").fill("3");
+	await excerptDialog.getByLabel("结束行").fill("3");
+	await excerptDialog.getByRole("button", { name: "使用选区" }).click();
+	assert.match(await sizeWarning.innerText(), /3.*3.*15 B/);
+	await sendQuestion("Only this document");
+	const receivedExcerpt = JSON.stringify(requests.at(-1).messages.filter(message => message.role === "user"));
+	assert.match(receivedExcerpt, /selected excerpt/);
+	assert.match(receivedExcerpt, /选中的段落/);
+	assert.doesNotMatch(receivedExcerpt, /not-in-excerpt/);
+	assert.equal(readFileSync(join(cwd, "enormous.md"), "utf8"), large);
+	await sizeWarning.filter({ hasText: "512 KiB" }).waitFor();
  await page.locator('.wiki-tree-row[title="note.md"]').click();
- await page.waitForFunction(()=>document.querySelector('.wiki-assistant textarea')?.value==='Saved draft');
+ await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('pi-wiki-view'))?.path==='note.md' && document.querySelector('.wiki-assistant textarea')?.value==='Saved draft');
  assert.equal((await api('chat-context')).body.sessionId,original);
  await stop();await start();await page.reload();await page.locator('.wiki-prose .fp-rich-document').waitFor();await input.waitFor();
  assert.equal((await api('chat-context')).body.sessionId,original);assert.equal(await input.inputValue(),'Saved draft');
  assert.equal(await page.locator('.wiki-reference-chips').count(),0);
- await page.getByRole('button',{name:'问 OMP 历史',exact:true}).click();const sheet=page.locator('.wiki-assistant-sheet');
+ await page.getByRole('button',{name:'Wiki 对话历史',exact:true}).click();const sheet=page.locator('.wiki-assistant-sheet');
  await sheet.locator('.wiki-history-row').waitFor();assert.equal(await sheet.locator('.wiki-history-row').count(),1);
  await page.keyboard.press('Escape');
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(250);

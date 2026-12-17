@@ -4,13 +4,16 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { ensureOmp, ompVersion } from "#omp-runtime";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readdir } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { acquireSessionOwnership } from "./ownership.js";
 import { openOmpSession, type SessionBinding } from "./session.js";
 import { OmpSessionRegistry, type EntryType } from "./registry.js";
 import { isRecord } from "./framing.js";
+import { OmpModelRequiredError } from "./transport.js";
+import { bindChatModel, readChatModel, hasOwnModel, type ChatModelSource } from "./shared-model.js";
 
 interface InteractiveLaunch {
 	extension: string;
@@ -27,6 +30,7 @@ export interface ManagedSessionOptions extends SessionBinding {
 	owner: string;
 	workspace?: string;
 	onProfile?: (directory: string) => void;
+	chatModel?: ChatModelSource;
 	systemPrompt?: string;
 	onEvent: Parameters<typeof openOmpSession>[0]["onEvent"];
 	onExit: (error: Error) => void;
@@ -54,6 +58,26 @@ async function resolveProfile(executable: string, cwd: string, env: NodeJS.Proce
 	throw Error("OMP could not resolve the configured profile");
 }
 
+function sessionEnvironment(dataDir: string, entry: EntryType) {
+	const home = profileHome(dataDir, entry);
+	const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home };
+	for (const key of ["PATH", "Path", "SystemRoot", "ComSpec", "PATHEXT", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP"])
+		if (process.env[key]) env[key] = process.env[key];
+	if (entry === "chat" && !process.env.PI_WEB_OMP_HOME) {
+		for (const key of [...nativeProfileKeys, "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"])
+			if (process.env[key] !== undefined) env[key] = process.env[key];
+	}
+	return env;
+}
+
+/** A standalone Wiki has no opener from which to obtain the native Chat profile. */
+export async function resolveChatProfile(dataDir: string, cwd: string, executable?: string) {
+	const profile = initialOmpProfile(dataDir, "chat");
+	if (profile) return profile;
+	const omp = executable ?? await ensureOmp(process.env.PI_WEB_OMP_CACHE_DIR || join(dataDir, "omp", "runtime"));
+	return resolveProfile(omp, cwd, sessionEnvironment(dataDir, "chat"));
+}
+
 /** Native ordinary profile, separate agent directory and home for each restricted trust domain. */
 export async function openManagedSession(options: ManagedSessionOptions) {
 	const { dataDir, id, entry, cwd } = options;
@@ -65,6 +89,7 @@ export async function openManagedSession(options: ManagedSessionOptions) {
 	let registry: OmpSessionRegistry | undefined;
 	let bound = false;
 	let interrupted = false;
+	let modelBinding: Awaited<ReturnType<typeof bindChatModel>> | undefined;
 	let session: Awaited<ReturnType<typeof openOmpSession>> | undefined;
 	try {
 		const restricted = entry !== "chat";
@@ -72,14 +97,7 @@ export async function openManagedSession(options: ManagedSessionOptions) {
 			if (restricted) throw Error("Native continuation unavailable");
 			nativeLock = acquireSessionOwnership(join(dataDir, "omp"), nativeId);
 		}
-		const home = profileHome(dataDir, entry);
-		const env: NodeJS.ProcessEnv = { HOME: home, USERPROFILE: home };
-		for (const key of ["PATH", "Path", "SystemRoot", "ComSpec", "PATHEXT", "LANG", "LC_ALL", "TMPDIR", "TMP", "TEMP"])
-			if (process.env[key]) env[key] = process.env[key];
-		if (!restricted && !process.env.PI_WEB_OMP_HOME) {
-			for (const key of [...nativeProfileKeys, "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"])
-				if (process.env[key] !== undefined) env[key] = process.env[key];
-		}
+		const env = sessionEnvironment(dataDir, entry);
 		const executable = await ensureOmp(process.env.PI_WEB_OMP_CACHE_DIR || join(dataDir, "omp", "runtime"));
 		await mkdir(cwd, { recursive: true, mode: 0o700 });
 		const agentDir = initialOmpProfile(dataDir, entry) || await resolveProfile(executable, cwd, env);
@@ -91,9 +109,40 @@ export async function openManagedSession(options: ManagedSessionOptions) {
 		await Promise.all([agentDir, options.sessionDir].map(path => mkdir(path, { recursive: true, mode: 0o700 })));
 		const args = ["--mode", "rpc-ui", "--session-dir", options.sessionDir];
 		if (restricted) args.push("--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files");
+		else if (options.tools.some(tool => tool.name === "embedded_browser")) {
+			args.push("--extension", fileURLToPath(new URL("./omp-web-extension.mjs", import.meta.resolve("#omp-runtime"))));
+		}
 		if (options.systemPrompt) args.push("--system-prompt", options.systemPrompt);
-		const startRpc = (resume: boolean) => openOmpSession({ executable, args, env, cwd, conversationId: nativeId, beforeBind: bind, onEvent: (event, reply) => options.onEvent({ ...event, conversationId: id }, reply), onExit: error => { interrupted = true; options.onExit(error); } }, { ...options, resume, optionalHostTools: !restricted });
-		session = await startRpc(options.resume);
+		const startRpc = (resume: boolean, restoreModel?: SessionBinding["restoreModel"]) => openOmpSession({
+			executable, args, env, cwd, conversationId: nativeId, beforeBind: bind,
+			onEvent: (event, reply) => options.onEvent({ ...event, conversationId: id }, reply),
+			onExit: error => {
+				if (entry === "wiki" && !session && error instanceof OmpModelRequiredError) return;
+				interrupted = true; options.onExit(error);
+			},
+		}, { ...options, resume, restoreModel, optionalHostTools: !restricted, resumeWithStartupModel: !!modelBinding || options.resumeWithStartupModel });
+		const playgroundSelection = entry === "playground" && options.chatModel;
+		// Empty Wiki profiles have no native accounts to discover. Otherwise
+		// let OMP check its own logins before considering an inherited model.
+		if (!playgroundSelection && (entry !== "wiki" || (await readdir(agentDir)).length)) {
+			try {
+				session = await startRpc(options.resume, options.restoreModel);
+			} catch (error) {
+				if (entry !== "wiki" || !(error instanceof OmpModelRequiredError)) throw error;
+			}
+		}
+		if (!session) {
+			if (!playgroundSelection && await hasOwnModel(agentDir)) throw new OmpModelRequiredError();
+			const source = options.chatModel || await resolveChatProfile(dataDir, cwd, executable);
+			const model = await readChatModel(source);
+			if (!model) throw new OmpModelRequiredError();
+			modelBinding = await bindChatModel(agentDir, model);
+			Object.assign(env, model.env, { PI_CODING_AGENT_DIR: modelBinding.dir });
+			args.push("--model", model.ref);
+			session = await startRpc(options.resume);
+			const current = session.state.model;
+			if (!isRecord(current) || current.provider !== model.provider || current.id !== model.id) throw new OmpModelRequiredError();
+		}
 		if (restricted) {
 			const allowed = new Set(options.tools.map(t => t.name));
 			const inventory = session.state.dumpTools;
@@ -118,7 +167,7 @@ export async function openManagedSession(options: ManagedSessionOptions) {
 				records.stopped(id, interrupted);
 			}
 			catch (error) { records.stopped(id, true); throw error; }
-			finally { try { records.close(); } finally { release(); } }
+			finally { try { records.close(); } finally { release(); await modelBinding?.close(); } }
 		};
 		const launchTui = async (cols: number, rows: number, onData: (data: string) => void, started: (pid: number) => void, interactive?: InteractiveLaunch) => {
 			const state = (await active.transport.request("get_state")).data;
@@ -161,6 +210,7 @@ export async function openManagedSession(options: ManagedSessionOptions) {
 		};
 		return {
 			executable,
+			usesChatModel: !!modelBinding,
 			get transport() { return active.transport; }, get state() { return active.state; },
 			/** Only a confirmed fresh-context plan can authorize this change. */
 			adoptPlanSession(next: string, file: string) {
@@ -196,7 +246,7 @@ export async function openManagedSession(options: ManagedSessionOptions) {
 		};
 	} catch (error) {
 		try { await session?.transport.close(); } finally {
-			try { if (bound) registry?.stopped(id, true); } finally { try { registry?.close(); } finally { release(); } }
+			try { if (bound) registry?.stopped(id, true); } finally { try { registry?.close(); } finally { release(); await modelBinding?.close(); } }
 		}
 		throw error;
 	}

@@ -91,6 +91,8 @@ try {
 		await page.getByRole("tab", { name: "AI助手", exact: true }).click();
 		await page.locator(".pg-chat .input-tools .dropdown > button").first().click();
 		await page.locator(".pg-chat .dd-menu").waitFor();
+		await page.locator('.pg-chat .assistant-models [aria-current="true"]:focus').waitFor();
+		assert.equal(await page.locator(".pg-chat .assistant-models .dd-model-provider").first().innerText().then(text => text.split(" / ")[0]), "fixture");
 		await page.keyboard.press("Escape");
 		assert.equal(await page.locator(".pg-chat .dd-menu").count(), 0);
 		await page.locator("#pg-chat-input").focus();
@@ -110,6 +112,15 @@ try {
 		await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("UNSAVED"));
 		await page.setViewportSize({ width: 600, height: 900 });
 		assert(await editor.isVisible());
+		await page.getByRole("tab", { name: "参数", exact: true }).click();
+		await page.setViewportSize({ width: 320, height: 844 });
+		await page.getByRole("tab", { name: "AI助手", exact: true }).click();
+		assert(await page.locator(".pg-chat-inputbar").evaluate(el => {
+			const bar = el.getBoundingClientRect(), viewport = el.closest(".pg-studio").getBoundingClientRect();
+			return bar.top >= viewport.top - 1 && bar.bottom <= viewport.bottom + 1;
+		}), "switching to chat on a phone reveals the whole composer");
+		assert.equal(await page.locator("#pg-chat-input").inputValue(), "preserved draft");
+		await page.setViewportSize({ width: 600, height: 900 });
 		await page.evaluate(() => { document.documentElement.dataset.appearance = "dark"; window.dispatchEvent(new Event("pi:theme-change")); });
 		await page.waitForFunction(() => document.querySelector('.scratch-page')?.dataset.saveState === 'saved');
 		const scratchUrl = `http://127.0.0.1:${harness.port}/api/playground/scratch`;

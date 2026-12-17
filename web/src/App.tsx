@@ -1835,7 +1835,7 @@ export function App() {
 
 			{chat.state?.omp?.tui === "active" && <OmpTui id={chat.state.conversationId} send={send} />}
 			{chat.ready && chat.state?.omp && (manageModelsOpen || chat.state.omp.needsModel && !setupDismissed) &&
-				<OmpSetupModal state={chat.state} initialProvider={manageProvider} accounts={chat.accounts} send={send} close={() => { setSetupDismissed(true); setManageProvider(undefined); setManageModelsOpen(false); }} />}
+				<OmpSetupModal key={chat.state.conversationId} state={chat.state} models={chat.models} notices={chat.notices} initialProvider={manageProvider} accounts={chat.accounts} send={send} close={() => { setSetupDismissed(true); setManageProvider(undefined); setManageModelsOpen(false); }} />}
 			<SessionTreeWorkbench state={conversationState} connected={chat.ready} send={send} />
 			{settingsOpen && (
 				<SettingsModal

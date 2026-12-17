@@ -3,7 +3,10 @@ import { lookupCommand } from "./command-catalog.js";
 import { readMessageAudio, restoreQueue } from "./message-audio.js";
 import { checkUpdate } from "../app-version.js";
 import { readTree } from "./tree.js";
-import { configureOmpModel } from "./model-config.js";
+import { configuredProviders, configureOmpModel } from "./model-config.js";
+import { testOmpModel } from "./model-test.js";
+import { initialOmpProfile, resolveChatProfile } from "./managed-session.js";
+import type { ChatModelSource } from "./shared-model.js";
 import { OmpDownloads, nativeToolText } from "./downloads.js";
 import { SnapshotTimings } from "../snapshot-timings.js";
 import type { PluginToolEvent } from "../plugins.js";
@@ -74,6 +77,9 @@ export class OmpWorkbench {
 	private retiring = new Map<string, Promise<void>>();
 	private active!: OmpChat;
 	private disposed = false;
+	private modelTest?: { source: Sink; controller: AbortController };
+	private staleCatalogs = new WeakSet<OmpChat>();
+	onSharedModelsSaved?: () => void;
 	private revision = 0;
 	private base?: { id: string; rev: number; count: number; first?: UiState["messages"][number]; hadError: boolean };
 	private timer?: ReturnType<typeof setTimeout>;
@@ -92,7 +98,7 @@ export class OmpWorkbench {
 	});
 	private search = new CodeSearch(msg => this.emit(msg));
 	private files = new FilesService({ emit: msg => this.emit(msg), isDisposed: () => this.disposed, getCwd: () => this.cwd, getActiveCwd: () => this.cwd });
-	constructor(readonly clientId: string, cwd: string, private store: ClientStateStore, private paused: () => boolean, private sharedWiki: WikiService, readonly wikiWindow = false, private toolEvent?: (event: PluginToolEvent) => void, private cwdChanged?: (cwd: string) => void, private projectAuthorized?: (id: string, path: string) => boolean, private releaseOwner?: (sessionId: string) => Promise<void>, private reclaimWorkspace?: (workspace: string) => Promise<void>) {
+	constructor(readonly clientId: string, cwd: string, private store: ClientStateStore, private paused: () => boolean, private sharedWiki: WikiService, readonly wikiWindow = false, private toolEvent?: (event: PluginToolEvent) => void, private cwdChanged?: (cwd: string) => void, private projectAuthorized?: (id: string, path: string) => boolean, private releaseOwner?: (sessionId: string) => Promise<void>, private reclaimWorkspace?: (workspace: string) => Promise<void>, private wikiModel?: ChatModelSource) {
 		this.downloads = new OmpDownloads(join(store.dataDir, "omp", "exports"));
 		this.wikiCatalog = new WikiCatalog(join(store.dataDir, "omp"));
 		this.file = join(store.dataDir, "omp", "clients", createHash("sha256").update(clientId).digest("hex") + ".json");
@@ -118,6 +124,11 @@ export class OmpWorkbench {
 	}
 	get cwd() { return this.active.identity.cwd; }
 	get conversationId() { return this.active.identity.id; }
+	get chatModelSource(): ChatModelSource | undefined {
+		const { model, omp, wiki } = this.active.state;
+		if (this.wikiWindow || wiki || this.navigating || !omp?.ready || !omp.profile || !model) return;
+		return { profile: omp.profile, provider: model.provider, id: model.id, available: this.active.models };
+	}
 	get switchingWorkspace() { return this.switchingDir; }
 	get activeCount() { return [...this.chats.values()].filter(chat => chat.busy).length; }
 	get queuedCount() { return [...this.chats.values()].reduce((count, {state}) => count + state.queue.steering.length + state.queue.followUp.length, 0); }
@@ -145,7 +156,7 @@ export class OmpWorkbench {
 				this.timer = undefined;
 				this.flushSnapshot();
 			} else this.timer ??= setTimeout(() => { this.timer = undefined; this.flushSnapshot(); }, 60);
-		}, this.sharedWiki, () => this.active?.identity.id === identity.id);
+		}, this.sharedWiki, () => this.active?.identity.id === identity.id, this.wikiModel);
 		this.chats.set(identity.id, chat); return chat;
 	}
 	/** Removing a chat from the picker is synchronous. Its session lock is
@@ -184,6 +195,7 @@ export class OmpWorkbench {
 	}
 	detach(sink: Sink) {
 		if (!this.sinks.delete(sink)) return;
+		if (this.modelTest?.source === sink) this.modelTest.controller.abort();
 		this.active.audio.release(sink);
 		if (!this.sinks.size) this.idleSince = Date.now();
 	}
@@ -206,13 +218,26 @@ export class OmpWorkbench {
 			await this.retire(chat);
 		}
 	}
+	/** Reopen inactive conversations only on their next visit. Never interrupt
+	 * a turn, a native handoff, or an assistant that is waiting for input. */
+	modelsChanged(refreshActive = true) {
+		for (const chat of this.chats.values()) {
+			if (chat.isOpen || chat.state.omp?.needsModel) this.staleCatalogs.add(chat);
+		}
+		if (refreshActive && this.sinks.size && !this.busy && !this.wikiOperation && !this.paused() && !this.disposed)
+			void this.initialize().catch(() => this.emit({ type: "notice", level: "error", text: "Could not refresh OMP models" }));
+	}
+	private async openWithCatalog(chat: OmpChat) {
+		if (!chat.busy && this.staleCatalogs.delete(chat)) await chat.reload(true);
+		else await chat.open();
+	}
 	async initialize() {
 		const closing = this.retiring.get(this.conversationId);
 		if (closing) await closing;
 		if (this.disposed) return;
 		const chat = this.active;
 		if (this.wikiWindow) await this.reclaimWorkspace?.(chat.identity.cwd);
-		try { await chat.open(); } catch (error) { chat.state.errorMessage = (error as Error).message; }
+		try { await this.openWithCatalog(chat); } catch (error) { chat.state.errorMessage = (error as Error).message; }
 		if (this.disposed || this.active !== chat) return;
 		this.catalogs(); this.flushSnapshot(true);
 	}
@@ -280,7 +305,7 @@ export class OmpWorkbench {
 			}
 			const previous = this.active;
 			const target = this.chat(identity);
-			if (!openInBackground) await target.open();
+			if (!openInBackground) await this.openWithCatalog(target);
 			if (this.disposed) throw Error("Client disconnected");
 			if (this.active !== target) this.active.audio.release();
 			this.active = target;
@@ -509,19 +534,67 @@ export class OmpWorkbench {
 				case "omp_permission":
 					if (msg.conversationId !== this.conversationId || this.paused()) throw Error("Conversation changed");
 					chat.setPermission(msg.key, msg.enabled, msg.version); return;
+				case "omp_model_catalog":
+				case "omp_test_model": {
+					const { requestId, conversationId } = msg;
+					if (!source || !this.sinks.has(source) || typeof requestId !== "string" || !uuid.test(requestId) ||
+						conversationId !== this.conversationId || this.disposed || this.navigating || this.paused()) throw Error("Model settings unavailable");
+					const profile = chat.state.omp?.profile;
+					if (msg.type === "omp_model_catalog") {
+						try {
+							if (!profile) throw Error("No active profile");
+							source({ type: "omp_model_catalog_result", requestId, conversationId, providers: configuredProviders(profile) });
+						} catch {
+							source({ type: "omp_model_catalog_result", requestId, conversationId, providers: [], unavailable: true });
+						}
+						return;
+					}
+					const reply = { type: "omp_test_model_result", requestId, conversationId } as const;
+					if (!profile || this.modelTest) {
+						source({ ...reply, status: this.modelTest ? "busy" : "invalid", elapsedMs: 0 });
+						return;
+					}
+					const started = performance.now(), controller = new AbortController();
+					this.modelTest = { source, controller };
+					try {
+						const result = await testOmpModel(profile, msg, AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]));
+						if (!controller.signal.aborted && this.active === chat && this.sinks.has(source)) {
+							source({ ...reply, ...result, elapsedMs: Math.round(performance.now() - started) });
+						}
+					} finally { this.modelTest = undefined; }
+					return;
+				}
 				case "omp_configure_model": {
 					if (msg.conversationId !== this.conversationId || this.paused() || this.busy) throw Error("Wait for this conversation to be idle");
 					const profile = msg.profile ?? (this.wikiWindow ? "wiki" : "chat");
-					if (!["chat","wiki","ssh","playground"].includes(profile) || this.wikiWindow && profile !== "wiki") throw Error("Invalid model profile");
-					if (profile === "chat" && !chat.state.omp?.profile) throw Error("OMP profile is unavailable");
-					configureOmpModel(profile === "chat" ? chat.state.omp!.profile : join(this.store.dataDir, "omp", "profiles", profile, ".omp", "agent"), msg);
-					if (profile !== (this.wikiWindow ? "wiki" : "chat")) { this.emit({ type: "notice", level: "info", text: "OMP · " + profile + " · " + msg.modelId }); return; }
-					// Registration does not imply selection. Reopen the session with
-					// its native saved model (or OMP's default for a new session).
-					await chat.reload();
+					if (!["all","chat","wiki","ssh","playground"].includes(profile) || this.wikiWindow && profile !== "wiki" && profile !== "all") throw Error("Invalid model profile");
+					const assistants = {
+						wiki: initialOmpProfile(this.store.dataDir, "wiki"), ssh: initialOmpProfile(this.store.dataDir, "ssh"),
+						playground: initialOmpProfile(this.store.dataDir, "playground"),
+					};
+					const path = profile === "chat" || profile === "all" ? chat.state.omp?.profile : assistants[profile];
+					if (!path) throw Error("OMP profile is unavailable");
+					const destinations = profile !== "all" ? undefined : !this.wikiWindow ? assistants : {
+						chat: this.wikiModel?.profile || await resolveChatProfile(this.store.dataDir, chat.identity.cwd),
+						ssh: assistants.ssh, playground: assistants.playground,
+					};
+					if (this.active !== chat || this.disposed || this.busy || this.paused()) throw Error("Conversation changed");
+					const count = configureOmpModel(path, msg, destinations);
+					if (profile === "all") {
+						this.modelsChanged(false);
+						this.onSharedModelsSaved?.();
+					}
+					if (profile !== "all" && profile !== (this.wikiWindow ? "wiki" : "chat")) {
+						const label = msg.modelId ?? msg.provider + " × " + count;
+						this.emit({ type: "notice", level: "info", text: "OMP · " + profile + " · " + label });
+						return;
+					}
+					// Registering a model must not switch an existing conversation.
+					this.staleCatalogs.delete(chat);
+					await chat.reload(true);
 					this.catalogs(); this.flushSnapshot(true); return;
 				}
-				case "omp_recheck": await chat.open(); this.catalogs(); this.flushSnapshot(true); return;
+				case "omp_recheck": await this.openWithCatalog(chat); if (chat.isOpen) await chat.refreshModels(); this.catalogs(); this.flushSnapshot(true); return;
 				case "set_run_settings":
 					if (msg.conversationId !== this.conversationId || this.paused()) throw Error("Conversation changed");
 					if (typeof msg.autoCompaction === "boolean") await chat.command("set_auto_compaction", { enabled: msg.autoCompaction });
@@ -826,7 +899,7 @@ export class OmpWorkbench {
 		const rows = this.wikiCatalog.list(cwd);
 		if (action === "chat-list") return rows.filter(c => c.count && (!path || path === c.documentPath)).map(c => ({ id: c.id, title: c.title ?? "Wiki", updated: c.updated, documentPath: c.documentPath, references: c.references ?? [] }));
 		if (request.conversationId !== this.conversationId || !this.activeIsWiki || this.paused() || this.navigating) throw Error("Wiki conversation unavailable");
-		const context = () => ({ conversationId: this.conversationId, sessionId: this.conversationId, references: this.active.identity.references ?? [], isStreaming: this.active.running });
+		const context = () => ({ conversationId: this.conversationId, sessionId: this.conversationId, documentPath: this.active.identity.documentPath, references: this.active.identity.references ?? [], isStreaming: this.active.running });
 		if (action === "chat-context") { this.flushSnapshot(true); return context(); }
 		// The document may open while its OMP process initializes. Admissions
 		// and native runs still exclude competing Wiki mutations.
@@ -877,6 +950,7 @@ export class OmpWorkbench {
 
 	async close() {
 		this.disposed = true;
+		this.modelTest?.controller.abort();
 		clearTimeout(this.timer);
 		try {
 			this.save();

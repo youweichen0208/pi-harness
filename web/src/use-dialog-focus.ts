@@ -20,8 +20,9 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(active = 
 		if (!active || !root) return;
 		const opener = openerRef.current;
 		dialogs.push(root);
+		if (root instanceof HTMLDialogElement && !root.open) root.showModal();
 		const controls = () => Array.from(root.querySelectorAll<HTMLElement>(focusable)).filter(element =>
-			!element.matches(':disabled, [aria-disabled="true"]') && !element.closest('[inert]') && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden",
+			element.tabIndex >= 0 && !element.matches(':disabled, [aria-disabled="true"]') && !element.closest('[inert]') && element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden",
 		);
 		if (dialogs.at(-1) === root && !root.contains(document.activeElement)) (controls()[0] ?? root).focus();
 		const onKey = (event: KeyboardEvent) => {
@@ -40,6 +41,7 @@ export function useDialogFocus<T extends HTMLElement = HTMLDivElement>(active = 
 			const topmost = dialogs.at(-1) === root;
 			const index = dialogs.indexOf(root);
 			if (index !== -1) dialogs.splice(index, 1);
+			if (root instanceof HTMLDialogElement) root.close();
 			const restore = opener?.isConnected ? opener : menuTriggerRef.current;
 			if (topmost && restore?.isConnected) restore.focus({ preventScroll: true });
 		};

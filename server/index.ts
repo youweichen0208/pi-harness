@@ -1,5 +1,6 @@
 import { ompVersion } from "#omp-runtime";
 import { OmpWorkbench } from "./omp/workbench.js";
+import type { ChatModelSource } from "./omp/shared-model.js";
 import { ClientStateStore } from "./client-state.js";
 import { clientIdleMsFromEnv } from "./client-eviction.js";
 import { configureRemoteConnections } from "./remote-context.js";
@@ -527,6 +528,14 @@ const service = {
 };
 
 const ompClients = new Map<string, OmpWorkbench>();
+// Each new window has a fresh client ID. Take a single server-side snapshot of
+// its opener's selection, even when several Chat windows are open at once.
+const wikiOpeners = new Map<string, { source: ChatModelSource; expires: number }>();
+function takeWikiModel(clientId: string) {
+	const pending = wikiOpeners.get(clientId);
+	wikiOpeners.delete(clientId);
+	return pending && pending.expires > Date.now() ? pending.source : undefined;
+}
 // An evicted workbench owns its sessions until the old RPC processes exit.
 // Only reconnects for the same client need to wait for that shutdown.
 const closingClients = new Map<string, Promise<void>>();
@@ -748,10 +757,20 @@ wss.on("connection", (ws) => {
 			return;
 		}
 		switch (msg.type) {
+			case "prepare_wiki": {
+				const opener = ompClients.get(clientId);
+				if (!opener || opener.conversationId !== msg.conversationId || !isValidClientId(msg.wikiClientId) || ompClients.has(msg.wikiClientId)) return;
+				const source = opener.chatModelSource;
+				if (!source) return;
+				const now = Date.now();
+				for (const [id, entry] of wikiOpeners) if (entry.expires <= now || wikiOpeners.size >= 64) wikiOpeners.delete(id);
+				wikiOpeners.set(msg.wikiClientId, { source, expires: now + 30_000 });
+				return;
+			}
 			case "playground_chat":
 				if (service.quiesceInfo().quiesced && !["open", "receipt", "stop"].includes(msg.action)) { send({ type: "playground_chat_error", requestId: msg.requestId, error: "Service paused" }); return; }
 				unsubscribePlayground ??= playgroundChat.subscribe(send);
-				void playgroundChat.handle(clientId, msg, send);
+				void playgroundChat.handle(clientId, msg, send, ompClients.get(clientId)?.chatModelSource);
 				return;
 			case "node_request":
 				if (service.quiesceInfo().quiesced && ["connect", "trust", "credential_test", "xshell_unlock", "agent_start", "agent_prompt", "agent_new", "agent_model"].includes(msg.action)) {
@@ -834,7 +853,11 @@ wss.on("connection", (ws) => {
 							mkdirSync(cwd, { recursive: true, mode: 0o700 });
 						}
 					}
-					client = new OmpWorkbench(cid, cwd, ompPreferences, () => service.quiesceInfo().quiesced, sharedWiki, wikiWindow, event => pluginMgr.emitToolEvent(event), cwd => pluginMgr.notifyCwd(cwd), (group, path) => projectWorkspaces.read().workspaces.some(w => w.id === group && w.paths.includes(path)), async sessionId => { for (const [otherId, other] of ompClients) if (otherId !== cid) await other.releaseDisconnectedChat(sessionId); }, async workspace => { for (const [otherId, other] of ompClients) if (otherId !== cid) await other.reclaimIdleWiki(workspace); });
+					client = new OmpWorkbench(cid, cwd, ompPreferences, () => service.quiesceInfo().quiesced, sharedWiki, wikiWindow, event => pluginMgr.emitToolEvent(event), cwd => pluginMgr.notifyCwd(cwd), (group, path) => projectWorkspaces.read().workspaces.some(w => w.id === group && w.paths.includes(path)), async sessionId => { for (const [otherId, other] of ompClients) if (otherId !== cid) await other.releaseDisconnectedChat(sessionId); }, async workspace => { for (const [otherId, other] of ompClients) if (otherId !== cid) await other.reclaimIdleWiki(workspace); }, wikiWindow ? takeWikiModel(cid) : undefined);
+					client.onSharedModelsSaved = () => {
+						nodeWorkbench.refreshModels();
+						for (const [id, other] of ompClients) if (id !== cid) other.modelsChanged();
+					};
 					ompClients.set(cid, client);
 				}
 				if (client.wikiWindow !== wikiWindow) throw Error("Client entry type mismatch");

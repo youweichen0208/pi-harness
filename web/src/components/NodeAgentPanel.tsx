@@ -1,4 +1,7 @@
 import { ThinkingLabel } from "./ThinkingLabel";
+import { FiArrowUp, FiTerminal } from "react-icons/fi";
+import { AssistantModelPicker } from "./AssistantModelPicker";
+import { ComposerScene } from "./ComposerScene";
 import { memo, useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { ConversationWorkingStatus } from "./WorkingStatus";
 import { UsagePopover } from "./UsagePopover";
@@ -11,13 +14,12 @@ import type { NodeAgentState, ServerMessage, UiMessage } from "../types";
 const RemoteMarkdown = memo(function RemoteMarkdown({ text }: { text: string }) { return <ReactMarkdown remarkPlugins={[remarkGfm]} components={{ a: ({ href, children }) => /^https?:\/\//.test(href ?? "") ? <a href={href} target="_blank" rel="noreferrer">{children}</a> : <span>{children}</span>, img: ({ alt }) => <span>{alt}</span>, th: ({ children }) => <th>{children}</th>, td: ({ children }) => <td>{children}</td> }}>{text}</ReactMarkdown>; });
 
 type Request = (action: string, nodeId?: string, payload?: Record<string, unknown>, terminalId?: string, conversationId?: string) => string | null;
-export function NodeAgentPanel({ nodeId, defaultDir, connected, agent, request, draft, setDraft, consumedEditors, onViewTerminal, thinkingWrap }: { onViewTerminal: (terminalId: string, commandId: string) => void; draft: string; setDraft: Dispatch<SetStateAction<string>>; consumedEditors: Record<string, string>; nodeId: string; defaultDir: string; connected: boolean; agent?: NodeAgentState; request: Request; thinkingWrap?: boolean }) {
+export function NodeAgentPanel({ nodeId, defaultDir, connected, agent, request, draft, setDraft, consumedEditors, onViewTerminal, thinkingWrap, manageModels }: { manageModels?: () => void; onViewTerminal: (terminalId: string, commandId: string) => void; draft: string; setDraft: Dispatch<SetStateAction<string>>; consumedEditors: Record<string, string>; nodeId: string; defaultDir: string; connected: boolean; agent?: NodeAgentState; request: Request; thinkingWrap?: boolean }) {
 	const t = useT();
 	const refreshUsage = useCallback(() => { if (connected && agent?.phase === "ready") request("agent_status", nodeId, undefined, undefined, agent.id); }, [request, nodeId, connected, agent?.id, agent?.phase]);
 	const [cwd, setCwd] = useState(defaultDir);
 	const [pending, setPending] = useState<Record<string, { action: string; text?: string }>>({}), [error, setError] = useState("");
 	const [answer, setAnswer] = useState("");
-	const [modelOpen, setModelOpen] = useState(false);
 	const [actionsOpen, setActionsOpen] = useState(false);
 	const [queue, setQueue] = useState<"followUp" | "steer">("followUp");
 	const feed = useRef<HTMLDivElement>(null), follow = useRef(true);
@@ -47,7 +49,15 @@ export function NodeAgentPanel({ nodeId, defaultDir, connected, agent, request, 
 		const id = request(action, nodeId, payload, undefined, agent?.id);
 		if (id) setPending(all => ({ ...all, [id]: { action, text } })); else setError(t("nodeAgentOffline"));
 	};
-	const submit = () => { if (!draft.trim() || busy || !connected || agent?.phase !== "ready") return; follow.current = true; act("agent_prompt", { text: draft, ...(agent.running ? { queue } : {}) }, draft); };
+	const ready = connected && agent?.phase === "ready";
+	const needsModel = ready && !agent.model;
+	const canSend = ready && !!agent.model && !busy && !!draft.trim();
+	const failure = error || (needsModel && !agent.models.length ? undefined : agent?.error);
+	const submit = () => {
+		if (!canSend) return;
+		follow.current = true;
+		act("agent_prompt", { text: draft, ...(agent.running ? { queue } : {}) }, draft);
+	};
 	const messages = [...(agent?.messages ?? []), ...(agent?.streamingMessage ? [agent.streamingMessage] : [])];
 	const results = new Map(messages.filter(m => m.role === "toolResult").map(m => [m.toolCallId, m]));
 	// A settled turn whose last reply is thinking only otherwise looks stuck (#74).
@@ -73,19 +83,64 @@ export function NodeAgentPanel({ nodeId, defaultDir, connected, agent, request, 
 		return null;
 	})}</article>;
 	return <section className="node-agent" aria-label={t("nodeAgentTitle")}>
-		<header><div className="node-agent-heading"><strong>{t("nodeAgentTitle")}</strong><small>{t("nodeAgentRemote")}</small></div>{agent?.phase === "ready" && <Dropdown keyboardNavigation open={actionsOpen} onOpenChange={setActionsOpen} trigger={<span>{t("nodeAgentActions")}</span>}><button className="dd-item" disabled={busy || agent.running || !connected} onClick={() => { setActionsOpen(false); act("agent_new"); }}>{t("nodeAgentNew")}</button><button className="dd-item" disabled={!connected} onClick={() => { setActionsOpen(false); act("agent_close"); }}>{t("nodeAgentClose")}</button></Dropdown>}</header>
-		{agent?.phase === "closed" && <div className="node-agent-setup"><p>{t("nodeAgentSetup")}</p><label>{t("nodeDefaultDir")}<input value={cwd} onChange={e => setCwd(e.target.value)} /></label><button disabled={!connected || busy} onClick={() => act("agent_start", { cwd })}>{busy ? t("nodeAgentStarting") : t("nodeAgentStart")}</button></div>}
+		<header>
+			<div className="node-agent-heading"><strong>{t("nodeAgentTitle")}</strong><small>{t("nodeAgentRemote")}</small></div>
+			{agent?.phase === "ready" && <Dropdown keyboardNavigation open={actionsOpen} onOpenChange={setActionsOpen}
+				trigger={<span>{t("nodeAgentActions")}</span>}>
+				<button type="button" className="dd-item" disabled={busy || agent.running || !connected || !agent.model}
+					onClick={() => { setActionsOpen(false); act("agent_new"); }}>{t("nodeAgentNew")}</button>
+				<button type="button" className="dd-item" disabled={!connected}
+					onClick={() => { setActionsOpen(false); act("agent_close"); }}>{t("nodeAgentClose")}</button>
+			</Dropdown>}
+		</header>
+		{agent?.phase === "closed" && <div className="node-agent-setup">
+			<p>{t("nodeAgentSetup")}</p>
+			{manageModels && <button type="button" onClick={() => manageModels()}>{t("modelSetup")}</button>}
+			<label>{t("nodeDefaultDir")}<input value={cwd} onChange={e => setCwd(e.target.value)} /></label>
+			<button type="button" disabled={!connected || busy} onClick={() => act("agent_start", { cwd })}>
+				{busy ? t("nodeAgentStarting") : t("nodeAgentStart")}
+			</button>
+		</div>}
 		{connected && (!agent || agent.phase === "starting") && <p role="status">{t("nodeAgentStarting")}</p>}
 		{!connected && <p role="status">{t("nodeAgentOffline")}</p>}
-		{(error || agent?.error) && <p role="alert" className="node-agent-error">{error || agent?.error}</p>}
+		{failure && <p role="alert" className="node-agent-error">{failure}</p>}
 		{agent?.notice && <p role="status" className="node-muted">{agent.notice}</p>}
-		<div className="node-agent-feed" ref={feed} onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }}>{agent?.phase === "ready" && !messages.length && <div className="node-agent-welcome"><strong>{t("nodeAgentWelcome")}</strong><p>{t("nodeAgentWelcomeHint")}</p></div>}{messages.filter(m => m.role !== "toolResult" && (m.errorMessage || m.content.some(block => block.type === "toolCall" || block.type === "image" || block.type === "serverTool" || (block.type === "thinking" && !!block.redacted) || "text" in block && typeof block.text === "string" && block.text.trim() || "thinking" in block && typeof block.thinking === "string" && block.thinking.trim()))).map(showMessage)}{thinkingOnly && <p className="node-agent-thinking-only" role="status">{t("nodeAgentThinkingOnly", { reason: lastReply?.stopReason === "length" ? t("nodeAgentThinkingOnlyLength") : "" })}</p>}{agent?.running && connected && <ConversationWorkingStatus
+		<div className="node-agent-feed" ref={feed} onScroll={e => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 100; }}>
+			{ready && !messages.length && <div className="node-agent-welcome">
+				<FiTerminal aria-hidden="true" />
+				<strong>{t(needsModel ? "nodeAgentNoModel" : "nodeAgentWelcome")}</strong>
+				<p>{t(needsModel ? "nodeAgentNoModelHint" : "nodeAgentWelcomeHint")}</p>
+				{needsModel && manageModels && <button type="button" className="node-primary" onClick={() => manageModels()}>{t("modelSetup")}</button>}
+			</div>}
+			{messages.filter(m => m.role !== "toolResult" && (m.errorMessage || m.content.some(block => block.type === "toolCall" || block.type === "image" || block.type === "serverTool" || (block.type === "thinking" && !!block.redacted) || "text" in block && typeof block.text === "string" && block.text.trim() || "thinking" in block && typeof block.thinking === "string" && block.thinking.trim()))).map(showMessage)}{thinkingOnly && <p className="node-agent-thinking-only" role="status">{t("nodeAgentThinkingOnly", { reason: lastReply?.stopReason === "length" ? t("nodeAgentThinkingOnlyLength") : "" })}</p>}{agent?.running && connected && <ConversationWorkingStatus
 			state={{ conversationId: agent.id, messages: agent.messages, streamingMessage: agent.streamingMessage ?? null, isStreaming: agent.running }}
 			connected={connected} silenceNotified={false}
 			toolStatuses={new Map(agent.tools.map(tool => [tool.id, { toolCallId: tool.id, toolName: tool.name, running: tool.running, isError: tool.isError }]))}
 			onStop={() => act("agent_abort")}
 		/>}</div>
 		{dialog && <form className="node-agent-dialog" onSubmit={e => { e.preventDefault(); act("agent_dialog", { id: dialog.id, value: answer, confirmed: true }); }}><strong>{dialog.title}</strong>{dialog.message && <pre>{dialog.message}</pre>}{dialog.method === "select" ? <select aria-label={dialog.title} required value={answer} onChange={e => setAnswer(e.target.value)}><option value="" disabled>{t("nodeAgentSelect")}</option>{dialog.options?.map(option => <option key={option}>{option}</option>)}</select> : dialog.method !== "confirm" && <textarea aria-label={dialog.title} value={answer} onChange={e => setAnswer(e.target.value)} rows={dialog.method === "editor" ? 6 : 2} />}<button className="node-primary" disabled={dialogBusy || !connected} type="submit">{t("confirm")}</button><button disabled={dialogBusy || !connected} type="button" onClick={() => act("agent_dialog", { id: dialog.id, cancelled: true })}>{t("cancel")}</button></form>}
-		{<form className="node-agent-input" onSubmit={e => { e.preventDefault(); submit(); }}><textarea aria-label={t("nodeAgentPrompt")} placeholder={t("nodeAgentPrompt")} value={draft} onChange={e => setDraft(e.target.value)} rows={3} disabled={!connected || agent?.phase !== "ready"} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} /><div><Dropdown direction="up" align="left" open={modelOpen} onOpenChange={open => { if (agent?.phase === "ready" && !agent.running && !busy && connected) setModelOpen(open); }} trigger={<span aria-label={t("nodeAgentModel")}>{agent?.model?.name ?? t("nodeAgentModel")}</span>}>{agent?.models.map(model => <button type="button" key={`${model.provider}/${model.id}`} role="menuitemradio" aria-checked={agent.model?.provider === model.provider && agent.model.id === model.id} onClick={() => { setModelOpen(false); act("agent_model", { provider: model.provider, modelId: model.id }); }}>{model.provider} / {model.name}</button>)}</Dropdown><ThinkingLabel status={agent?.thinkingStatus} /><UsagePopover stats={agent?.stats} conversationId={agent?.id} onRefresh={refreshUsage} />{agent?.running && <><select aria-label={t("nodeAgentQueue")} value={queue} onChange={e => setQueue(e.target.value as "steer" | "followUp")}><option value="followUp">{t("nodeAgentFollowUp")}</option><option value="steer">{t("nodeAgentSteer")}</option></select><button type="button" disabled={!connected} onClick={() => act("agent_abort")}>{t("stop")}</button></>}<button type="submit" disabled={!draft.trim() || busy || !connected || agent?.phase !== "ready"}>{t("nodeAgentSend")}</button></div></form>}
+		<form className="node-agent-input" onSubmit={e => { e.preventDefault(); submit(); }}>
+			{ready && <ComposerScene />}
+			<textarea aria-label={t("nodeAgentPrompt")} placeholder={t("nodeAgentPrompt")} value={draft}
+				onChange={e => setDraft(e.target.value)} rows={3} disabled={!ready}
+				onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
+			<div>
+				<AssistantModelPicker label={t("nodeAgentModel")} current={agent?.model} models={agent?.models}
+					disabled={!ready || agent.running || busy} setup={manageModels}
+					select={({ provider, id }) => act("agent_model", { provider, modelId: id })} />
+				<ThinkingLabel status={agent?.thinkingStatus} />
+				<UsagePopover stats={agent?.stats} conversationId={agent?.id} onRefresh={refreshUsage} />
+				{agent?.running && <>
+					<select aria-label={t("nodeAgentQueue")} value={queue} onChange={e => setQueue(e.target.value as "steer" | "followUp")}>
+						<option value="followUp">{t("nodeAgentFollowUp")}</option>
+						<option value="steer">{t("nodeAgentSteer")}</option>
+					</select>
+					<button type="button" disabled={!connected} onClick={() => act("agent_abort")}>{t("stop")}</button>
+				</>}
+				<button type="submit" aria-label={t("nodeAgentSend")} title={t("nodeAgentSend")} disabled={!canSend}>
+					<FiArrowUp aria-hidden="true" />
+				</button>
+			</div>
+		</form>
 	</section>;
 }

@@ -5,6 +5,10 @@ export interface SessionBinding {
 	/** Host-owned absolute directory for this conversation. Never take from a browser command. */
 	sessionDir: string;
 	resume: boolean;
+	/** Use the worker's selected model when resuming across assistant profiles. */
+	resumeWithStartupModel?: boolean;
+	/** The host can rebind an idle session to its current model after a catalog edit. */
+	restoreModel?: { provider: string; modelId: string };
 	askDialog?: boolean;
 	/** Ordinary chats add optional bridges. Restricted sessions require their exact inventory. */
 	optionalHostTools?: boolean;
@@ -75,7 +79,15 @@ export async function openOmpSession(
 		if (!isRecord(lease) || !Array.isArray(lease.held) || !Array.isArray(lease.unknown) ||
 			lease.held.includes(options.conversationId) || lease.unknown.includes(options.conversationId))
 			throw Error("OMP session already owned or lease unavailable");
-		const { data } = await transport.request("open_session", { sessionId: options.conversationId, sessionDir: binding.sessionDir });
+		const selection: { provider?: string; modelId?: string } = { ...binding.restoreModel };
+		if (binding.resume && binding.resumeWithStartupModel) {
+			const initial = (await transport.request("get_state")).data;
+			const model = isRecord(initial) && initial.model;
+			if (!isRecord(model) || typeof model.provider !== "string" || typeof model.id !== "string") throw Error("Missing startup model");
+			selection.provider = model.provider;
+			selection.modelId = model.id;
+		}
+		const { data } = await transport.request("open_session", { sessionId: options.conversationId, sessionDir: binding.sessionDir, ...selection });
 		if (!isRecord(data) || data.cancelled !== false || data.resumed !== binding.resume || data.sessionId !== options.conversationId)
 			throw Error("OMP opened an unexpected session");
 		await registerHostTools(transport, binding);

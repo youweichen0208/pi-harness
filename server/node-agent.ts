@@ -36,6 +36,7 @@ export class NodeAgent {
 	private closing?: Promise<void>;
 	private timer?: ReturnType<typeof setTimeout>;
 	private changing = false;
+	private catalogDirty = false;
 	private readonly calls = new Map<string, AbortController>();
 	private serial = Promise.resolve();
 	private readonly lifetime = new AbortController();
@@ -45,6 +46,7 @@ export class NodeAgent {
 	get busy(): boolean { return this.state.phase !== "closed" && (this.state.phase === "starting" || this.state.running || this.changing); }
 	snapshot(): NodeAgentState { return this.state; }
 	async refresh() {
+		if (this.catalogDirty && !this.busy) { await this.reloadModels(); return; }
 		const session = this.session;
 		if (!session || this.state.phase !== "ready") { this.changed(this.state); return; }
 		const { data } = await session.transport.request("get_session_stats");
@@ -138,14 +140,14 @@ export class NodeAgent {
 		}
 	}
 	private identityFile() { return join(this.sessionDir, "omp-conversation.json"); }
-	private async create(fresh: boolean) {
+	private async create(fresh: boolean, restoreModel?: SessionBinding["restoreModel"]) {
 		mkdirSync(this.sessionDir, { recursive: true, mode: 0o700 });
 		const saved = !fresh && existsSync(this.identityFile()) ? JSON.parse(readFileSync(this.identityFile(), "utf8")) : undefined;
 		const id = saved?.id ?? randomUUID();
 		const sessionDir = join(this.sessionDir, id);
 		const opened = await openManagedSession({
 			entry: "ssh", owner: this.sessionDir, dataDir: this.dataDir ?? this.sessionDir, id, cwd: join(this.sessionDir, "workspace"), sessionDir,
-			resume: !!(saved?.file && existsSync(saved.file)), tools, schemes: [],
+			resume: !!(saved?.file && existsSync(saved.file)), restoreModel, tools, schemes: [],
 			systemPrompt: `Assist the user on the one authorized SSH node. Remote working directory: ${JSON.stringify(this.state.cwd)}. Only use the supplied remote tools. Each command starts in that directory. Wait for per-operation confirmation for writes and state changes.`,
 			onEvent: (event, reply) => this.event(event.frame, reply),
 			onExit: error => { if (!this.closing) { this.set({ error: error.message }, true); if (this.session) void this.close(); } },
@@ -166,7 +168,32 @@ export class NodeAgent {
 			this.set({ models, model: selected, phase: "ready", sessionId: id, sessionFile, messages, thinkingLevel: String(state.configuredThinkingLevel ?? state.thinkingLevel ?? "off"), thinkingStatus: projectThinkingStatus(state, model), running: false, error: undefined, tools: [], streamingMessage: undefined }, true);
 		} catch (error) { await opened.close(); throw error; }
 	}
+	/** An already connected assistant keeps its identity, transcript and SSH
+	 * authorization. A running turn picks up the catalog after session_settled. */
+	async reloadModels() {
+		if (this.closing || !this.session) return;
+		this.catalogDirty = true;
+		if (this.busy || this.creating || this.state.dialogs.length) return;
+		this.catalogDirty = false;
+		const current = this.state.model;
+		const previous = this.session;
+		this.session = undefined;
+		this.set({ phase: "starting" }, true);
+		this.creating = (async () => {
+			await previous.close();
+			this.lifetime.signal.throwIfAborted();
+			await this.create(false, current && { provider: current.provider, modelId: current.id });
+		})();
+		try { await this.creating; }
+		catch {
+			if (!this.closing) this.set({ phase: "ready", model: undefined, models: [], error: "无法刷新 SSH 助手模型" }, true);
+		} finally { this.creating = undefined; }
+	}
 	async start() {
+		// A missing profile leaves the SSH connection ready without an OMP session.
+		// Retrying after setup must never replace a live or in-flight session.
+		if (this.session || this.creating || this.changing || this.closing) return;
+		if (this.state.phase === "ready") this.set({ phase: "starting", error: undefined }, true);
 		this.creating = this.create(false);
 		try { await this.creating; }
 		catch (error) {

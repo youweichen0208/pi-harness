@@ -14,6 +14,7 @@ export interface PlaygroundHost {
 	conversationId: string;
 	/** Insert a Run's output into the composer without sending it. */
 	sendToPi: (text: string) => void;
+	manageModels?: () => void;
 }
 
 const Host = createContext<PlaygroundHost>({ status: null, conversationId: "", sendToPi: () => {} });

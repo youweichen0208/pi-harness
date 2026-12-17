@@ -1,9 +1,10 @@
 import { CopyButton } from "./copy-button";
 import { PlaygroundChat } from "./PlaygroundChat";
 import { boundedPlaygroundOutput } from "../playground-chat-context";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import pythonLogo from "../assets/playground-python.svg";
-import { FiFileText, FiPlus, FiX, FiRotateCcw, FiColumns, FiMaximize2, FiPlay, FiSquare, FiSliders, FiTerminal, FiMessageSquare } from "react-icons/fi";
+import { FiAlertCircle, FiCheck, FiChevronDown, FiClock, FiFileText, FiPlus, FiX, FiRotateCcw, FiMaximize2, FiMinimize2, FiPlay, FiSquare, FiSliders, FiTerminal, FiMessageSquare } from "react-icons/fi";
+import { LuPanelRightClose, LuPanelRightOpen } from "react-icons/lu";
 import { missingPythonEditorTools, pythonFormatErrorLine } from "../playground-format-error";
 import { useT } from "../i18n";
 import { withToken } from "../auth-token";
@@ -70,6 +71,9 @@ function ScratchFile({file, files, setFile, label, rename, add, close}: {label: 
 	const nameButton = useRef<HTMLButtonElement>(null);
 	const nameBox = useRef({ width: 0, height: 0 });
 	const [editingName, setEditingName] = useState<string | null>(null);
+	useLayoutEffect(() => {
+		if (editingName === null) nameButton.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [file, editingName]);
 	const [collapsed, setCollapsed] = useState(false);
 	const [expanded, setExpanded] = useState(false);
 	const t = useT();
@@ -77,6 +81,13 @@ function ScratchFile({file, files, setFile, label, rename, add, close}: {label: 
 	const [cursor, setCursor] = useState({ line: 1, column: 1 });
 	const [resultTab, setResultTab] = useState<number>(0);
 	const [chatOpened, setChatOpened] = useState(false);
+	const resultPane = useRef<HTMLElement>(null);
+	useLayoutEffect(() => {
+		// In the stacked layout the input starts below the editor and the fold.
+		if (resultTab === 2 && !collapsed) {
+			resultPane.current?.querySelector(".pg-chat-inputbar")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+		}
+	}, [resultTab, collapsed]);
 	const [executing, setExecuting] = useState(false);
 	const cancelled = useRef(false);
 	const [language, setLanguage] = useState<{ state: "loading" | "ready" | "error"; reason?: string }>({ state: "loading" });
@@ -177,16 +188,47 @@ function ScratchFile({file, files, setFile, label, rename, add, close}: {label: 
 	};
 	const updateTests = (patch: Partial<PlaygroundTestConfig>) => setDoc(current => current ? { ...current, tests: { ...current.tests, ...patch } } : current);
 
-	return <div className={`scratch-page method-mode pg-studio ${expanded ? "pg-expanded" : ""}`} data-save-state={saveState}>
+	const saveLabel = t(saveState === "error" ? "fileSaveFailed" : saveState === "saved" ? "fileSaved" : saveState === "saving" ? "fileSaving" : "fileUnsaved");
+	const modifier = document.documentElement.dataset.platform === "darwin" ? "⌘" : "Ctrl+";
+	const runtimeLabel = status?.python.version ? "Python " + status.python.version : t("pgInterpreter");
+	const panelLabel = t(collapsed ? "pgResultShow" : "pgResultHide");
+	const expandLabel = t(expanded ? "exitFullscreen" : "fullscreen");
+	const closeLabel = t("close") + " " + label(file);
+	const closeRuntime = (event: React.KeyboardEvent<HTMLDetailsElement>) => {
+		if (event.key !== "Escape" || !event.currentTarget.open) return;
+		event.stopPropagation();
+		event.currentTarget.open = false;
+		event.currentTarget.querySelector("summary")?.focus();
+	};
+
+	return <div className={`scratch-page method-mode pg-studio ${expanded ? "pg-expanded" : ""}`} data-save-state={saveState}
+		onKeyDown={event => {
+			if (event.key === "Escape" && expanded && !event.defaultPrevented && !event.nativeEvent.isComposing && event.target instanceof Element && !event.target.closest(".dropdown, .pg-filename, .cm-editor")) {
+				event.preventDefault(); event.stopPropagation(); setExpanded(false);
+			}
+		}}>
 		<header className="scratch-head">
-			<img className="pg-brand" src={pythonLogo} alt="" /><div className="pg-heading"><h2>Python Playground</h2><span>{t("pgSubtitle")}</span></div>
-			<details className="pg-runtime" data-ready={!!status?.python.available}><summary>Python {status?.python.version}</summary><small>{status?.python.path || reason}</small></details>
-			<button className="btn" disabled={running || !doc} onClick={() => { if (window.confirm(t("pgResetConfirm"))) setDoc({ content: EXAMPLE, tests: EMPTY_TESTS }); }}><FiRotateCcw />{t("pgReset")}</button>
-			<button className="btn" title={t(collapsed ? "pgResultShow" : "pgResultHide")} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><FiColumns /></button>
-			<button className="btn" title={t(expanded ? "exitFullscreen" : "fullscreen")} aria-pressed={expanded} onClick={() => setExpanded(!expanded)}><FiMaximize2 /></button>
-
-			{saveState === "error" && <span className="scratch-save-status error" role="alert">{t("fileSaveFailed")}</span>}
-
+			<div className="pg-heading"><img className="pg-brand" src={pythonLogo} alt="" /><h2>Python Playground</h2></div>
+			<details className="pg-runtime" data-ready={!!status?.python.available} onKeyDown={closeRuntime}
+				onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}>
+				<summary aria-label={runtimeLabel} title={runtimeLabel}><span>{runtimeLabel}</span><FiChevronDown aria-hidden="true" /></summary>
+				<small tabIndex={-1}>{status?.python.path || reason}</small>
+			</details>
+			{(doc || saveState === "error") && <span className={`scratch-save-status ${saveState}`} role={saveState === "error" ? "alert" : "status"} aria-label={saveLabel} title={saveLabel}>
+				{saveState === "saved" ? <FiCheck aria-hidden="true" /> : saveState === "error" ? <FiAlertCircle aria-hidden="true" /> : <FiClock aria-hidden="true" />}
+				<span>{saveLabel}</span>
+			</span>}
+			<div className="pg-header-controls">
+				<button className="btn" title={t("pgReset")} aria-label={t("pgReset")} disabled={running || !doc}
+					onClick={() => { if (window.confirm(t("pgResetConfirm"))) setDoc({ content: EXAMPLE, tests: EMPTY_TESTS }); }}>
+					<FiRotateCcw aria-hidden="true" /><span>{t("pgReset")}</span>
+				</button>
+				<button className="btn" title={panelLabel} aria-label={panelLabel} aria-controls="scratch-results" aria-expanded={!collapsed}
+					onClick={() => setCollapsed(!collapsed)}>{collapsed ? <LuPanelRightOpen aria-hidden="true" /> : <LuPanelRightClose aria-hidden="true" />}</button>
+				<button className="btn" title={expandLabel} aria-label={expandLabel} aria-pressed={expanded} onClick={() => setExpanded(!expanded)}>
+					{expanded ? <FiMinimize2 aria-hidden="true" /> : <FiMaximize2 aria-hidden="true" />}
+				</button>
+			</div>
 		</header>
 		{(reason || (method && caseBatchError)) && <p className="scratch-run-hint" role="status">{reason || t("pgParametersRequired")}</p>}
 		{conflict && <div className="playground-notice" role="alert"><p>{t("pgScratchConflict")}</p><CopyButton text={JSON.stringify(doc, null, 2)} /><button className="btn" onClick={() => void reload()}>{t("pgScratchReload")}</button></div>}
@@ -228,14 +270,14 @@ function ScratchFile({file, files, setFile, label, rename, add, close}: {label: 
 								setEditingName(label(id));
 							} else if (await save()) setFile(id);
 						}}>
-						<FiFileText />{label(id)}
+						<FiFileText aria-hidden="true" /><span>{label(id)}</span>
 					</button>)}
-				<button className="btn" title={t("close") + " " + label(file)} disabled={running} onClick={async () => { if (await save()) close(); }}><FiX /></button>
-				<button className="btn" title={t("pgNewFile")} disabled={running} onClick={async () => { if (await save()) add(); }}><FiPlus /></button></div>
-			{running ? <button type="button" className="btn scratch-run-button" aria-label={t("playgroundStop")} title={t("playgroundStop")} onClick={stop}><FiSquare aria-hidden="true" /></button> : <>
-
-				<button type="button" className="btn scratch-run-button is-run" aria-label={t("playgroundRun")} disabled={!!reason || !!(method && caseBatchError) || !doc?.content.trim()} title={reason || caseBatchError || `${t("playgroundRun")} (⌘/Ctrl+Enter)`} onClick={() => void start()}><FiPlay aria-hidden="true" /></button>
-			</>}
+					</div>
+					<button className="btn" title={closeLabel} aria-label={closeLabel} disabled={running} onClick={async () => { if (await save()) close(); }}><FiX aria-hidden="true" /></button>
+					<button className="btn" title={t("pgNewFile")} aria-label={t("pgNewFile")} disabled={running} onClick={async () => { if (await save()) add(); }}><FiPlus aria-hidden="true" /></button>
+					{running ? <button type="button" className="btn scratch-run-button" aria-label={t("playgroundStop")} title={t("playgroundStop")} onClick={stop}><FiSquare aria-hidden="true" /></button> :
+						<button type="button" className="btn scratch-run-button is-run" aria-label={t("playgroundRun")} disabled={!!reason || !!(method && caseBatchError) || !doc?.content.trim()}
+							title={reason || (method && caseBatchError) || `${t("playgroundRun")} (${modifier}Enter)`} onClick={() => void start()}><FiPlay aria-hidden="true" /></button>}
 				</div>
 				{((language.state === "error" && missingPythonEditorTools(language.reason ?? "")) || missingPythonEditorTools(formatError)) && <PlaygroundToolsInstall available={!!status?.python.available} />}
 				{formatError && <div className="playground-notice scratch-format-error" role="alert">
@@ -246,9 +288,14 @@ function ScratchFile({file, files, setFile, label, rename, add, close}: {label: 
 				<Suspense fallback={<div className="scratch-editor-cm loading" aria-busy="true" />}>
 					<ScratchEditor onCursorChange={setCursor} ref={editor} value={doc?.content ?? ""} onChange={content => setDoc(current => current ? { ...current, content } : current)} onRun={() => void start()} onFormat={() => void formatCode()} onSave={() => void formatCode(true)} onLanguageStatus={languageStatus} placeholder={t("playgroundScratchPlaceholder")} />
 				</Suspense>
-				<div className="scratch-code-foot"><span>Python</span><span>{t("pgSendShortcut")}</span><span>Ctrl+S {t("save")}</span><span>Ln {cursor.line}, Col {cursor.column}</span><span>Spaces: 4</span><span>UTF-8</span><span>LF</span><span className={`scratch-language-status ${language.state}`} title={language.reason} role="status">{t(language.state === "ready" ? "pgLanguageReady" : language.state === "error" ? "pgLanguageError" : "pgLanguageLoading")}</span></div>
+				<div className="scratch-code-foot">
+					<span className={`scratch-language-status ${language.state}`} title={language.reason} role="status">{t(language.state === "ready" ? "pgLanguageReady" : language.state === "error" ? "pgLanguageError" : "pgLanguageLoading")}</span>
+					<span className="pg-shortcut"><kbd>{modifier}Enter</kbd>{t("playgroundRun")}</span>
+					<span className="pg-shortcut"><kbd>{modifier}S</kbd>{t("save")}</span>
+					<span className="pg-position">Ln {cursor.line}, Col {cursor.column}</span><span className="pg-encoding">Spaces: 4</span><span className="pg-encoding">UTF-8</span><span className="pg-encoding">LF</span>
+				</div>
 			</section>
-			{doc && <aside hidden={collapsed} id="scratch-results" className="scratch-test-pane" aria-label={t("pgResults")}>
+			{doc && <aside ref={resultPane} hidden={collapsed} id="scratch-results" className="scratch-test-pane" aria-label={t("pgResults")}>
 				<div className="scratch-pane-head lc-panel-head"><div role="tablist" aria-label={t("pgResults")} onKeyDown={event => {
 					if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
 					event.preventDefault(); const next = event.key === "Home" ? 0 : event.key === "End" ? 2 : (resultTab + (event.key === "ArrowLeft" ? 2 : 1)) % 3;
@@ -258,7 +305,8 @@ function ScratchFile({file, files, setFile, label, rename, add, close}: {label: 
 				<div hidden={resultTab !== 0}><PlaygroundMethodCases methods={discovered.methods} selected={tests.selectedMethod} cases={cases} onSelect={selectedMethod => updateTests({ selectedMethod })} onChange={next => updateTests({ casesByMethod: { ...tests.casesByMethod, [tests.selectedMethod]: next } })} /></div>
 				{chatOpened && <div hidden={resultTab !== 2}><PlaygroundChat apply={(base, code) => editor.current?.applyProposal(base, code) ?? false} context={{ code: doc.content, parameters: JSON.stringify({ method: method?.id, parameters: cases[0]?.args }), output: output.text, partial: running, stale: !!lastRun && snapshot !== lastRun.snapshot, truncated: output.truncated || programRun.truncated || casesRun.truncated, runVersion: lastRun?.version }} /></div>}
 				<div className="scratch-run-region" hidden={resultTab !== 1}>
-					{lastRun ? <ScratchOutput clear={() => { recentRuns.delete(file); setLastRun(undefined); }} executing={executing} program={programRun} cases={lastRun.ranCases ? casesRun : undefined} stale={snapshot !== lastRun.snapshot} /> : <p className="lc-result-empty">{t("pgRunToSeeResults")}</p>}
+					{lastRun ? <ScratchOutput clear={() => { recentRuns.delete(file); setLastRun(undefined); }} executing={executing} program={programRun} cases={lastRun.ranCases ? casesRun : undefined} stale={snapshot !== lastRun.snapshot} /> :
+						<div className="lc-result-empty"><FiTerminal aria-hidden="true" /><strong>{t("pgAwaitRun")}</strong><span>{t("pgRunToSeeResults", { keys: modifier + "Enter" })}</span></div>}
 				</div>
 				</div>
 			</aside>}

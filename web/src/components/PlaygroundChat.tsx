@@ -7,8 +7,9 @@ import { editPlaygroundQuestion, openPlaygroundChat, playgroundChatRequest, send
 import type { PlaygroundChatContext, UiMessage } from "../types";
 import { Markdown } from "./Markdown";
 import { Message } from "./Message";
-import { Dropdown, DropdownItem } from "./Dropdown";
-import { FiArrowUp, FiClock, FiCpu, FiPlus } from "react-icons/fi";
+import { AssistantModelPicker } from "./AssistantModelPicker";
+import { FiArrowUp, FiClock, FiCode, FiPlus, FiSliders, FiTerminal } from "react-icons/fi";
+import { ComposerScene } from "./ComposerScene";
 import { WelcomeMotto } from "./WelcomeMotto";
 import { CopyButton } from "./copy-button";
 
@@ -27,9 +28,8 @@ function ChatMessage({ message, streaming = false, thinkingWrap = false }: { mes
 export function PlaygroundChat({ context, apply }: { context: PlaygroundChatContext; apply: (base: string, code: string) => boolean }) {
 	const t = useT();
 	const host = usePlaygroundHost();
-	const { state, draft, pending, error, connected } = usePlaygroundChat();
+	const { state, draft, pending, switching, error, connected } = usePlaygroundChat();
 	const [dismissed, setDismissed] = useState<string[]>([]);
-	const [modelOpen, setModelOpen] = useState(false);
 	const [historyOpen, setHistoryOpen] = useState(false);
 	const input = useRef<HTMLTextAreaElement>(null);
 	const messages = useRef<HTMLDivElement>(null);
@@ -42,12 +42,8 @@ export function PlaygroundChat({ context, apply }: { context: PlaygroundChatCont
 	const [applyError, setApplyError] = useState(false);
 	useEffect(() => { openPlaygroundChat(); }, []);
 	const modelReady = !!state?.model && state.models.some(m => m.provider === state.model!.provider && m.id === state.model!.id);
-	const locked = !connected || !!pending || !!state?.running;
+	const locked = !connected || !!pending || !!switching || !!state?.running;
 	const empty = !state?.messages.some(m => m.role === "user" || m.role === "assistant") && !state?.streaming;
-	const modelSelect = <Dropdown keyboardNavigation align="left" direction="up" trigger={<><FiCpu aria-hidden="true" /><span className="chip-model" title={state?.model?.name}>{state?.model?.name ?? t("pgChatModel")}</span></>} open={modelOpen} onOpenChange={open => { if (!locked) setModelOpen(open); }}>
-		<div className="dd-header">{t("pgChatModel")}</div>
-		{state?.models.map(m => <DropdownItem disabled={locked} key={JSON.stringify([m.provider, m.id])} active={m.provider === state.model?.provider && m.id === state.model?.id} onClick={() => { playgroundChatRequest("model", { model: { provider: m.provider, id: m.id } }); setModelOpen(false); }}>{m.name}</DropdownItem>)}
-	</Dropdown>;
 	return <section className="pg-chat wiki-assistant">
 		<header className="wiki-assistant-header">
 			<img className="wiki-assistant-mark" src="/icon/1a-mark.svg" alt="" /><strong>{t("pgChatAsk")}</strong>
@@ -77,17 +73,23 @@ export function PlaygroundChat({ context, apply }: { context: PlaygroundChatCont
 			</article>)}
 		</div>
 		{(error || state?.error || applyError) && <p role="alert">{applyError ? t("pgChatStaleProposal") : error === "pgChatUnconfirmed" ? t("pgChatUnconfirmed") : error === "Error: pgChatModelUnavailable" ? t("pgChatModelUnavailable") : error || state?.error}</p>}
-		{state && !modelReady && <p role="status">{t("pgChatModelUnavailable")}</p>}
+		{state && !modelReady && <p className="pg-model-help" role="status">
+			{t("pgChatModelUnavailable")}
+			{host.manageModels && <button type="button" disabled={locked} onClick={() => host.manageModels?.()}>{t("modelSetup")}</button>}
+		</p>}
 		<div className="inputbar pg-chat-inputbar"><div className={`inputbox ${draft ? "has-draft" : ""}`}>
+		<ComposerScene />
 		<div className="pg-chat-references">
-			<details><summary>@{t("pgChatCode")}</summary><pre>{context.code}</pre></details>
-			<details><summary>{t("pgTestCases")}</summary><pre>{context.parameters}</pre></details>
-			<details><summary>{t("pgChatOutput")}{context.partial ? ` · ${t("pgChatPartial")}` : ""}{context.stale ? ` · ${t("pgChatStale")}` : ""}{context.truncated ? ` · ${t("pgChatTruncated")}` : ""}</summary><p>{context.runVersion}</p><pre>{context.output}</pre></details>
+			<details name="pg-reference"><summary><FiCode aria-hidden="true" />{t("pgChatCode")}</summary><pre>{context.code}</pre></details>
+			<details name="pg-reference"><summary><FiSliders aria-hidden="true" />{t("pgTestCases")}</summary><pre>{context.parameters}</pre></details>
+			<details name="pg-reference"><summary><FiTerminal aria-hidden="true" />{t("pgChatOutput")}{context.partial ? ` · ${t("pgChatPartial")}` : ""}{context.stale ? ` · ${t("pgChatStale")}` : ""}{context.truncated ? ` · ${t("pgChatTruncated")}` : ""}</summary><pre>{context.output || t("pgNoOutput")}</pre></details>
 		</div>
-		<div className="inputbox-row"><textarea ref={input} rows={1} id="pg-chat-input" aria-label={t("pgChatAsk")} placeholder={t("pgChatComposerPlaceholder")} value={draft} onChange={e => editPlaygroundQuestion(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendPlaygroundQuestion(context); } }} /></div>
+		<div className="inputbox-row"><textarea ref={input} rows={1} className="chat-prompt-field" id="pg-chat-input" aria-label={t("pgChatAsk")} placeholder={t("pgChatComposerPlaceholder")} value={draft} onChange={e => editPlaygroundQuestion(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); sendPlaygroundQuestion(context); } }} /></div>
 		<div className="input-tools">
 			<div className="input-tools-left">
-			{modelSelect}<ThinkingLabel status={state?.thinkingStatus} />
+			<AssistantModelPicker label={t(switching ? "pgChatSwitchingModel" : "pgChatModel")} current={switching ? undefined : state?.model} models={state?.models} disabled={locked}
+				setup={host.manageModels} select={({ provider, id }) => playgroundChatRequest("model", { model: { provider, id } })} />
+			<ThinkingLabel status={state?.thinkingStatus} />
 			</div><div className="input-tools-right"><div className="inputbox-actions">
 			{state?.running ? <button className="btn composer-action stop" title={t("playgroundStop")} aria-label={t("playgroundStop")} disabled={!connected} onClick={() => playgroundChatRequest("stop")}><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="3" /></svg></button> : <button className="btn composer-action send" title={t("pgChatSend")} aria-label={t("pgChatSend")} disabled={locked || !modelReady || !draft.trim()} onClick={() => sendPlaygroundQuestion(context)}><FiArrowUp strokeWidth={3} aria-hidden="true" /></button>}
 			</div></div>
