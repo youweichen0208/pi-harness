@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import { fixtureDataDir, writeProfile } from "./lib/omp-profile.mjs";
 import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { cachedOmp, removeOmpFixture } from './lib/remove-omp-fixture.mjs';
 import { testEnv } from './lib/test-env.mjs';
 import { _electron as electron } from 'playwright-core';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -485,4 +486,8 @@ try {
 		await app.close(); app = undefined;
 		console.log(`PASS actual ${prefix} Electron: platform, fonts, SVG icons, labels, 1440x900 screenshots`);
 	}
-} finally { await app?.close().catch(() => {}); rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); }
+} finally {
+	await app?.close().catch(() => {});
+	// The server can still flush its profile after the Electron window closes.
+	await removeOmpFixture(base, [ompHome], cachedOmp(testEnv().PI_WEB_OMP_CACHE_DIR));
+}
