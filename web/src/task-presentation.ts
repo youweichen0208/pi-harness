@@ -1,5 +1,5 @@
-import type { OmpAgent, OmpJob, OmpTodo } from "./types";
-import { field } from "./tool-presentation";
+import type { OmpAgent, OmpJob, OmpTodo } from "../../server/protocol.js";
+import { field } from "./tool-presentation.js";
 
 // Native assignments share a goal and typically start each task with a Target
 // heading. Only the label is shortened; the reader and clipboard keep the source.
@@ -41,6 +41,27 @@ export function taskAssignments(args: Record<string, unknown>, agents: OmpAgent[
 }
 
 export type TaskAssignments = NonNullable<ReturnType<typeof taskAssignments>>;
+
+// OMP can rename a requested child (for example, OceanScout → OceanScout-2).
+// Keep the submitted instructions intact. Link the actual child and its job
+// by native identity only, even if several children share a role.
+export function taskShortcuts(tasks: TaskAssignments | undefined, agents: OmpAgent[] = [], jobs: OmpJob[] = [], open = false) {
+	const rows: Assignment[] = [];
+	const remaining = new Set(jobs);
+	const linked = new Set<string>();
+	for (const row of tasks?.rows ?? []) {
+		if (row.agent) linked.add(row.agent.id);
+		if (row.job) remaining.delete(row.job);
+		if (!open && (row.agent || row.job)) rows.push(row);
+	}
+	for (const agent of agents) {
+		if (linked.has(agent.id)) continue;
+		const job = jobs.find(j => j.type === "task" && (j.agentId ?? j.id) === agent.id && remaining.has(j));
+		if (job) remaining.delete(job);
+		rows.push({ title: agent.id || agent.name, role: agent.name, instructions: agent.task, scope: "", tools: [], agent, job });
+	}
+	return { rows, jobs: [...remaining] };
+}
 
 /** Older calls may carry phases only in the requested arguments. Such steps
  * are shown as input, never as evidence of a committed change. */

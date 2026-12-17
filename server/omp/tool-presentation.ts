@@ -193,6 +193,12 @@ export function projectToolResult(out: UiMessage, source: Row) {
 		const jobs = nativeJobs([source.async]);
 		if (jobs.length) out.jobs = jobs;
 	}
+	// OMP can deliver a job directly to wait instead of emitting async-result.
+	if (name === "wait" && source.op === "wait" && !out.isError) {
+		const jobs = nativeJobs(rows(source.jobs).slice(0, 100).map(({ id, type, status, durationMs, exitCode, label, agentId }) =>
+			({ jobId: id, type, status, durationMs, exitCode, label, agentId })));
+		if (jobs.length) out.jobs = jobs;
+	}
 	if (name === "task") {
 		const results = rows(source.results);
 		const agents = (results.length ? results : rows(source.progress)).slice(0, 100).map(r => nativeAgent({

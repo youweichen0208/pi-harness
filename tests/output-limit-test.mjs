@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { offlineCase } from "./lib/omp-suite.mjs";
@@ -47,12 +46,13 @@ await withSnapshotBrowser([["web", 1360, "zh"], ["web", 390, "en"]], async ({ pa
 	assert.doesNotMatch(await limited.innerText(), /自动续接|automatic continuation/i);
 	await input.fill("Keep my draft");
 	await prepare.click();
-	const activity = page.locator(".activity-panel");
+	const activity = page.locator(".activity-dialog");
 	await activity.waitFor();
 	assert.equal(await input.inputValue(), "Keep my draft");
 	assert(!sent.some(m => m.type === "prompt"));
 	await activity.getByRole("button", { name: lang === "zh" ? "继续执行" : "Resume run", exact: true }).click();
-	await leaveTaskPanel(page);
+	await page.keyboard.press("Escape");
+	await activity.waitFor({ state: "hidden" });
 	assert.equal(await input.inputValue(), "Keep my draft");
 	const prompts = sent.filter(m => m.type === "prompt");
 	assert.equal(prompts.length, 1);

@@ -1,7 +1,7 @@
 import { thinkingText } from "../assistant-content";
 import { useContext, useEffect, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
-import { useT } from "../i18n";
+import { executionText, useT } from "../i18n";
 import type { UiThinkingBlock } from "../types";
 import { elapsedLabel } from "../bash-presentation";
 import { durationText } from "../tool-presentation";
@@ -43,10 +43,10 @@ export function ThinkingBlock({ id, source, block, live, paused, outcome, wrap }
 	const summary = thinkingText(block);
 	const [expanded, toggle] = useDisclosure(id, !!wrap, useContext(SearchReveal) === source);
 	const elapsed = block.durationMs ?? (live ? Math.max(0, now - start) : undefined);
-	const label = block.redacted ? t("thinkingRedacted") : outcome === "aborted" ? t("thinkingStopped") : outcome === "error" ? t("thinkingFailed") : "";
+	const label = block.redacted ? executionText("thinkingRedacted") : outcome === "aborted" ? executionText("thinkingStopped") : outcome === "error" ? executionText("thinkingFailed") : "";
 	return <div className="execution-thinking" data-msg-id={source} data-live={live || undefined} data-paused={paused || undefined}>
 		<button type="button" className="execution-disclosure" disabled={!summary} aria-expanded={summary ? expanded : undefined} onClick={toggle}>
-			<span className="execution-verb">{t("waitThinking")}</span>
+			<span className="execution-verb">{executionText("waitThinking")}</span>
 			{label && <span className="execution-status">{label}</span>}
 			{elapsed !== undefined && !block.redacted && (elapsed >= 1000 || !live) &&
 				<span className="execution-time">{elapsed < 1000 ? durationText(elapsed) : elapsedLabel(elapsed / 1000)}</span>}

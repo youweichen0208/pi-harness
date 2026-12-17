@@ -145,6 +145,14 @@ describe("native transcript", () => {
 			expect(work(model, "f").actions[0].result).toMatchObject(error);
 		}
 	});
+	it("groups repeated failures without swallowing a separate action or crossing a user message", () => {
+		const failed = (id: string): UiMessage[] => [call(id), { ...result(id), isError: true }];
+		const user: UiMessage = { id: "separator", role: "user", content: [] };
+		const model = buildTranscript([...failed("first"), ...failed("next"), call("ok"), result("ok"), ...failed("third"), user, ...failed("last")]);
+		expect(work(model, "first").actions.map(a => a.source.id)).toEqual(["first", "next"]);
+		expect(model.owners.get("next")).toBe("first");
+		for (const id of ["ok", "third", "last"]) expect(work(model, id).actions).toHaveLength(1);
+	});
 	it("retains a turn's last committed task snapshot after a later clear", () => {
 		const todos = [{ phase: "build", text: "Run checks", status: "completed" }];
 		const model = buildTranscript([

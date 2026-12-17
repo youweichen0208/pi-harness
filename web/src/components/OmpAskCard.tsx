@@ -19,12 +19,29 @@ export function OmpAskCard(props: OmpControlsProps & { form: AskPanel; revision:
 	const heading = useId();
 	const editor = useRef<HTMLInputElement>(null);
 	const body = useRef<HTMLDivElement>(null);
+	const navigation = useRef<HTMLElement>(null);
 	const focusAfter = useRef<number>();
 	const [draft, setDraft] = useState<string>();
 	const dirty = !!input && draft !== undefined && draft !== input.value;
 	const blocked = busy || dirty || note;
 	const other = input?.label === "type your own";
 	const compact = steps.length > 4 || steps.some(step => step.label.length > 28);
+	useLayoutEffect(() => {
+		const nav = navigation.current;
+		if (!compact || !nav) return;
+		// Move only the question strip. scrollIntoView would move the chat too.
+		const reveal = () => {
+			const step = nav.querySelector('[aria-current="step"]')?.getBoundingClientRect();
+			const bounds = nav.getBoundingClientRect();
+			if (step && (step.left < bounds.left || step.right > bounds.right)) {
+				nav.scrollLeft += step.left - bounds.left - (bounds.width - step.width) / 2;
+			}
+		};
+		reveal();
+		const observer = new ResizeObserver(reveal);
+		observer.observe(nav);
+		return () => observer.disconnect();
+	}, [compact, form.index, steps.length]);
 	// An action receipt can arrive before React mounts the new field.
 	// Only move focus after a local choice, never on load or reconnect.
 	useLayoutEffect(() => {
@@ -56,7 +73,7 @@ export function OmpAskCard(props: OmpControlsProps & { form: AskPanel; revision:
 	return <section className="omp-native-card omp-action-card omp-ask-card" aria-labelledby={heading} aria-busy={busy}>
 		<header className="omp-ask-head">
 			{steps.length === 1 && !compact && <h3 id={heading}><FiHelpCircle aria-hidden="true" />{title}</h3>}
-			{steps.length > 1 && <nav aria-label={t("questionNavTitle")} className={compact ? "compact" : undefined}>
+			{steps.length > 1 && <nav ref={navigation} aria-label={t("questionNavTitle")} className={compact ? "compact" : undefined}>
 				{steps.map(({ label, control }, i) => <button key={i} type="button" className="omp-ask-step"
 					id={control || compact ? undefined : heading} aria-current={control ? undefined : "step"}
 					aria-label={compact ? label : undefined} title={compact ? label : undefined}

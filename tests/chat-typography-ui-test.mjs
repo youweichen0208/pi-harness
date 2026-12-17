@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { contrastRatios } from "./lib/contrast.mjs";
 import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 
 await withSnapshotBrowser([["web", 375, "zh"]], async ({ page, snapshot }) => {
@@ -37,10 +38,21 @@ await withSnapshotBrowser([["web", 375, "zh"]], async ({ page, snapshot }) => {
 			const token = p.locator("code[data-short-token]");
 			const columnWidth = await prose.evaluate(el => el.clientWidth);
 			assert(columnWidth <= 840);
+			const surface = await token.evaluate(el => {
+				const sample = document.createElement("span");
+				sample.style.backgroundColor = "var(--workspace-well)";
+				el.after(sample);
+				const color = getComputedStyle(sample).backgroundColor;
+				sample.remove();
+				return color;
+			});
+			assert.notEqual(surface, "rgba(0, 0, 0, 0)");
+			const [contrast] = await contrastRatios(page, ".normal-chat-tools .msg-text code[data-short-token]");
+			assert(contrast.ratio >= 4.5, JSON.stringify(contrast));
 			assert.deepEqual(await token.evaluate(el => {
 				const s = getComputedStyle(el);
 				return [s.display, s.fontSize, s.padding, s.borderRadius, s.backgroundColor];
-			}), [columnWidth > 480 ? "inline-block" : "inline", "12.5px", "1px 4px", "6px", theme === "dark" ? "rgb(44, 48, 55)" : "rgb(240, 240, 240)"]);
+			}), [columnWidth > 480 ? "inline-block" : "inline", "12.5px", "1px 4px", "6px", surface]);
 			assert.equal(await prose.locator("pre code").getAttribute("data-short-token"), null);
 			assert.equal(await prose.locator("p code").last().textContent(), longPath);
 			const dimensions = await prose.evaluate(el => [el, ...el.querySelectorAll("p,code,pre,.codeblock")].map(x => [x.tagName, x.scrollWidth, x.clientWidth, getComputedStyle(x).display, getComputedStyle(x).whiteSpace]));

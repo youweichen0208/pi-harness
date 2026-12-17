@@ -1,3 +1,4 @@
+import { openPanelShortcut } from "./lib/workbench-navigation.mjs";
 /** Design 14: real app with a deterministic, model-free command transcript. */
 import assert from 'node:assert/strict';
 import { profileEnv } from "./lib/omp-profile.mjs";
@@ -90,7 +91,7 @@ try {
 	await panel.getByText("暂无任务", { exact: true }).waitFor();
 	const colors = await page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ['--green', '--red', '--yellow-fg', '--accent'].map(key => s.getPropertyValue(key).trim()); });
 	assert.deepEqual(colors, ['#12a453', '#dc4848', '#8a5a00', '#008ac4']);
-	await page.locator('.workspace-files-toggle').click();
+	await openPanelShortcut(page, "files");
 	await page.mouse.move(0, 0);
 	await page.waitForTimeout(1800);
 	assert.equal(await page.locator('.bash-group-location').count(), 0);
@@ -141,8 +142,8 @@ try {
 	snapshot.state.omp.activity.todos = [{ phase: "检查", text: "检查文档", status: "in_progress" }];
 	snapshot.state.stats = { ...snapshot.state.stats, tokens: { input: 6, cacheRead: 94, cacheWrite: 0, output: 10 }, contextUsage: { tokens: 600, contextWindow: 10000, percent: 6 } };
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	assert(await page.locator(".right-files-pane [role=tree]").isVisible());
 	await panel.locator('[data-step=in_progress]').filter({ hasText: "检查文档" }).waitFor();
+	assert(await page.locator(".right-files-pane [role=tree]").isHidden());
 	const continuing = page.locator('.execution[data-continuing=true]');
 	await continuing.locator('[data-tool-call-id="read-0"]').waitFor();
 	assert.equal(await continuing.locator('.execution-tool[data-tool-state=success]').count(), 2);
@@ -156,11 +157,16 @@ try {
 	assert.match(await page.locator('.usage-popover').innerText(), /94%/);
 	await page.keyboard.press('Escape');
 
-	await page.locator('.inputbox textarea').first().blur();
-	const restingShadow=await page.locator('.inputbox').evaluate(el=>getComputedStyle(el).boxShadow);
-	await page.locator('.inputbox textarea').first().focus();
-	assert.equal(await page.locator('.inputbox').evaluate(el=>getComputedStyle(el).boxShadow),restingShadow,'focus must not add a glow');
-	assert.equal(await page.locator('.inputbox textarea').first().evaluate(el=>getComputedStyle(el).outlineStyle),'none');
+	const promptField = page.locator('.inputbox textarea').first();
+	const composerFrame = () => page.locator('.inputbox').evaluate(el => {
+		const { borderColor, boxShadow, outlineStyle } = getComputedStyle(el);
+		return { borderColor, boxShadow, outlineStyle };
+	});
+	await page.evaluate(() => document.activeElement?.blur());
+	const restingFrame = await composerFrame();
+	await promptField.focus();
+	assert.deepEqual(await composerFrame(), restingFrame, 'focus keeps the same border without an extra outline or glow');
+	assert.equal(await promptField.evaluate(el => getComputedStyle(el).outlineStyle), 'none');
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'light');
 	for (const width of [900, 390]) {
 		await page.setViewportSize({ width, height: 900 });

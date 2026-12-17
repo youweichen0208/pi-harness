@@ -1,7 +1,7 @@
 import { expandWork, openTool } from "./lib/chat-actions.mjs";
 import assert from 'node:assert/strict';
 import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
-import { openTaskPanel } from "./lib/open-task-panel.mjs";
+import { openSessionControls } from "./lib/workbench-navigation.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, snapshot, sent, emit }) => {
 	snapshot({ messages: [{ id: 'fresh-hello', role: 'user', timestamp: Date.now(), content: [{ type: 'text', text: 'hello' }] }], isStreaming: true });
@@ -76,13 +76,12 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, snapshot, 
 	await page.locator('[data-tool-state=running][data-tool-call-id="long-w"]').waitFor();
 	await page.locator('.composer-action.stop').click();
 	snapshot({ messages: [changeUser, longCall, longResult], isStreaming: true }, { retrying: true });
-	await page.locator('.working-status', { hasText: '正在重试' }).waitFor();
-	await openTaskPanel(page, 'zh');
-	await page.locator('.activity-panel header select').selectOption('session');
+	await page.locator('.working-status', { hasText: 'Retrying' }).waitFor();
+	await openSessionControls(page);
 	await page.getByRole('button', { name: '停止重试' }).click();
 	await page.keyboard.press('Escape');
 	snapshot({ messages: [changeUser, longCall, longResult], isStreaming: true }, { compacting: true });
-	await page.locator('.working-status', { hasText: '正在压缩上下文' }).waitFor();
+	await page.locator('.working-status', { hasText: 'Compacting context' }).waitFor();
 	assert(sent.some(m => m.type === 'abort'));
 	assert(sent.some(m => m.type === 'omp_activity' && m.action === 'abort_retry' && m.conversationId === base.conversationId));
 	assert(!sent.some(m => m.type === 'prompt'), 'Stopping or cancelling a retry must not replay a write');

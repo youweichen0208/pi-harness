@@ -92,3 +92,38 @@ export function operation(file: ToolFile) {
 export function durationText(ms: number) {
 	return ms < 1000 ? Math.round(ms) + "ms" : Number((ms / 1000).toFixed(1)) + "s";
 }
+// Activity labels use the same language in both shells. Leave extension
+// names intact until their arguments and outcomes have a known meaning.
+type Verbs = readonly [idle: string, active: string, done: string];
+const diagnose: Verbs = ["Diagnose", "Diagnosing", "Diagnosed"];
+const edit: Verbs = ["Edit", "Editing", "Edited"];
+const run: Verbs = ["Run", "Running", "Ran"];
+const search: Verbs = ["Search", "Searching", "Searched"];
+const steps: Verbs = ["Steps", "Updating steps", "Updated steps"];
+const actions: Record<string, Verbs> = {
+	read: ["Read", "Reading", "Analyzed"],
+	task: ["Delegate", "Delegating", "Delegated"],
+	bash: run, bash_task: run, python: run, eval: run, remote_command: run, remote_exec: run,
+	grep: search, find: search, ast_grep: search, glob: search, search, web_search: search, mcp_search: search,
+	todo: steps, todo_write: steps,
+	embedded_browser: ["Browser", "Browsing", "Browsed"],
+	desktop_window: ["Desktop", "Using desktop", "Used desktop"],
+	edit, ast_edit: edit, write: ["Write", "Writing", "Wrote"],
+	ls: ["List files", "Listing files", "Listed files"],
+	diagnostics: diagnose, diagnose, lsp: ["Inspect code", "Inspecting code", "Inspected code"],
+	debug: ["Debug", "Debugging", "Debugged"],
+	fetch: ["Fetch", "Fetching", "Fetched"],
+	read_url: ["Read page", "Reading page", "Read page"],
+	ask: ["Ask", "Asking", "Asked"],
+	propose: ["Propose plan", "Proposing plan", "Proposed plan"],
+	goal: ["Update goal", "Updating goal", "Updated goal"],
+	compress: ["Compress context", "Compressing context", "Compressed context"],
+	wait: ["Wait", "Waiting", "Waited"],
+	cancel: ["Cancel", "Cancelling", "Cancelled"],
+};
+
+export function toolAction(name: string, action: unknown, executing: boolean, success: boolean) {
+	const verbs = name === "lsp" && (action === "diagnostics" || action === "diagnose")
+		? diagnose : Object.hasOwn(actions, name) ? actions[name] : undefined;
+	return verbs?.[success ? 2 : executing ? 1 : 0] ?? name;
+}

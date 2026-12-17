@@ -1,7 +1,7 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
 import type { OmpAgent, OmpTodo, ToolStatus, UiMessage } from "../types";
-import { useT } from "../i18n";
+import { executionText } from "../i18n";
 import type { LiveToolOutput } from "../live-tool-output";
 import { agentSnapshots, visibleAgents } from "../activity-history";
 import { actionSummary, interrupted, latestCall, workDuration, type Action, type Work } from "../chat-transcript";
@@ -112,7 +112,6 @@ function useWorkFold(ready: boolean, expanded: boolean) {
 const RECENT_ACTIONS = 5;
 
 export function ExecutionGroup({ work, ...props }: ExecutionProps & { work: Work }) {
-	const t = useT();
 	const { actions } = work;
 	const saved = useContext(ChatDisclosure);
 	const reveal = useContext(SearchReveal);
@@ -142,10 +141,17 @@ export function ExecutionGroup({ work, ...props }: ExecutionProps & { work: Work
 		<StepProgress id={props.turnId ?? work.key} todos={props.todos} conversationId={props.currentTurn ? props.conversationId : undefined} />;
 	// Bound long runs without losing an in-flight call, an explicit disclosure
 	// or a search hit. Keep the same window through the reading pause and exit.
-	const previous = !hit && !preference && !outcome && (!group || folding)
-		? Math.min(rows.length - RECENT_ACTIONS, running < 0 ? Infinity : running, explicit < 0 ? Infinity : explicit) : 0;
+	// A long error loop can contain dozens of open output cards. Keep the
+	// latest error in view, and disclose the failure count before folding.
+	const lastProblem = rows.findLastIndex(({ state }) => state === "failed");
+	const failuresOnly = lastProblem >= 0 && rows.every(({ state, action }) =>
+		!interrupted(action.source) && (!state || !showToolOutcome(state) || state === "failed"));
+	const previous = !hit && !preference && (!outcome || failuresOnly) && (!group || folding)
+		? Math.min(rows.length - RECENT_ACTIONS, running < 0 ? Infinity : running, explicit < 0 ? Infinity : explicit,
+			lastProblem < 0 ? Infinity : lastProblem) : 0;
+	const earlierErrors = previous > 1 && failuresOnly ? rows.slice(0, previous).filter(row => row.state === "failed").length : 0;
 	const details = <div className="execution-rows">
-		{previous > 1 && <Summary text={t("earlierActions", { n: previous })} open={earlier} toggle={toggleEarlier} />}
+		{previous > 1 && <Summary text={executionText("earlierActions", { n: previous }) + (earlierErrors ? ` · ${earlierErrors} failed` : "")} open={earlier} toggle={toggleEarlier} />}
 		{(previous > 1 && !earlier ? rows.slice(previous) : rows).map(({ action, view, thinking }) => {
 			const { block, source, key } = action;
 			return block.type === "thinking" ?

@@ -12,25 +12,28 @@ await offlineCase("transcript", async c => {
 	const path = name => join(c.cwd, name);
 	await writeFile(path("one.txt"), original);
 	await writeFile(path("two.txt"), "original = true\n");
-	const first = Promise.withResolvers(), second = Promise.withResolvers();
+	const first = Promise.withResolvers(), second = Promise.withResolvers(), listed = Promise.withResolvers();
 	const signature = nonce(), intro = "I am comparing the files.", end = "Only the first change applied.";
 	const patch = [
 		"@@:open one.txt", "@@:find", "state = pending", "@@:rep", "state = verified",
 		"@@:open two.txt", "@@:find", "not here at all", "@@:rep", "should fail",
 	].join("\n");
-	c.reply = (_, n) => [
-		{ blocks: [
-			{ thinking: "Review the request", signature, hold: first.promise },
-			intro,
-			{ thinking: "Locate both paths", signature, hold: second.promise },
-			call("todo", { op: "init", list: [{ phase: "Inspect", items: ["Read files"] }, { phase: "Edit", items: ["Try changes"] }] }),
-			read("one.txt"), read("two.txt"),
-		] },
-		{ blocks: [call("todo", { op: "done", task: "Read files" }), call("edit", { input: patch })] },
-		call("todo", { op: "done", task: "Try changes" }),
-		end,
-		"Second turn",
-	][n - 1];
+	c.reply = async (_, n) => {
+		if (n === 2) await listed.promise;
+		return [
+			{ blocks: [
+				{ thinking: "Review the request", signature, hold: first.promise },
+				intro,
+				{ thinking: "Locate both paths", signature, hold: second.promise },
+				call("todo", { op: "init", list: [{ phase: "Inspect", items: ["Read files"] }, { phase: "Edit", items: ["Try changes"] }] }),
+				read("one.txt"), read("two.txt"),
+			] },
+			{ blocks: [call("todo", { op: "done", task: "Read files" }), call("edit", { input: patch })] },
+			call("todo", { op: "done", task: "Try changes" }),
+			end,
+			"Second turn",
+		][n - 1];
+	};
 	const wire = await c.start({ cycleModels: true, settings: { edit: { mode: "sloppy", streamingAbort: false, fuzzyMatch: false } } });
 	const page = c.browser.page;
 	const live = page.locator(".execution-thinking[data-live]");
@@ -43,12 +46,20 @@ await offlineCase("transcript", async c => {
 		await live.locator(".execution-snippet").filter({ hasText: "Locate both paths" }).waitFor();
 		await page.locator(".msg-assistant .msg-text").filter({ hasText: intro }).waitFor();
 		assert.equal(await page.locator(".execution-thinking").count(), 2);
+		const tasks = page.locator(".workspace-tasks-toggle");
+		assert.equal(await tasks.getAttribute("aria-expanded"), "false", "reasoning alone does not open Tasks");
+		second.resolve();
+		await page.locator(".activity-panel:visible .omp-todo-list").getByText("Try changes", { exact: true }).waitFor();
+		assert.equal(await tasks.getAttribute("aria-expanded"), "true", "a committed OMP checklist opens Tasks");
+		await tasks.click();
 	} finally {
 		first.resolve();
 		second.resolve();
+		listed.resolve();
 	}
 	await wire.wait(() => wire.activity.events.some(e => e.name === "session_settled") && !wire.state.isStreaming, "native settlement");
 	await page.locator(".msg-assistant .msg-text").filter({ hasText: end }).waitFor();
+	assert(await page.locator(".activity-panel").isHidden(), "later updates respect manual dismissal");
 	assert.equal(await readFile(path("one.txt"), "utf8"), original.replace("pending", "verified"));
 	assert.equal(await readFile(path("two.txt"), "utf8"), "original = true\n");
 	const reads = wire.events.filter(e => e.type === "tool_status" && e.toolName === "read");
@@ -108,6 +119,7 @@ await offlineCase("transcript", async c => {
 	const requests = c.requests.length;
 	const restored = await c.restart();
 	await restored.wait(() => restored.id === wire.id && restored.messages.length === wire.messages.length, "reopened session history");
+	assert(await c.browser.page.locator(".activity-panel").isHidden(), "restored history does not reopen Tasks");
 	await verifyTranscript(c.browser.page);
 	assert(!JSON.stringify(restored.events).includes(signature));
 	const branch = c.browser.page.getByRole("button", { name: "Branch from this reply", exact: true });

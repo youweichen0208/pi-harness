@@ -98,7 +98,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["win32", 390, "en", "graphite"]
 	const compress = await openTool(page, "compress");
 	assert.equal(await compress.getByRole("button", { name: /下载完整输出|Download full output/ }).count(), 0);
 	assert.equal(await compress.locator(".trunc-note").count(), 1);
-	assert.equal(await compress.locator(".execution-verb").innerText(), "compress");
+	assert.equal(await compress.locator(".execution-verb").innerText(), "Compressed context");
 
 	// A single native message can mix an extension and restricted Wiki actions.
 	const batch = knowledge.map(([name, args]) => pair(name, name, args));
@@ -138,7 +138,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["win32", 390, "en", "graphite"]
 	await row(target).waitFor();
 	assert.equal(await row(target).locator(".execution-output").count(), 0);
 	await expandWork(page);
-	assert.equal(await row("split-knowledge_sources").locator(".execution-verb").innerText(), lang === "zh" ? "查看知识来源" : "View knowledge sources");
+	assert.equal(await row("split-knowledge_sources").locator(".execution-verb").innerText(), "View knowledge sources");
 	for (const theme of ["light", "dark"]) {
 		await appearance(theme);
 		const boxes = await page.locator(".knowledge-tool").evaluateAll(nodes => nodes.map(el => {
@@ -159,7 +159,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["win32", 390, "en", "graphite"]
 	assert(await pending.evaluate(el => el.scrollWidth <= el.clientWidth + 1), "long tool name at " + width);
 	await fits();
 });
-await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]], async ({ page, snapshot, sent, lang }) => {
+await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]], async ({ page, snapshot, sent, lang, respond }) => {
 	const clipboard = await captureClipboard(page);
 	const context = "# Goal\nRead the project without making changes.\n\n# Contract\n- Prioritize evidence\n- Include references";
 	const tasks = ["ServerScout", "WebScout", "DesktopReleaseScout", "TestScout"].map((name, index) => ({
@@ -177,6 +177,10 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]],
 	snapshot({ messages: [user, call, result] }, { agents: result.agents, jobs: result.jobs });
 	const card = await openTool(page, "batch");
 	const rows = card.locator(".tool-task");
+	assert.equal(await card.locator(".tool-heading strong").innerText(), "Task assignments");
+	assert.equal(await card.locator(".tool-context strong").innerText(), "Shared context");
+	assert.equal(await card.locator(".tool-raw summary").innerText(), "Raw parameters");
+	assert.equal(await card.locator(".tool-launch summary").innerText(), "Launch details");
 	assert.deepEqual(await rows.locator(".tool-task-toggle strong").allTextContents(), tasks.map(item => item.name));
 	assert.equal(await card.locator(".execution-agent").count(), 4);
 	assert.equal(await card.locator(".execution-job").count(), 4);
@@ -208,10 +212,20 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]],
 	assert.equal(await card.locator(".tool-launch pre:visible").textContent(), launch);
 	await card.locator(".execution-controls > .copy-btn").click();
 	assert.equal(await clipboard(), launch);
+	respond("omp_activity", (message, reply) => {
+		if (message.action === "transcript") reply({
+			type: "omp_subagent_transcript", conversationId: message.conversationId, subagentId: message.id, requestId: message.requestId,
+			messages: [{ role: "assistant", id: "reply-1", content: [{ type: "text", text: "Child response" }] }],
+		});
+	});
 	await first.locator(".execution-agent").click();
-	await page.locator(".activity-child[data-agent-id=ServerScout]:focus").waitFor();
+	const childPanel = page.locator(".subagent-conversation[data-agent-id=ServerScout]");
+	await childPanel.waitFor();
+	await childPanel.getByText("Child response", { exact: true }).waitFor();
+	assert.equal(await page.locator(".subagent-dock [role=tab][aria-selected=true]").textContent(), "ServerScout");
 	assert.deepEqual(sent.filter(m => m.type === "omp_activity" && m.action === "transcript").map(m => m.id), ["ServerScout"]);
-	await leaveTaskPanel(page);
+	await page.locator(".subagent-close, .drawer-right.open .fluid-drawer-close").click();
+	await childPanel.waitFor({ state: "detached" });
 	await first.locator(".execution-job").click();
 	await page.locator(".activity-job:focus").filter({ hasText: "ServerScout" }).waitFor();
 	await leaveTaskPanel(page);

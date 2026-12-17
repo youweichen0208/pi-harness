@@ -1,11 +1,11 @@
 import { useContext, useMemo } from "react";
 import { FiChevronDown, FiChevronRight } from "react-icons/fi";
-import { useT } from "../i18n";
+import { executionText, useT } from "../i18n";
 import { parseReplySegments } from "../question-cards";
 import { splitLeakedThinking } from "../leaked-thinking";
 import type { UnexecutedToolText } from "../tool-text";
 import { preserveUserTree } from "../user-message-presentation";
-import { jobLabels } from "../activity-history";
+import { jobLabels, jobTitle } from "../activity-history";
 import { durationText } from "../tool-presentation";
 import { compactCommandLabel } from "../bash-presentation";
 import { MessageAudio } from "./MessageAudio";
@@ -205,9 +205,9 @@ export function MessageBody({ block, failedCall, user, live, immediate, answerKe
 			<summary>
 				<span>{block.language === "python" ? "Python" : "Ran"}</span>
 				<code>{compactCommandLabel(command)}</code>
-				{block.excludeFromContext === true && <span>{t("ompBashExcluded")}</span>}
-				{typeof block.exitCode === "number" && <span data-error={!!block.exitCode}>{t("exitCode", { code: block.exitCode })}</span>}
-				{block.cancelled === true && <span>{t("cancelled")}</span>}
+				{block.excludeFromContext === true && <span>{executionText("ompBashExcluded")}</span>}
+				{typeof block.exitCode === "number" && <span data-error={!!block.exitCode}>{executionText("exitCode", { code: block.exitCode })}</span>}
+				{block.cancelled === true && <span>{executionText("cancelled")}</span>}
 				<FiChevronRight className="execution-chevron" />
 			</summary>
 			<ToolCard name={block.language === "python" ? "python" : "bash"} output={output}
@@ -236,7 +236,6 @@ export function MessageBody({ block, failedCall, user, live, immediate, answerKe
 /** A delivered job is a separate historical event. Its output can arrive
  * after the parent has already answered, or even in a later turn. */
 export function BackgroundResult({ message, wrap }: { message: UiMessage; wrap?: boolean }) {
-	const t = useT();
 	const jobs = message.jobs!;
 	const failed = jobs.some(job => job.status === "failed" || job.status === "interrupted");
 	const reveal = useContext(SearchReveal) === message.id;
@@ -244,12 +243,12 @@ export function BackgroundResult({ message, wrap }: { message: UiMessage; wrap?:
 	const text = message.content.map(b => asText(b)?.text ?? "").join("");
 	const truncated = message.content.some(block => asText(block)?.truncated);
 	const single = jobs.length === 1 ? jobs[0] : undefined;
-	const label = jobs.map(job => job.label || job.id).join(", ");
-	const states = [...new Set(jobs.map(job => t(jobLabels[job.status])))].join(" · ");
+	const label = jobs.map(jobTitle).join(", ");
+	const states = [...new Set(jobs.map(job => executionText(jobLabels[job.status])))].join(" · ");
 	return <div className="msg msg-custom execution execution-delivery" data-msg-id={message.id} data-role="custom">
 		<div className="execution-line-head">
 			<button className="execution-disclosure" type="button" onClick={toggle} aria-expanded={open}>
-				<span className="execution-verb">{t(single ? "jobLabel" : "activityJobs")}</span>
+				<span className="execution-verb">{executionText(single ? "jobLabel" : "activityJobs")}</span>
 				<span className="execution-subject" title={label}>{label}</span>
 			</button>
 			<span className="execution-status">{states}</span>
@@ -257,12 +256,12 @@ export function BackgroundResult({ message, wrap }: { message: UiMessage; wrap?:
 			{single?.exitCode !== undefined && <span className="execution-exit">exit {single.exitCode}</span>}
 			<FiChevronRight className="execution-chevron" aria-hidden="true" />
 		</div>
-		{open && <ToolCard name={t("activityJobs")} title={label} icon="turn" output={text} download={truncated ? undefined : "text"}>
+		{open && <ToolCard name={executionText("activityJobs")} title={label} icon="turn" output={text} download={truncated ? undefined : "text"}>
 			{({ zoomed }) => <>
 				<div className="execution-output" data-failed={failed || undefined}>
 					{text ? <ToolText text={text} full={zoomed || reveal} /> :
-						!message.content.length && <span>{t("traceEmpty")}</span>}
-					{truncated && <p className="trunc-note">{t("truncated")}</p>}
+						!message.content.length && <span>{executionText("traceEmpty")}</span>}
+					{truncated && <p className="trunc-note">{executionText("truncated")}</p>}
 				</div>
 				{message.content.map((block, index) => (block.type === "image" || block.type === "audio") && <MessageBody key={index} block={block} source={message.id} />)}
 			</>}

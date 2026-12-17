@@ -75,7 +75,7 @@ export function segmentStream(text: string): StreamSegments {
 			// Inside a fence: everything belongs to the same segment until the
 			// matching closer (same char, at least as long) appears.
 			const marker = fenceMarker(line);
-			if (marker && marker[0] === fence[0] && marker.length >= fence.length) {
+			if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) {
 				fence = null;
 			}
 			current.push(line);

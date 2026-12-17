@@ -51,7 +51,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 1440, "en"]], async ({ p
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	status(false);
 	snapshot({ messages: [...messages, result('live')] }, { todos: todos.map(t => ({ ...t, status: "completed" })) });
-	const drawer = page.locator('.drawer-right.open[role="dialog"]');
+	const drawer = page.locator('.drawer-tasks.open[role="dialog"]');
 	await drawer.locator(".fluid-drawer-close").click();
 	await drawer.waitFor({ state: "hidden" });
 	await page.locator(".execution-progress").filter({ hasText: "3/3 steps" }).waitFor();

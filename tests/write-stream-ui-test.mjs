@@ -24,7 +24,7 @@ await withSnapshotBrowser([["web", 1280, "zh"]], async ({ page, base, snapshot, 
 	await page.locator(".msg-user").waitFor();
 	delta("toolcall_start", 0, call("w1", "write"));
 	await state("w1", "generating");
-	assert.match(await row("w1").innerText(), /生成参数/);
+	assert.match(await row("w1").innerText(), /Generating arguments/);
 	const card = await openTool(page, "w1");
 	const preview = card.locator(".execution-input .read-code-line");
 	for (const count of [1, 4, 9, 20]) {

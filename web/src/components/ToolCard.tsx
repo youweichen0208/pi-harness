@@ -3,7 +3,7 @@ import { FiCode, FiDownload, FiEye, FiMaximize2, FiX } from "react-icons/fi";
 import { CopyButton } from "./copy-button";
 import { downloadTextOutput, ToolOutputDownload } from "./ToolOutputDownload";
 import { EDIT_WRITE_PREVIEW_LINES } from "../edit-write-presentation";
-import { useT } from "../i18n";
+import { executionText, useT } from "../i18n";
 import { streamPrefix } from "../stream-markdown";
 import { UiIcon, type UiIconName } from "./UiIcon";
 
@@ -72,7 +72,7 @@ export function ToolCard({ name, title, icon, count, output, copyLabel, download
 	const dialog = useRef<HTMLDialogElement>(null);
 	useLayoutEffect(() => { if (reader) dialog.current?.showModal(); }, [reader]);
 	const closeReader = () => dialog.current?.close();
-	const label = title || (name === "task" ? t("toolAssignments") : name);
+	const label = title || (name === "task" ? executionText("toolAssignments") : name);
 	const sourceTitle = t(raw ? "showMarkdownPreview" : "readRaw");
 	const zoom = zoomTitle ?? t("zoomCode");
 	function panel(zoomed: boolean) {

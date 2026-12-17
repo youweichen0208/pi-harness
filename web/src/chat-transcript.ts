@@ -1,6 +1,6 @@
 import { activityHistory } from "./activity-history.js";
 import { hasAssistantText, hasThought, isEmptyReply } from "./assistant-content.js";
-import type { OmpJob, OmpTodo, UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../../server/protocol.js";
+import type { OmpAgent, OmpJob, OmpTodo, UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../../server/protocol.js";
 import { matchToolResults, toolKey, type ToolMatch } from "./tool-results.js";
 import { retriedEditIds } from "./edit-write-presentation.js";
 import { hasFileOutcome } from "./task-outputs.js";
@@ -32,6 +32,7 @@ export interface Work {
 	 * as an earlier assistant message arrives with a full snapshot. */
 	slot: string;
 	actions: Action[];
+	failedTool?: string;
 }
 export type TranscriptPart = Work | { kind: "body"; block: UiContentBlock; index: number };
 
@@ -65,11 +66,14 @@ export function interrupted(message: UiMessage) {
 
 function boundary(action: Action) {
 	const block = action.block;
-	if (block.type !== "toolCall") return false;
+	if (block.type !== "toolCall") return;
 	// Keep questions, independent agents/jobs and failures visible even when
 	// a subsequent operation succeeds.
-	if (["ask", "question", "ask_user", "task", "acp_delegate"].includes(block.name) || action.jobs?.length) return true;
-	return !!action.result && showToolOutcome(chatToolState({ result: action.result, streaming: false }));
+	if (["ask", "question", "ask_user", "task", "acp_delegate"].includes(block.name) || action.jobs?.length) return "isolate";
+	if (!action.result) return;
+	const state = chatToolState({ result: action.result, streaming: false });
+	if (state === "failed") return "failure";
+	if (showToolOutcome(state)) return "isolate";
 }
 
 function knowledge(action: Action) {
@@ -127,9 +131,15 @@ function append(state: Transcript, message: UiMessage, live = false) {
 			action.disclosureSlot = JSON.stringify([state.current.user?.id, message.id, index, item.name]);
 		}
 		const separate = boundary(action);
-		if (!state.tail || separate || knowledge(state.tail.actions[0]) !== knowledge(action)) {
+		// Keep a retry series visible as one failed group. OMP sometimes
+		// interleaves goal status reads and thoughts with completion retries.
+		const failedTool = separate === "failure" && item.type === "toolCall" ? item.name : undefined;
+		const previousFailure = state.tail?.failedTool;
+		const retry = previousFailure && (failedTool === previousFailure ||
+			!separate && previousFailure === "goal" && (item.type === "thinking" || item.name === "goal"));
+		if (!state.tail || !retry && (separate || previousFailure) || knowledge(state.tail.actions[0]) !== knowledge(action)) {
 			const slot = state.anchor ? "work-after:" + state.anchor : "work-start:" + action.key;
-			state.tail = { kind: "work", key: action.key, slot, owner: message.id, actions: [] };
+			state.tail = { kind: "work", key: action.key, slot, owner: message.id, actions: [], failedTool };
 			parts.push(state.tail);
 		}
 		const work = state.tail;
@@ -140,7 +150,7 @@ function append(state: Transcript, message: UiMessage, live = false) {
 		if (work.owner !== message.id) donor = work.owner;
 		// A native proposal belongs to preparation. Approval can resume OMP
 		// without another user message, including in a fresh execution context.
-		if (separate || item.type === "toolCall" && item.name === "propose") state.tail = undefined;
+		if (separate === "isolate" || item.type === "toolCall" && item.name === "propose") state.tail = undefined;
 	}
 	if (stopped) state.tail = undefined;
 	if (!parts.length && donor) state.owners.set(message.id, donor);
@@ -148,9 +158,9 @@ function append(state: Transcript, message: UiMessage, live = false) {
 	state.parts.set(message.id, parts);
 }
 
-export function buildTranscript(messages: readonly UiMessage[], barriers = new Set<number>()): Transcript {
+export function buildTranscript(messages: readonly UiMessage[], barriers = new Set<number>(), roster?: readonly OmpAgent[]): Transcript {
 	const results = matchToolResults(messages);
-	const { byResult, agentOwners } = activityHistory(messages);
+	const { byResult, agentOwners } = activityHistory(messages, true, roster);
 	const state: Transcript = {
 		parts: new Map(), owners: new Map(), toolOwners: new Map(), turns: new Map(), callOccurrences: new Map(),
 		results, retried: retriedEditIds(results), jobs: byResult, agentOwners, current: {},
@@ -228,8 +238,14 @@ export function actionSummary(actions: readonly Action[]) {
 		else if (!result) labels.add("tool calls");
 		else if (block.skill) labels.add("used skills");
 		else if (["read", "grep", "ast_grep", "find", "glob", "ls"].includes(name)) labels.add("explored files");
-		else if (["bash", "bash_task", "python", "eval", "remote_command"].includes(name)) labels.add("ran commands");
+		else if (["bash", "bash_task", "python", "eval", "remote_command", "remote_exec"].includes(name)) labels.add("ran commands");
 		else if (name === "todo" || name === "todo_write") labels.add("updated tasks");
+		else if (name === "goal") labels.add("updated goal");
+		else if (name === "task") labels.add("delegated tasks");
+		else if (name === "propose") labels.add("proposed plan");
+		else if (name === "lsp" || name === "diagnostics") labels.add("inspected code");
+		else if (name === "embedded_browser") labels.add("used browser");
+		else if (name === "desktop_window") labels.add("used desktop");
 		else if (KNOWLEDGE_TOOLS.has(name)) labels.add("explored sources");
 		else labels.add("used tools");
 	}

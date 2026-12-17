@@ -17,6 +17,7 @@ await withSnapshotBrowser([["web", 1400, "zh"]], async ({ page, snapshot, emit, 
 		{ id: "r", role: "toolResult", toolCallId: "tree", toolName: name, content: [], timestamp: 2, toolOutputUrl: "/api/tool-output?call=tree" },
 	] });
 	const card = await openTool(page, "tree");
+	assert.equal(await card.locator(".execution-parameter-title span").innerText(), "Parameters");
 	assert.deepEqual(await card.locator("dt").allTextContents(), ["domainId", "kanbanId", "sn"]);
 	assert.deepEqual(await card.locator("dd").allTextContents(), ["7706", "6393", "WIKI2023042300368"]);
 	assert.equal(await card.locator(".execution-verb").textContent(), name);

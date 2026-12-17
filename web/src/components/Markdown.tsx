@@ -175,18 +175,19 @@ export function PreWithCopy({ children, fileLinks, showLanguage, streaming, ...p
 	// Replies draw design trees as box-drawing art; user-pasted text keeps its exact shape.
 	const tree = !streaming && !fileLinks && !showLanguage ? parseTextTree(code) : null;
 	if (tree) return <DesignTree tree={tree} source={code} />;
+	const copyState = streaming ? { disabled: true, description: t("streamingCodeCopy") } : {};
 	if (reply) return <div className="codeblock reply-codeblock">
 		<div className="codeblock-bar"><span>{language}</span>
 			<button type="button" className="reply-wrap" aria-pressed={wrap} aria-label={t("toolWrap")} title={t("toolWrap")} onClick={() => setWrap(!wrap)}><UiIcon name="wrap" /></button>
-			<CopyButton text={code} />
+			<CopyButton text={code} {...copyState} />
 		</div>
 		<pre {...props} data-wrap={wrap || undefined}>{children}</pre>
 	</div>;
 	return (
 		<div className={`codeblock${asciiTable ? " ascii-table" : ""}`}>
-			{showLanguage ? <div className="codeblock-heading"><span>{language}</span><CopyButton text={code} label /></div> : <>
-				{language && <div className="codeblock-bar"><span>{language}</span><CopyButton text={code} /></div>}
-				<CopyButton text={code} />
+			{showLanguage ? <div className="codeblock-heading"><span>{language}</span><CopyButton text={code} label {...copyState} /></div> : <>
+				{language && <div className="codeblock-bar"><span>{language}</span><CopyButton text={code} {...copyState} /></div>}
+				<CopyButton text={code} {...copyState} />
 			</>}
 			<pre {...props}>{asciiTable ? <code>{linkedFilePaths(code)}</code> : children}</pre>
 		</div>

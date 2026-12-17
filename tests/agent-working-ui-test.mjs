@@ -117,6 +117,7 @@ await page.mouse.move(0,0);
 await page.waitForFunction(()=>getComputedStyle(document.querySelector('.qn-rail')).opacity==='0');
 assert.equal(await page.locator('.panel-left .session-item.active').count(),1,'current conversation is highlighted');
 const emit=(state)=>{latestState={...latestState,...state,rev:latestState.rev+1};socket.send(JSON.stringify({type:'snapshot',state:latestState}));};
+await page.locator('.workspace-files-toggle').click();
 await page.locator('.file-name-text',{hasText:'AGENTS.md'}).waitFor();
 assert((await page.locator('.tree-change-badge').count()) >= 1,'changed files carry status letters');
 assert.equal(await page.locator('.file-item',{hasText:'CONTEXT.md'}).locator('.tree-change-badge').textContent(),'M');
@@ -129,14 +130,17 @@ await refreshFiles.click();
 await panel.locator('[data-tree-node="fresh"]').waitFor();
 assert.equal(await panel.locator('[data-tree-node="archive"]').count(), 0, 'unstaged deletion must not recreate a directory');
 assert.equal(await panel.locator('[data-tree-node="obsolete.txt"]').count(), 0, 'staged deletion must not recreate a file');
-await openWorkbenchView(page, 'git');
+await openWorkbenchView(page, 'review');
 for (const [path, column, content] of [['archive/guide.md', 'y', 'archived guide'], ['obsolete.txt', 'x', 'old content']]) {
-	const row = page.locator('.scm-file', {hasText:path});
-	assert.equal(await row.locator('.scm-file-xy.' + column).textContent(), 'D');
-	await row.locator('.scm-file-path').click();
-	await page.locator('.scm-diff-body').getByText(content, {exact:false}).first().waitFor();
+	const row = page.locator('[data-change-file="' + path + '"]');
+	await row.locator('.changes-file-head', {hasText: /已删除|Deleted/}).waitFor();
+	await row.locator('.changes-line.del', {hasText:content}).first().waitFor();
+	await page.locator('.review-main-action').click();
+	await page.locator('.review-selection').filter({hasText: column === 'x' ? /已暂存|Staged/ : /未暂存|Unstaged/}).locator('.chat-file-name[title="' + path + '"]').waitFor();
+	await page.keyboard.press('Escape');
 }
 await openWorkbenchView(page, 'chat');
+await page.locator('.workspace-files-toggle').click();
 // Git reports a staged deletion and an untracked replacement at the same path.
 writeFileSync(join(cwd,'obsolete.txt'),'replacement\n');
 await refreshFiles.click();
@@ -253,7 +257,8 @@ assert.deepEqual(status, gitRows.map(row => row.trim().replace(/\s+/g, ' ')));
 assert.equal(await git.locator('.bash-output-label [title]').count(),0);
 await openTaskPanel(page, 'zh');
 await page.locator('.omp-todo-list [data-step=in_progress]').filter({ hasText: '提交' }).waitFor();
-assert(await page.locator('.right-files-pane [role=tree]').isVisible(), 'file tree stays visible alongside tasks');
+assert(await page.locator('.right-files-pane [role=tree]').isHidden(), 'Tasks replaces Files');
+await page.locator('.workspace-files-toggle').click();
 assert.equal(await page.locator('.status-item.working,.agent-working').count(),0);
 await page.locator('.tree-other-directories').waitFor();
 assert.equal(await page.locator('.file-dir-main',{hasText:'src'}).count(),0,'unchanged directories fold during running tasks');
@@ -298,7 +303,7 @@ const groupedTools={id:'grouped-tools',role:'assistant',model:model.id,content:[
 {type:'toolCall',id:'grep-one',name:'grep',argumentsText:JSON.stringify({pattern:'TODO',path:'src'})},
 ]};
 emit({messages:[messages[4],groupedTools,{id:'grep-result',role:'toolResult',toolCallId:'grep-one',content:[{type:'text',text:'src/problem.ts:1:TODO check\n'}]}],isStreaming:false,streamingMessage:null});
-await page.locator('.execution-count',{hasText:'1 处匹配'}).waitFor();
+await page.locator('.execution-count',{hasText:'1 match'}).waitFor();
 const grep = await openTool(page, 'grep-one');
 assert.match(await grep.locator('.execution-output').innerText(), /TODO check/);
 emit({messages:[...conversation,tool('active','sleep 10')],isStreaming:true,streamingMessage:null});

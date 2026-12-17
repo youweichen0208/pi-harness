@@ -2,7 +2,7 @@ import { useContext, useMemo, useState, type CSSProperties } from "react";
 import { FiChevronRight } from "react-icons/fi";
 import { MessageAudio } from "./MessageAudio";
 import type { UiAudioBlock, UiToolCallBlock, UiToolDetails } from "../types";
-import { useT } from "../i18n";
+import { executionText, useT } from "../i18n";
 import { field, readSkill, readTarget, operation, type ToolFile } from "../tool-presentation";
 import { chatToolState, type ToolView } from "../chat-tool-state";
 import { WorkspacePathContext } from "../workspace-context";
@@ -33,14 +33,13 @@ function MoreLines({ remaining, expanded, toggle }: { remaining: number; expande
 }
 
 function FileDetail({ file, applied, full, output }: { file: ToolFile; applied: boolean; full: boolean; output: string }) {
-	const t = useT();
 	const [gaps, setGaps] = useState(new Set<string>());
 	const [expanded, setExpanded] = useState(false);
 	const preview = full ? file.lines : clampDiffPreview(file.lines);
 	const failed = file.error !== undefined;
 	return <section className="execution-file" data-error={failed || undefined}>
 		<header>
-			<span>{failed ? t("editAttempt") : file.unchanged ? t("toolUnchangedLabel") : applied && !file.preview ? operation(file) : t("toolPreview")}</span>
+			<span>{failed ? executionText("editAttempt") : file.unchanged ? executionText("toolUnchangedLabel") : applied && !file.preview ? operation(file) : executionText("toolPreview")}</span>
 			<button type="button" disabled={file.path.startsWith("local://") || file.op === "delete" && applied} onClick={() => openToolFile(file.path, file.firstChangedLine)}>
 				<FileName file={file} />
 			</button>
@@ -143,7 +142,7 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 	const launch = tasks && !result?.isError && !details?.isError && tasks.rows.some(row => row.job) &&
 		/^Spawned\s+\d+\s+background agents?\b/i.test(output);
 	const compact = !!code || !!files.length || read || snapshot;
-	const title = skill?.name || (read ? target.path : todo ? t("ompTodos") : snapshot ? t("browserActionSnapshot") : "");
+	const title = skill?.name || (read ? target.path : todo ? executionText("ompTodos") : snapshot ? executionText("browserActionSnapshot") : "");
 
 	return <ToolCard name={block.name} title={title}
 		icon={skill ? "puzzle" : imageOnly ? "image" : undefined} count={tasks?.rows.length}
@@ -173,19 +172,19 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 				{block.argumentsTruncated && <p className="trunc-note">{t("truncated")}</p>}
 				{files.map((file, i) => <FileDetail key={file.path + ":" + i} file={file} applied={!!result} full={full} output={output} />)}
 				{nested && <details className="tool-nested-calls" open>
-					<summary><FiChevronRight aria-hidden="true" />{t("nestedToolCalls", { n: nested.calls.length })}</summary>
+					<summary><FiChevronRight aria-hidden="true" />{executionText("nestedToolCalls", { n: nested.calls.length })}</summary>
 					{nested.calls.map(call => <details key={call.id} className="tool-nested-call" open={reveal || undefined}>
-						<summary><FiChevronRight aria-hidden="true" /><code>{call.name}</code>{call.status === "error" && <span className="execution-error">{t("error")}</span>}</summary>
+						<summary><FiChevronRight aria-hidden="true" /><code>{call.name}</code>{call.status === "error" && <span className="execution-error">{executionText("error")}</span>}</summary>
 						{call.argumentsText && (reveal ? <pre>{call.argumentsText}</pre> : <ToolParameters text={call.argumentsText} />)}
 						{call.error && <pre className="execution-error">{call.error}</pre>}
 					</details>)}
-					{result && !nested.complete && <p>{t("nestedToolCallsIncomplete")}</p>}
+					{result && !nested.complete && <p>{executionText("nestedToolCallsIncomplete")}</p>}
 				</details>}
 				<div className="execution-output" data-msg-id={zoomed ? undefined : result?.id} data-failed={failed && !launch || undefined}>
 					{failed && json?.error && <div className="execution-error">{json.error}</div>}
 					{liveCommand && !full ? <LiveCommandOutput text={output} wrap={wrap} feedback={feedback} /> :
 					output && !imageOnly && (reveal ? <pre>{output}</pre> : launch ? <details className="tool-launch">
-						<summary><FiChevronRight aria-hidden="true" />{t("toolLaunchOutput")}</summary>
+						<summary><FiChevronRight aria-hidden="true" />{executionText("toolLaunchOutput")}</summary>
 						<pre>{output}</pre>
 					</details> : bash ?
 						<CommandOutput args={block.argumentsText} command={code} output={output} cwd={cwd} wrap={wrap} failed={failed}

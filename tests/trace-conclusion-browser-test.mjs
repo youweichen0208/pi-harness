@@ -29,12 +29,12 @@ await withSnapshotBrowser([["web", 1280, "zh"]], async ({ page, snapshot }) => {
 	// No repeated conclusion label. Actions appear once per finished turn.
 	assert.equal(await page.locator(".reply-actions").count(), 1);
 	const search = page.locator("[data-tool-call-id=one]");
-	assert.equal(await search.locator(".execution-status").innerText(), "0 条结果");
+	assert.equal(await search.locator(".execution-status").innerText(), "0 results");
 	assert.equal(await search.getAttribute("data-tool-state"), "success");
 	assert.equal(await search.locator(".execution-subject").innerText(), "**/*.md");
 	const failed = page.locator("[data-tool-call-id=two]");
 	assert.equal(await failed.getAttribute("data-tool-state"), "failed");
-	assert.match(await failed.locator(".execution-status").innerText(), /执行失败/);
+	assert.match(await failed.locator(".execution-status").innerText(), /Failed/);
 	assert.equal(await failed.locator(".execution-output").innerText(), "permission denied");
 	const header = page.locator(".execution-head .execution-summary");
 	assert.equal(await header.innerText(), "Ran commands, edited files, updated tasks");

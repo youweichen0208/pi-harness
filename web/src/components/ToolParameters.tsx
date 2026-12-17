@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { FiChevronRight, FiCode, FiList } from "react-icons/fi";
-import { useT } from "../i18n";
+import { executionText, useT } from "../i18n";
 import { toolArguments } from "../tool-results";
 import { field } from "../tool-presentation";
 import { taskPreview } from "../task-presentation";
@@ -49,7 +49,7 @@ export function JsonOutput({ values, fieldsFirst, children }: { values: object; 
 	if (!Object.keys(values).length) return <>{children}</>;
 	return <>
 		<div className="execution-parameter-title">
-			<span>{t("output")}</span>
+			<span>{executionText("output")}</span>
 			<button type="button" title={label} aria-label={label} aria-pressed={fields} onClick={() => setFields(!fields)}>
 				{fields ? <FiCode /> : <FiList />}
 			</button>
@@ -64,7 +64,7 @@ export function RawParameters({ text }: { text: string }) {
 	const t = useT();
 	return <div className="tool-raw">
 		<details className="execution-args">
-			<summary><FiChevronRight aria-hidden="true" />{t("toolRawParameters")}</summary>
+			<summary><FiChevronRight aria-hidden="true" />{executionText("toolRawParameters")}</summary>
 			<pre>{text}</pre>
 		</details>
 		<CopyButton text={text} description={t("copyArgs")} />
@@ -79,11 +79,11 @@ export function ToolParameters({ text, fields, compact }: {
 	const t = useT();
 	const [raw, setRaw] = useState(false);
 	const values = useMemo(() => fields ?? toolArguments(text), [text, fields]);
-	const label = raw ? t("toolParameterView") : t("toolRawParameters");
+	const label = t(raw ? "toolParameterView" : "toolRawParameters");
 	if (!Object.keys(values).length) return <RawParameters text={text} />;
 	const content = <>
 		<div className="execution-parameter-title">
-			{!compact && <span>{t("toolParameters")}</span>}
+			{!compact && <span>{executionText("toolParameters")}</span>}
 			<button type="button" title={label} aria-label={label} aria-pressed={raw} onClick={() => setRaw(!raw)}>
 				{raw ? <FiList /> : <FiCode />}
 			</button>
@@ -92,6 +92,6 @@ export function ToolParameters({ text, fields, compact }: {
 		{raw ? <pre>{text}</pre> : <Fields values={values} />}
 	</>;
 	return compact ? <details className="execution-args toolcall-parameters">
-		<summary><FiChevronRight aria-hidden="true" />{t("toolParameters")}</summary>{content}
+		<summary><FiChevronRight aria-hidden="true" />{executionText("toolParameters")}</summary>{content}
 	</details> : <div className="toolcall-parameters">{content}</div>;
 }

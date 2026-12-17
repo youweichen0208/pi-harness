@@ -3,7 +3,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { FiCheck, FiCopy } from "react-icons/fi";
 import { useT } from "../i18n";
 
-export const CopyButton = memo(function CopyButton({ text, label = false, description, children }: { text: string; label?: boolean; description?: string; children?: React.ReactNode }) {
+export const CopyButton = memo(function CopyButton({ text, label = false, description, children, disabled }: { text: string; disabled?: boolean; label?: boolean; description?: string; children?: React.ReactNode }) {
 	const t = useT();
 	const [status, setStatus] = useState<"idle" | "copied" | "failed">("idle");
 	const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -15,6 +15,7 @@ export const CopyButton = memo(function CopyButton({ text, label = false, descri
 		<button
 			type="button"
 			className="copy-btn"
+			disabled={disabled}
 			data-copied={status === "copied" || undefined}
 			title={title}
 			aria-label={title}

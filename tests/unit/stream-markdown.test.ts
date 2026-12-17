@@ -55,6 +55,9 @@ describe("segmentStream", () => {
 		expect(s.inFence).toBe(false);
 	});
 
+	it("keeps fence-looking text with a suffix inside an unfinished block", () => {
+		expect(segmentStream("```sql\nSELECT 1;\n```more\n").inFence).toBe(true);
+	});
 	it("keeps prose separate when a streamed fence follows it on the next line", () => {
 		const text = "Example:\n```ts\nconst value = 42;";
 		expect(segmentStream(text)).toEqual({ frozen: ["Example:"], active: "```ts\nconst value = 42;", inFence: true });

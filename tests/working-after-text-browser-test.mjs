@@ -41,7 +41,13 @@ await withSnapshotBrowser([["web", 1280, "en"]], async ({ page, snapshot }) => {
 		const idle = await border();
 		await field.fill("draft");
 		const focused = await border();
-		assert.notEqual(focused, idle, "The focus border is visible in both themes");
+		assert.equal(focused, idle, "Typing keeps the light composer rim in both themes");
+		assert(await field.evaluate(el => el === document.activeElement));
+		const outline = () => composer.evaluate(el => getComputedStyle(el).outlineStyle);
+		assert.equal(await outline(), "none");
+		await page.emulateMedia({ contrast: "more" });
+		assert.equal(await outline(), "solid", "Higher contrast preserves a visible keyboard focus indicator");
+		await page.emulateMedia({ contrast: "no-preference" });
 		const color = await stop.evaluate(el => getComputedStyle(el).backgroundColor);
 		for (const palette of ["paper", "lavender", "blue", "mint", "rose", "gray"]) {
 			await page.evaluate(palette => { document.documentElement.dataset.bubbleColor = palette; }, palette);
