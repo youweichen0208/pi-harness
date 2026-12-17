@@ -134,6 +134,12 @@ try {
 	assert.equal(await page.locator('.changes-panel .changes-line.context .changes-line-sign').count(), 0, 'unchanged lines have no sign');
 	for (const [kind, label, sign] of [['add', '新增', '+'], ['del', '删除', '−']]) {
 		const marker = page.locator(`.changes-panel .changes-line.${kind}`).first().getByRole('img', { name: label });
+		// The diff defers offscreen layout with content-visibility: auto.
+		// A marker can have a role and textContent before it has visible text.
+		await page.waitForFunction(kind => {
+			const el = document.querySelector(`.changes-panel .changes-line.${kind} .changes-line-sign`);
+			return el?.checkVisibility({ contentVisibilityAuto: true }) && el.innerText.length > 0;
+		}, kind);
 		assert.equal(await marker.innerText(), sign);
 		assert.equal(await marker.evaluate(el => getComputedStyle(el).userSelect), 'none');
 	}

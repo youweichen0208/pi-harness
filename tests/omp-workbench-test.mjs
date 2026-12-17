@@ -1,9 +1,10 @@
 // Ordinary WebSocket entry, with the pinned runtime and a disposable OMP profile.
 import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
+import { writeProfile } from "./lib/omp-profile.mjs";
 import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, mkdir, readFile, realpath, writeFile, copyFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
@@ -95,9 +96,9 @@ try {
 	await Promise.all([profile, cwd].map(p => mkdir(p, { recursive: true })));
 	const port = await listenIsolated(model);
 	const env = { PI_WEB_OMP_CACHE_DIR: cache, PI_WEB_OMP_HOME: home, PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data };
-	await writeFile(join(profile, "models.yml"), JSON.stringify({ providers: { mock: { api: "openai-completions", baseUrl: "http://127.0.0.1:" + port + "/v1", apiKey: "fixture-only", models: [{ id: "mock", name: "Workbench mock", reasoning: true, input: ["text"], contextWindow: 65536, maxTokens: 2048 }] } } }));
-	const wikiProfile = join(data, "omp", "profiles", "wiki", ".omp", "agent");
-	await mkdir(wikiProfile, { recursive: true }); await copyFile(join(profile, "models.yml"), join(wikiProfile, "models.yml"));
+	const mock = { providers: { mock: { api: "openai-completions", baseUrl: "http://127.0.0.1:" + port + "/v1", apiKey: "fixture-only", models: [{ id: "mock", name: "Workbench mock", reasoning: true, input: ["text"], contextWindow: 65536, maxTokens: 2048 }] } } };
+	writeProfile(home, mock);
+	writeProfile(join(data, "omp", "profiles", "wiki"), mock);
 	await writeFile(join(cwd, "note.md"), "# Library\nWiki resource fixture");
 	harness = await startIsolatedHarness({ env });
 	const a = await connect("client-a"), b = await connect("client-b");
@@ -262,6 +263,7 @@ try {
 	for (const ws of clients) ws.terminate();
 	await harness.stop();
 	const emptyHome = join(root, "first-launch");
+	writeProfile(emptyHome, { providers: {} });
 	harness = await startIsolatedHarness({ env: { ...env, PI_WEB_DATA_DIR: join(root, "fresh-data"), PI_WEB_OMP_HOME: emptyHome } });
 	const fresh = await connect("first-launch", undefined, false);
 	const key = "fixture-" + randomUUID();

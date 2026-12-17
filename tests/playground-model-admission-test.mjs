@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { writeProfile } from './lib/omp-profile.mjs';
 import { scrubHostEnv } from './lib/test-env.mjs';
 const cache = process.env.HARNESS_TEST_OMP_CACHE ?? process.env.PI_WEB_OMP_CACHE_DIR ?? join(tmpdir(), "pi-harness-test-omp");
 scrubHostEnv();
@@ -12,12 +13,18 @@ process.env.CLAUDE_CONFIG_DIR = join(root, 'claude');
 const { PlaygroundChat } = await import('../dist/server/playground-chat.js');
 let chat;
 try {
-	chat = new PlaygroundChat(join(root, 'empty'));
+	const empty = join(root, 'empty');
+	writeProfile(process.env.PI_WEB_OMP_HOME, { providers: {} });
+	writeProfile(join(empty, 'omp/profiles/playground'), { providers: {} });
+	chat = new PlaygroundChat(empty);
 	let state;
 	const events = [];
 	const reply = e => { events.push(e); if (e.type === 'playground_chat_state') state = e.state; };
 	await chat.handle('test', { action: 'open', requestId: 'open' }, reply);
 	assert.ok(state, JSON.stringify(events));
+	// Fail before attempting to prompt any provider discovered on the runner.
+	assert.equal(state.model, undefined);
+	assert.deepEqual(state.models, []);
 	await chat.handle('test', { action: 'send', requestId: 'hello', conversationId: state.id, text: 'hello', context: { code: '', parameters: '', output: '', partial: false, stale: false, truncated: false } }, reply);
 	assert.equal(events.find(e => e.type === 'playground_chat_error')?.error, 'Error: pgChatModelUnavailable', 'empty profile must not admit a model: ' + JSON.stringify({ models: state.models, model: state.model, error: state.error, events: events.map(e => e.type === 'playground_chat_state' ? { type: e.type, models: e.state.models, model: e.state.model } : e) }));
 	assert.equal(state.model, undefined);
@@ -25,9 +32,7 @@ try {
 	mkdirSync(process.env.CLAUDE_CONFIG_DIR);
 	writeFileSync(join(process.env.CLAUDE_CONFIG_DIR, 'settings.json'), JSON.stringify({ env: { ANTHROPIC_API_KEY: 'fixture', ANTHROPIC_BASE_URL: 'http://127.0.0.1:8999', ANTHROPIC_MODEL: 'fixture-model' } }));
 	const configured = join(root, 'configured');
-	const profile = join(configured, 'omp/profiles/playground/.omp/agent');
-	mkdirSync(profile, { recursive: true });
-	writeFileSync(join(profile, 'models.yml'), JSON.stringify({ providers: { configured: { api: 'anthropic-messages', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:8999', models: [{ id: 'configured-model', name: 'Configured model', contextWindow: 131072, maxTokens: 4096, input: ['text'] }] } } }));
+	writeProfile(join(configured, 'omp/profiles/playground'), { providers: { configured: { api: 'anthropic-messages', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:8999', models: [{ id: 'configured-model', name: 'Configured model', contextWindow: 131072, maxTokens: 4096, input: ['text'] }] } } });
 	chat = new PlaygroundChat(configured);
 	await chat.handle('test', { action: 'open', requestId: 'configured', model: { provider: 'configured', id: 'configured-model' } }, reply);
 	assert(state.models.some(m => m.id === 'configured-model'));

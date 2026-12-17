@@ -10,10 +10,10 @@ const unused = { providers: { fixture: {
 
 // get_available_models waits for the shared network catalog even with a
 // loopback-only model. Keep this list in sync with MODELS_DEV_CATALOG_PROVIDER_IDS
-// (v19.5.1 packages/catalog/src/provider-models/openai-compat.ts). A test that
+// and ambient AWS providers (including the separate Mantle catalog). A test that
 // configures one of these providers still exercises its native discovery path.
 const catalogProviders = [
-	"alibaba-coding-plan", "amazon-bedrock", "anthropic", "azure", "cerebras", "cline-pass",
+	"alibaba-coding-plan", "amazon-bedrock", "bedrock-mantle", "anthropic", "azure", "cerebras", "cline-pass",
 	"cloudflare-ai-gateway", "coreweave", "deepseek", "github-copilot", "google", "google-vertex", "groq",
 	"huggingface", "kilo", "minimax", "minimax-cn", "minimax-code", "minimax-code-cn", "mistral", "modular",
 	"moonshot", "nanogpt", "nvidia", "ollama-cloud", "openai", "opencode-go", "opencode-zen", "qwen-portal",
