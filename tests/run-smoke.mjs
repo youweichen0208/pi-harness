@@ -25,7 +25,7 @@ const WIN32_KNOWN_ENV_FAIL = new Set(["terminal-smoke-test", "restart-handoff-te
 
 const ALL = [
 	"test-env-test", "test-integrity-test", "smoke-runner-test", "isolated-server-test",
-	"model-config-preservation-test",
+	"model-config-preservation-test", "model-connectivity-test",
 	"omp-relay-guard-test", "omp-evidence-test", "session-export-protocol-test", "handoff-runtime-test",
 	"settings-test", "omp-todo-test", "context-edit-contract-test", "extension-ui-test",
 	"model-sources-protocol-test", "automatic-thinking-entries-test", "omp-mcp-recovery-test", "omp-task-control-test",
@@ -35,12 +35,12 @@ const ALL = [
 	"conv-cwd-test", "title-jsonl-test", "snapshot-delta-test",
 	"file-upload-test", "image-paste-test", "projects-test", "commands-test",
 	"edit-reask-test", "edit-attachments-test", "tool-status-test", "terminal-workspace-scope-test",
-	"omp-workbench-test", "playground-chat-test", "playground-model-admission-test",
+	"omp-workbench-test", "playground-chat-test", "playground-model-admission-test", "playground-shared-model-test",
 	"node-workbench-test", "node-agent-test", "node-terminal-pty-test",
 	"notes-test", "playground-test", "playground-methods-test", "playground-python-tools-test",
 	"project-workspaces-test", "shared-workspaces-test", "app-updater-test",
 	"desktop-server-auth-test", "ws-malformed-test", "security-headers-test", "token-env-leak-test",
-	"embedded-browser-frames-test", "file-editor-protocol-test", "current-file-protocol-test",
+	"embedded-browser-frames-test", "omp-web-extension-test", "file-editor-protocol-test", "current-file-protocol-test",
 	"plugin-cwd-test", "plugin-http-test", "plugin-settings-test", "plugin-test", "plugin-update-test",
 	"preview-test", "quiesce-test", "recursive-watch-test", "restart-handoff-test",
 	"scm-features-test", "ssh-plugin-test", "terminal-smoke-test", "version-handshake-test", "vscode-editor-plugin-test",

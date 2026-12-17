@@ -74,6 +74,7 @@ jobs:
           node tests/omp-transcript-browser-test.mjs
           node tests/omp-background-browser-test.mjs
           node tests/omp-operator-browser-test.mjs
+          npm run test:omp-ui-stress
           npm run test:omp-stability
           npm run test:omp-native
           npm run test:omp-advanced -- --fixture-model=qwen4-max --scenario=task-control,ast,lsp,rules,memory --browser --max-requests=16
@@ -127,6 +128,8 @@ jobs:
         run: |
           npx playwright-core install chromium
           node tests/desktop-toolbar-test.mjs
+          node tests/workspace-overview-browser-test.mjs
+          node tests/workspace-tools-browser-test.mjs
       - name: Native OMP child activity and extension forms with local fixtures
         run: |
           npm run test:omp-advanced -- --scenario=task,extension --browser
@@ -146,10 +149,19 @@ jobs:
           node tests/workspace-design-ui-test.mjs
           node tests/ui-workbenches-browser-test.mjs
           node tests/knowledge-library-browser-test.mjs
+          node tests/wiki-chat-model-browser-test.mjs
+          node tests/wiki-workbench-regression-test.mjs
+          node tests/wiki-recovery-test.mjs
+          node tests/wiki-history-browser-test.mjs
+          node tests/wiki-layout-regression-test.mjs
+          node tests/document-zoom-test.mjs
+          node tests/wiki-links-browser-test.mjs
+          node tests/wiki-title-browser-test.mjs
           node tests/issues-layout-browser-test.mjs
           node tests/update-test.mjs
           node tests/changes-panel-ui-test.mjs
           node tests/file-open-ux-test.mjs
+          node tests/code-workspace-browser-test.mjs
           node tests/file-editor-ui-test.mjs
           node tests/rendered-file-edit-test.mjs
           node tests/wiki-code-editor-test.mjs
@@ -171,7 +183,8 @@ jobs:
         run: npx vitest run tests/unit/omp-extension-ui.test.ts tests/unit/omp-framing.test.ts tests/unit/omp-transport.test.ts
       - name: SCM operations and worktrees (local Git only)
         run: |
-          npx vitest run tests/unit/scm-operations.test.ts
+          npx vitest run tests/unit/scm-operations.test.ts tests/unit/scm-review.test.ts
+          node tests/scm-test.mjs
           node tests/scm-operations-browser-test.mjs
       - name: Content-less provider failures and truncations stay visible
         run: node tests/provider-error-visible-browser-test.mjs

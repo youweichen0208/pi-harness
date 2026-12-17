@@ -12,6 +12,7 @@ import { connectWorkbench, toolName } from "./omp-workbench.mjs";
 import { localModel } from "./omp-model-fixture.mjs";
 import { fixtureDataDir, writeProfile } from "./omp-profile.mjs";
 import { scenarios } from "./omp-scenarios.mjs";
+import { liveBrowserCases } from "./omp-options.mjs";
 
 const cache = process.env.HARNESS_TEST_OMP_CACHE ?? join(tmpdir(), "pi-harness-test-omp");
 
@@ -41,7 +42,8 @@ async function runCase(c, relay, model, executable) {
 	const clientId = randomUUID();
 	// Allow time for spaced requests without extending the relay's hard deadline.
 	const pacing = relay.minIntervalMs * 6;
-	const timeLimit = { soak: 45 * 60000, bash: 200000, long: 420000, "auto-compact": 420000, million: 900000, parallel: 240000 }[c.name] ?? 150000;
+	const timeLimit = { soak: 45 * 60000, bash: 200000, "background-ui": 200000, "subagents-ui": 240000,
+		long: 420000, "auto-compact": 420000, million: 900000, parallel: 240000 }[c.name] ?? 150000;
 	const end = Math.min(relay.deadline, Date.now() + timeLimit + pacing);
 	const provider = c.provider ?? "probe";
 	const config = {
@@ -212,7 +214,7 @@ async function execute({ names, maxRequests, minIntervalMs, browser, report, noR
 			const start = Date.now(), before = relay.requests;
 			const active = current = { name, live, model, provider, reasoning, vision: credentials?.vision, maxTokens: credentials?.maxTokens,
 				peer: name === "switch" || name === "fallback" ? peer : undefined, targetInput, run: cases[name], noRequests, requests: [], tools: new Map(), evidence: [],
-				withBrowser: browser && (cases !== scenarios || ["task", "task-control", "extension"].includes(name)) };
+				withBrowser: browser && (cases !== scenarios || ["task", "task-control", "extension", ...liveBrowserCases].includes(name)) };
 			let status = "passed", reason;
 			if (relay.refusal) {
 				status = "unverified"; reason = "Stopped after " + refusalReason(relay.refusal);

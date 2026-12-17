@@ -1,18 +1,19 @@
 /** Native Electron rendering at 100%, plus 125% and 150% on Windows. */
 import assert from 'node:assert/strict';
-import { fixtureDataDir } from "./lib/omp-profile.mjs";
+import { fixtureDataDir, writeProfile } from "./lib/omp-profile.mjs";
+import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { testEnv } from './lib/test-env.mjs';
 import { _electron as electron } from 'playwright-core';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-const base = mkdtempSync(join(tmpdir(), 'pi-rendering-')), cwd = join(base, 'project'), ompHome = join(base, 'omp-home'), agent = join(ompHome, '.omp', 'agent');
+const base = mkdtempSync(join(tmpdir(), 'pi-rendering-')), cwd = join(base, 'project'), ompHome = join(base, 'omp-home');
 const output = resolve(process.env.PI_RENDER_OUTPUT || 'tests/scratch/rendering');
-mkdirSync(cwd); mkdirSync(agent, { recursive: true }); mkdirSync(output, { recursive: true });
+mkdirSync(cwd); mkdirSync(output, { recursive: true });
 for (const name of ['.ruff_cache', 'raw', 'scripts', 'skills', ...Array.from({ length: 40 }, (_, i) => `source-${String(i).padStart(2, '0')}`)]) mkdirSync(join(cwd, name));
 writeFileSync(join(cwd, 'README.md'), '# 本质：渲染验收\n\n同一份离线测试资料。\n');
-writeFileSync(join(agent, 'models.yml'), JSON.stringify({ providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:1', apiKey: 'unused', models: [{ id: 'render-test', name: 'Render Test', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } }));
+writeProfile(ompHome, { providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:1', apiKey: 'unused', models: [{ id: 'render-test', name: 'Render Test', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } });
 const mixed = 'Render 中文 ✅';
 const timestamp = 1791547200000;
 const transcript = [
@@ -34,6 +35,7 @@ try {
 			const upstream = socket.connectToServer();
 			socket.onMessage(wire => {
 				const message = JSON.parse(wire.toString());
+				if (message.type === 'node_request') return; // Keep the inventory empty on both hosts.
 				if (message.terminalId !== 'render-terminal') { upstream.send(wire); return; }
 				if (message.type === 'terminal_replay') {
 					assert.equal(message.workspaceId, workspaceId, 'terminal replay uses the current project workspace');
@@ -42,6 +44,9 @@ try {
 			});
 			upstream.onMessage(wire => {
 				const message = JSON.parse(wire.toString());
+				// Use the same sample rows on both platforms even if OMP publishes
+				// its runtime catalog during the measurements.
+				if (message.type === 'plugins' || message.type === 'slash_commands') return;
 				if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
 					workspaceId = message.state.workspaceId;
 					if (message.state.omp) message.state.omp = { ...message.state.omp, needsModel: false };
@@ -73,7 +78,7 @@ try {
 		await page.locator('.workspace-picker-create').click();
 		await page.getByLabel('Workspace 名称', { exact: true }).fill('Rendering');
 		await page.getByRole('button', { name: '创建 Workspace', exact: true }).click();
-		await page.locator('.lp-add-project').click();
+		await page.locator('.project-welcome .workspace-start-create').click();
 		await page.locator('.fpk-modal-foot input').fill(cwd);
 		await page.locator('.fpk-open-btn').click();
 		await page.locator('.project-item.active').waitFor();
@@ -131,7 +136,8 @@ try {
 		const sampleControl = async (name, selector, size = false) => {
 			const el = page.locator(selector).first();
 			await el.waitFor();
-			ui[name] = await el.evaluate((node, size) => {
+			ui[name] = await page.evaluate(({ selector, size }) => {
+				const node = document.querySelector(selector);
 				const style = getComputedStyle(node);
 				const keys = ['fontFamily', 'fontSize', 'fontWeight', 'fontStyle', 'lineHeight', 'letterSpacing', 'color', 'backgroundColor', 'borderRadius', 'padding'];
 				const result = Object.fromEntries(keys.map(key => {
@@ -145,29 +151,43 @@ try {
 					result.height = node.offsetHeight;
 				}
 				return result;
-			}, size);
+			}, { selector, size });
 		};
-		await sampleControl('welcome', '.welcome-motto');
+		await sampleControl('welcome', '.welcome-motto', true);
+		for (const selector of ['.topbar', '.compact-brand', '.compact-workspace-trigger', '.project-panel-toggle', '.inputbox', '.unified-nav .nav-settings']) {
+			await sampleControl(selector, selector, true);
+		}
 		await page.screenshot({ path: join(output, `${prefix}-empty.png`) });
 		assert(await page.locator('.welcome-motto').isVisible());
 		assert.equal(failures.length, 0, `font resources load successfully: ${JSON.stringify(fonts)}`);
 		assert.equal(new Set(fonts.filter(font => /ui-sc-/.test(font.url)).map(font => font.url)).size, 3);
 		assert(fonts.some(font => /jetbrains-mono/.test(font.url) && font.status === 200));
 		conversation = true; await page.reload(); await page.locator('.msg-text', { hasText: '职责分离' }).waitFor().catch(async error => { await page.screenshot({ path: join(output, `${prefix}-failure.png`) }); writeFileSync(join(output, `${prefix}-failure.txt`), await page.locator('body').innerText()); throw error; }); await page.evaluate(() => document.fonts.ready);
+		// OMP can publish another snapshot during startup. Select the painted
+		// nodes and read all text styles in one task so React cannot detach
+		// the measured <pre> between handle lookup and getComputedStyle.
+		const codeSelectors = ['.msg-text p code', '.msg-text pre', '.msg-text pre code'];
+		await page.locator('.msg-text pre code').first().waitFor();
+		const textStyles = await page.evaluate(selectors => {
+			const read = node => {
+				const { fontSize, fontFamily, fontWeight, lineHeight } = getComputedStyle(node);
+				return { fontSize, fontFamily, fontWeight, lineHeight };
+			};
+			return Object.fromEntries([
+				...['.msg-text .md p', '.msg-text h1'].map(selector => [selector, read([...document.querySelectorAll(selector)].at(-1))]),
+				...selectors.map(selector => [selector, read(document.querySelector(selector))]),
+			]);
+		}, codeSelectors);
 		for (const [selector, size, weight, height] of [
 			['.msg-text .md p', '14px', '400', '22px'],
 			['.msg-text h1', '21px', '600', '30px'],
 		]) {
-			const actual = await page.locator(selector).last().evaluate(el => {
-				const { fontSize, fontWeight, lineHeight } = getComputedStyle(el);
-				return [fontSize, fontWeight, lineHeight];
-			});
-			assert.deepEqual(actual, [size, weight, height], selector);
+			const { fontSize, fontWeight, lineHeight } = textStyles[selector];
+			assert.deepEqual([fontSize, fontWeight, lineHeight], [size, weight, height], selector);
 		}
-		for (const selector of ['.msg-text p code', '.msg-text pre', '.msg-text pre code']) {
-			const style = await page.locator(selector).first().evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontFamily]);
-			assert.equal(style[0], '12.5px', selector);
-			assert.match(style[1], /JetBrains Mono.*Source Han Sans SC/, selector);
+		for (const selector of codeSelectors) {
+			assert.equal(textStyles[selector].fontSize, '12.5px', selector);
+			assert.match(textStyles[selector].fontFamily, /JetBrains Mono.*Source Han Sans SC/, selector);
 		}
 		const rendered = await platformFonts('.msg-text h2');
 		assert(rendered.fonts.some(font => proseFamilies.some(family => matchesFont(font, family)) && font.glyphCount > 0), JSON.stringify(rendered));
@@ -179,11 +199,12 @@ try {
 			const prose = page.locator('.msg-assistant .msg-text .md').last();
 			assert.deepEqual(await prose.evaluate(el => { const s = getComputedStyle(el); return [s.fontSize, s.lineHeight, s.letterSpacing]; }), ['14px', '22px', 'normal']);
 		}
+		await page.locator('.workspace-files-toggle').click();
 		await page.locator('.tree-hidden-summary').click();
 		await page.locator('[data-tree-node=".ruff_cache"] .file-name').waitFor();
 		const monoFonts = await platformFonts('.msg-text pre code');
 		assert(monoFonts.fonts.some(font => font.familyName === 'JetBrains Mono' && font.isCustomFont), JSON.stringify(monoFonts));
-		// v1.34.1 uses native fallbacks on Mac. Windows bundles symbol/emoji faces.
+		// Exercise the bundled symbol and emoji faces on each platform.
 		await page.evaluate(async () => {
 			const probe = document.createElement('div');
 			probe.id = 'glyph-probe';
@@ -200,13 +221,21 @@ try {
 		await page.evaluate(() => document.querySelector('#glyph-probe')?.remove());
 		if (process.platform !== 'darwin') {
 			const controls = await page.locator('.desktop-window-controls').boundingBox();
-			const width = await page.evaluate(() => innerWidth);
-			assert.equal(Math.round(controls.x + controls.width), width, 'caption buttons align right');
-			assert.equal(Math.round(controls.y), 0);
 			const buttons = page.locator('.desktop-window-controls button');
 			assert.equal(await buttons.count(), 3);
-			assert(await buttons.last().evaluate(el => el.classList.contains('desktop-window-close')));
-			assert((await buttons.first().boundingBox()).width >= 40);
+			if (windows) {
+				assert.deepEqual(controls, { x: 13, y: 10, width: 72, height: 28 });
+				assert(await buttons.first().evaluate(el => el.classList.contains('desktop-window-close')));
+				for (const button of await buttons.all()) {
+					assert((await button.boundingBox()).width >= 24);
+					await button.click({ trial: true });
+				}
+			} else {
+				assert.equal(Math.round(controls.x + controls.width), await page.evaluate(() => innerWidth), 'Linux captions align right');
+				assert.equal(Math.round(controls.y), 0);
+				assert(await buttons.last().evaluate(el => el.classList.contains('desktop-window-close')));
+				assert((await buttons.first().boundingBox()).width >= 40);
+			}
 		}
 		assert(await page.locator('[data-tree-node=".ruff_cache"] .file-name').evaluate(el => getComputedStyle(el).fontFamily === getComputedStyle(el.closest('[data-tree-node]')).fontFamily), 'tree labels use the reference UI font');
 		const metrics = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, dpr: devicePixelRatio, platform: document.documentElement.dataset.platform, appearance: document.documentElement.dataset.appearance, bodySize: getComputedStyle(document.body).fontSize, fontSmoothing: getComputedStyle(document.body).webkitFontSmoothing, treeLabelWidth: (() => { const range = document.createRange(); range.selectNodeContents(document.querySelector('[data-tree-node=".ruff_cache"] .file-name')); return range.getBoundingClientRect().width; })() }));
@@ -214,7 +243,7 @@ try {
 		assert.equal(metrics.bodySize, '14px');
 		assert.equal(metrics.width, 1440); assert.equal(metrics.height, 900); assert.equal(metrics.dpr, scale);
 		for (const [selector, expected] of [
-			['.right-files-pane > .panel-title > span:first-child', '文件'],
+			['.right-files-pane .pane-toggle > span', '文件'],
 			['.execution-head > .execution-summary > span', 'Ran commands'],
 		]) {
 			const label = page.locator(selector);
@@ -310,7 +339,8 @@ try {
 				const text = '项目文档 Workspace：检查文件与任务进度，运行完成 123。';
 				const contexts = {
 					wiki: '<div class="wiki-prose md"><p></p><h2></h2><table><tbody><tr><td></td></tr></tbody></table></div>',
-					notes: '<div class="notes-preview md"><p></p><h2></h2></div>',
+					notes: '<div class="notes-editor"><div class="fp-rich-document"><p></p><h2></h2></div></div>',
+					nodes: '<div class="node-agent-message"><div class="md"><p></p><h2></h2></div></div>',
 					file: '<div class="fp-markdown"><div class="md"><p></p><h2></h2></div></div>',
 					settings: '<div class="system-prompt-panel"><p></p></div>',
 					extensions: '<div class="extensions-panel"><p></p></div>',
@@ -347,6 +377,29 @@ try {
 		await measureFonts('settingsTab', '.settings-tab.active .settings-tab-label', [proseFamilies]);
 		await page.keyboard.press('Escape');
 		await page.locator('.settings-modal').waitFor({ state: 'hidden' });
+		await openPanelShortcut(page, 'models');
+		await page.locator('[data-preset="bailian"]').click();
+		await page.mouse.move(0, 0);
+		await sampleControl('modelSetup', '.setup-modal', true);
+		await sampleControl('modelProtocol', '.model-protocols label', true);
+		await sampleControl('modelUrl', '.model-fields input[name=url]', true);
+		await measureFonts('modelSetup', '#omp-setup-title', [proseFamilies]);
+		await page.screenshot({ path: join(output, `${prefix}-models.png`), animations: 'disabled' });
+		await page.keyboard.press('Escape');
+		await page.locator('.setup-modal').waitFor({ state: 'hidden' });
+
+		socketRoute.send(JSON.stringify({ type: 'plugins', epoch: 1, plugins: [{ id: 'reader', name: 'Reader', description: '文档预览' }] }));
+		socketRoute.send(JSON.stringify({ type: 'slash_commands', commands: [{ name: 'skill:review', source: 'skill', description: '审阅代码' }] }));
+		for (const kind of ['plugins', 'skills']) {
+			await openWorkbenchView(page, kind);
+			await page.mouse.move(0, 0);
+			await sampleControl(kind + 'Panel', '.resource-menu', true);
+			await sampleControl(kind + 'Row', '.resource-row', true);
+			await measureFonts(kind, '.resource-row small', [proseFamilies]);
+			await page.screenshot({ path: join(output, `${prefix}-${kind}.png`), animations: 'disabled' });
+			await page.keyboard.press('Escape');
+			await page.locator('.resource-menu').waitFor({ state: 'hidden' });
+		}
 
 		// Replay deterministic mixed-language output into the actual xterm renderer.
 		assert(workspaceId);
@@ -378,6 +431,7 @@ try {
 		assert(noteFaces.some(font => font.familyName === 'Inter'), 'English prose uses Inter');
 		await sampleControl('noteTitle', '.notes-editor .note-title');
 		await sampleControl('noteBody', '.notes-editor .fp-rich-document');
+		await sampleControl('noteMode', '.notes-modes button', true);
 		await noteEditor.blur();
 		await page.locator('.notes-editor [role=status]').filter({ hasText: '已保存' }).waitFor();
 		await page.screenshot({ path: join(output, `${prefix}-notes.png`) });
@@ -391,7 +445,22 @@ try {
 		await measureFonts('playground', line, ['JetBrains Mono', proseFamilies, emoji]);
 		await measureFonts('playgroundComment', line + ':nth-child(2)', ['JetBrains Mono', proseFamilies, emoji]);
 		await sampleControl('playground', line);
+		await sampleControl('playgroundHeader', '.pg-heading h2', true);
+		await sampleControl('playgroundFile', '.pg-files button', true);
+		await sampleControl('playgroundRunKey', '.pg-shortcut kbd', true);
+		await sampleControl('playgroundSaveKey', '.pg-shortcut + .pg-shortcut kbd', true);
+		await page.locator('.scratch-page[data-save-state=saved]').waitFor();
 		await page.screenshot({ path: join(output, `${prefix}-playground.png`) });
+		await openWorkbenchView(page, 'nodes');
+		await page.mouse.move(0, 0);
+		await sampleControl('nodeEntry', '.node-entry-options button', true);
+		await measureFonts('nodeHeading', '.node-overview-heading h2', [proseFamilies]);
+		await page.screenshot({ path: join(output, `${prefix}-nodes.png`) });
+		await page.locator('.node-entry-options button').first().click();
+		await sampleControl('nodeForm', '.node-ssh-modal', true);
+		await sampleControl('nodeAddress', '.node-ssh-modal input', true);
+		await page.screenshot({ path: join(output, `${prefix}-ssh.png`), animations: 'disabled' });
+		await page.keyboard.press('Escape');
 
 		// Exercise the dedicated document reader with its actual typography selectors.
 		const wikiUrl = new URL(page.url());
@@ -404,6 +473,7 @@ try {
 		await page.evaluate(() => document.fonts.ready);
 		await measureFonts('wiki', paragraph, [proseFamilies]);
 		await sampleControl('wiki', paragraph);
+		await sampleControl('wikiTitlebar', '.wiki-window-header', true);
 		await page.screenshot({ path: join(output, `${prefix}-wiki.png`) });
 		assert.deepEqual(failures, [], 'all requested font resources loaded');
 		writeFileSync(join(output, `${prefix}-metrics.json`), JSON.stringify({ ...metrics, electron: electronVersion, faces, ui, typography, surfaces, nativeWindow, fonts, renderedFonts: rendered.fonts, glyphCoverage: glyphCoverage.fonts, monoFonts: monoFonts.fonts, scrollbar: { resting, hovered, dragged } }, null, 2));

@@ -72,6 +72,7 @@ export async function liveCredentials({ ompModel: selector, switchTo, names }, h
 }
 
 export const advanced = ["files", "task", "bash", "eval", "mcp", "skill", "extension", "goal", "queue", "compact", "handoff", "tree", "wiki-write", "ssh", "playground", "ast", "lsp", "rules", "memory"];
+export const liveBrowserCases = ["plan-ui", "goal-ui", "subagents-ui", "diagnostics-ui", "background-ui"];
 
 export function selection(args, live) {
 	const { values } = parseArgs({ args, options: {
@@ -92,7 +93,9 @@ export function selection(args, live) {
 		(names.length !== 1 || !["switch", "fallback"].includes(names[0]) || !ompModel || !modelRef.test(switchTo ?? "")))
 		throw Error("Use --scenario=switch or --scenario=fallback alone with --omp-model and --switch-to=provider/model");
 	if (live && !ompModel && names.some(n => ["million", "vision", "auto-compact"].includes(n))) throw Error("Choose --omp-model for vision, million or auto-compact");
-	if (names.some(n => !["chat", "wiki", "vision", "million", "auto-compact", "switch", "fallback", "soak", "reconnect", "long", "parallel", "operator", "topics", "task-control", ...(live ? [] : ["auto-compact-off"]), ...advanced].includes(n)) || new Set(names).size !== names.length) throw Error("Unknown or duplicate --scenario");
+	const requiresBrowser = names.some(n => liveBrowserCases.includes(n));
+	if (live && requiresBrowser && !ompModel) throw Error("Choose --omp-model for the live UI scenarios");
+	if (names.some(n => !["chat", "wiki", "vision", "million", "auto-compact", "switch", "fallback", "soak", "reconnect", "long", "parallel", "operator", "topics", "task-control", ...(live ? liveBrowserCases : ["auto-compact-off"]), ...advanced].includes(n)) || new Set(names).size !== names.length) throw Error("Unknown or duplicate --scenario");
 	const target = values["target-input"];
 	if (target !== undefined && (!names.includes("million") || !/^\d{6}$/.test(target) || Number(target) < 960000 || Number(target) > 995000))
 		throw Error("--target-input requires scenario million and an integer from 960000 to 995000");
@@ -104,6 +107,6 @@ export function selection(args, live) {
 	if (!/^(0|[1-9]\d{0,5})$/.test(interval) || Number(interval) > 120000) throw Error("--min-interval-ms must be an integer from 0 to 120000");
 	const fixtureModel = values["fixture-model"];
 	if (fixtureModel !== undefined && !["deepseek-v4.1-flash", "qwen3.8-max", "qwen4-max"].includes(fixtureModel)) throw Error("Unknown --fixture-model");
-	return { names, maxRequests, minIntervalMs: Number(interval), browser: values.browser || live && suite === "advanced", report: values.report, fixtureModel, ompModel, switchTo,
+	return { names, maxRequests, minIntervalMs: Number(interval), browser: values.browser || requiresBrowser || live && suite === "advanced", report: values.report, fixtureModel, ompModel, switchTo,
 		targetInput: target === undefined ? undefined : Number(target) };
 }

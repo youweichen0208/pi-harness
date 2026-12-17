@@ -8,6 +8,7 @@ await offlineCase("download", async c => {
 	await writeFile(join(c.cwd, name), bytes);
 	await c.start();
 	const { page } = c.browser;
+	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: name }).click();
 	const option = page.locator(".fp-more-actions").getByRole("button", { name: /Download/ });
 	const menu = page.locator(".fp-more summary");

@@ -19,7 +19,7 @@
 | 11 | `resume` 原生继续执行 | 完整接入 | 活动面板显式继续，ChatInput 识别原生 continueShortcuts。长度中断提示打开原生操作，保留草稿，无自动续写 | omp-native-input、omp-operator-browser、output-limit | operator |
 | 12 | `new_session` 创建或指定新身份 | 等效实现 | workbench 分配独立身份和目录，session 用 open_session 按原生身份创建和加锁，不开放任意父路径 | W、project-new-chat | memory |
 | 13 | `clear_context` 原会话内清上下文 | 完整接入 | chat 请求后刷新状态及历史，活动面板入口，原生忙时可拒绝 | omp-session-controls | — |
-| 14 | `open_session` 按会话身份打开或创建 | 完整接入 | session、managed-session 持有归属锁，侧栏选择会话或重连 | B、W | tree |
+| 14 | `open_session` 按会话身份打开或创建 | 完整接入 | session、managed-session 持有归属锁。Wiki 从聊天页沿用模型或改用独立配置时，恢复文档会话并指定当前模型 | B、W、wiki-chat-model-browser | tree |
 | 15 | `get_state` 会话状态 | 完整接入 | chat 投影模型、队列、isSettled 和原生 continueShortcuts，受限入口不启用继续操作 | B、W、omp-native-input | 全部启动 |
 | 16 | `set_fast_mode` 快速模式 | 完整接入 | workbench、ModelPicker 运行设置，取决于模型 | 代码 | — |
 | 17 | `set_slow_mode` 慢速模式 | 完整接入 | 同上，支持状态取自运行时 | 代码 | — |
@@ -43,7 +43,7 @@
 | 35 | `live_mute` 静音 | 配置受限 | 静音立即关本地音轨，解除静音等待原生确认，失败时停止采集 | B、U conditional、omp-audio | — |
 | 36 | `dictation_start` 开始听写 | 配置受限 | 桌面、普通对话和 OMP 听写配置。Linux 虚拟输入验证原生启动 | B、U conditional、omp-audio | — |
 | 37 | `dictation_stop` 停止听写 | 配置受限 | 等待 OMP 转录与结束事件，输入框仅追加一次转录，用户确认后才可发送 | B、U conditional、omp-audio | — |
-| 38 | `set_model` 指定模型 | 完整接入 | workbench 转交原生模型、角色和可选思考档。保存提供方不强制切换。受限入口各用独立配置 | W、wiki-panels-browser、model-sources-protocol | switch |
+| 38 | `set_model` 指定模型 | 完整接入 | workbench 转交原生模型、角色和可选思考档。Wiki 独立模型优先，未配置时沿用打开窗口时的聊天模型。SSH 与 Playground 独立配置 | W、wiki-panels-browser、wiki-chat-model-browser、model-sources-protocol | switch |
 | 39 | `cycle_model` 循环模型 | 完整接入 | 任务 → 会话操作 → 模型与事件设置 → 下一个模型。workbench 按会话调用并刷新选中状态 | omp-operator-browser | — |
 | 40 | `get_available_models` 枚举模型 | 完整接入 | history 分页读取，chat 刷新目录，供展示和受限入口校验。普通会话选型由 OMP 验证 | W、C | 各入口启动 |
 | 41 | `get_model_picker` 查询候选 | 完整接入 | chat 透传原生查询，ModelPicker 保持角色、排序、过滤和思考档，错误不回退到自建列表 | W、C、model-picker-layout、stale-model-selection | — |

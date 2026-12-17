@@ -43,7 +43,8 @@ try {
 		console.log('PASS desktop external links use system browser');
 	} else {
 		for (const path of [other, project]) {
-			await page.locator('.lp-add-project').click();
+			await page.locator('.compact-workspace-trigger').click();
+			await page.locator('.workspace-picker').getByRole('button', { name: /^(添加项目文件夹|Add a project folder)$/ }).click();
 			await page.locator('.fpk-modal-foot input').fill(path);
 			await page.locator('.fpk-open-btn').click();
 			await page.locator('.fpk-modal').waitFor({ state: 'detached' });

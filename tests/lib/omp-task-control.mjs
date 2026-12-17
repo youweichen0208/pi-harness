@@ -36,6 +36,9 @@ export async function taskControl(c) {
 	};
 	const wire = await c.start();
 	const page = c.browser?.page;
+	// Get the panel ready before the timed child step. A live child can finish
+	// its only read while the panel is still reopening on a busy machine.
+	if (page) await openWorkbenchView(page, "trace");
 	const turn = wire.turn(parent, { browser: c.browser });
 	turn.catch(() => {});
 	try {
@@ -50,7 +53,6 @@ export async function taskControl(c) {
 		const panel = page?.locator(".omp-activity");
 		const article = panel?.locator("article").filter({ hasText: agent.id });
 		if (page) {
-			await openWorkbenchView(page, "trace");
 			await article.locator(".agent-toggle").click();
 			await article.getByText(/Live child events/).waitFor();
 			await article.getByRole("button", { name: "Steer agent" }).click();

@@ -10,6 +10,7 @@ import { nativeCases } from "./omp-native-cases.mjs";
 import { sessionCases } from "./omp-session-cases.mjs";
 import { stabilityCases } from "./omp-stability-cases.mjs";
 import { taskControl } from "./omp-task-control.mjs";
+import { backgroundJobUi, diagnosticsUi, goalUi, planUi, subagentsUi } from "./omp-live-ui.mjs";
 
 async function chat(c) {
 	const code = nonce();
@@ -199,7 +200,7 @@ async function task(c) {
 	assert(JSON.stringify(c.requests.at(-1).messages).includes(code), "The child result did not reach the parent model");
 	includes(reply, code);
 	if (c.browser) {
-		await c.browser.page.locator(".omp-subagent-msg").filter({ hasText: code }).first().waitFor();
+		await c.browser.page.locator(".agent-transcript .msg-assistant").filter({ hasText: code }).first().waitFor();
 		await c.browser.page.keyboard.press("Escape");
 		await c.browser.answerVisible(code);
 	}
@@ -231,14 +232,21 @@ const interval = setInterval(() => {
 		assert.equal(await readFile(join(c.cwd, "started"), "utf8"), "1", "Expected exactly one script launch");
 		count = c.requests.length;
 		c.evidence.push("yield with pending background work");
+		if (c.browser) await backgroundJobUi(c);
 		await writeFile(join(c.cwd, "released"), code);
 	};
-	const [reply] = await Promise.all([wire.turn(prompt, { timeout: 180000 }), release()]);
+	const [reply] = await Promise.all([wire.turn(prompt, { browser: c.browser, timeout: 180000 }), release()]);
 	assert(c.requests.length > count && c.requests.slice(count).some(b => JSON.stringify(b.messages).includes(code)), "No model wake with job result");
 	assert.equal(wire.sent.filter(m => m.type === "prompt").length, 1);
 	assert.equal(await readFile(join(c.cwd, "started"), "utf8"), "1");
 	includes(reply, code);
 	c.evidence.push("one submission, one script launch, automatic wake and settlement");
+	if (c.browser) await backgroundJobUi(c, code);
 }
 
-export const scenarios = { chat, files, task, "task-control": taskControl, bash, eval: evalJs, mcp, skill, extension, ...sessionCases, ...restrictedCases, ...nativeCases, ...stabilityCases };
+export const scenarios = {
+	chat, files, task, "task-control": taskControl, bash, eval: evalJs, mcp, skill, extension,
+	"plan-ui": planUi, "goal-ui": goalUi, "subagents-ui": subagentsUi, "diagnostics-ui": diagnosticsUi,
+	"background-ui": bash,
+	...sessionCases, ...restrictedCases, ...nativeCases, ...stabilityCases,
+};

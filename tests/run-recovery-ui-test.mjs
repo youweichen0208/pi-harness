@@ -2,7 +2,7 @@
 // the next from the activity panel during native backoff.
 import assert from "node:assert/strict";
 import { offlineCase } from "./lib/omp-suite.mjs";
-import { leaveTaskPanel, openTaskPanel } from "./lib/open-task-panel.mjs";
+import { openSessionControls } from "./lib/workbench-navigation.mjs";
 import { textOf } from "./lib/omp-workbench.mjs";
 
 await offlineCase("retry", async c => {
@@ -22,15 +22,13 @@ await offlineCase("retry", async c => {
 	assert.equal(wire.messages.filter(m => m.role === "user").length, 1);
 	assert(!wire.state.errorMessage);
 	c.evidence.push("in-stream 529 error, one OMP retry, no duplicate user message");
-	await openTaskPanel(page, "en");
-	const activity = page.locator(".omp-activity");
 	await c.browser.submit("Cancel during recovery");
 	await retrying(2);
-	await page.locator(".activity-panel > header select").selectOption("session");
+	const activity = await openSessionControls(page);
 	await activity.getByRole("button", { name: "Stop retrying" }).click();
 	await wire.wait(() => seen("auto_retry_end") === 2 && !wire.activity.retrying && !wire.state.isStreaming, "retry cancelled");
 	assert.equal(c.requests.length, 3);
-	await leaveTaskPanel(page);
+	await page.keyboard.press("Escape");
 	assert.equal(await wire.turn("New instruction", { browser: c.browser }), "fresh reply");
 	assert.equal(c.requests.length, 4);
 	assert.equal(wire.sent.filter(m => m.type === "prompt").length, 3);

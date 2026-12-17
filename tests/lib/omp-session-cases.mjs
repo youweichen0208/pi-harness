@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { call, expectToolSequence, includes, nonce, read } from "./omp-case-utils.mjs";
 import { finalText, resultFor, textOf } from "./omp-workbench.mjs";
 
-async function goal(c) {
+async function goal(c, createInBrowser) {
 	const verify = expectToolSequence(c, "read", "todo", "goal");
 	const code = nonce();
 	const content = "Read goal.txt for the verification code";
@@ -19,10 +19,13 @@ async function goal(c) {
 		return [read("goal.txt"), call("todo", { op: "done", phase: "Audit" }), call("goal", { op: "complete" }), code][n - 1];
 	};
 	const wire = await c.start({ settings: { goal: { continuationModes: ["rpc"] } } });
-	const conversationId = wire.id;
-	wire.send({ type: "omp_set_todos", conversationId, phases: [{ name: "Audit", tasks: [{ content, status: "in_progress" }] }] });
-	await wire.wait(() => wire.activity.todos.some(t => t.text === content && t.status === "in_progress"), "initial todo");
-	wire.send({ type: "omp_goal", conversationId, op: "create", objective, tokenBudget: 80000 });
+	const conversationId = wire.id, tokenBudget = 80000;
+	if (createInBrowser) await createInBrowser(wire, { content, objective, tokenBudget });
+	else {
+		wire.send({ type: "omp_set_todos", conversationId, phases: [{ name: "Audit", tasks: [{ content, status: "in_progress" }] }] });
+		await wire.wait(() => wire.activity.todos.some(t => t.text === content && t.status === "in_progress"), "initial todo");
+		wire.send({ type: "omp_goal", conversationId, op: "create", objective, tokenBudget });
+	}
 	const observed = predicate => wire.events.some(e => e.state?.omp?.activity && predicate(e.state.omp.activity));
 	try {
 		await wire.wait(() => observed(a => a.goal?.status === "active" && a.goal.objective === objective), "goal creation");
@@ -38,6 +41,7 @@ async function goal(c) {
 	assert(observed(a => a.todos.some(t => t.status === "completed" && t.text === content)), "Missing completed todo");
 	assert(observed(a => a.events.some(e => e.name === "goal_updated")), "Missing goal update");
 	assert(!wire.sent.some(m => m.type === "prompt"));
+	if (createInBrowser) await c.browser.page.locator(".msg-assistant .msg-text").filter({ hasText: code }).last().waitFor();
 	c.evidence.push("active goal triggered work without a prompt, todo and goal completed");
 }
 

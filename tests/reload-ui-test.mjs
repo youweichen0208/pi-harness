@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { offlineCase } from "./lib/omp-suite.mjs";
 import { nonce, read } from "./lib/omp-case-utils.mjs";
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
 await offlineCase("reload-ui", async c => {
 	const stamp = nonce();
@@ -48,12 +49,23 @@ description: Temporary reload probe
 ---
 Reply with exactly ${stamp}.`);
 	await reload(true);
+	const sentBeforePicking = wire.sent.filter(m => m.type === "prompt").length;
+	await input.fill("Verify the instruction.");
+	await openWorkbenchView(page, "skills");
+	const picker = page.locator('[data-resource="skills"]');
+	await picker.locator('[data-command="skill:reload-probe"]').click();
+	assert.equal(await input.inputValue(), "/skill:reload-probe Verify the instruction.");
+	assert.equal(wire.sent.filter(m => m.type === "prompt").length, sentBeforePicking, "selection edits the draft without sending");
 	const answer = await wire.turn("/skill:reload-probe Verify the instruction.", { browser: c.browser });
 	assert.equal(answer.trim(), stamp);
 	assert(c.requests.some(request => JSON.stringify(request.messages).includes(stamp)));
 	await page.locator(".msg-assistant .msg-text", { hasText: stamp }).waitFor();
 	await rm(directory, { recursive: true });
 	await reload(false);
+	await openWorkbenchView(page, "skills");
+	await picker.waitFor();
+	assert.equal(await picker.locator('[data-command="skill:reload-probe"]').count(), 0);
+	await page.keyboard.press("Escape");
 	c.evidence.push("native reload notice, browser autocomplete add and remove, refreshed skill execution");
 
 	// Stored legacy events remain readable. The current OMP command emits a notice.

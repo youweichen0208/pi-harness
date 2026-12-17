@@ -36,7 +36,7 @@ try {
 	assert.match(clientId, uuid);
 	await page.locator(".workspace-name-field input").fill("UUID test");
 	await page.locator(".workspace-name-actions button").last().click();
-	await page.locator(".lp-add-project").click();
+	await page.locator(".project-welcome .workspace-start-create").click();
 	await page.locator(".fpk-modal-foot input").fill(cwd);
 	await page.locator(".fpk-open-btn").click();
 	await page.locator(".project-item.active").waitFor();

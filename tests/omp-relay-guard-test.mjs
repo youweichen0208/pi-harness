@@ -28,6 +28,16 @@ test("live CLI rejects missing authorization, invalid scopes and budget override
 	}
 });
 
+test("live UI scenarios require an explicit OMP model and open a browser", async () => {
+	const { selection } = await import("./lib/omp-options.mjs");
+	for (const scenario of ["plan-ui", "goal-ui", "subagents-ui", "diagnostics-ui", "background-ui", "plan-ui,goal-ui"]) {
+		const choice = "--scenario=" + scenario;
+		assert.throws(() => selection([choice], false), /scenario/);
+		assert.throws(() => selection(["--claude-settings", choice], true), /omp-model/);
+		assert.equal(selection(["--omp-model=local/sample", choice], true).browser, true);
+	}
+});
+
 test("live OMP selection resolves only the authorized model and never evaluates settings", async t => {
 	const { ompModel, selection } = await import("./lib/omp-options.mjs");
 	const root = await mkdtemp(join(tmpdir(), "omp-profile-choice-"));

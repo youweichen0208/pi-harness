@@ -14,23 +14,26 @@ export function projectedOmp(state, activity = {}) {
 
 export const shells = [["web", 1400, "zh", "warm"], ["darwin", 900, "zh", "graphite"], ["win32", 900, "en", "warm"], ["web", 390, "en", "warm"]];
 
-export async function withSnapshotBrowser(layouts, run) {
+export async function withSnapshotBrowser(layouts, run, setup) {
 	const root = await mkdtemp(join(tmpdir(), "omp-view-"));
 	let browser, harness;
 	try {
-		harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "home") } });
+		const env = { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "home") };
+		harness = await startIsolatedHarness({ env: { ...env, ...await setup?.(root) } });
 		browser = await chromium.launch({ executablePath: CHROME_PATH || undefined });
-		for (const [platform, width, lang, theme = "warm"] of layouts) {
-			const page = await browser.newPage({ viewport: { width, height: 950 }, reducedMotion: "reduce" });
+		for (const [platform, width, lang, theme = "warm", deviceScaleFactor = 1] of layouts) {
+			const page = await browser.newPage({ viewport: { width, height: 950 }, deviceScaleFactor, reducedMotion: "reduce" });
 			page.setDefaultTimeout(6500);
 			const errors = [], sent = [];
 			const ready = Promise.withResolvers();
 			let socket, base, revision = 0;
 			const responses = new Map();
 			const respond = (type, handler) => responses.set(type, handler);
+			const projected = new Set();
 			page.on("pageerror", e => errors.push(e.message));
 			page.on("console", m => { if (m.type() === "error" && /same key|unique.*key/i.test(m.text())) errors.push(m.text()); });
 			const emit = message => socket.send(JSON.stringify(message));
+			const pin = message => { projected.add(message.type); emit(message); };
 			const snapshot = (changes = {}, activity = {}) => emit({ type: "snapshot", state: {
 				...base, messages: [], streamingMessage: null, isStreaming: false,
 				...changes, rev: ++revision, omp: projectedOmp(base, activity),
@@ -46,6 +49,7 @@ export async function withSnapshotBrowser(layouts, run) {
 				});
 				upstream.onMessage(raw => {
 					const msg = JSON.parse(String(raw));
+					if (projected.has(msg.type)) return;
 					if (msg.type === "snapshot" && !base) {
 						base = msg.state;
 						revision = base.rev;
@@ -64,7 +68,7 @@ export async function withSnapshotBrowser(layouts, run) {
 			await page.locator(".inputbar textarea").waitFor();
 			const timer = setTimeout(() => ready.reject(Error("Workbench did not open")), 6500);
 			try { await ready.promise; } finally { clearTimeout(timer); }
-			await run({ page, base, snapshot, emit, respond, sent, width, lang, platform, theme });
+			await run({ page, base, snapshot, emit, pin, respond, sent, width, lang, platform, theme });
 			assert.deepEqual(errors, [], "Browser exception or duplicate keys");
 			await page.close();
 		}
