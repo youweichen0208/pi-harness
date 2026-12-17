@@ -5,6 +5,7 @@ import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
 // A burst followed immediately by message_end must not flash the whole reply.
 await withSnapshotBrowser([["web", 1280, "zh"], ["web", 390, "en"]], async ({ page, snapshot, width }) => {
 	await page.emulateMedia({ reducedMotion: "no-preference" });
+	await page.bringToFront();
 	const start = Date.now() - 30_000;
 	const user = { id: "u", role: "user", content: [{ type: "text", text: "Review this project" }] };
 	const messages = [user];
@@ -56,6 +57,26 @@ await withSnapshotBrowser([["web", 1280, "zh"], ["web", 390, "en"]], async ({ pa
 	assert.equal(await rows.count(), 8, "earlier actions remain inspectable during execution");
 	await earlier.click();
 	assert.equal(await rows.count(), 5);
+	// A busy runner can skip an entire 300 ms animation between two frames.
+	// Observe the real automatic transition before its first paint, advance its
+	// clock across separate frames, then let the component finish it normally.
+	await work.evaluate(el => {
+		window.foldHeights = [];
+		const observer = new MutationObserver(async () => {
+			if (!el.hasAttribute("data-folding")) return;
+			observer.disconnect();
+			const fold = el.getAnimations().find(a => a.effect.getKeyframes().some(frame => frame.height));
+			if (!fold || document.hidden || fold.playState !== "running") return;
+			fold.pause();
+			for (const fraction of [0, .15, .3, .45, .6, .75]) {
+				fold.currentTime = fold.effect.getTiming().duration * fraction;
+				await new Promise(requestAnimationFrame);
+				window.foldHeights.push(Math.round(el.getBoundingClientRect().height));
+			}
+			fold.play();
+		});
+		observer.observe(el, { attributeFilter: ["data-folding"] });
+	});
 	const text = "先检查项目，再确认每一项变更。A small burst of text. ".repeat(8) + "Done.";
 	const reply = assistant("reply", [{ type: "text", text }]);
 	const body = page.locator('.msg-assistant[data-msg-id="reply"] .msg-text');
@@ -73,9 +94,10 @@ await withSnapshotBrowser([["web", 1280, "zh"], ["web", 390, "en"]], async ({ pa
 	assert.equal(await body.innerText(), text);
 	await summary.filter({ hasText: "Worked for" }).waitFor();
 	await rows.first().waitFor({ state: "detached" });
-	const closing = await page.evaluate(offset => window.samples.slice(offset), heights.length);
-	const intermediate = new Set(closing.filter(h => h < heights.at(-1) - 2 && h > 25));
-	assert.ok(intermediate.size >= 3, "automatic fold should have intermediate heights");
+	const closing = await work.evaluate(el => [...window.foldHeights, Math.round(el.getBoundingClientRect().height)]);
+	const intermediate = new Set(closing.filter(h => h < closing[0] - 2 && h > closing.at(-1) + 2));
+	assert.ok(intermediate.size >= 3, "automatic fold should have intermediate heights: " + closing.join(", "));
+	assert.ok(closing.every((h, i) => !i || h <= closing[i - 1]), "the fold must only shrink");
 	await summary.click();
 	await work.locator(".execution-branch .execution-summary").click();
 	assert.equal(await rows.count(), 8);

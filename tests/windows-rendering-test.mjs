@@ -269,6 +269,9 @@ try {
 		};
 		await page.mouse.move(720, 880);
 		await page.waitForFunction(() => !document.querySelector('.right-files-pane > .panel-body').matches(':hover'));
+		// Clicking the hidden-files summary can leave the list at the very
+		// bottom. Start with room to drag and measure an actual scroll delta.
+		await scroll.evaluate(el => { el.scrollTop = 0; });
 		await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 		const baseline = await thumbRaster();
 		const paintedThumb = pixels => {
@@ -295,9 +298,11 @@ try {
 		const grabY = bounds.y + (hovered.first + hovered.last) / 2;
 		await page.mouse.move(bounds.x + bounds.width - 4, grabY); await page.mouse.down();
 		await page.mouse.move(bounds.x + bounds.width - 4, grabY + 60, { steps: 8 });
+		await page.waitForFunction(top => document.querySelector('.right-files-pane > .panel-body').scrollTop > top, hovered.scrollTop);
+		await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 		const dragged = { ...await scrollbarState(), ...paintedThumb(await thumbRaster()) };
 		await page.screenshot({ path: join(output, `${prefix}-scrollbar-drag.png`) });
-		await page.mouse.up(); assert(dragged.scrollTop > 0, 'scrollbar thumb can be dragged');
+		await page.mouse.up(); assert(dragged.scrollTop > hovered.scrollTop, `scrollbar drag must move the file list: ${hovered.scrollTop} → ${dragged.scrollTop}`);
 		assert(dragged.pixel[0] < hovered.pixel[0], `dragging darkens the thumb: ${JSON.stringify({ hovered, dragged })}`);
 
 
