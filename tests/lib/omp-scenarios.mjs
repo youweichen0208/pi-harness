@@ -200,8 +200,11 @@ async function task(c) {
 	assert(JSON.stringify(c.requests.at(-1).messages).includes(code), "The child result did not reach the parent model");
 	includes(reply, code);
 	if (c.browser) {
-		await c.browser.page.locator(".agent-transcript .msg-assistant").filter({ hasText: code }).first().waitFor();
-		await c.browser.page.keyboard.press("Escape");
+		const { page } = c.browser;
+		const childAnswer = page.locator(".agent-transcript .msg-assistant").filter({ hasText: code }).first();
+		await childAnswer.waitFor();
+		await page.keyboard.press("Escape");
+		await childAnswer.waitFor({ state: "hidden" });
 		await c.browser.answerVisible(code);
 	}
 	c.evidence.push("child lifecycle, nested tool event, independent read, transcript and parent answer" + (c.browser ? " via Tasks and Activity in Chromium" : ""));

@@ -49,7 +49,8 @@ export async function openBrowser(url, options, lang = "en") {
 				await article.getByRole("button", { name: "View transcript" }).click();
 			},
 			async answerVisible(code) {
-				await page.locator(".msg-assistant .msg-text").filter({ hasText: code }).last().waitFor();
+				// Child transcripts reuse the message renderer and can stay mounted after Escape.
+				await page.locator(".messages .msg-assistant .msg-text").filter({ hasText: code }).last().waitFor();
 				assert.equal(wire.sent.filter(m => m.type === "prompt").length, 1);
 			},
 		};
