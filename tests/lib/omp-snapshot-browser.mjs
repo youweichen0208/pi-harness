@@ -1,12 +1,14 @@
 // UI projection tests replace only WS snapshots. No prompt is forwarded.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { initialActivity } from "../../dist/server/omp/activity.js";
 import { CHROME_PATH } from "./chrome.mjs";
 import { startIsolatedHarness } from "./isolated-server.mjs";
+import { cachedOmp, removeOmpFixture } from "./remove-omp-fixture.mjs";
+import { testEnv } from "./test-env.mjs";
 
 export function projectedOmp(state, activity = {}) {
 	return { ...state.omp, ready: true, needsModel: false, activity: { ...initialActivity(), ...activity } };
@@ -16,10 +18,11 @@ export const shells = [["web", 1400, "zh", "warm"], ["darwin", 900, "zh", "graph
 
 export async function withSnapshotBrowser(layouts, run, setup) {
 	const root = await mkdtemp(join(tmpdir(), "omp-view-"));
+	const env = testEnv({ PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "home") });
 	let browser, harness;
 	try {
-		const env = { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "home") };
-		harness = await startIsolatedHarness({ env: { ...env, ...await setup?.(root) } });
+		Object.assign(env, await setup?.(root));
+		harness = await startIsolatedHarness({ env });
 		browser = await chromium.launch({ executablePath: CHROME_PATH || undefined });
 		for (const [platform, width, lang, theme = "warm", deviceScaleFactor = 1] of layouts) {
 			const page = await browser.newPage({ viewport: { width, height: 950 }, deviceScaleFactor, reducedMotion: "reduce" });
@@ -73,8 +76,10 @@ export async function withSnapshotBrowser(layouts, run, setup) {
 			await page.close();
 		}
 	} finally {
-		await browser?.close();
-		await harness?.stop();
-		await rm(root, { recursive: true, force: true });
+		try { await browser?.close(); }
+		finally {
+			try { await harness?.stop(); }
+			finally { await removeOmpFixture(root, [env.PI_WEB_OMP_HOME], cachedOmp(env.PI_WEB_OMP_CACHE_DIR)); }
+		}
 	}
 }

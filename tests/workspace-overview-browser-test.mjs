@@ -6,7 +6,7 @@ import { contrastRatios } from "./lib/contrast.mjs";
 import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
 await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite"]], async ({
-	page, base, sent, respond, emit, lang, width,
+	page, base, sent, respond, emit, pin, lang, width,
 }) => {
 	const card = page.locator(".workspace-overview");
 	const group = name => card.locator('[data-group="' + name + '"]');
@@ -237,14 +237,15 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 		{ name: "proofread", description: "Check spelling", source: "skill" },
 		{ name: "skill:not-a-skill", source: "extension" },
 	];
-	emit({ type: "slash_commands", commands: [] });
+	// Keep late startup catalogs from overriding the controlled Skills list.
+	pin({ type: "slash_commands", commands: [] });
 	show({ omp: { ...projectedOmp(base, { agents }), ready: false } });
 	await input.fill("Keep my draft\nand line breaks");
 	await skills.click();
 	await picker.locator('[role="status"]').waitFor();
 	assert.equal(await picker.locator(".resource-heading span").count(), 0, "do not report zero skills while connecting");
 	show();
-	emit({ type: "slash_commands", commands });
+	pin({ type: "slash_commands", commands });
 	await search.waitFor();
 	assert(await search.evaluate(el => el === document.activeElement));
 	assert.deepEqual(await picker.locator(".resource-row strong").allTextContents(), ["proofread", "release"]);
@@ -269,7 +270,7 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	await input.fill("");
 	await skills.click();
 	await search.waitFor();
-	emit({ type: "slash_commands", commands: [] });
+	pin({ type: "slash_commands", commands: [] });
 	await picker.locator("p").waitFor();
 	assert.equal(await picker.locator(".resource-row").count(), 0, "clear already-open list on reload");
 	await page.keyboard.press("Escape");
@@ -343,7 +344,7 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	assert.equal(await page.locator(".drawer-right [role=tab], .drawer-right .activity-panel").count(), 0);
 	await page.keyboard.press("Escape");
 	await page.setViewportSize({ width: 320, height: 680 });
-	emit({ type: "slash_commands", commands });
+	pin({ type: "slash_commands", commands });
 	await openWorkbenchView(page, "skills");
 	await search.waitFor();
 	const popover = await picker.boundingBox();
