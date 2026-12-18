@@ -1,4 +1,4 @@
-// Four independent OMP processes, one local provider. Explicit thinking
+// Four independent Pi workers, one local provider. Explicit thinking
 // settings belong to each native conversation and survive concurrent sends.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -6,13 +6,14 @@ import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { localModel } from "./lib/omp-model-fixture.mjs";
-import { writeProfile } from "./lib/omp-profile.mjs";
-import { connectWorkbench, textOf, toolName } from "./lib/omp-workbench.mjs";
-import { connectMockAgent } from "./lib/omp-restricted-cases.mjs";
+import { localModel } from "./lib/pi-model-fixture.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { connectWorkbench, textOf, toolName } from "./lib/pi-workbench.mjs";
 import { startMockSsh } from "./lib/mock-ssh.mjs";
 
-const root = await realpath(await mkdtemp(join(tmpdir(), "omp-thinking-")));
+import { connectMockAgent } from "./lib/pi-ssh.mjs";
+
+const root = await realpath(await mkdtemp(join(tmpdir(), "pi-thinking-")));
 const cwd = join(root, "project"), home = join(root, "home"), data = join(root, "data");
 const names = ["chat", "wiki", "ssh", "playground"];
 const keys = Object.fromEntries(names.map(name => [name, randomUUID()]));
@@ -34,24 +35,31 @@ try {
 	await mkdir(cwd);
 	provider = await localModel(() => context);
 	mock = await startMockSsh(process.cwd());
+	const providers = {};
 	for (const name of names) {
 		const model = { id: provider.model, name: "Local " + name, input: ["text"], reasoning: true, contextWindow: 65536, maxTokens: 16384,
-			thinking: { mode: "anthropic-adaptive", minLevel: "low", maxLevel: "high" } };
-		writeProfile(name === "chat" ? home : join(data, "omp", "profiles", name), {
-			providers: { fixture: { api: "anthropic-messages", baseUrl: provider.baseUrl, apiKey: keys[name], models: [model] } },
-		});
+			compat: { forceAdaptiveThinking: true } };
+		providers[name] = { api: "anthropic-messages", baseUrl: provider.baseUrl, apiKey: keys[name], models: [model] };
 	}
-	harness = await startIsolatedHarness({ env: { PI_WEB_DATA_DIR: data, PI_WEB_CWD: cwd, PI_WEB_OMP_HOME: home } });
+	const env = profileEnv(data, { home, models: { providers }, settings: { defaultThinkingLevel: "medium" } });
+	harness = await startIsolatedHarness({ env: { ...env, PI_WEB_CWD: cwd } });
 	const check = () => { if (context.failure) throw context.failure; };
 	main = await connectWorkbench(harness.port, { check });
 	wiki = await connectWorkbench(harness.port, { wikiCwd: cwd, check });
-	await Promise.all([main.ready(provider.model), wiki.ready(provider.model)]);
+	await Promise.all([main.ready(), wiki.ready()]);
+	assert.equal(main.state.model?.id, provider.model);
+	assert.equal(wiki.state.model?.id, provider.model);
 	assert(wiki.state.wiki && !main.state.wiki);
 	const { agent, node } = await connectMockAgent(main, mock, provider.model);
 	const pg = () => main.events.findLast(m => m.type === "playground_chat_state")?.state;
 	const send = (action, extra) => main.send({ type: "playground_chat", requestId: randomUUID(), conversationId: pg()?.id, action, ...extra });
 	send("open", { model: { provider: "fixture", id: provider.model } });
 	await main.wait(() => pg()?.model?.id === provider.model, "Playground binding");
+	wiki.send({ type: "set_model", conversationId: wiki.id, modelId: "wiki/" + provider.model });
+	await node("agent_model", { provider: "ssh", modelId: provider.model }, agent().id);
+	send("model", { model: { provider: "playground", id: provider.model } });
+	await main.wait(() => pg().model?.provider === "playground" && agent().model?.provider === "ssh" &&
+		wiki.state.model?.provider === "wiki" && main.state.model?.provider === "chat", "four model bindings");
 	const sshLevel = agent().thinkingLevel;
 	async function configure(chatLevel, wikiLevel, playgroundLevel) {
 		main.send({ type: "set_thinking", level: chatLevel });
@@ -98,6 +106,7 @@ try {
 	await node("disconnect");
 	console.log("PASS concurrent native thinking levels, profile keys, assistant responses and exact restricted tool lists");
 } catch (error) {
+	console.error("Binding", main?.state?.model?.provider, wiki?.state?.model?.provider);
 	console.error("Request modes", context.requests.map(({ body }) => [body.thinking, body.output_config]),
 		"chat", main?.state?.thinkingStatus, "wiki", wiki?.state?.thinkingStatus);
 	throw error;

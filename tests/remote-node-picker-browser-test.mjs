@@ -1,22 +1,19 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 /** Local UI fixture: no SSH connections or model requests. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { startIsolatedHarness } from './lib/isolated-server.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
 import { testEnv } from './lib/test-env.mjs';
-const port = 9298, root = mkdtempSync(join(tmpdir(), 'pi-remote-picker-'));
+const root = mkdtempSync(join(tmpdir(), 'pi-remote-picker-'));
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: testEnv({ PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: root, ...profileEnv(join(root, 'data')) }), stdio: 'ignore' });
-	for (let i = 0; i < 150 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	assert(await portUp(port));
+	server = await startIsolatedHarness({ env: testEnv({ PI_WEB_TOKEN: "", PI_WEB_CWD: root, ...profileEnv(join(root, "data")) }) });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } }); page.setDefaultTimeout(12000);
 	const errors = []; page.on('pageerror', e => errors.push(e.message));
@@ -25,10 +22,11 @@ try {
 	let bound = false;
 	page.on('websocket', socket => socket.on('framereceived', ({ payload }) => {
 		const msg = JSON.parse(String(payload));
-		if (msg.type === 'snapshot' || msg.type === 'snapshot_delta') bound = !!msg.state.omp?.ready && !msg.state.omp.tui;
+		if (msg.type === 'snapshot' || msg.type === 'snapshot_delta') bound = !!msg.state.runtime?.ready && !msg.state.runtime.tui;
 	}));
 	await page.route('**/api/remote-node', async route => {
 		const body = route.request().postDataJSON();
+		assert(body.hostId);
 		if (body.action === 'state') queries.push({ bound, conversationId: body.conversationId, sessionId: body.sessionId });
 		if (body.action === 'associate') {
 			mutations.push(body);
@@ -41,7 +39,7 @@ try {
 	await page.locator('.inputbar').waitFor();
 	for (let i = 0; !queries.length && i < 500; i++) await sleep(50);
 	assert.equal(queries.length, 1);
-	assert(queries[0].bound, 'SSH state requested before the OMP session was bound');
+	assert(queries[0].bound, 'SSH state requested before the Pi session was bound');
 	assert.equal(queries[0].sessionId, queries[0].conversationId);
 	await page.locator('.composer-tools-trigger').waitFor();
 	const chooserPromise = page.waitForEvent('filechooser');
@@ -71,7 +69,7 @@ try {
 	assert(await page.getByRole('radio', { name: 'staging-with-a-very-long-name 10.0.0.13', exact: true }).isChecked());
 	fail = false; await page.getByRole('button', { name: '关联 SSH 节点', exact: true }).click();
 	await page.locator('.composer-node-chip').filter({ hasText: 'staging' }).waitFor();
-	await page.screenshot({ path: '/tmp/pi-remote-picker-desktop.png' });
+	await page.screenshot({ path: join(process.env.PI_UI_EVIDENCE_DIR ?? root, "remote-picker-desktop.png") });
 	await page.setViewportSize({ width: 375, height: 812 });
 	await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'dark' });
 	await page.evaluate(() => document.documentElement.dataset.appearance = 'dark');
@@ -81,7 +79,7 @@ try {
 	await page.locator('.composer-node-chip').click(); await page.getByRole('button', { name: '切换节点…', exact: true }).click();
 	await page.locator('.remote-node-modal input[type="search"]:enabled').waitFor();
 	const bounds = await page.locator('.remote-node-modal').boundingBox(); assert(bounds.x >= 0 && bounds.x + bounds.width <= 375);
-	await page.screenshot({ path: '/tmp/pi-remote-picker-mobile.png' });
+	await page.screenshot({ path: join(process.env.PI_UI_EVIDENCE_DIR ?? root, "remote-picker-mobile.png") });
 	await page.keyboard.press('Escape');
 	await page.locator('.composer-node-chip').click(); await page.getByRole('button', { name: '解除关联', exact: true }).click();
 	await page.locator('.composer-node-chip').waitFor({ state: 'detached' });
@@ -95,10 +93,10 @@ try {
 	assert.deepEqual(errors, []);
 	console.log('PASS SSH composer: hidden default, focus restoration, associate, switch, error retention, unlink, empty state, workbench and narrow dialog');
 } catch (error) {
-	await browser?.contexts()[0]?.pages()[0]?.screenshot({ path: '/tmp/pi-remote-picker-failure.png' });
+	await browser?.contexts()[0]?.pages()[0]?.screenshot({ path: join(process.env.PI_UI_EVIDENCE_DIR ?? root, "pi-remote-picker-failure.png") });
 	throw error;
 } finally {
 	await browser?.close();
-	if (server && server.exitCode === null) { server.kill('SIGTERM'); await new Promise(resolve => server.once('exit', resolve)); }
+	await server?.stop();
 	rmSync(root, { recursive: true, force: true });
 }

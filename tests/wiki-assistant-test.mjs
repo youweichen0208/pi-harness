@@ -1,18 +1,16 @@
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
-// Pinned OMP + local fake model; no external credentials or model calls.
+// Pinned Pi SDK + local fake model; no external credentials or model calls.
 import assert from 'node:assert/strict';
 import WebSocket from 'ws';
 import { createServer } from 'node:http';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
+import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
-const port=9330;
-assert(!await portUp(port)); assert(!await portUp(port+1));
 const base=mkdtempSync(join(tmpdir(),'wiki-assistant-')), cwd=join(base,'workspace'), home=join(base,'home'), data=join(base,'data');
 mkdirSync(cwd);
 const knowledge=join(base,'knowledge');mkdirSync(knowledge);writeFileSync(join(knowledge,'source.md'),'# Reference evidence');
@@ -32,12 +30,16 @@ const mock=createServer(async(req,res)=>{
 	for(const [delta,finish_reason]of [[{role:'assistant',content:`Local answer with evidence. [request ${requests.length}]`},null],[{},'stop']])res.write(`data: ${JSON.stringify({id:'fixture',object:'chat.completion.chunk',choices:[{index:0,delta,finish_reason}]})}\n\n`);
 	res.end('data: [DONE]\n\n');
 });
-await new Promise(resolve=>mock.listen(port+1,'127.0.0.1',resolve));
-const modelsYml=JSON.stringify({providers:{fixture:{api:'openai-completions',baseUrl:`http://127.0.0.1:${port+1}`,apiKey:'unused',models:[{id:'fixture',name:'Local model',input:['text'],contextWindow:32000,maxTokens:4096}]}}});
-for(const dir of [join(home,'.omp','agent'),join(data,'omp','profiles','wiki','.omp','agent')]){mkdirSync(dir,{recursive:true});writeFileSync(join(dir,'models.yml'),modelsYml);}
-let server,browser,page,otherSocket,log='';
-const start=async()=>{server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:'',PI_WEB_HOST:'127.0.0.1',PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:data,PI_WEB_OMP_HOME:home},stdio:['ignore','pipe','pipe']});server.stdout.on('data',b=>log+=b);server.stderr.on('data',b=>log+=b);for(let i=0;i<150&&!await portUp(port);i++){assert.equal(server.exitCode,null,log);await new Promise(r=>setTimeout(r,100));}};
-const stop=async()=>{if(server?.exitCode===null){server.kill('SIGTERM');await new Promise(r=>server.once('exit',r));}};
+const endpoint = await listenIsolated(mock);
+const models = { providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${endpoint}/v1`, apiKey: "unused",
+	models: [{ id: "fixture", name: "Local model", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } };
+let server, browser, page, otherSocket, port, log = "";
+const env = testEnv({ ...profileEnv(data, { home, models }), PI_WEB_TOKEN: "", PI_WEB_CWD: cwd });
+const start = async () => {
+	server = await startIsolatedHarness({ env, ...(port && { nextPort: () => port }), onOutput: part => { log += part; } });
+	port = server.port;
+};
+const stop = async () => server?.stop();
 try{
  await start();browser=await chromium.launch({executablePath:CHROME_PATH});page=await browser.newPage({viewport:{width:1440,height:1000}});page.setDefaultTimeout(12000);
  const errors=[];page.on('pageerror',e=>errors.push(e.message));
@@ -74,7 +76,7 @@ try{
  await choose();await page.locator('.wiki-reference-chips').filter({hasText:'knowledge'}).waitFor();
 	assert.equal(requests.length, 0, "selecting the first project does not send the draft");
  assert.equal((await api('chat-validate-project',{workspaceId:'research',path:cwd})).status,400);
- await page.screenshot({path:'/tmp/pi-wiki-document-analysis.png'});
+ await page.screenshot({path:join(process.env.PI_UI_EVIDENCE_DIR || base, "pi-wiki-document-analysis.png")});
  await page.locator('.wiki-tree-row[title="other.md"]').click();
  await page.waitForFunction(()=>JSON.parse(sessionStorage.getItem('pi-wiki-view'))?.path==='other.md');
  await page.waitForFunction(()=>document.querySelector('.wiki-assistant textarea')?.value==='');
@@ -173,7 +175,7 @@ try{
  await page.setViewportSize({width:390,height:844});await page.waitForTimeout(250);
  let box=await page.locator('.wiki-assistant').boundingBox();assert(box.x>=0&&box.x+box.width<=391);
  await page.locator('.wiki-assistant-context').click();await sheet.waitFor();box=await sheet.boundingBox();assert(box.x>=0&&box.x+box.width<=391);await page.keyboard.press('Escape');
- await page.setViewportSize({width:1440,height:1000});await page.evaluate(()=>document.documentElement.dataset.appearance='dark');await page.screenshot({path:'/tmp/pi-wiki-document-analysis-dark.png'});
+ await page.setViewportSize({width:1440,height:1000});await page.evaluate(()=>document.documentElement.dataset.appearance='dark');await page.screenshot({path:join(process.env.PI_UI_EVIDENCE_DIR || base, "pi-wiki-document-analysis-dark.png")});
  // Real runtime adapter: a second connected window cannot claim this history.
  otherSocket=new WebSocket(`ws://127.0.0.1:${port}/ws`);
  const otherState=await new Promise((resolve,reject)=>{
@@ -183,7 +185,7 @@ try{
   otherSocket.on('error',reject);
  });
  const occupied=await api('chat-open',{clientId:'lifecycle-other',conversationId:otherState.conversationId,id:original});
- assert.equal(occupied.status,400);assert.match(occupied.body.error,/another window|exclusive OMP session ownership/);
+ assert.equal(occupied.status,400);assert.match(occupied.body.error,/another window|exclusive Pi session ownership/);
  otherSocket.terminate();
  assert.equal((await api('chat-rename',{id:original,title:'Lifecycle regression'})).status,200);
  assert.equal((await api('chat-list',{path:'note.md'})).body[0].title,'Lifecycle regression');
@@ -199,4 +201,4 @@ try{
  assert(existsSync(join(cwd,'note.md')),'deleting a Wiki conversation preserves its document');
  assert.deepEqual(errors,[]);
  console.log('PASS Wiki per-document chats, cleared project scope, native prompt scope, history isolation, drafts, restart, mobile, cross-window ownership and active history deletion');
-}catch(error){await page?.screenshot({path:'/tmp/pi-wiki-assistant-failure.png'}).catch(()=>{});console.error(log.slice(-7000));console.error(await page.locator('body').innerText());throw error;}finally{otherSocket?.terminate();await browser?.close();await stop();await new Promise(r=>mock.close(r));rmSync(base, { recursive: true, force: true, maxRetries: 10 });}
+}catch(error){await page?.screenshot({path:join(process.env.PI_UI_EVIDENCE_DIR || base, "pi-wiki-assistant-failure.png")}).catch(()=>{});console.error(log.slice(-7000));console.error(await page.locator('body').innerText());throw error;}finally{otherSocket?.terminate();await browser?.close();await stop();await new Promise(r=>mock.close(r));rmSync(base, { recursive: true, force: true, maxRetries: 10 });}

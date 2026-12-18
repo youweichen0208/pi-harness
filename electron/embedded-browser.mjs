@@ -184,13 +184,14 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 	const tabs = new Map();
 	const navigation = new WeakMap();
 	const icons = new WeakMap();
-	let active, shown, bounds, owner, snapshot, attached, visual, confirmation;
+	let active, shown, bounds, owner, snapshot, snapshotOwner, attached, visual, confirmation;
 	let frameRevision = 0;
 	const requests = new Map();
 	const current = () => tabs.get(active)?.webContents;
 	const invalidate = () => {
 		frameRevision++;
 		snapshot = undefined;
+		snapshotOwner = undefined;
 		visual = undefined;
 		confirmation?.finish(false);
 	};
@@ -461,7 +462,9 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 	async function freshObservation(msg) {
 		const wc = current();
 		if (msg.client !== getClient() || !msg.owner || !wc) return undefined;
-		if (!(msg.global === true || (owner === msg.owner && shown && bounds && getWindow()?.isVisible()))) return undefined;
+		const permitted = () => owner === msg.owner && shown && bounds && getWindow()?.isVisible() &&
+			msg.client === getClient() && !requests.get(msg.id)?.signal.aborted && current() === wc;
+		if (!permitted()) return undefined;
 		if (wc.isLoadingMainFrame()) return undefined;
 		const page = wc.getURL();
 		if (!page || page === "about:blank") return undefined;
@@ -472,9 +475,10 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			code: `(() => { try { return { value: (${pageAction.toString()})(${args},${staleSnapshot.toString()}) }; }
 				catch (error) { return { error: String(error.message || error), stale: error.name === "StaleBrowserSnapshot" }; } })()`,
 		}]);
-		if (response.error) return undefined;
+		if (response.error || !permitted()) return undefined;
 		invalidate();
 		snapshot = token;
+		snapshotOwner = msg.owner;
 		const { text, ...observation } = response.value;
 		return { snapshot: token, ...observation, hint: [observation.hint, "Fresh snapshot attached; retry with it. Screenshot input (clickAt, scrollAt, type, key) still needs view."].filter(Boolean).join(" ") };
 	}
@@ -483,12 +487,15 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		const a = msg.args.action === "find" ? { ...msg.args, query: (msg.args.query ?? msg.args.text)?.trim() } : msg.args;
 		const global = msg.global === true;
 		const background = global && ["read", "find", "tabs", "navigate", "openTab", "selectTab"].includes(a.action);
+		if (msg.client !== getClient() || !msg.owner) throw Error("Browser control is inactive.");
 		if (background && !wc) {
 			add();
 			wc = current();
 		}
-		const visible = () => !!(shown && bounds && getWindow()?.isVisible() && wc);
-		if (msg.client !== getClient() || !msg.owner || !wc || (!global && (!visible() || !owner || owner !== msg.owner)))
+		// Global text and navigation access never grants input or screenshots
+		// in another conversation's visible panel, even during a handoff.
+		const visible = () => !!(owner === msg.owner && shown && bounds && getWindow()?.isVisible() && wc);
+		if (!wc || (!global && !visible()))
 			throw Error("Browser control is inactive. Ask the user to open the Web panel in this conversation, then retry.");
 		if (global && !background && !visible()) throw Error("The Web panel must be visible for screenshots, element input and confirmed actions. Ask the user to open the Web panel in this conversation, then retry.");
 		if (a.action === "find" && !a.query) throw Error("Provide text to find using query (or text).");
@@ -504,15 +511,16 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		const urlOnly = ["openTab", "navigate", "selectTab"].includes(a.action);
 		const rotate = a.action === "read" || a.action === "view";
 		if (!observe && !urlOnly && !a.snapshot?.trim()) throw Error("Missing snapshot. Pass the exact snapshot returned by the latest read or view.");
-		if (!observe && !urlOnly && a.snapshot !== snapshot) throw staleSnapshot("Page changed. Read the active tab again. For screenshot input, use view again and pass its snapshot.");
+		if (!observe && !urlOnly && (a.snapshot !== snapshot || snapshotOwner !== msg.owner)) throw staleSnapshot("Page changed. Read the active tab again. For screenshot input, use view again and pass its snapshot.");
 		const token = rotate ? randomUUID() : snapshot;
 		if (rotate) {
 			invalidate();
 			snapshot = token;
+			snapshotOwner = msg.owner;
 		}
 		const check = () => {
 			if (signal.aborted || msg.client !== getClient()) throw Error("Browser control cancelled or inactive.");
-			if (global ? !background && !visible() : owner !== msg.owner || !visible()) throw Error("Browser control cancelled or inactive.");
+			if (!background && !visible()) throw Error("Browser control cancelled or inactive.");
 			if (snapshot !== token || current() !== wc) throw staleSnapshot("Page changed. Read or view the active tab again.");
 		};
 		async function run(action, data = a) {
@@ -549,7 +557,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 			}
 			check();
 		}
-		if (a.action === "tabs") return { snapshot: token, active, tabs: state().tabs.map(({ id, title }) => ({ id, title })) };
+		if (a.action === "tabs") return { snapshot: snapshotOwner === msg.owner ? token : undefined, active, tabs: state().tabs.map(({ id, title }) => ({ id, title })) };
 		if (a.action === "selectTab") {
 			select(a.tab);
 			return "Tab selected";
@@ -627,7 +635,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		const result = await run(a.action, data);
 		if (observe) {
 			check();
-			return { snapshot: token, ...result };
+			return { snapshot: snapshotOwner === msg.owner ? token : undefined, ...result };
 		}
 		invalidate();
 		return "Done";

@@ -1,5 +1,6 @@
-import { writeProfile } from "./lib/omp-profile.mjs";
-// Pinned local OMP + real SSH transport; the SSH fixture has no Pi or model credentials.
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
+// Pinned Pi SDK + real SSH transport; the SSH fixture has no Pi or model credentials.
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "node:http";
@@ -10,31 +11,11 @@ import { join, resolve } from "node:path";
 import ssh2 from "ssh2";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
 import { testEnv, scrubHostEnv } from "./lib/test-env.mjs";
 
-const cache = process.env.PI_WEB_OMP_CACHE_DIR ?? join(tmpdir(), "pi-harness-test-omp");
 scrubHostEnv();
-process.env.PI_WEB_OMP_CACHE_DIR = cache;
-const { ensureOmp } = await import("#omp-runtime");
-await ensureOmp(cache);
-const port = 9232, modelPort = 9233;
-for (const portNumber of [port, modelPort]) assert.equal(await portUp(portNumber), false);
 const root = mkdtempSync(join(tmpdir(), "pi-node-agent-")), ordinaryHome = join(root, "local-home"), remoteDir = join(root, "ssh-node");
 mkdirSync(remoteDir);
-process.env.PI_WEB_OMP_HOME = ordinaryHome;
-const { NodeWorkbench } = await import("../dist/server/node-workbench.js");
-const { nodeCommand, runNodeCommand } = await import("../dist/server/node-command.js");
-const { NodeAgent } = await import("../dist/server/node-agent.js");
-const models = { providers: { local: { api: "openai-completions", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "local-only-secret", models: [{ id: "test", name: "Local fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }, { id: "other", name: "Other fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } };
-const agentDir = writeProfile(ordinaryHome, models);
-const sshHome = join(root, "data", "omp", "profiles", "ssh");
-writeProfile(sshHome, models, { modelRoles: { default: "local/test" },
-	model: { toolCallLoopGuard: { enabled: false } }, retry: { enabled: true, modelFallback: false, baseDelayMs: 200 } });
-mkdirSync(join(agentDir, "extensions"));
-writeFileSync(join(agentDir, "extensions", "must-not-load.ts"), 'throw new Error("local extensions must not load in node sessions");');
-writeFileSync(join(agentDir, "AGENTS.md"), "LOCAL_CONTEXT_MUST_NOT_LEAK");
-writeFileSync(join(agentDir, "APPEND_SYSTEM.md"), "LOCAL_APPEND_MUST_NOT_LEAK");
 let requests = 0, blockedStat = false, retryFailures = 1;
 const model = createServer(async (req, res) => {
 	if (req.method === "GET") { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify({ data: ["test", "other"].map(id => ({ id, object: "model" })) })); return; }
@@ -84,7 +65,19 @@ const model = createServer(async (req, res) => {
 	await new Promise(resolve => setTimeout(resolve, text.includes("slow request") ? 1500 : 100));
 	send({ content: "agent reply" }); send({}, "stop"); res.end("data: [DONE]\n\n");
 });
-await new Promise(resolve => model.listen(modelPort, "127.0.0.1", resolve));
+const modelPort = await listenIsolated(model);
+const models = { providers: { local: { api: "openai-completions", baseUrl: `http://127.0.0.1:${modelPort}/v1`, apiKey: "local-only-secret", models: [{ id: "test", name: "Local fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }, { id: "other", name: "Other fixture", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } };
+const env = testEnv({ ...profileEnv(join(root, "data"), { home: ordinaryHome, models }), PI_WEB_CWD: root, PI_WEB_TOKEN: "" });
+Object.assign(process.env, env);
+const agentDir = env.PI_CODING_AGENT_DIR;
+mkdirSync(join(agentDir, "extensions"));
+writeFileSync(join(agentDir, "extensions", "must-not-load.ts"), 'throw new Error("local extensions must not load in node sessions");');
+writeFileSync(join(agentDir, "AGENTS.md"), "LOCAL_CONTEXT_MUST_NOT_LEAK");
+writeFileSync(join(agentDir, "APPEND_SYSTEM.md"), "LOCAL_APPEND_MUST_NOT_LEAK");
+const { NodeWorkbench } = await import("../dist/server/node-workbench.js");
+const { nodeCommand, runNodeCommand } = await import("../dist/server/node-command.js");
+const { NodeAgent } = await import("../dist/server/node-agent.js");
+
 const key = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
 const clients = new Set(), commands = [], stopped = [], children = new Set(), focusReports = [];
 const remoteFiles = new Map();
@@ -146,7 +139,7 @@ const ssh = new ssh2.Server({ hostKeys: [key] }, client => {
 		});
 	}));
 });
-await new Promise(resolve => ssh.listen(port, "127.0.0.1", resolve));
+const port = await listenIsolated(ssh);
 let web, browser;
 const service = new NodeWorkbench(join(root, "data")), wire = [];
 service.attach("a", message => wire.push(message));
@@ -166,8 +159,8 @@ try {
 	assert.equal(agent?.snapshot().phase, "ready", "SSH connection must make local Agent Chat ready without agent_start or remote Pi");
 	assert.equal(agent.snapshot().model.provider, "local");
 	assert.equal(requests, 0); assert.equal(commands.length, 0);
-	const native = (await agent.session.transport.request("get_state")).data;
-	assert.deepEqual(native.dumpTools.map(t => t.name).sort(), ["remote_command", "remote_read", "remote_write"]);
+	const native = await agent.session.request({ kind: "state" });
+	assert.deepEqual(native.tools.sort(), ["remote_command", "remote_read", "remote_write"]);
 	assert.equal(native.sessionId, agent.snapshot().sessionId);
 	const agentId = agent.id;
 	assert.equal((await call("agent_start", nodeId, {}, "stale")).event, "failure");
@@ -223,7 +216,7 @@ try {
 	assert.equal((await call("agent_start", nodeId, {}, agentId)).event, "result");
 	assert.equal(agent.session, session, "checking a configured SSH agent must not restart it");
 	assert.equal(agent.snapshot().model.id, "other");
-	assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "models.yml"))), models, "SSH switching preserves the ordinary model profile");
+	assert.deepEqual(JSON.parse(readFileSync(join(agentDir, "models.json"))), models, "SSH switching preserves the ordinary model profile");
 	const second = await call("save", undefined, { name: "Second", host: "127.0.0.1", port, username: "tester", auth: "password", secret: "ssh-only-secret", defaultDir: "/srv/ops" });
 	const secondId = second.data.id;
 	assert.equal((await call("trust", secondId, { fingerprint })).event, "result");
@@ -233,16 +226,14 @@ try {
 	await call("disconnect", secondId);
 	const restored = []; const detach = service.attach("a", m => restored.push(m));
 	assert.equal(restored[0].data.connections[0].agent.id, agentId); detach();
-	// Make the restricted OMP profile authoritative for a new session.
-	writeProfile(sshHome, models, { modelRoles: { default: "local/test" } });
 	assert.equal((await call("agent_new", nodeId, {}, agentId)).event, "result");
 	assert.equal(agent.snapshot().messages.length, 0);
 	// #74: a reopened agent must stay in the new conversation until its first reply is written.
-	const reopened = new NodeAgent(agent.sessionDir, "/srv/ops", { command: async () => { throw new Error("unused"); }, read: async () => "", write: async () => {} }, () => {}, join(root, "data"));
-	await assert.rejects(reopened.start(), /exclusive OMP session ownership/);
+	const reopened = new NodeAgent(agent.sessionDir, "/srv/ops", { command: async () => { throw new Error("unused"); }, read: async () => "", write: async () => {} }, () => {}, join(root, "data"), "a");
+	await assert.rejects(reopened.start(), /exclusive Pi session ownership/);
 	assert.equal(reopened.snapshot().messages.length, 0);
 	await reopened.close();
-	assert.equal(agent.snapshot().model.id, "test", "new sessions must use the SSH OMP profile");
+	assert.equal(agent.snapshot().model.id, "test", "new sessions must use the configured Pi default");
 	assert.equal((await call("agent_prompt", nodeId, { text: "slow request" }, agentId)).event, "result");
 	await waitFor(() => agent.snapshot().running);
 	assert.equal(service.activeAgents(), 1);
@@ -278,13 +269,11 @@ try {
 	assert.throws(() => nodeCommand("/safe\nwhoami", "pwd"));
 	console.log("PASS local node agent: automatic readiness, model/tool isolation, SSH commands/SFTP, streaming, queue, abort, timeout, reconnect/history");
 	if (process.argv.includes("--browser")) {
-		assert.equal(await portUp(9234), false);
-		web = spawn(process.execPath, [resolve("dist/server/index.js")], { env: { ...testEnv(), PI_WEB_OMP_CACHE_DIR: cache, PI_WEB_OMP_HOME: ordinaryHome, PORT: "9234", PI_WEB_TOKEN: "", PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data") }, stdio: "ignore" });
-		for (let i = 0; i < 100 && !await portUp(9234); i++) await new Promise(resolve => setTimeout(resolve, 100));
+		web = await startIsolatedHarness({ env });
 		browser = await chromium.launch({ executablePath: CHROME_PATH });
 		const page = await browser.newPage({ viewport: { width: 1400, height: 950 } });
 		const errors = []; page.on("pageerror", error => errors.push(error.message)); page.on("dialog", dialog => dialog.accept());
-		await page.goto("http://127.0.0.1:9234");
+		await page.goto("http://127.0.0.1:" + web.port);
 		const closeSetup = page.locator(".setup-modal .modal-head > button");
 		await page.addLocatorHandler(closeSetup, () => closeSetup.click());
 		await page.locator('[data-nav-id="nodes"]').click();
@@ -327,15 +316,16 @@ try {
 		await page.locator(".node-xterm:visible").waitFor();
 		const terminalBox = await page.locator(".node-manual-workbench").boundingBox(), agentBox = await page.locator(".node-agent-container").boundingBox();
 		assert(terminalBox.x + terminalBox.width <= agentBox.x + 1);
-		mkdirSync("tests/scratch", { recursive: true });
-		await page.locator(".node-connected").screenshot({ path: "tests/scratch/node-agent-workbench.png" });
+		const screenshots = process.env.PI_UI_EVIDENCE_DIR ?? join(root, "screenshots");
+		mkdirSync(screenshots, { recursive: true });
+		await page.locator(".node-connected").screenshot({ path: join(screenshots, "node-agent-workbench.png") });
 		await page.setViewportSize({ width: 390, height: 844 });
-		await page.locator(".node-connected").screenshot({ path: "tests/scratch/node-agent-mobile.png" });
+		await page.locator(".node-connected").screenshot({ path: join(screenshots, "node-agent-mobile.png") });
 		assert(await input.isVisible()); assert.equal(await input.inputValue(), "draft for this node"); assert.deepEqual(errors, []);
 		console.log("PASS node browser: connect-to-chat without remote install/start, model/send, simultaneous panes, narrow layout");
 	}
 } finally {
-	await browser?.close(); if (web) { web.kill("SIGTERM"); if (web.exitCode === null) await new Promise(resolve => web.once("exit", resolve)); }
+	await browser?.close(); await web?.stop();
 	await service.dispose(); for (const child of children) child.kill(); for (const client of clients) client.end();
 	await new Promise(resolve => ssh.close(resolve)); model.closeAllConnections(); await new Promise(resolve => model.close(resolve));
 	rmSync(root, { recursive: true, force: true, maxRetries: 5 });

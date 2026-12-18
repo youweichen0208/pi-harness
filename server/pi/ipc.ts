@@ -5,6 +5,8 @@ import type { FileFingerprint } from "./session-file.js";
 
 export interface Selection { provider: string; modelId: string; thinkingLevel?: string }
 export interface WorkerBoot {
+	assistant?: import("./assistant.js").AssistantBoot;
+	hostTools?: import("./host-tools.js").HostTool[];
 	id: string;
 	runtimeId: string;
 	entry: EntryType;
@@ -34,7 +36,7 @@ export interface WorkerState extends Pick<UiState, "plan" | "isStreaming" | "sta
 }
 export type WorkerAction =
 	| { kind: "start"; boot: WorkerBoot }
-	| { kind: "state" | "systemPrompt" | "cycleModel" | "cycleThinking" | "close" | "abort" | "clearQueue" | "reload" | "checkFile" }
+	| { kind: "state" | "prepareTui" | "systemPrompt" | "cycleModel" | "cycleThinking" | "close" | "abort" | "clearQueue" | "reload" | "checkFile" }
 	| { kind: "prompt"; text: string; images?: ImageContent[]; mode?: "steer" | "followUp" }
 	| { kind: "todos"; phases: unknown }
 	| { kind: "job_cancel"; id: string }

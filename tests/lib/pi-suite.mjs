@@ -10,7 +10,7 @@ import { profileEnv } from "./pi-profile.mjs";
 import { testEnv } from "./test-env.mjs";
 
 /** Only provider replies are scripted. Run the production server and SDK. */
-export async function offlineCase(name, run, { browser = false, noRequests = false, maxRequests = 16 } = {}) {
+export async function offlineCase(name, run, { browser = false, noRequests = false, maxRequests = 16, model = "fixture", desktop = false } = {}) {
 	const root = await realpath(await mkdtemp(join(tmpdir(), "pi-case-")));
 	const data = join(root, "data"), cwd = join(root, "project"), home = join(root, "home");
 	const profile = join(home, ".pi", "agent"), clientId = randomUUID();
@@ -24,7 +24,7 @@ export async function offlineCase(name, run, { browser = false, noRequests = fal
 		},
 		check() { if (c.failure) throw c.failure; },
 	};
-	const local = await localModel(() => c);
+	const local = await localModel(() => c, model);
 	c.model = local.model;
 	const target = { id: c.model, name: "Fixture", reasoning: true, input: ["text", "image"], contextWindow: 131072, maxTokens: 16384 };
 	const models = { providers: { fixture: { api: "anthropic-messages", baseUrl: local.baseUrl, apiKey: local.apiKey, models: [target] } } };
@@ -50,7 +50,7 @@ export async function offlineCase(name, run, { browser = false, noRequests = fal
 			if (cycleModels) models.providers.fixture.models.push({ ...target, id: c.model + "-second", name: "Alternate fixture" });
 			env = testEnv({ ...profileEnv(data, { models, home, settings }), PI_WEB_CWD: cwd, ...overrides });
 		}
-		server ??= await startIsolatedHarness({ env, ...(port && { nextPort: () => port }) });
+		server ??= await startIsolatedHarness({ env, ...(desktop && { desktopClientId: clientId, embeddedBrowser: true }), ...(port && { nextPort: () => port }) });
 		c.url = "http://127.0.0.1:" + server.port;
 		if (browser) {
 			const { openBrowser } = await import("./pi-browser.mjs");
@@ -61,15 +61,16 @@ export async function offlineCase(name, run, { browser = false, noRequests = fal
 		return c.wire;
 	}
 	Object.assign(c, { start, connect,
+		desktopIpc() { assert(desktop); return server.child; },
 		crashHost() {
 			assert(server?.child?.pid && server.child.exitCode === null && server.child.signalCode === null);
 			assert(server.child.kill("SIGKILL"));
 		},
-		async restart(whileOffline) {
+		async restart(whileOffline, options) {
 		const port = server.port;
 		await stop();
 		if (whileOffline) await whileOffline();
-		return start({ port: whileOffline ? port : undefined });
+		return start({ ...options, port: whileOffline ? port : undefined });
 	} });
 	try {
 		await Promise.all([cwd, profile].map(dir => mkdir(dir, { recursive: true, mode: 0o700 })));

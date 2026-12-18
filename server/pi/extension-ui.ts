@@ -9,6 +9,7 @@ type Dialog = Extract<UiFrame, { type: "dialog" }>;
 /** Owned by one bound SDK session. No terminal factories, callbacks or
  * AbortSignals cross the worker channel. */
 export class ExtensionUI {
+	get waiting() { return this.pending.size > 0; }
 	private pending = new Map<string, (answer: unknown) => void>();
 	private widgets = new Map<string, string[]>();
 	private statuses = new Map<string, string>();

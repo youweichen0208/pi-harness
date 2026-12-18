@@ -131,6 +131,14 @@ export function guardedSession(source: SessionManager, conflict: () => void) {
 		if (leaf) current.branch(leaf); else current.resetLeaf();
 		conflict();
 	};
+	const persist = () => {
+		if (changed()) throw Error("Pi session changed before save");
+		if (stamp) return;
+		const rows = [source.getHeader(), ...source.getEntries()];
+		writeFileSync(file, rows.map(row => JSON.stringify(row) + "\n").join(""), { flag: "wx", mode: 0o600 });
+		source.setSessionFile(file);
+		stamp = fingerprint(file);
+	};
 	const manager = new Proxy(source, {
 		get(target, name) {
 			if (typeof name !== "string") return Reflect.get(current, name);
@@ -146,16 +154,14 @@ export function guardedSession(source: SessionManager, conflict: () => void) {
 				// those entries without inventing a message or sending a request.
 				if (current === source && name === "appendCustomEntry" && !stamp &&
 					(args[0] === "harness:todos" || args[0] === "harness:plan")) {
-					const rows = [source.getHeader(), ...source.getEntries()];
-					writeFileSync(file, rows.map(row => JSON.stringify(row) + "\n").join(""), { flag: "wx", mode: 0o600 });
-					source.setSessionFile(file);
+					persist();
 				}
 				if (writes && current === source) stamp = fingerprint(file);
 				return result;
 			};
 		},
 	});
-	return { manager, changed, detach, get detached() { return current !== source; }, get stamp() { return stamp; } };
+	return { manager, changed, detach, persist, get detached() { return current !== source; }, get stamp() { return stamp; } };
 }
 
 export function watchSession(file: string, notify: () => void, pollMs = process.platform === "win32" ? 2000 : 0) {

@@ -322,6 +322,7 @@ export interface UiCacheWarming {
 export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" | "conversation" | "trace-chain" | "trace-chain-html" };
 
 export interface RemoteNodeRequest {
+	hostId: string;
 	clientId: string;
 	conversationId: string;
 	sessionId: string;
@@ -446,6 +447,8 @@ export type OmpInteraction =
 	| { kind: "return" };
 
 export interface PiRuntime {
+	hostId?: string;
+	wikiUsesChatModel?: boolean;
 	version: string;
 	profile: string;
 	ready: boolean;
@@ -725,7 +728,7 @@ export type ClientMessage =
 	} & OmpModelEndpoint & ({ modelId: string; modelIds?: never } | { modelIds: string[]; modelId?: never }))
 	| { type: "plan_history"; conversationId: string; requestId: string }
 	| { type: "omp_interaction"; conversationId: string; requestId: string; generation?: string; action: OmpInteraction }
-	| { type: "omp_tui"; conversationId: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
+	| { type: "omp_tui"; conversationId: string; generation?: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
 	| { type: "query_prompt_receipt"; requestId: string }
 	| {
 			type: "prompt";

@@ -48,7 +48,8 @@ export class PlanExtension {
 	private questions?: Questions;
 
 	constructor(private generation: string, private changed: () => void,
-		private nativeQuestions?: (questions: Question[], ctx: ExtensionContext, signal?: AbortSignal) => Promise<string>) {}
+		private nativeQuestions?: (questions: Question[], ctx: ExtensionContext, signal?: AbortSignal) => Promise<string>,
+		private source = "<inline:harness-plan>", private canPlanNow = () => true) {}
 
 	get planning() { return isPlanning(this.state); }
 	get reviewing() { return this.state.mode === "review"; }
@@ -64,7 +65,7 @@ export class PlanExtension {
 		if (!canPlan(name)) return false;
 		if (name === "ask" || name === "submit_plan") {
 			const tool = this.api.getAllTools().find(tool => tool.name === name);
-			return !!this.nativeQuestions || tool?.sourceInfo.path === "<inline:harness-plan>";
+			return tool?.sourceInfo.path === this.source;
 		}
 		// A third party can register a replacement for a built-in tool.
 		return this.api.getAllTools().find(tool => tool.name === name)?.sourceInfo.source === "builtin";
@@ -96,6 +97,7 @@ export class PlanExtension {
 	}
 
 	mode(enter: boolean) {
+		if (!this.canPlanNow()) throw Error("Finish background work before changing plan mode");
 		if (this.asking || this.reviewing) throw Error("Finish the current question or review first");
 		if (enter === this.planning) return;
 		this.persist({ mode: enter ? "planning" : "normal", draft: this.state.mode === "approved" ? undefined : this.state.draft });

@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { assistantModel, isolateAssistant } from "./assistant.js";
+import { bindTools, type HostBridge } from "./host-tools.js";
+import { NativeTui, type TuiOptions } from "./tui.js";
 import { WorkerConnection } from "./connection.js";
 import { RebindHost, type EntryType, type HostIdentity, type HostOperation } from "./identity.js";
 import type { PiEvent, Selection, WorkerAction, WorkerState } from "./ipc.js";
@@ -17,6 +20,7 @@ export interface ManagedOptions {
 	entry: EntryType;
 	model?: Selection;
 	file?: string;
+	bridge?: HostBridge;
 	operations?: ReadonlyMap<string, HostOperation>;
 	onEvent(event: PiEvent): void;
 	onExit(error?: Error): void;
@@ -30,6 +34,8 @@ export class ManagedSession {
 	private lock?: ReturnType<typeof acquireSessionOwnership>;
 	private spent = false;
 	private closing?: Promise<void>;
+	private transition?: Promise<{ state: WorkerState; failure?: Error }>;
+	private terminal?: NativeTui;
 	private calls = 0;
 	private idle = false;
 	private pinned = false;
@@ -51,6 +57,7 @@ export class ManagedSession {
 		this.lock = this.candidate.lock;
 		this.candidate = undefined;
 		this.generation = runtimeId;
+		this.options = { ...this.options, id, model };
 		this.lease?.rebind(id);
 		previous?.release();
 		return new RebindHost(id, runtimeId, model);
@@ -70,26 +77,44 @@ export class ManagedSession {
 	}
 
 	get pid() { return this.child?.pid; }
-	get available() { return !this.closing && !this.lease?.closing && !!this.child?.available; }
+	get available() { return !this.closing && !this.transition && !this.lease?.closing && !!this.child?.available; }
 
 	private async start(pool: WorkerPool) {
 		const { clientId, id, entry, cwd, dataDir, file, model } = this.options;
 		const who = { clientId, sessionId: id, entryType: entry };
-		this.lease = await pool.acquire(who, () => this.close());
+		this.lease ??= await pool.acquire(who, () => this.close());
 		const root = piPath(join(dataDir, "pi"), dataDir);
-		this.lock = acquireSessionOwnership(root, id);
-		const operations = this.options.operations ?? new Map<string, HostOperation>();
+		this.lock ??= acquireSessionOwnership(root, id);
+		const { bridge } = this.options;
+		const scoped = entry === "chat" ? undefined : isolateAssistant(dataDir, entry, clientId, id);
+		const granted = bridge && bindTools(bridge);
+		const operations = new Map<string, HostOperation>(entry === "chat" ? this.options.operations : undefined);
+		const assistant = scoped && await assistantModel(model, bridge?.instructions ?? "");
+		if (assistant) {
+			const permitted = {
+				wiki: ["wiki_list_documents", "wiki_read", "wiki_search", "wiki_write", "source_list", "source_read", "source_search"],
+				ssh: ["remote_read", "remote_write", "remote_command"],
+				playground: ["propose_playground_code"],
+			};
+			if (entry === "chat" || !granted?.tools.length || !assistant.boot.instructions ||
+				granted.tools.some(tool => !permitted[entry].includes(tool.name))) throw Error("Invalid restricted tools");
+			operations.set("model.auth", assistant.authorize);
+		}
+		if (granted) for (const [name, fn] of granted.operations) {
+			if (operations.has(name)) throw Error("Duplicate host operation");
+			operations.set(name, fn);
+		}
 		const identity: HostIdentity = {
 			...who, runtimeId: this.runtimeId, workspace: cwd, allowedTools: new Set(operations.keys()), model,
 		};
-		const agentDir = piPath(getAgentDir(), dataDir);
-		const dir = piPath(officialDirectory(cwd), dataDir);
+		const agentDir = scoped?.agentDir ?? piPath(getAgentDir(), dataDir);
+		const dir = scoped?.dir ?? piPath(officialDirectory(cwd), dataDir);
 		mkdirSync(agentDir, { recursive: true, mode: 0o700 });
-		const env = { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" };
+		const env = scoped?.env ?? { ...process.env, PI_CODING_AGENT_DIR: agentDir, PI_SKIP_VERSION_CHECK: "1" };
 		this.calls++;
 		try {
-			this.child = new WorkerConnection({
-				identity, env, operations,
+			const child: WorkerConnection = new WorkerConnection({
+				identity, env, operations, cwd: scoped?.work,
 				event: event => {
 					if (event.type === "state") {
 						this.idle = event.state.idle;
@@ -97,11 +122,13 @@ export class ManagedSession {
 					}
 					this.options.onEvent(event);
 				},
-				exit: error => this.release(error),
+				exit: error => { if (child === this.child) this.release(error); },
 			});
-			this.lock.bind(this.child.pid!);
+			this.child = child;
+			this.lock.bind(child.pid!);
 			const state = await this.child.request<WorkerState>({ kind: "start", boot: {
 				id, cwd, entry, file, agentDir, dataDir, dir, model, runtimeId: this.runtimeId,
+				assistant: assistant?.boot, hostTools: granted?.tools,
 				expected: file ? fingerprint(file) : undefined,
 			} }, 45_000);
 			if (state.sessionId !== id) throw Error("Unexpected Pi worker identity");
@@ -118,7 +145,7 @@ export class ManagedSession {
 	}
 
 	private updateLease() {
-		this.lease?.setBusy(this.calls > 0 || this.pinned || !this.idle);
+		this.lease?.setBusy(this.calls > 0 || !!this.transition || this.pinned || !this.idle);
 	}
 
 	async request<T = void>(action: WorkerAction): Promise<T> {
@@ -141,6 +168,58 @@ export class ManagedSession {
 		} finally { this.calls--; this.updateLease(); }
 	}
 
+	get tui() { return this.terminal; }
+
+	handoff(options: TuiOptions) {
+		const previous = this.child;
+		if (!this.available || !previous || !this.idle || this.calls || this.pinned || this.options.entry !== "chat" || this.candidate)
+			throw Error("Finish the active task or review before opening Pi TUI");
+		this.transition = this.exchange(previous, options).finally(() => {
+			this.transition = undefined;
+			this.terminal = undefined;
+			this.updateLease();
+		});
+		this.updateLease();
+		return this.transition;
+	}
+
+	private async exchange(previous: WorkerConnection, options: TuiOptions) {
+		const state = await previous.request<WorkerState>({ kind: "prepareTui" });
+		const { id, cwd, dataDir, clientId } = this.options;
+		if (!state.stamp || !state.idle || state.conflict || state.sessionId !== id || this.closing || !previous.available)
+			throw Error("Conversation changed before Pi TUI could start");
+		// Detach only the exit callback. Closing the old worker revokes its
+		// host gate and waits for SDK disposal. Keep the lease and lock.
+		this.child = undefined;
+		const terminal = this.terminal = new NativeTui(options);
+		await previous.close();
+		if (this.closing) throw Error("Pi session closed");
+		const operations = new Map([...this.options.operations ?? []].filter(([name]) => name.startsWith("job.")));
+		const model = state.model ? { provider: state.model.provider, modelId: state.model.id, thinkingLevel: state.thinkingLevel } : undefined;
+		let failure: Error | undefined;
+		this.generation = randomUUID();
+		try {
+			await terminal.run({
+				owner: { entryType: "chat", sessionId: id, clientId, workspace: cwd, runtimeId: this.generation, allowedTools: new Set(operations.keys()) },
+				bind: pid => this.lock!.bind(pid), operations, model, file: state.file, expected: state.stamp, dataDir,
+			});
+		} catch (error) { failure = error as Error; }
+		if (this.closing) throw Error("Pi session closed");
+		this.generation = randomUUID();
+		this.options = { ...this.options, file: state.file, model: undefined };
+		try {
+			const restored = await this.start(workers);
+			return { state: restored, failure };
+		} catch (error) {
+			// A corrupted or externally deleted CLI file must never be replaced.
+			await this.stopChild();
+			this.release(error as Error);
+			throw error;
+		}
+	}
+
+	private async stopChild() { await this.child?.close(); }
+
 	private release(error?: Error) {
 		if (this.spent) return;
 		this.spent = true;
@@ -150,7 +229,7 @@ export class ManagedSession {
 		}
 		finally {
 			this.lease?.release();
-			if (this.child) this.options.onExit(error);
+			if (this.child || this.transition) this.options.onExit(error);
 		}
 	}
 
@@ -159,7 +238,11 @@ export class ManagedSession {
 	}
 
 	private async drain() {
-		try { await this.child?.close(); }
+		try {
+			this.terminal?.stop();
+			await this.transition?.catch(() => {});
+			await this.stopChild();
+		}
 		finally { this.release(); }
 	}
 }

@@ -9,14 +9,14 @@ export function installRemoteRoutes(app: Express, service: { get(id: string): Pi
 	app.post("/api/remote-node", (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		if (!allowed(req) || !req.is("application/json")) { res.sendStatus(403); return; }
-		const { clientId, conversationId, sessionId, cwd, action, nodeId } = req.body ?? {};
+		const { clientId, conversationId, sessionId, hostId, cwd, action, nodeId } = req.body ?? {};
 		const cs = typeof clientId === "string" ? service.get(clientId) : undefined;
 		if (!cs || cs.activeIsWiki || cs.switchingWorkspace || cs.cwd !== cwd || cs.conversationId !== conversationId || service.quiesceInfo().quiesced) {
 			res.status(409).json({ error: "Ordinary conversation unavailable; refresh and retry" }); return;
 		}
 		try {
 			const session = cs.remotePrincipal;
-			if (!session || cs.conversationId !== sessionId) throw new Error("Session changed; refresh and retry");
+			if (!session || !hostId || cs.hostId !== hostId || cs.conversationId !== sessionId) throw new Error("Session changed; refresh and retry");
 			if (action === "associate") {
 				if (typeof nodeId !== "string") throw new Error("Invalid saved node");
 				if (cs.running) throw new Error("Finish or stop current tasks before changing the SSH node");

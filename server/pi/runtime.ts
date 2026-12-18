@@ -5,6 +5,9 @@ import {
 	createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
 	createMcpExtension, SessionManager, ModelRuntime, type AgentSession, type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
+import { assistantServices, assertRestricted } from "./assistant-runtime.js";
+import { customTools } from "./host-tools.js";
+import webScreenshot from "./extensions/web-screenshot.js";
 import { Tasks } from "./extensions/tasks.js";
 import { Subagents } from "./extensions/subagents.js";
 import { PlanExtension } from "./extensions/plan.js";
@@ -60,7 +63,8 @@ export class SessionRuntime {
 
 	async start() {
 		const { cwd, agentDir, dir, file, id, expected, model, dataDir } = this.boot;
-		if (this.boot.entry !== "chat") throw Error("Restricted assistants are not available in this preview");
+		const { assistant, hostTools } = this.boot;
+		if ((this.boot.entry !== "chat") !== !!assistant) throw Error("Invalid restricted Pi worker configuration");
 		piPath(agentDir, dataDir);
 		piPath(dir, dataDir);
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -76,6 +80,16 @@ export class SessionRuntime {
 				await this.host("plan.candidate", { key: switchTo.key, id: sessionManager.getSessionId(), file: sessionManager.getSessionFile() });
 			}
 			this.guard = guardedSession(sessionManager, () => this.conflict());
+			if (assistant) {
+				const services = await assistantServices(assistant, agentDir, this.host);
+				const tools = customTools(hostTools, this.host);
+				const result = await createAgentSessionFromServices({
+					services, sessionStartEvent, sessionManager: this.guard.manager,
+					model: selected(services.modelRuntime, { provider: assistant.model.provider, modelId: assistant.model.id }),
+					thinkingLevel: model?.thinkingLevel as Level | undefined, tools: tools.map(t => t.name), customTools: tools,
+				});
+				return { ...result, services, diagnostics: services.diagnostics };
+			}
 			this.plan = new PlanExtension(switchTo?.generation ?? this.boot.runtimeId, () => this.events?.publish());
 			const selection = switchTo?.model ?? model;
 			const modelRuntime = await ModelRuntime.create({
@@ -95,6 +109,12 @@ export class SessionRuntime {
 						{ name: "harness-plan", factory: this.plan.factory },
 						{ name: "harness-subagents", factory: this.children.factory },
 						{ name: "harness-tasks", factory: this.tasks.factory },
+						// Pi resolves duplicate extension tools in registration order.
+						// An SDK customTool would instead override the user's extension.
+						{ name: "harness-host", factory: pi => {
+							for (const tool of customTools(hostTools, this.host)) pi.registerTool(tool);
+						} },
+						...(hostTools?.some(tool => tool.name === "embedded_browser") ? [{ name: "harness-web", factory: webScreenshot }] : []),
 						pi => {
 							pi.on("before_provider_request", async (_, ctx) => {
 								if (!this.commit) return;
@@ -129,6 +149,7 @@ export class SessionRuntime {
 			mode: "rpc", uiContext: this.ui.context(session.extensionRunner.getUIContext()),
 			onError: failure => this.send({ type: "error", message: describeError(failure.error) }),
 		});
+		if (this.boot.assistant) assertRestricted(session, this.boot.hostTools ?? [], this.boot.assistant);
 	}
 
 	private detach() {
@@ -247,6 +268,9 @@ export class SessionRuntime {
 	async action(action: WorkerAction): Promise<unknown> {
 		if (this.closing) throw Error("Pi worker is closing");
 		const s = this.runtime.session;
+		if (this.boot.assistant && !["abort", "state", "checkFile", "prompt", "thinking", "cycleThinking", "clearQueue"].includes(action.kind)) {
+			throw Error("Operation unavailable in a restricted assistant");
+		}
 		if (action.kind === "dialog") return this.ui?.answer(action.id, action.response);
 		if (action.kind === "abort") return this.abort();
 		if (action.kind === "systemPrompt") return s.systemPrompt;
@@ -260,14 +284,22 @@ export class SessionRuntime {
 		if (this.guard.changed()) this.conflict();
 		if (action.kind === "checkFile") return this.changed;
 		if (this.changed) throw Error("Pi session changed externally. Reload or save a separate branch first.");
+		if (action.kind === "prepareTui") {
+			if (!this.events.idle || this.tasks.running || this.children.running || this.plan.asking || this.plan.reviewing ||
+				this.approving || this.ui?.waiting || s.getSteeringMessages().length || s.getFollowUpMessages().length)
+				throw Error("Finish running tasks, queued input, questions and reviews before opening Pi TUI");
+			this.guard.persist();
+			return this.events.snapshot(true);
+		}
+		if (this.boot.assistant && action.kind === "prompt") return this.prompt(action);
 		if (action.kind === "job_cancel") return this.tasks.cancel(action.id);
 		if (action.kind === "todos") return this.tasks.edit(action.phases);
-		if (this.tasks.running && (action.kind === "navigate" || action.kind === "reload" || action.kind === "plan" ||
+		if (this.tasks?.running && (action.kind === "navigate" || action.kind === "reload" || action.kind === "plan" ||
 			action.kind === "prompt" && /^\s*\/plan(?:-review)?(?:\s|$)/.test(action.text))) throw Error("Finish background commands first");
 		if (action.kind === "child") return this.children.control(action.action, action.id, action.text);
 		if (action.kind === "plan") return this.interact(action);
 		if (this.approving) throw Error("Plan handoff in progress");
-		if (this.plan.planning && action.kind === "bash") throw Error("Bash is blocked in read-only plan mode");
+		if (this.plan?.planning && action.kind === "bash") throw Error("Bash is blocked in read-only plan mode");
 		if (action.kind === "prompt") {
 			if (this.plan.reviewing || this.plan.asking) throw Error("Finish the current question or review");
 			if (this.plan.planning && /^\s*\/(?!plan(?:-review)?(?:\s|$))/.test(action.text)) throw Error("Command unavailable in read-only plan mode");

@@ -15,7 +15,7 @@ if (process.env.PI_EMBEDDED_BROWSER === "1" && process.send) {
 	});
 }
 export function revokeGlobalBrowserRequests() {
-	for (const request of [...pending.values()]) if (request.global) request.cancel("Browser global authorization disabled. Read the active tab again after re-enabling it.");
+	for (const request of [...pending.values()]) if (request.global) request.cancel("Global browser access is disabled. Read the active tab again after re-enabling it.");
 }
 export function embeddedBrowser(client: string, getOwner: (global: boolean) => string | undefined) {
 	return desktopAction({

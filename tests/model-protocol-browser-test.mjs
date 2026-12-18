@@ -133,22 +133,20 @@ for (const [api, base, suffix] of routes) {
 		await wire.wait(() => wire.state.model?.id === second, "switch to the other model");
 		assert.equal(await wire.turn(prompt + " again", { browser }), proof);
 		assert.deepEqual(requests.filter(item => item.prompt), [expected, { ...expected, model: second }]);
-		if (process.argv.includes("--assistant")) {
-			const previous = requests.length;
-			await openWorkbenchView(page, "playground");
-			await page.locator("#pg-chat-tab").click();
-			await page.locator(".pg-chat .chip-model", { hasText: second }).waitFor();
-			await page.locator(".pg-chat .chip-model").click();
-			await page.locator(`.pg-chat .assistant-models [title="${name} / ${first}"]`).click();
-			await page.locator(".pg-chat .chip-model", { hasText: first }).waitFor();
-			assert.equal(wire.state.model.id, second, "Playground selection leaves Chat unchanged");
-			assert.equal(requests.length, previous, "opening the assistant must not send the code");
-			await page.locator("#pg-chat-input").fill(prompt);
-			await page.locator(".pg-chat .btn.send").click();
-			await page.locator(".pg-chat .msg-assistant").filter({ hasText: proof }).waitFor();
-			assert.deepEqual(requests.slice(previous).filter(item => item.prompt), [requests.find(item => item.prompt)],
-				"Playground uses the same API, model and credential as Chat");
-		}
+		const previous = requests.length;
+		await openWorkbenchView(page, "playground");
+		await page.locator("#pg-chat-tab").click();
+		await page.locator(".pg-chat .chip-model", { hasText: second }).waitFor();
+		await page.locator(".pg-chat .chip-model").click();
+		await page.locator(`.pg-chat .assistant-models [title="${name} / ${first}"]`).click();
+		await page.locator(".pg-chat .chip-model", { hasText: first }).waitFor();
+		assert.equal(wire.state.model.id, second, "Playground selection leaves Chat unchanged");
+		assert.equal(requests.length, previous, "opening the assistant must not send the code");
+		await page.locator("#pg-chat-input").fill(prompt);
+		await page.locator(".pg-chat .btn.send").click();
+		await page.locator(".pg-chat .msg-assistant").filter({ hasText: proof }).waitFor();
+		assert.deepEqual(requests.slice(previous).filter(item => item.prompt), [requests.find(item => item.prompt)],
+			"Playground uses the same API, model and credential as Chat");
 		assert(!JSON.stringify(wire.events).includes(key) && !harness.logs.includes(key), "the credential stays private");
 		console.log("PASS local provider · " + api + " · " + base + suffix + " · authenticated local streams and rendered answers");
 	} finally {

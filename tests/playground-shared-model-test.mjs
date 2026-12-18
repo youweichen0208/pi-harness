@@ -1,14 +1,13 @@
-/** Real OMP and workbench, synthetic Chat credentials and loopback inference only. */
+/** Real Pi and workbench, synthetic Chat credentials and loopback inference only. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { localModel } from "./lib/omp-model-fixture.mjs";
-import { connectWorkbench, requestToolNames, toolName } from "./lib/omp-workbench.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { cachedOmp, removeOmpFixture } from "./lib/remove-omp-fixture.mjs";
+import { localModel } from "./lib/pi-model-fixture.mjs";
+import { connectWorkbench, requestToolNames, toolName } from "./lib/pi-workbench.mjs";
+import { profileEnv, writeProfile } from "./lib/pi-profile.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "pg-shared-"));
 const cwd = join(root, "project"), data = join(root, "data");
@@ -30,9 +29,9 @@ const models = { providers: {
 	primary: { api: "anthropic-messages", baseUrl: provider.baseUrl, apiKey: keys[0], models: [model("first"), model("same-id")] },
 	second: { api: "anthropic-messages", baseUrl: provider.baseUrl, apiKey: keys[1], headers: { "x-test-header": header }, models: [model("same-id")] },
 } };
-const env = profileEnv(data, { models, settings: { modelRoles: { default: "primary/first" } } });
-const pgHome = join(data, "omp", "profiles", "playground");
-const chatFile = join(env.PI_WEB_OMP_HOME, ".omp", "agent", "models.yml");
+const env = profileEnv(data, { models });
+const profileRoot = join(data, "pi", "assistants", "playground");
+const chatFile = join(env.PI_CODING_AGENT_DIR, "models.json");
 const original = await readFile(chatFile, "utf8");
 let harness, wire;
 const clientId = randomUUID();
@@ -67,12 +66,15 @@ try {
 	assert.equal(pg().model?.name, "Label same-id");
 	assert.deepEqual(pg().models.map(m => m.provider + "/" + m.id).sort(), ["primary/first", "primary/same-id", "second/same-id"]);
 	const id = pg().id;
-	const profileRoot = join(pgHome, ".omp");
-	const temporary = (await readdir(profileRoot)).filter(name => name.startsWith("chat-model-"));
-	assert.equal(temporary.length, 1);
-	const projected = await readFile(join(profileRoot, temporary[0], "models.yml"), "utf8");
-	assert(!exposed(projected));
-	assert.deepEqual(Object.keys(JSON.parse(projected).providers), ["second"]);
+	const checkIsolated = async () => {
+		const files = await readdir(profileRoot, { recursive: true, withFileTypes: true });
+		assert(files.some(f => f.name === "agent"));
+		for (const item of files.filter(f => f.isFile())) {
+			assert(!["auth.json", "models.json"].includes(item.name), "no credential store or model catalog on disk");
+			assert(!exposed(await readFile(join(item.parentPath, item.name), "utf8")));
+		}
+	};
+	await checkIsolated();
 	send("model", { requestId: "invalid", model: { provider: "bogus", id: "same-id" } });
 	await wire.wait(() => wire.events.some(m => m.type === "playground_chat_error" && m.requestId === "invalid"), "reject unknown model");
 	await ask(1);
@@ -99,18 +101,18 @@ try {
 	assert.equal(fixture.requests.length, 2, "no replay on session changes");
 	assert.equal(await readFile(chatFile, "utf8"), original);
 	models.providers.primary.apiKey = keys[2];
-	await writeFile(chatFile, JSON.stringify(models));
+	writeProfile(env.PI_CODING_AGENT_DIR, models);
 	await wire.request({ type: "playground_chat", action: "open", requestId: randomUUID() }, m => m.type === "playground_chat_state");
 	await ask(3);
 	assert.equal(fixture.requests[2].source, 2, "refresh credentials even when the model ID stays the same");
-	await writeFile(chatFile, JSON.stringify({ providers: { second: models.providers.second } }));
+	writeProfile(env.PI_CODING_AGENT_DIR, { providers: { second: models.providers.second } });
 	send("open");
 	await wire.wait(() => pg().models.length === 1, "drop removed models");
 	assert.equal(pg().model, undefined, "a removed selection never falls back to another provider");
-	assert.equal((await readdir(profileRoot)).some(name => name.startsWith("chat-model-")), false);
+	await checkIsolated();
 	console.log("PASS Playground follows Chat, switches duplicate IDs, isolates credentials and tools, and restores history without replay");
 } finally {
 	await stop();
 	await provider.close();
-	await removeOmpFixture(root, [env.PI_WEB_OMP_HOME, pgHome], cachedOmp(process.env.HARNESS_TEST_OMP_CACHE ?? join(tmpdir(), "pi-harness-test-omp")));
+	await rm(root, { recursive: true, force: true, maxRetries: 5 });
 }

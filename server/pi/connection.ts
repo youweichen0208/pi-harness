@@ -11,6 +11,7 @@ interface Pending {
 }
 
 export interface ConnectionOptions {
+	cwd?: string;
 	identity: HostIdentity;
 	operations: ReadonlyMap<string, HostOperation>;
 	env: NodeJS.ProcessEnv;
@@ -37,7 +38,7 @@ export class WorkerConnection {
 	constructor(private options: ConnectionOptions) {
 		this.gate = new HostGate(options.identity, options.operations);
 		this.child = fork(new URL("./worker.js", import.meta.url), [], {
-			cwd: options.identity.workspace, execPath: process.execPath, execArgv: [],
+			cwd: options.cwd ?? options.identity.workspace, execPath: process.execPath, execArgv: [],
 			env: nodeEnvironment(options.env), stdio: ["ignore", "ignore", "ignore", "ipc"],
 			serialization: "advanced",
 		});

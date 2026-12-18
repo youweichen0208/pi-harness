@@ -358,7 +358,7 @@ export function App() {
 	// Conversation selection can arrive before its snapshot. Never present the
 	// previous conversation's transcript or usage under the new selection.
 	const conversationState = chat.state?.conversationId === chat.activeConversationId ? chat.state : null;
-	const activeBrowserOwner = conversationState?.sessionId ? conversationState.conversationId + "/" + conversationState.sessionId : undefined;
+	const activeBrowserOwner = conversationState?.runtime?.hostId ? conversationState.conversationId + "/" + conversationState.runtime.hostId : undefined;
 	useEffect(() => {
 		if (browserOwner && browserOwner !== activeBrowserOwner) setBrowserOwner(undefined);
 	}, [browserOwner, activeBrowserOwner]);
@@ -1839,6 +1839,7 @@ export function App() {
 							<ChatInput
 								skillInputRef={skillInputRef}
 								browserInputRef={browserInputRef}
+								hostId={conversationState?.runtime?.hostId}
 								sessions={chat.sessions}
 								sessionFile={conversationState?.sessionFile}
 								interactive={conversationState?.plan}
@@ -2027,7 +2028,7 @@ export function App() {
 				<div><button onClick={() => { wikiInterrupt.operation.release(); setWikiInterrupt(null); }}>{t("cancel")}</button><button onClick={() => void confirmWikiInterrupt()}>{t("wikiInterruptConfirm")}</button></div>
 			</section></div>}
 
-			{chat.state?.runtime?.tui === "active" && <OmpTui id={chat.state.conversationId} send={send} />}
+			{chat.state?.runtime?.tui && chat.state.runtime.runtimeId && <OmpTui generation={chat.state.runtime.runtimeId} id={chat.state.conversationId} send={send} />}
 			{chat.ready && chat.state?.runtime && (manageModelsOpen || !isWikiWindow && !chat.state.wiki && chat.state.runtime.needsModel && !setupDismissed) &&
 				<OmpSetupModal key={chat.state.conversationId} state={chat.state} models={chat.models} notices={chat.notices} initialProvider={manageProvider}
 					initialProfile={manageModelsOpen && !manageProvider ? modelProfile : undefined}

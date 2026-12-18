@@ -77,6 +77,10 @@ export class Background {
 		} finally { this.starting--; }
 	}
 
+	async shutdown() {
+		await Promise.allSettled([...this.live.values()].map(job => job.finish("interrupted")));
+	}
+
 	async cancel(id: string) {
 		const job = this.live.get(id);
 		if (!job) throw Error("Job is not running");

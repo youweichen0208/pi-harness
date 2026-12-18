@@ -6,7 +6,7 @@ import { NodeTerminalOutput } from "./node-terminal-output.js";
 import { NodeTerminalInput } from "./node-terminal-input.js";
 import { stripVTControlCharacters } from "node:util";
 import { StringDecoder } from "node:string_decoder";
-import type { NodeAgent } from "./node-agent.js";
+import { NodeAgent } from "./node-agent.js";
 import { execFile } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, writeFileSync, mkdirSync, renameSync, statSync } from "node:fs";
@@ -136,8 +136,42 @@ export class NodeWorkbench {
 		if (!agent || agent.id !== req.conversationId) throw new Error("节点 Agent 会话身份已过期");
 		return agent;
 	}
-	private async startAgent(_clientId: string, _req: Request): Promise<never> {
-		throw Error("SSH assistant unavailable in this preview");
+	private async startAgent(clientId: string, req: Request) {
+		const connection = this.connection(clientId, req.nodeId);
+		if (connection.agentStarting) throw new Error("节点 Agent 正在准备");
+		const current = req.conversationId ? this.agent(clientId, req) : connection.agent;
+		if (current && current.snapshot().phase !== "closed") {
+			if (req.conversationId && !current.snapshot().models.length) {
+				await current.start();
+				this.ensureCurrent(connection);
+			}
+			return current.snapshot();
+		}
+		const cwd = safePath(req.payload?.cwd ?? this.node(req.nodeId).defaultDir);
+		connection.agentStarting = true;
+		try {
+			await connection.agent?.close();
+			this.ensureCurrent(connection);
+			const sessionDir = join(this.dataDir, "pi", "node-sessions", createHash("sha256").update(clientId).digest("hex"), connection.nodeId);
+			const check = (signal?: AbortSignal) => { signal?.throwIfAborted(); this.ensureCurrent(connection); };
+			const agent = new NodeAgent(sessionDir, cwd, {
+				command: async (command, timeout, signal, toolCallId) => {
+					check(signal);
+					let terminal = connection.terminals.get(connection.selectedTerminalId ?? "") ?? connection.terminals.values().next().value;
+					if (!terminal) {
+						const opened = await this.openTerminal(clientId, { ...req, terminalId: randomUUID() });
+						check(signal); terminal = connection.terminals.get(String(opened.terminalId))!;
+					}
+					return this.execute(clientId, connection.nodeId, terminal.id, cwd, command, timeout, signal, toolCallId);
+				},
+				read: async (path, signal) => { check(signal); const text = await this.read(connection, safePath(path), signal); check(signal); return text; },
+				write: async (path, text, signal) => { check(signal); await this.write(connection, safePath(path), text, signal); check(signal); },
+			}, state => {
+				if (connection.agent?.id === state.id && this.connections.get(identity(clientId, connection.nodeId)) === connection) this.emit(clientId, "agent_state", { agent: state }, { nodeId: connection.nodeId, conversationId: state.id });
+			}, this.dataDir, clientId);
+			connection.agent = agent; this.broadcastState();
+			await agent.start(); this.ensureCurrent(connection); return agent.snapshot();
+		} finally { connection.agentStarting = false; }
 	}
 
 	async handle(clientId: string, req: Request): Promise<void> {
@@ -473,7 +507,7 @@ export class NodeWorkbench {
 		return { client: connection.client, cwd: node.defaultDir || "/", assertCurrent };
 	}
 
-	private async connect(clientId: string, node: Node, overrideSecret?: string, req?: Request, prepareAgent = false): Promise<void> {
+	private async connect(clientId: string, node: Node, overrideSecret?: string, req?: Request, prepareAgent = true): Promise<void> {
 		const auth = node.localAuth ?? node.auth;
 		const unsupported = unsupportedOptions(node);
 		if (node.sourceMissing || unsupported.some(reason => !["key", "authentication", "authentication-profile"].includes(reason))) throw new Error("来源已移除或配置包含暂不支持的选项，请检查节点详情");

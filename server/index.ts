@@ -54,6 +54,7 @@ import { isValidClientId } from "./client-id.js";
 import { securityHeaders } from "./security-headers.js";
 import { needsTokenCookie, tokenCookie, tokenMatches } from "./token-auth.js";
 import { installNotesRoutes } from "./notes.js";
+import { PlaygroundChat } from "./playground-chat.js";
 import { installPlaygroundRoutes } from "./playground.js";
 import { createOriginPolicy } from "./origin-policy.js";
 import { PluginManager, resolvePluginClientFile } from "./plugins.js";
@@ -160,6 +161,7 @@ installNoteAssets(app, join(DATA_DIR, "notes", "assets"), originAllowed);
 installLinkPreview(app, originAllowed);
 installNotesRoutes(app, join(DATA_DIR, "notes"), originAllowed);
 // Before the compression middleware below: gzip would buffer the event stream.
+const playgrounds = new Map<string, PlaygroundChat>();
 const stopPlayground = installPlaygroundRoutes(app, { dataDir: DATA_DIR, allowed: originAllowed });
 const knowledgeLibrary = installKnowledgeLibraryRoutes(app, DATA_DIR, originAllowed);
 const closeNotebooks = installWikiRoutes(app, () => ({ get: id => clientsById.get(id), quiesceInfo: () => service.quiesceInfo() }), join(DATA_DIR, "wiki"), originAllowed, () => projectWorkspaces.read(), sharedWiki);
@@ -510,7 +512,7 @@ const service = {
 	serviceStatus() {
 		const clients = [...clientsById.values()];
 		return { pid: process.pid, version: APP_VERSION, cwd: CWD, ...this.quiesceInfo(), connectedClients: wss.clients.size, clientSessions: clients.length,
-			activeConversations: clients.reduce((n, c) => n + c.activeCount, 0) + nodeWorkbench.activeAgents(),
+			activeConversations: clients.reduce((n, c) => n + c.activeCount, 0) + nodeWorkbench.activeAgents() + [...playgrounds.values()].filter(chat => chat.busy).length,
 			pendingMessages: clients.reduce((n, c) => n + c.queuedCount, 0) };
 	},
 };
@@ -537,12 +539,14 @@ const clientIdleMs = clientIdleMsFromEnv(process.env.PI_WEB_CLIENT_IDLE_MINUTES)
 const clientReaper = setInterval(() => {
 	const now = Date.now();
 	for (const [id, client] of clientsById) {
-		if (!client.evictable(now, clientIdleMs)) {
+		if (playgrounds.get(id)?.busy || !client.evictable(now, clientIdleMs)) {
 			void client.reapIdle().catch(() => {});
 			continue;
 		}
 		clientsById.delete(id);
-		const closing = client.close()
+		const playground = playgrounds.get(id);
+		playgrounds.delete(id);
+		const closing = Promise.all([client.close(), playground?.close()]).then(() => {})
 			.catch(error => console.error("Pi client shutdown failed:", error.message))
 			.finally(() => closingClients.delete(id));
 		closingClients.set(id, closing);
@@ -739,6 +743,7 @@ wss.on("connection", (ws) => {
 	// Plugins broadcast to every open socket; unregister on close below. The
 	// cid getter lets plugins target THIS socket via host.sendTo(clientId).
 
+	let unsubscribePlayground: (() => void) | undefined;
 	let detachNodes: (() => void) | undefined;
 
 	/** One malformed or unexpected message must never take the whole server (and every
@@ -765,9 +770,14 @@ wss.on("connection", (ws) => {
 				wikiOpeners.set(msg.wikiClientId, { source, expires: now + 30_000 });
 				return;
 			}
-			case "playground_chat":
-				send({ type: "playground_chat_error", requestId: msg.requestId, error: "Playground assistant unavailable in this preview" });
+			case "playground_chat": {
+				if (service.quiesceInfo().quiesced && !["open", "receipt", "stop"].includes(msg.action)) { send({ type: "playground_chat_error", requestId: msg.requestId, error: "Service paused" }); return; }
+				const playground = playgrounds.get(clientId) ?? new PlaygroundChat(DATA_DIR, clientId);
+				playgrounds.set(clientId, playground);
+				unsubscribePlayground ??= playground.subscribe(send);
+				void playground.handle(clientId, msg, send, clientsById.get(clientId)?.chatModelSource);
 				return;
+			}
 			case "node_request":
 				if (service.quiesceInfo().quiesced && ["connect", "trust", "credential_test", "xshell_unlock", "agent_start", "agent_prompt", "agent_new", "agent_model"].includes(msg.action)) {
 					send({ type: "node_event", event: "failure", requestId: msg.requestId, nodeId: msg.nodeId, conversationId: msg.conversationId, data: { action: msg.action, message: "服务暂停接收新操作。" } });
@@ -930,6 +940,7 @@ wss.on("connection", (ws) => {
 		removePluginSender?.();
 		workspaceSubscribers.delete(send);
 		detachNodes?.();
+		unsubscribePlayground?.();
 		if (snapshotRetryTimer) {
 			clearTimeout(snapshotRetryTimer);
 			snapshotRetryTimer = null;
@@ -991,6 +1002,7 @@ async function shutdown(): Promise<void> {
 	stopControl();
 	await closeNotebooks();
 
+	await Promise.allSettled([...playgrounds.values()].map(chat => chat.close()));
 	await stopPlayground();
 	await nodeWorkbench.dispose();
 	pluginMgr.dispose();

@@ -24,6 +24,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const WIN32_KNOWN_ENV_FAIL = new Set(["terminal-smoke-test", "restart-handoff-test"]);
 
 const ALL = [
+	"pi-tui-test", "pi-tui-trust-test", "pi-tui-browser-test",
+	"pi-restricted-test", "pi-wiki-test", "wiki-assistant-test", "wiki-bootstrap-model-test",
+	"wiki-chat-model-browser-test", "wiki-links-browser-test",
 	"pi-tasks-test", "pi-job-safety-test", "pi-tasks-browser-test",
 	"pi-subagent-test", "pi-task-control-test", "subagent-tabs-browser-test",
 	"pi-plan-extension-test", "pi-plan-journal-test", "pi-plan-test",
@@ -41,13 +44,15 @@ const ALL = [
 	"edit-reask-test", "edit-attachments-test", "tool-status-test",
 	"terminal-workspace-scope-test", "node-workbench-test", "node-terminal-pty-test",
 	"notes-test", "playground-test", "playground-methods-test",
+	"automatic-thinking-entries-test", "playground-chat-test", "playground-model-admission-test", "playground-shared-model-test",
 	"playground-python-tools-test", "project-workspaces-test", "shared-workspaces-test",
 	"app-updater-test", "desktop-server-auth-test", "ws-malformed-test",
-	"security-headers-test", "token-env-leak-test", "embedded-browser-frames-test",
+	"security-headers-test", "token-env-leak-test", "embedded-browser-frames-test", "embedded-browser-test",
 	"file-editor-protocol-test", "current-file-protocol-test", "plugin-cwd-test",
 	"plugin-http-test", "plugin-settings-test", "plugin-test",
 	"plugin-update-test", "preview-test", "quiesce-test",
 	"recursive-watch-test", "restart-handoff-test", "scm-features-test",
+	"node-agent-test", "pi-web-screenshot-test", "pi-host-tools-test", "pi-remote-test", "remote-node-picker-browser-test",
 	"ssh-plugin-test", "terminal-smoke-test", "version-handshake-test",
 	"vscode-editor-plugin-test",
 ];

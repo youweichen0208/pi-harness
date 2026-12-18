@@ -70,7 +70,8 @@ export class SessionEvents {
 			this.messageIndex = messages.length;
 		}
 		return {
-			tasks: this.tasks.view(), children: this.children.view(), plan: this.plan.view(), sessionId: s.sessionId, file: s.sessionFile!, stamp: this.file.stamp, conflict: this.file.detached,
+			tasks: this.tasks?.view() ?? { todos: [], jobs: [] }, children: this.children?.view() ?? { agents: [], agentEvents: [] },
+			plan: this.plan?.view(), sessionId: s.sessionId, file: s.sessionFile!, stamp: this.file.stamp, conflict: this.file.detached,
 			idle: this.idle, isStreaming: !this.idle, bashRunning: s.isBashRunning, isCompacting: s.isCompacting,
 			isRetrying: s.isRetrying, streamingMessage: this.live, name: s.sessionName, messages,
 			activeTools: [...this.active.values()], model: projectModel(s.model) ?? null,

@@ -1,4 +1,4 @@
-// Exercise the real Electron window, server IPC and pinned OMP with a local model and login site.
+// Exercise the real Electron window, server IPC and the pinned Pi SDK with a local model and login site.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -6,9 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { _electron } from "playwright-core";
+import { terminalTurn } from "./lib/pi-terminal.mjs";
 import { testEnv } from "./lib/test-env.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { connectWorkbench, observeWorkbench, textOf, toolCalls, toolName } from "./lib/omp-workbench.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { connectWorkbench, observeWorkbench, textOf, toolCalls, toolName } from "./lib/pi-workbench.mjs";
 import { checkBrowserExpansion, openRuntimeSettings, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { openTool } from "./lib/chat-actions.mjs";
 import { listenIsolated } from "./lib/isolated-server.mjs";
@@ -104,7 +105,7 @@ async function launch() {
 	});
 	await page.reload();
 	await wire.ready("fixture");
-	assert.equal(wire.state.omp.permissions?.desktop, false);
+	assert.equal(wire.state.runtime.permissions?.desktop, false);
 	const nav = page.locator(".unified-nav");
 	const browser = nav.locator('[data-nav-id="browser"]');
 	const files = nav.locator(".workspace-files-toggle");
@@ -159,7 +160,7 @@ async function direct(args) {
 	} });
 	const messages = wire.messages.slice(start);
 	const call = toolCalls(messages).find(b => toolName(b.name) === "embedded_browser");
-	assert(call, "browser call projected by OMP");
+	assert(call, "browser call projected by Pi");
 	const result = messages.find(m => m.role === "toolResult" && m.toolCallId === call.id);
 	assert(result && observed?.tool_call_id === call.id, "the model received the matching browser result");
 	const end = wire.events.slice(before).find(e => e.type === "tool_status" && e.toolCallId === call.id && !e.running);
@@ -171,14 +172,14 @@ async function direct(args) {
 async function newChat() {
 	const prior = wire.id;
 	await page.keyboard.press(process.platform === "darwin" ? "Meta+n" : "Control+n");
-	await wire.wait(() => wire.id !== prior && wire.state.omp?.ready && !wire.messages.length, "empty desktop chat");
+	await wire.wait(() => wire.id !== prior && wire.state.runtime?.ready && !wire.messages.length, "empty desktop chat");
 	await page.locator(".embedded-browser").waitFor({ state: "hidden" });
 }
 try {
 	await listenIsolated(model);
 	await listenIsolated(site);
 	env = testEnv({ PI_WEB_CWD: cwd, ...profileEnv(join(root, "data"), {
-		entries: ["chat", "wiki"], settings: { tools: { commands: false } },
+		settings: { defaultProvider: "fixture", defaultModel: "fixture", lastChangelogVersion: "1.10.0", quietStartup: true },
 		models: { providers: { fixture: {
 			api: "openai-completions", baseUrl: "http://127.0.0.1:" + model.address().port, apiKey: "fixture",
 			models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text", "image"], contextWindow: 256000, maxTokens: 8000 }],
@@ -320,7 +321,7 @@ try {
 		const toggle = settings.getByRole("checkbox", { name });
 		// React reflects the persisted permission after the server acknowledges it.
 		if (await toggle.isChecked() !== enabled) await toggle.click();
-		await wire.wait(() => wire.state.omp.permissions?.browserGlobal === enabled, "desktop browser permission");
+		await wire.wait(() => wire.state.runtime.permissions?.browserGlobal === enabled, "desktop browser permission");
 		await settings.getByRole("checkbox", { name, checked: enabled }).waitFor();
 		assert.equal(JSON.parse(readFileSync(join(root, "data", "document-extensions.json"), "utf8")).browserGlobalEnabled, enabled);
 		await page.keyboard.press("Escape");
@@ -350,7 +351,7 @@ try {
 		await client.turn("Inspect available tools");
 		assert.ok(modelCalls > before);
 		assert.equal(directAvailable, false, "embedded_browser is absent outside desktop chat");
-		assert.equal(client.state.omp.permissions, undefined);
+		assert.equal(client.state.runtime.permissions, undefined);
 		const denied = await client.request({
 			type: "omp_permission", conversationId: client.id, key: "browserGlobal", enabled: true, version: "stale",
 		}, e => e.type === "notice" && e.level === "error");
@@ -453,10 +454,23 @@ try {
 	await page.locator(".embedded-toolbar").first().locator("button").last().click();
 	assert.match(await direct(read), /inactive/);
 	await setBrowserGlobal(true);
+	const priorOwner = wire.id + "/" + wire.state.runtime.hostId;
 	const hiddenAccount = JSON.parse(await direct({ action: "read" }));
 	assert.match(hiddenAccount.text, /Private project 314/);
 	await newChat();
 	assert.match(await direct({ action: "read" }), /Private project 314/, "global authorization survives switching to another normal conversation without reopening the panel");
+	// A delayed renderer command from the prior chat must not authorize
+	// screenshots or input by the new owner, even with shared text access.
+	await openWorkbenchView(page, "browser");
+	await guestTitle("Account");
+	await page.evaluate(old => window.electronAPI.browser("open", old), priorOwner);
+	const shared = JSON.parse(await direct({ action: "read" }));
+	assert.match(shared.text, /Private project 314/);
+	assert.match(await direct({ action: "view" }), /visible/);
+	assert.match(await direct({ action: "fill", text: "wrong chat", element: 1, snapshot: shared.snapshot }), /visible/);
+	await page.evaluate(id => window.electronAPI.browser("open", id), wire.id + "/" + wire.state.runtime.hostId);
+	assert.match(await direct({ action: "view" }), /snapshot/);
+	await page.locator(".embedded-toolbar").first().locator("button").last().click();
 	await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith("http://127.0.0.1:")).hide());
 	assert.match(await direct({ action: "read" }), /Private project 314/);
 	assert.match(await direct({ action: "view" }), /visible/);
@@ -551,10 +565,20 @@ try {
 	await englishGlobal.waitFor();
 	assert.equal(await englishGlobal.isChecked(), false);
 	await page.keyboard.press("Escape");
+	await newChat();
+	const beforeTerminal = modelCalls;
+	await terminalTurn({ wire, page, width: 1440, lang: "en", input: "desktop terminal", reply: "Completed.", evidence: "tui-electron" });
+	assert.equal(modelCalls, beforeTerminal + 1);
+	assert(!directAvailable, "the CLI cannot request the embedded browser");
 	assert(browserCalls.some(call => call.stale && !call.isError));
 	assert(browserCalls.some(call => call.isError));
 	console.log("PASS embedded browser visible flow, global background text/navigation, revocation, empty tabs, client isolation and persistent session");
 } catch (err) {
+	console.error("Guest state", await app?.evaluate(({ webContents }) => webContents.getAllWebContents().map(w => ({
+		title: w.getTitle(), loading: w.isLoadingMainFrame(), type: w.getType(),
+	}))).catch(() => []), "tabs", await page?.locator(".embedded-tabs .browser-tab").evaluateAll(tabs =>
+		tabs.map(t => [t.title, t.getAttribute("aria-busy"), t.getBoundingClientRect().width])).catch(() => []));
+	if (process.env.PI_UI_EVIDENCE_DIR) await page?.screenshot({ path: join(process.env.PI_UI_EVIDENCE_DIR, "browser-failure.png") }).catch(() => {});
 	console.error(
 		page?.url(),
 		(

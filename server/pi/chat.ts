@@ -5,8 +5,12 @@ import { isDeepStrictEqual } from "node:util";
 import { getAgentDir, SessionManager, VERSION } from "@earendil-works/pi-coding-agent";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { projectRootKey } from "../terminal-registry.js";
-import type { ModelAccount, OmpActivity, ServerMessage, SlashCommandInfo, UiMessage, UiState } from "../protocol.js";
+import type { ClientMessage, ModelAccount, OmpActivity, ServerMessage, SlashCommandInfo, UiMessage, UiState } from "../protocol.js";
 import type { ChatIdentity } from "./catalog.js";
+import { assistantPaths } from "./assistant.js";
+import { ChatHost } from "./remote.js";
+import { WikiCapabilities } from "./wiki.js";
+import type { WikiService } from "../wiki-service.js";
 import { savedTasks } from "./extensions/task-state.js";
 import type { JobRegistry } from "./job-registry.js";
 import { childHistory, savedAgents } from "./extensions/agent-history.js";
@@ -31,11 +35,41 @@ const builtins: SlashCommandInfo[] = ["tree", "fork", "compact", "export", "relo
 export class PiChat {
 	readonly state: UiState;
 	readonly plans: PlanHost;
+	readonly wiki?: WikiCapabilities;
+	private registeredSource = false;
+	private host?: ChatHost;
+	get remotePrincipal() {
+		return this.selected && this.state.runtime?.ready && !this.state.runtime.tui && !this.conflict ? this.host?.principal : undefined;
+	}
+
+	private renewHost() {
+		this.host?.close();
+		this.host = undefined;
+		const runtime = this.state.runtime!;
+		if (!this.closed && !this.wiki && !runtime.tui) {
+			const { owner, id } = this.identity;
+			this.host = new ChatHost(owner, id, event => this.ui(event), () => this.selected,
+				() => this.state.model?.vision === true,
+				who => !!this.worker?.available && !this.closed && !this.conflict && !runtime.tui && !this.state.plan &&
+					this.running && who.runtimeId === this.worker.runtimeId && who.workspace === this.identity.cwd,
+				(toolCallId, delta) => this.event({ type: "tool_delta", toolName: "remote_exec", toolCallId, delta, replace: true }));
+		}
+		runtime.hostId = this.host?.id;
+		runtime.permissions = this.host?.permissions;
+	}
+
+	setPermission(key: "browserGlobal" | "desktop", enabled: boolean, version: string) {
+		if (!this.selected || !this.host || this.state.runtime?.tui) throw Error("Desktop permission unavailable");
+		this.host.permission(key, enabled, version);
+		this.state.runtime!.permissions = this.host.permissions;
+		this.update(false, true);
+	}
 	get selected() { return this.active() && !this.closed; }
 
 	replaceSession(next: ChatIdentity, runtimeId: string) {
 		this.epoch++;
 		this.identity = next;
+		this.renewHost();
 		this.dialogs.clear();
 		this.surfaces.clear();
 		this.stamp = undefined;
@@ -80,6 +114,7 @@ export class PiChat {
 	}
 
 	async answer(id: string, response: unknown) {
+		if (this.host?.answer(id, response)) return;
 		if (this.dialogs.has(id) && this.worker?.available) await this.worker.request({ kind: "dialog", id, response });
 	}
 
@@ -100,22 +135,25 @@ export class PiChat {
 	}
 
 	constructor(public identity: ChatIdentity, private dataDir: string, private emit: Emit,
-		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, plans: PlanBindings, private jobs: JobRegistry) {
+		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, plans: PlanBindings, private jobs: JobRegistry, wiki: WikiService) {
+		if (identity.wiki) this.wiki = new WikiCapabilities(wiki, identity,
+			generation => this.selected && this.running && !!this.worker?.available && generation === this.worker.runtimeId);
 		this.plans = new PlanHost(this, () => this.worker, plans);
 		const { id, cwd, owner } = identity;
 		this.state = {
 			clientId: owner, cwd, workspaceId: projectRootKey(cwd) ?? cwd, conversationId: id, sessionId: id,
 			sessionFile: identity.file, wiki: !!identity.wiki,
-			runtime: { version: VERSION, profile: piPath(getAgentDir(), dataDir), ready: false, interrupted: identity.interrupted },
+			runtime: { version: VERSION, wikiUsesChatModel: identity.wikiUsesChatModel, profile: piPath(getAgentDir(), dataDir), ready: false, interrupted: identity.interrupted },
 			activity: initialActivity(),
 			rev: 0, version: 0, cwdEvents: [], messages: [], streamingMessage: null, isStreaming: false,
 			model: null, thinkingLevel: "off", availableThinkingLevels: [], queue: { steering: [], followUp: [] }, tools: [],
 			stats: { totalMessages: 0, cost: 0, tokens: { input: 0, output: 0, total: 0, cacheRead: 0, cacheWrite: 0 }, contextUsage: { tokens: null, contextWindow: 0, percent: null } },
 		};
+		this.renewHost();
 	}
 
 	get running() { return this.admissions > 0 || this.state.isStreaming; }
-	get busy() { return this.running || this.background || this.plans.busy || !!this.state.plan?.review && !!this.worker || !!this.opening || this.conflict || this.dialogs.size > 0; }
+	get busy() { return !!this.state.runtime?.tui || this.running || !!this.state.activity?.pending || this.background || this.plans.busy || !!this.state.plan?.review && !!this.worker || !!this.opening || this.conflict || this.dialogs.size > 0; }
 	get initializing() { return this.opening ?? this.viewing; }
 	get isOpen() { return !!this.worker?.available; }
 	get reusableBlank() { return !this.identity.wiki && !this.busy && !this.identity.count && !this.identity.file; }
@@ -129,7 +167,7 @@ export class PiChat {
 
 	reader() {
 		const { cwd, id, file } = this.identity;
-		return file ? readSession(file, cwd, id) : SessionManager.inMemory(cwd, { id });
+		return file ? readSession(file, cwd, id, this.wiki ? assistantPaths(this.dataDir, "wiki", this.identity.owner, id).dir : undefined) : SessionManager.inMemory(cwd, { id });
 	}
 
 	private display(messages: UiMessage[]) {
@@ -160,15 +198,19 @@ export class PiChat {
 	}
 
 	async refreshModels(refresh = false) {
-		const catalog = await loadModels(this.identity.cwd, this.identity.model, refresh);
+		const cwd = this.wiki ? assistantPaths(this.dataDir, "wiki", this.identity.owner, this.identity.id).work : this.identity.cwd;
+		const catalog = await loadModels(cwd, this.identity.model, refresh);
 		this.models = catalog.models;
 		this.accounts = catalog.accounts;
 		if (!this.worker) {
 			this.state.model = catalog.model ?? null;
 			this.state.availableThinkingLevels = catalog.model?.thinking ?? [];
-			this.state.thinkingLevel = catalog.level ?? "off";
+			this.state.thinkingLevel = catalog.model?.thinking.find(level => level === catalog.level) ??
+				catalog.model?.thinking.find(level => level === "medium") ?? catalog.model?.thinking[0] ?? "off";
+			this.state.thinkingStatus = { mode: "level", level: this.state.thinkingLevel };
 		}
 		this.state.runtime!.needsModel = !this.state.model;
+		if (this.wiki) this.state.tools = this.wiki.tools.map(tool => tool.name);
 	}
 
 	/** Read-only selection, including sessions owned by the external CLI. */
@@ -182,12 +224,12 @@ export class PiChat {
 		const stamp = file ? fingerprint(file) : undefined;
 		const source = this.reader();
 		const context = source.buildSessionContext();
-		if (context.model) this.identity.model = { ...context.model, thinkingLevel: context.thinkingLevel };
+		if (context.model && (!this.wiki || !this.identity.model)) this.identity.model = { ...context.model, thinkingLevel: context.thinkingLevel };
 		this.identity.title = source.getSessionName() || this.identity.title;
 		this.display(transcript(source));
 		this.topology(source);
 		await this.refreshModels();
-		this.plans.cold();
+		if (!this.wiki) this.plans.cold();
 		this.state.activity!.agents = savedAgents(source.getBranch());
 		this.showTasks(savedTasks(source.getBranch()));
 		if (this.closed || this.worker) return;
@@ -218,10 +260,30 @@ export class PiChat {
 	}
 
 	open() {
+		if (this.state.runtime?.tui) return Promise.reject(Error("Return from Pi TUI first"));
 		if (this.closed) return Promise.reject(Error("Conversation closed"));
 		if (this.opening) return this.opening;
 		if (this.worker?.available) return Promise.resolve();
 		return this.opening = this.start().finally(() => { this.opening = undefined; });
+	}
+
+	async wikiSource(root?: string, authorized?: () => boolean) {
+		if (!this.wiki || this.busy) throw Error("Wiki assistant busy");
+		if (this.registeredSource || root) await this.worker?.close();
+		await this.wiki.selectSource(root, authorized);
+		this.registeredSource = !!root;
+	}
+
+	async wikiSelection(selection: import("./ipc.js").Selection) {
+		const choice = this.models.find(item => item.id === selection.modelId && item.provider === selection.provider);
+		if (!this.wiki || this.busy || !choice || !this.selected ||
+			selection.thinkingLevel && !choice.thinking.some(value => value === selection.thinkingLevel)) throw Error("Invalid Wiki model");
+		await this.worker?.close();
+		this.identity.model = selection;
+		this.identity.wikiUsesChatModel = this.state.runtime!.wikiUsesChatModel = false;
+		await this.refreshModels();
+		await this.open();
+		this.update(true, true);
 	}
 
 	private async start() {
@@ -234,7 +296,16 @@ export class PiChat {
 		const { id, cwd, file, owner, model } = this.identity;
 		const { session, state } = await ManagedSession.open({
 			id, cwd, file, clientId: owner, dataDir: this.dataDir, entry: this.identity.wiki ? "wiki" : "chat",
-			model: file ? undefined : model, operations: this.identity.wiki ? undefined : new Map([
+			bridge: this.wiki ?? {
+				tools: this.host!.tools,
+				// Fresh Context replaces authorization without replacing the IPC channel.
+				execute: (...args) => {
+					if (!this.host) throw Error("Chat permission expired");
+					return this.host.execute(...args);
+				},
+			},
+			model: this.wiki && this.state.model ? { provider: this.state.model.provider, modelId: this.state.model.id,
+				thinkingLevel: this.state.thinkingLevel } : file ? undefined : model, operations: this.identity.wiki ? undefined : new Map([
 				...this.plans.operations,
 				...this.jobs.operations(who => who.sessionId === this.identity.id && who.runtimeId === this.worker?.runtimeId &&
 					who.clientId === this.identity.owner && who.workspace === this.identity.cwd, this.dataDir),
@@ -255,14 +326,16 @@ export class PiChat {
 	}
 
 	private exited(error?: Error) {
+		this.wiki?.revokeSource();
 		if (this.worker) this.jobs.recover(this.worker.runtimeId);
 		this.worker = undefined;
+		this.renewHost();
 		this.ui({ type: "extension_ui_reset", conversationId: this.identity.id });
 		if (this.closed) return;
 		const runtime = this.state.runtime!;
 		runtime.runtimeId = undefined;
 		runtime.readOnly = true;
-		try { this.plans.cold(); } catch { this.state.plan = undefined; }
+		try { if (!this.wiki) this.plans.cold(); } catch { this.state.plan = undefined; }
 		runtime.bashRunning = false;
 		this.state.activeTools = [];
 		this.state.activity!.pending = false;
@@ -287,6 +360,7 @@ export class PiChat {
 		switch (event.type) {
 			case "ui": this.ui(event.frame); break;
 			case "agent_settled": {
+				this.wiki?.revokeSource();
 				const events = this.state.activity!.events;
 				events.push({ name: "agent_settled", at: Math.max(Date.now(), (events.at(-1)?.at ?? 0) + 1) });
 				if (events.length > 128) events.shift();
@@ -331,12 +405,13 @@ export class PiChat {
 		if (identity.id !== data.sessionId) throw Error("Unexpected Pi session");
 		if (data.stamp) { this.stamp = data.stamp; identity.file = state.sessionFile = data.file; }
 		if (data.name) identity.title = data.name;
-		if (data.commands) this.commands = [...data.commands, ...builtins.filter(b => !data.commands?.some(c => c.name === b.name))];
+		if (data.commands && !this.wiki) this.commands = [...data.commands, ...builtins.filter(b => !data.commands?.some(c => c.name === b.name))];
 		if (data.model) identity.model = { provider: data.model.provider, modelId: data.model.id, thinkingLevel: data.thinkingLevel };
 		const changed = !!data.messages || identity.activeRun !== !data.idle;
 		identity.activeRun = !data.idle;
 		for (const key of ["isStreaming", "model", "stats", "thinkingLevel", "availableThinkingLevels", "tools", "runSettings",
 			"queue", "streamingMessage", "activeTools"] as const) Object.assign(state, { [key]: data[key] });
+		state.thinkingStatus = { mode: "level", level: data.thinkingLevel };
 		this.plans.view(data.plan);
 		Object.assign(state.runtime!, { bashRunning: data.bashRunning, needsModel: !data.model });
 		this.showTasks(data.tasks);
@@ -386,6 +461,7 @@ export class PiChat {
 
 	async submit(text: string, images: ImageContent[], queue: boolean) {
 		if (this.conflict) throw new RequestRejected("Resolve the changed Pi session first");
+		if (this.wiki && /^[!/]/.test(text.trimStart())) text = "User message:\n" + text;
 		this.admissions++;
 		this.state.errorMessage = undefined;
 		this.identity.interrupted = this.state.runtime!.interrupted = false;
@@ -417,6 +493,76 @@ export class PiChat {
 		} finally { lock.release(); }
 	}
 
+	async tui(message: Extract<ClientMessage, { type: "omp_tui" }>) {
+		const { action, cols = 100, rows = 28, data, conversationId, generation } = message;
+		const info = this.state.runtime!;
+		if (!this.selected || this.wiki || conversationId !== this.identity.id || !info.ready) throw Error("Pi TUI unavailable");
+		if (!Number.isInteger(cols) || cols < 10 || cols > 500 || !Number.isInteger(rows) || rows < 4 || rows > 300)
+			throw Error("Invalid TUI dimensions");
+		if (action !== "open") {
+			const terminal = this.worker?.tui;
+			if (!info.tui || !terminal || !generation || generation !== info.runtimeId) throw Error("Pi TUI session expired");
+			if (action === "input" && typeof data === "string" && data.length <= 65_536) terminal.input(data);
+			else if (action === "resize") terminal.resize(cols, rows);
+			else if (action === "close") terminal.stop();
+			else if (action === "replay") this.emit({ type: "omp_tui_output", conversationId, data: terminal.buffer, reset: true });
+			else throw Error("Invalid Pi TUI request");
+			return;
+		}
+		const ready = () => {
+			if (this.busy || !this.selected || info.tui || this.state.plan?.review || this.state.plan?.panel ||
+				this.state.queue.followUp.length || this.state.queue.steering.length || this.state.activeTools?.length)
+				throw Error("Finish running tasks, queued input, questions and reviews before opening Pi TUI");
+		};
+		// The first read-only snapshot can reach the UI while the empty
+		// conversation's initial worker is still opening.
+		await this.initializing;
+		ready();
+		await this.open();
+		ready();
+		const session = this.worker!;
+		this.epoch++;
+		const original = info.runtimeId;
+		info.tui = "opening";
+		info.runtimeId = undefined;
+		this.update(false, true);
+		try {
+			const { state, failure } = await session.handoff({
+				cols, rows,
+				output: data => this.emit({ type: "omp_tui_output", conversationId, data }),
+				connected: phase => {
+					if (this.closed) return;
+					if (phase === "opening") {
+						this.ui({ type: "extension_ui_reset", conversationId });
+						this.renewHost();
+					}
+					info.tui = phase;
+					info.runtimeId = session.runtimeId;
+					this.update(false, true);
+				},
+				done: runtime => this.jobs.recover(runtime),
+			});
+			if (this.closed) return;
+			info.tui = undefined;
+			info.runtimeId = session.runtimeId;
+			this.renewHost();
+			this.sync(state);
+			if (failure) {
+				info.interrupted = this.identity.interrupted = true;
+				throw failure;
+			}
+		} finally {
+			if (!this.closed) {
+				if (info.tui) {
+					info.tui = undefined;
+					info.runtimeId = this.worker?.runtimeId;
+					if (info.runtimeId !== original || !this.host) this.renewHost();
+				}
+				this.update(true, true);
+			}
+		}
+	}
+
 	async reload(preserveModel = false) {
 		if (this.running || this.background) throw Error("Wait for the conversation to settle");
 		this.epoch++;
@@ -431,6 +577,7 @@ export class PiChat {
 
 	async close() {
 		this.closed = true;
+		this.renewHost();
 		this.epoch++;
 		this.unwatch?.();
 		await this.opening?.catch(() => {});

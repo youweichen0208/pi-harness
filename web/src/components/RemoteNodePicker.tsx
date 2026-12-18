@@ -8,8 +8,8 @@ import { useDialogFocus } from "../use-dialog-focus";
 import { Dropdown, DropdownItem } from "./Dropdown";
 import type { RemoteNodeRequest, RemoteNodeState } from "../types";
 
-export function RemoteNodePicker({ cwd, conversationId, sessionId, ready, revision, onOpenWorkbench, children }: {
-	cwd: string; conversationId: string; sessionId: string; ready: boolean; revision?: number;
+export function RemoteNodePicker({ cwd, conversationId, sessionId, hostId, ready, revision, onOpenWorkbench, children }: {
+	cwd: string; conversationId: string; sessionId: string; hostId: string; ready: boolean; revision?: number;
 	onOpenWorkbench?: () => void; children: (show?: () => void) => ReactNode;
 }) {
 	const t = useT();
@@ -26,7 +26,7 @@ export function RemoteNodePicker({ cwd, conversationId, sessionId, ready, revisi
 		const current = ++sequence.current;
 		setBusy(true); setError("");
 		try {
-			const body: RemoteNodeRequest = { clientId: getClientId(), cwd, conversationId, sessionId, action, nodeId };
+			const body: RemoteNodeRequest = { clientId: getClientId(), cwd, conversationId, sessionId, hostId, action, nodeId };
 			const response = await fetch(withToken("/api/remote-node"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 			const result: RemoteNodeState & { error?: string } = await response.json();
 			if (!response.ok) throw new Error(result.error || response.statusText);
@@ -41,7 +41,7 @@ export function RemoteNodePicker({ cwd, conversationId, sessionId, ready, revisi
 		setState(undefined); setSelected(""); setOpen(false); setNodeMenu(false);
 		if (ready) void request("state");
 		return () => { sequence.current++; };
-	}, [cwd, conversationId, sessionId, ready, revision]);
+	}, [cwd, conversationId, sessionId, hostId, ready, revision]);
 	const show = () => { setQuery(""); setNodeMenu(false); setSelected(state?.nodeId ?? ""); setOpen(true); if (ready) void request("state"); };
 	const matches = state?.nodes.filter(item => `${item.name} ${item.host}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ?? [];
 	const node = state?.nodes.find(item => item.id === state.nodeId);

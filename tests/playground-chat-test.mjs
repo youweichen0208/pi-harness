@@ -1,11 +1,11 @@
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
-import { writeProfile } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { testEnv } from "./lib/test-env.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureOmp } from "#omp-runtime";
 import WebSocket from "ws";
 import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 const root = mkdtempSync(join(tmpdir(), "pg-chat-"));
@@ -31,12 +31,8 @@ const mock = createServer(async (req, res) => {
 });
 const mockPort = await listenIsolated(mock);
 const models = { providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: "fixture", models: ["mock", "other"].map(id => ({ id, name: id, reasoning: true, input: ["text"], contextWindow: 128000, maxTokens: 4096 })) } } };
-const agent = writeProfile(ordinaryHome, models);
-writeFileSync(join(agent, "APPEND_SYSTEM.md"), "GLOBAL_SECRET_SENTINEL");
-writeProfile(join(data, "omp", "profiles", "playground"), models, { modelRoles: { default: "fixture/mock" } });
-const cache = process.env.PI_WEB_OMP_CACHE_DIR ?? join(tmpdir(), "pi-harness-test-omp");
-await ensureOmp(cache);
-const env = { PI_WEB_OMP_HOME: ordinaryHome, PI_WEB_OMP_CACHE_DIR: cache, PI_WEB_CWD: root, PI_WEB_DATA_DIR: data, PI_WEB_PLAYGROUND: "off" };
+const env = testEnv({ ...profileEnv(data, { home: ordinaryHome, models }), PI_WEB_CWD: root, PI_WEB_PLAYGROUND: "off" });
+writeFileSync(join(env.PI_CODING_AGENT_DIR, "APPEND_SYSTEM.md"), "GLOBAL_SECRET_SENTINEL");
 let harness, ws, state, main, browser, events = [];
 const wait = async fn => { for (let i = 0; i < 2400; i++) { if (fn()) return; if (events.at(-1)?.type === "playground_chat_error") throw Error(events.at(-1).error); await new Promise(r => setTimeout(r, 25)); } throw Error("Timed out " + JSON.stringify(events.filter(e => e.type === "playground_chat_error").slice(-3)) + harness.logs); };
 async function connect() {
@@ -50,7 +46,7 @@ const send = (action, extra = {}) => ws.send(JSON.stringify({ type: "playground_
 try {
 	harness = await startIsolatedHarness({ env }); await connect();
 	send("open", { model: { provider: "fixture", id: "other" }, thinking: "high" }); await wait(() => state);
-	assert.equal(state.model.id, "mock", "legacy opener overrides must not replace the Playground OMP selection");
+	assert.equal(state.model.id, "mock", "legacy opener overrides must not replace the Playground Pi selection");
 	send("thinking", { thinking: "off" }); await wait(() => state.thinking === "off");
 	send("model", { model: { provider: "fixture", id: "other" } }); await wait(() => state.model?.id === "other");
 		send("model", { model: { provider: "fixture", id: "mock" } }); await wait(() => state.model?.id === "mock");
@@ -87,6 +83,7 @@ try {
 		const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 		const errors = []; page.on("pageerror", error => errors.push(error.message));
 		await fetch(`http://127.0.0.1:${harness.port}/api/playground/scratch`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: context.code, expectedVersion: 0 }) });
+		await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "pg-test"));
 		await page.goto(`http://127.0.0.1:${harness.port}`);
 		await page.getByRole("button", { name: "Playground", exact: true }).click();
 		await page.getByRole("tab", { name: "AI助手", exact: true }).click();
@@ -116,6 +113,7 @@ try {
 		await page.getByRole("tab", { name: "参数", exact: true }).click();
 		await page.setViewportSize({ width: 320, height: 844 });
 		await page.getByRole("tab", { name: "AI助手", exact: true }).click();
+		if (process.env.PI_UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.PI_UI_EVIDENCE_DIR, "playground-320.png") });
 		assert(await page.locator(".pg-chat-inputbar").evaluate(el => {
 			const bar = el.getBoundingClientRect(), viewport = el.closest(".pg-studio").getBoundingClientRect();
 			return bar.top >= viewport.top - 1 && bar.bottom <= viewport.bottom + 1;
@@ -132,7 +130,7 @@ try {
 		assert((await editor.textContent()).includes("local"));
 		await page.getByRole("button", { name: "重新加载草稿" }).click();
 		await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent.includes("other tab"));
-		await page.screenshot({ path: "/tmp/playground-chat-dark-narrow.png", fullPage: true });
+		await page.screenshot({ path: join(process.env.PI_UI_EVIDENCE_DIR ?? root, "playground-chat-dark-narrow.png"), fullPage: true });
 		fail = true;
 		await page.locator("#pg-chat-input").fill("keep this question on context failure");
 		await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -146,7 +144,7 @@ try {
 	const beforeLong = requests.length;
 	send("send", { text: "Read the entire draft", context: { ...context, code: longCode } });
 	await wait(() => !state.running && requests.length > beforeLong);
-	assert(JSON.stringify(requests[beforeLong].messages).includes(longCode), "OMP receives a valid draft even when its byte count exceeds the token window");
+	assert(JSON.stringify(requests[beforeLong].messages).includes(longCode), "Pi receives a valid draft even when its byte count exceeds the token window");
 	const beforeRun = requests.length;
 	hold = true; send("send", { text: "Wait", context }); await wait(() => requests.length === beforeRun + 1);
 	send("stop"); await wait(() => !state.running);

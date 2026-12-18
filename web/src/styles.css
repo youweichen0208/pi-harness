@@ -13855,7 +13855,7 @@ html[data-platform="win32"]:not(.pi-desktop) .node-agent-message pre { font-size
 	--syntax-error: var(--chat-tool-error);
 }
 
-.modal.omp-tui { width: min(96vw, 1100px); height: 82vh; display: flex; flex-direction: column; }
+.modal.omp-tui { max-width: min(96vw, 1100px); height: 82vh; display: flex; flex-direction: column; }
 .omp-tui > header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 .omp-tui-screen { flex: 1; min-height: 0; overflow: hidden; }
 

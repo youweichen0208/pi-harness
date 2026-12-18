@@ -170,19 +170,9 @@ try {
 	await modal.getByRole("button", { name: "正文", exact: true }).click();
 	await hit("reference.md").waitFor();
 	await input.press("ControlOrMeta+Enter");
-	if (process.argv.includes("--assistant")) {
-		await modal.waitFor({ state: "detached" });
-		await page.waitForFunction(() => document.activeElement?.matches(".wiki-assistant textarea") && document.activeElement.value.includes("Second mention"));
-		assert.match(await page.locator(".wiki-assistant textarea").inputValue(), /reference\.md/);
-	} else {
-		assert(await modal.isVisible());
-		await page.keyboard.press("Escape");
-		await modal.waitFor({ state: "detached" });
-		const toggle = page.locator(".wiki-ask-toggle");
-		assert(await toggle.isDisabled());
-		assert.match(await toggle.getAttribute("title"), /预览版/);
-		assert.equal(chats.length, 0);
-	}
+	await modal.waitFor({ state: "detached" });
+	await page.waitForFunction(() => document.activeElement?.matches(".wiki-assistant textarea") && document.activeElement.value.includes("Second mention"));
+	assert.match(await page.locator(".wiki-assistant textarea").inputValue(), /reference\.md/);
 	assert.deepEqual(errors, []);
 	console.log("PASS Wiki ambiguity resolution and restricted previews");
 } finally {

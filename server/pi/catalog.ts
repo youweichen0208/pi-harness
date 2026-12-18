@@ -66,6 +66,22 @@ export class ConversationIndex {
 			return result;
 		} catch (error) { this.db.exec("ROLLBACK"); throw error; }
 	}
+	wiki(cwd: string) {
+		return this.db.prepare("SELECT * FROM conversations WHERE cwd=?").all(cwd).map(fromRow)
+			.filter(item => item.wiki).sort((a, b) => b.updated - a.updated);
+	}
+	takeWiki(item: ChatIdentity, owner: string) {
+		if (item.owner === owner) return item;
+		return this.transaction(() => {
+			const current = this.wiki(item.cwd).find(row => row.id === item.id && row.owner === item.owner);
+			if (!current || current.activeRun) throw Error("Wiki conversation unavailable");
+			this.db.prepare("DELETE FROM selections WHERE owner=? AND id=?").run(current.owner, current.id);
+			this.db.prepare("DELETE FROM conversations WHERE owner=? AND id=?").run(current.owner, current.id);
+			const next = { ...current, owner };
+			this.save(next);
+			return next;
+		});
+	}
 	list(owner: string): ChatIdentity[] {
 		return this.db.prepare("SELECT * FROM conversations WHERE owner=?").all(owner).map(fromRow);
 	}

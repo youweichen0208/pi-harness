@@ -5,8 +5,8 @@ const grants = new RemoteGrants();
 const contexts = new WeakMap<object, { clientId: string; runtimeId: string; conversationId: () => string | undefined }>();
 let workbench: NodeWorkbench | undefined;
 export function configureRemoteConnections(value: NodeWorkbench) { workbench = value; }
-export function registerRemoteContext(session: object, clientId: string, conversationId: () => string | undefined) {
-	const context = { clientId, runtimeId: randomUUID(), conversationId };
+export function registerRemoteContext(session: object, clientId: string, conversationId: () => string | undefined, runtimeId: string = randomUUID()) {
+	const context = { clientId, runtimeId, conversationId };
 	contexts.set(session, context);
 	return () => { if (contexts.get(session) === context) { const id = conversationId(); if (id) grants.revoke(clientId, id); contexts.delete(session); } };
 }

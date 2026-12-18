@@ -59,7 +59,7 @@ export function OmpSetupModal({ state, accounts, initialProvider, initialProfile
 				<button type="button" className="icon-btn" aria-label={t("close")} onClick={close}><FiX /></button>
 			</div>
 			<ModelSetupForm state={state} models={models} notices={notices} send={send} close={close} initialProfile={initialProfile}>
-				{state.wiki && state.model && <p>{t("wikiUsingChatModel", { model: state.model.name })}</p>}
+				{state.wiki && state.runtime?.wikiUsesChatModel && state.model && <p>{t("wikiUsingChatModel", { model: state.model.name })}</p>}
 				{!state.wiki && loggedInAccounts.length > 0 && <section className="omp-accounts-section">
 					<h3>{t("ompConnectedAccounts")}</h3>
 					<ul className="omp-accounts-list">{loggedInAccounts.map(account => <li key={account.provider}>

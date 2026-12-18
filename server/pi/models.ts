@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Selection } from "./ipc.js";
@@ -13,6 +13,13 @@ export interface ChatModelSource {
 	available?: readonly { provider: string; id: string; name: string }[];
 }
 
+export function modelRevision(profile = getAgentDir()) {
+	return ["models.json", "auth.json"].map(file => {
+		const record = statSync(piPath(join(profile, file)), { bigint: true, throwIfNoEntry: false });
+		return record ? [record.ino, record.ctimeNs, record.mtimeNs, record.size].join("-") : "";
+	}).join("/");
+}
+const revisions = new WeakMap<ModelRuntime, string>();
 const profiles = new Map<string, Promise<ModelRuntime>>();
 
 /** Ordinary agents and this host use the SDK's credential locks. All
@@ -22,11 +29,12 @@ export function sharedModels(agentDir = getAgentDir()) {
 	const current = profiles.get(profile);
 	if (current) return current;
 	mkdirSync(profile, { recursive: true, mode: 0o700 });
+	const revision = modelRevision(profile);
 	const promise = ModelRuntime.create({
 		authPath: piPath(join(profile, "auth.json")),
 		modelsPath: piPath(join(profile, "models.json")),
 		allowModelNetwork: false,
-	}).catch(error => { profiles.delete(profile); throw error; });
+	}).then(runtime => { revisions.set(runtime, revision); return runtime; }).catch(error => { profiles.delete(profile); throw error; });
 	profiles.set(profile, promise);
 	return promise;
 }
@@ -39,7 +47,11 @@ export async function closeModels() {
 export async function loadModels(cwd: string, selection?: Selection, refresh = false) {
 	const profile = piPath(getAgentDir());
 	const registry = await sharedModels(profile);
-	if (refresh) await registry.refresh();
+	const revision = modelRevision(profile);
+	if (refresh || revisions.get(registry) !== revision) {
+		await registry.refresh({ allowNetwork: false });
+		revisions.set(registry, revision);
+	}
 	const available = await registry.getAvailable();
 	const models = available.flatMap(item => {
 		const model = projectModel(item);

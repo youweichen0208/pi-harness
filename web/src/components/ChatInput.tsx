@@ -35,6 +35,7 @@ import { composeAnswers, isAnswered } from "../question-cards";
 /** Narrow props let this memoized composer skip streaming text deltas. */
 export interface ChatInputProps {
 	skillInputRef?: MutableRefObject<((command: string) => boolean) | null>;
+	hostId?: string;
 	browserInputRef?: MutableRefObject<((owner: string, screenshot?: File) => boolean) | null>;
 	continueShortcuts?: string;
 	bashRunning?: boolean;
@@ -140,7 +141,7 @@ export interface ChatInputProps {
 
 export const ChatInput = memo(function ChatInput({
 	skillInputRef,
-	browserInputRef,
+	browserInputRef, hostId,
 	wikiNeedsModel,
 	remoteNode, continueShortcuts, bashRunning, ompReady, interactive, hasGoal, desktopAudio, webRtcAudio, tokensPerSecond, usageLimit, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, draftOnly, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
@@ -415,7 +416,7 @@ export const ChatInput = memo(function ChatInput({
 	const answering = !streaming && questionState.active?.conversationId === activeConversationId ? questionState.active : null;
 	useImperativeHandle(browserInputRef, () => (owner: string, screenshot?: File) => {
 		const input = taRef.current;
-		if (!ordinaryChat || !active || !ready || !sessionId || owner !== activeConversationId + "/" + sessionId ||
+		if (!ordinaryChat || !active || !ready || !sessionId || !hostId || owner !== activeConversationId + "/" + hostId ||
 			!input || input.disabled || pendingSubmit.current || verifying || interactive?.panel || interactive?.review ||
 			answering || privateCommand(input.value) || /^\s*[!/]/.test(input.value)) return false;
 		if (screenshot) {
@@ -795,9 +796,9 @@ export const ChatInput = memo(function ChatInput({
 				{/* Keep the toolbar mounted while the native runtime starts.
 				    Changing its owner must still dispose voice and SSH state. */}
 				{active && ordinaryChat ? (
-					<RemoteNodePicker key={`${activeConversationId}:${sessionId}`}
+					<RemoteNodePicker hostId={hostId ?? ""} key={`${activeConversationId}:${sessionId}`}
 						cwd={cwd} conversationId={activeConversationId} sessionId={sessionId ?? ""}
-						ready={!!remoteNode && !!sessionId && !!ompReady && connected}
+						ready={!!remoteNode && !!hostId && !!sessionId && !!ompReady && connected}
 						revision={remoteNode?.revision} onOpenWorkbench={remoteNode?.onOpenWorkbench}>
 						{renderTools}
 					</RemoteNodePicker>

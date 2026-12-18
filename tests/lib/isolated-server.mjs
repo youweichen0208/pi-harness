@@ -43,12 +43,12 @@ export async function listenIsolated(server, { nextPort = nextTestPort, attempts
 /** Start the real harness on a high port. Only bind collisions are retried;
  * other startup failures remain failures. Ready requires this child's bind log
  * and PID, so an unrelated HTTP server is never mistaken for the fixture. */
-export async function startIsolatedHarness({ env = {}, desktopClientId, nextPort = nextTestPort, attempts = 8, timeoutMs = 20000, onOutput = () => {}, executable = process.execPath, args = ["dist/server/index.js"] } = {}) {
+export async function startIsolatedHarness({ env = {}, desktopClientId, embeddedBrowser = false, nextPort = nextTestPort, attempts = 8, timeoutMs = 20000, onOutput = () => {}, executable = process.execPath, args = ["dist/server/index.js"] } = {}) {
 	for (let attempt = 0; attempt < attempts; attempt++) {
 		const port = checkedPort(nextPort());
 		const child = spawn(executable, args, {
 			env: testEnv({ ...env, PORT: String(port), PI_WEB_HOST: "127.0.0.1",
-				...(desktopClientId && { PI_WEB_DESKTOP_CLIENT_ID: desktopClientId, PI_EMBEDDED_BROWSER: "0" }) }),
+				...(desktopClientId && { PI_WEB_DESKTOP_CLIENT_ID: desktopClientId, PI_EMBEDDED_BROWSER: embeddedBrowser ? "1" : "0" }) }),
 			stdio: desktopClientId ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
 		});
 		let logs = "", closed = false, spawnError;

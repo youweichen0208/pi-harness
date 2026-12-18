@@ -1,19 +1,15 @@
-/** Locked OMP, isolated workspace and local model: Wiki mode contracts (ADR-0003 独立窗口). */
+/** Official Pi SDK, isolated workspace and local model: Wiki mode contracts (ADR-0003 独立窗口). */
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
+import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9290;
-assert.equal(await portUp(port), false, "isolated port must be free");
-assert.equal(await portUp(port + 1), false);
 const base = realpathSync(mkdtempSync(join(tmpdir(), "doc-evidence-")));
 const cwd = join(base, "workspace"), home = join(base, "home"), data = join(base, "data");
 mkdirSync(join(cwd, "knowledge/evidence/source"), { recursive: true });
@@ -32,24 +28,16 @@ const mock = createServer(async (req, res) => {
 	for (const [delta, finish_reason] of [[{role: "assistant", content: Array.from({length: 50}, (_, i) => `Reply paragraph ${i}.\n\n`).join("")}, null], [{}, "stop"]]) res.write(`data: ${JSON.stringify({id: "local", object: "chat.completion.chunk", choices: [{index: 0, delta, finish_reason}]})}\n\n`);
 	res.end("data: [DONE]\n\n");
 });
-await new Promise(r => mock.listen(port + 1, "127.0.0.1", r));
-const modelsYml = JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${port + 1}`, apiKey: "unused", models: ["unused", "alternate"].map(id => ({ id, name: id, input: ["text"], contextWindow: 32000, maxTokens: 4096 })) } } });
-for (const dir of [join(home, ".omp", "agent"), join(data, "omp", "profiles", "wiki", ".omp", "agent")]) {
-	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, "models.yml"), modelsYml);
-	writeFileSync(join(dir, "config.yml"), JSON.stringify({ modelRoles: { default: "fixture/unused" } }));
-}
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home }, stdio: ["ignore", "pipe", "pipe"] });
-let log = "", browser;
+const endpoint = await listenIsolated(mock);
+const models = { providers: { fixture: { api: "openai-completions", baseUrl: "http://127.0.0.1:" + endpoint + "/v1", apiKey: "unused",
+	models: ["unused", "alternate"].map(id => ({ id, name: id, input: ["text"], contextWindow: 32000, maxTokens: 4096 })) } } };
+const server = await startIsolatedHarness({ env: testEnv({ ...profileEnv(data, { home, models }), PI_WEB_CWD: cwd }) });
+const { port } = server;
+let browser;
 const errors = [];
-server.stdout.on("data", data => { log += data; }); server.stderr.on("data", data => { log += data; });
 try {
-	for (let i = 0; i < 150 && !await portUp(port); i++) {
-		assert.equal(server.exitCode, null, log);
-		await new Promise(resolve => setTimeout(resolve, 100));
-	}
 	const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
-	assert.equal(health.pid, server.pid);
+	assert.equal(health.pid, server.child.pid);
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	for (const platform of ["win32", "linux"]) {
 		const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
@@ -114,11 +102,11 @@ try {
 		const params = new URLSearchParams({ "wiki-window": "1", cwd, doc: "README.md", client: `carry-${model.replaceAll("/", "-")}`, model, thinking: "off" });
 		await page.goto(`http://127.0.0.1:${port}/?${params}`);
 		try { await page.locator(".wiki-prose .fp-rich-document").waitFor({ timeout: 20000 }); } catch (error) { console.log((await page.locator("body").innerText()).slice(0, 2500)); throw error; }
-		for (let i = 0; i < 100 && !latest?.omp?.ready; i++) await new Promise(r => setTimeout(r, 100));
+		for (let i = 0; i < 100 && !latest?.runtime?.ready; i++) await new Promise(r => setTimeout(r, 100));
 		assert.equal(await page.locator(".topbar").count(), 0, "Wiki must not remain in ordinary chat");
 		assert.equal(latest.wiki, true);
 		assert.equal(latest.conversationId, firstId, "initial Wiki reuses its first runtime");
-		assert.equal(modelRequests, 0, "Wiki bootstrap must not override the OMP profile");
+		assert.equal(modelRequests, 0, "Wiki bootstrap must not override the Pi profile");
 		assert.equal(latest.model.id, "unused");
 		await page.close();
 	}
@@ -127,6 +115,6 @@ try {
 	releaseReply();
 	await browser?.close();
 	await new Promise(r => mock.close(r));
-	if (server.exitCode === null && server.signalCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; }
+	await server.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

@@ -33,6 +33,7 @@ export class Tasks {
 	}
 
 	get running() { return this.background.running; }
+	shutdown() { return this.background.shutdown(); }
 	view() { return { todos: this.todos, jobs: [...this.jobs.values()].reverse().slice(0, 256) }; }
 
 	private restore(ctx: ExtensionContext) {

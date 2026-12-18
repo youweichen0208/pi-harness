@@ -31,6 +31,8 @@ import { projectRootKey, TerminalRegistry } from "../terminal-registry.js";
 import { loadCommands, saveCommandsFile } from "../terminals.js";
 import { composePiPrompt, resolvePiAttachments } from "./attachments.js";
 import { transcript } from "./presentation.js";
+import { wikiResourcePath } from "./wiki.js";
+import { assistantPaths } from "./assistant.js";
 import { PiChat } from "./chat.js";
 import { ProviderAuthService } from "./provider-auth.js";
 import type { WikiService } from "../wiki-service.js";
@@ -42,7 +44,7 @@ const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 
 function routeInput(chat: PiChat, text: string) {
 	const input = text.trim();
-	const slash = /^\/([^\s]+)/u.exec(input)?.[1];
+	const slash = chat.identity.wiki ? undefined : /^\/([^\s]+)/u.exec(input)?.[1];
 	const command = chat.commands.find(c => c.name === slash);
 	const args = slash ? input.slice(slash.length + 1).trim() : "";
 	const action = command?.source === "builtin" ? command.name : undefined;
@@ -133,6 +135,10 @@ export class PiWorkbench {
 	private create(cwd: string) {
 		const now = Date.now();
 		const identity: ChatIdentity = { id: randomUUID(), wiki: this.wikiWindow, owner: this.clientId, created: now, updated: now, count: 0, cwd };
+		if (this.wikiWindow && this.wikiModel) {
+			identity.model = { provider: this.wikiModel.provider, modelId: this.wikiModel.id };
+			identity.wikiUsesChatModel = true;
+		}
 		this.identities.set(identity.id, identity); this.index.save(identity); return identity;
 	}
 	private chat(identity: ChatIdentity) {
@@ -155,7 +161,7 @@ export class PiWorkbench {
 				this.catalogs();
 				this.flushSnapshot(true);
 			},
-		}, this.index.jobs);
+		}, this.index.jobs, this.sharedWiki);
 		this.chats.set(identity.id, chat);
 		return chat;
 	}
@@ -199,6 +205,15 @@ export class PiWorkbench {
 		if (!this.sinks.size) this.idleSince = Date.now();
 	}
 	async releaseDisconnectedChat(sessionId: string): Promise<boolean> {
+		if (this.wikiWindow && this.active.identity.id === sessionId && (this.sinks.size || this.active.busy))
+			throw Error("Wiki conversation is active in another window");
+		if (this.wikiWindow && this.active.identity.id === sessionId) {
+			const previous = this.active;
+			this.active = this.chat(this.create(previous.identity.cwd));
+			await this.retire(previous);
+			this.save();
+		}
+		if (this.wikiWindow) this.identities.delete(sessionId);
 		if (this.sinks.size || this.terminalRegistry.liveCount()) return false;
 		const closing = this.retiring.get(sessionId);
 		if (closing) { await closing; return true; }
@@ -371,13 +386,24 @@ export class PiWorkbench {
 		const receipts = promptReceiptsFor(join(this.store.dataDir, "pi"));
 		const prior = receipts.begin(this.clientId, id, { text: msg.text, operation: msg.operation, excludeFromContext: msg.excludeFromContext, attachments: msg.attachments, queue: msg.queue, target: msg.target, wikiProject: msg.wikiProject }, target);
 		if (prior) { this.emit(prior); return prior.ok; }
-		let dispatched = false;
+		let dispatched = false, wikiAdmission = false;
 		try {
 			const check = chat.checkpoint();
 			if (this.paused()) throw Error("Service quiesced");
 			if (this.navigating || this.wikiOperation || msg.target && (target.cwd !== msg.target.cwd || target.sessionId !== msg.target.sessionId || target.conversationId !== msg.target.conversationId)) throw Error("Conversation changed");
 			const op = msg.operation;
-			if (chat.identity.wiki) throw Error("Wiki assistant unavailable in this preview");
+			if (chat.identity.wiki) {
+				if (chat.busy || op || msg.queue) throw Error("Wait for the Wiki conversation to settle");
+				wikiAdmission = this.wikiOperation = true;
+				const project = msg.wikiProject;
+				const authorized = () => !!project && typeof project.workspaceId === "string" && typeof project.path === "string" &&
+					this.active === chat && !this.paused() && !this.disposed && !!this.projectAuthorized?.(project.workspaceId, project.path);
+				if (project && !authorized()) throw Error("Wiki project unavailable");
+				for (const a of msg.attachments ?? []) {
+					if (!a.imageData && !a.fileData && !a.nativeRef && !a.editorSnapshot && a.path) wikiResourcePath(target.cwd, a.path);
+				}
+				await chat.wikiSource(project?.path, authorized);
+			} else if (msg.wikiProject) throw Error("Unexpected Wiki project");
 			if (op !== undefined && (op !== "bash" || !msg.target || !msg.requestId || msg.queue || msg.attachments?.length)) throw Error("Invalid input");
 			if (msg.excludeFromContext !== undefined && (op !== "bash" || typeof msg.excludeFromContext !== "boolean")) throw Error("Invalid Bash context");
 			if (typeof msg.text !== "string" || !msg.text.trim() && !msg.attachments?.length) throw Error("Empty prompt");
@@ -429,10 +455,11 @@ export class PiWorkbench {
 				ok: true, ...(local || retain && command?.source === "extension" ? { commandExecuted: true } : {}), ...(retain ? { attachmentsConsumed: false } : {}) }));
 			return true;
 		} catch (error) {
+			if (wikiAdmission) chat.wiki?.revokeSource();
 			const unknown = dispatched && !(error instanceof RequestRejected);
 			this.emit(receipts.finish(this.clientId, { type: "prompt_result", requestId: id, conversationId: target.conversationId, sessionId: target.sessionId, ok: false, receipt: unknown ? "unknown" : "rejected" }));
 			throw error;
-		}
+		} finally { if (wikiAdmission) this.wikiOperation = false; }
 	}
 
 	private async accounts() {
@@ -451,10 +478,21 @@ export class PiWorkbench {
 	async handle(msg: ClientMessage, source?: Sink) {
 		const chat = this.active;
 		try {
+			if (chat.state.runtime?.tui && !["omp_tui", "get_state", "prompt", "query_prompt_receipt", "list_sessions",
+				"list_projects", "get_settings", "get_git_branch", "list_commands", "list_files", "terminal_replay", "terminal_resize",
+				"terminal_input", "terminal_kill"].includes(msg.type)) throw Error("Return from Pi TUI first");
 			if (this.paused() && ["terminal_create","run_command","prompt","set_model","set_thinking","new_chat"].includes(msg.type) && msg.type !== "prompt") throw Error("Service paused");
 			if ((msg.type === "set_model" || msg.type === "set_thinking" || msg.type === "set_cache_warming" || msg.type === "get_cache_warming")
 				&& (this.navigating || msg.conversationId !== undefined && msg.conversationId !== this.conversationId)) throw Error("Conversation changed");
 			switch (msg.type) {
+				case "omp_tui":
+					if (this.navigating || msg.action === "open" && this.paused()) throw Error("Conversation changed");
+					try { await chat.tui(msg); }
+					finally { if (msg.action === "open" && this.active === chat && !this.disposed) this.catalogs(); }
+					return;
+				case "omp_permission":
+					if (msg.conversationId !== this.conversationId || this.paused() || this.navigating) throw Error("Conversation changed");
+					chat.setPermission(msg.key, msg.enabled, msg.version); return;
 				case "omp_interaction": {
 					const result = { type: "omp_interaction_result" as const, requestId: msg.requestId, conversationId: msg.conversationId };
 					const reply = source ?? ((response: ServerMessage) => this.emit(response));
@@ -585,7 +623,7 @@ export class PiWorkbench {
 				}
 				case "omp_configure_model": {
 					if (msg.conversationId !== this.conversationId || this.paused() || this.busy) throw Error("Wait for this conversation to be idle");
-					if (this.wikiWindow || (msg.profile && msg.profile !== "chat" && msg.profile !== "all")) throw Error("Use the chat model in this preview");
+					if (msg.profile && !["chat", "wiki", "ssh", "playground", "all"].includes(msg.profile)) throw Error("Invalid model profile");
 					await configurePiModel(chat.state.runtime!.profile, msg);
 					await chat.refreshModels(true);
 					this.modelsChanged(false);
@@ -746,7 +784,9 @@ export class PiWorkbench {
 					const key = typeof msg.modelId === "string" ? msg.modelId : "";
 					const slash = key.indexOf("/");
 					if (slash < 1 || slash === key.length - 1 || key.length > 2048 || /[\x00-\x1f]/.test(key)) throw Error("Invalid model reference");
-					await chat.request({ kind: "model", model: { provider: key.slice(0, slash), modelId: key.slice(slash + 1), thinkingLevel: msg.thinkingLevel } });
+					const model = { provider: key.slice(0, slash), modelId: key.slice(slash + 1), thinkingLevel: msg.thinkingLevel };
+					if (chat.wiki) await chat.wikiSelection(model);
+					else await chat.request({ kind: "model", model });
 					await chat.refresh(); return;
 				}
 				case "cycle_model": case "cycle_thinking": {
@@ -852,16 +892,76 @@ export class PiWorkbench {
 		return nativeToolText(this.active, toolCallId, resultId);
 	}
 
-	get remotePrincipal(): object | undefined { return undefined; }
+	get remotePrincipal() { return !this.navigating ? this.active.remotePrincipal : undefined; }
+	get hostId() { return this.active.state.runtime?.hostId; }
 	get activeIsWiki() { return !!this.active.identity.wiki; }
 	get activeDocument() { return this.active.identity.documentPath; }
 	get running() { return this.active.running; }
 
 	async wikiRequest(request: Record<string, unknown>) {
-		if (request.action === "chat-list") return [];
-		if (request.action === "chat-context") return { sessionId: this.conversationId, conversationId: this.conversationId, references: [], isStreaming: false };
-		return { unavailable: true, error: "Wiki assistant unavailable in this preview" };
+		const { action, path, id, title } = request;
+		const current = this.active.identity, cwd = current.cwd;
+		const rows = this.index.wiki(cwd);
+		if (action === "chat-list") return rows.filter(c => c.count && (!path || path === c.documentPath)).map(c => ({ id: c.id, title: c.title ?? "Wiki", updated: c.updated, documentPath: c.documentPath, references: c.references ?? [] }));
+		if (request.conversationId !== this.conversationId || !this.activeIsWiki || this.paused() || this.navigating) throw Error("Wiki conversation unavailable");
+		const context = () => ({ conversationId: this.conversationId, sessionId: this.conversationId, documentPath: this.active.identity.documentPath, references: this.active.identity.references ?? [], isStreaming: this.active.running });
+		if (action === "chat-context") { this.flushSnapshot(true); return context(); }
+		// The document may open while the Pi worker initializes. Admissions
+		// and native runs still exclude competing Wiki mutations.
+		if (this.wikiOperation || this.active.running) throw Error("Wait for the current Wiki operation");
+		this.wikiOperation = true;
+		try {
+			const document = path ? wikiResourcePath(cwd, path) : undefined;
+			if (action === "chat-references" || action === "chat-validate-references") {
+				if (!Array.isArray(request.references) || request.references.length > 100) throw Error("Invalid Wiki references");
+				const references = [...new Set(request.references.map(p => wikiResourcePath(cwd, p)))];
+				if (action === "chat-references") { current.references = references; this.index.save(current); this.save(); }
+				return { sessionId: current.id, references };
+			}
+			const target = action === "chat-document"
+				? (rows.find(c => !!document && c.documentPath === document && c.count > 0) ?? rows.find(c => !!document && c.documentPath === document && c.owner === this.clientId))
+				: action === "chat-resume" ? rows.find(c => c.count) : rows.find(c => c.id === id);
+			if (["chat-open","chat-delete","chat-rename"].includes(String(action)) && (!target || document && document !== target.documentPath)) throw Error("Wiki conversation unavailable");
+			if (action === "chat-rename") {
+				if (typeof title !== "string" || !title.trim() || title.length > 120) throw Error("Invalid Wiki title");
+				const selected = this.identities.get(target!.id) ?? target!;
+				if (selected.owner !== this.clientId) throw Error("Open the Wiki conversation before renaming it");
+				selected.title = title.trim(); this.index.save(selected); this.save(); return { ok: true };
+			}
+			if (action === "chat-delete") {
+				if (!target || this.chats.get(target.id)?.busy) throw Error("Wiki conversation busy");
+				await this.releaseOwner?.(target.id);
+				const deletingActive = current.id === target.id;
+				if (deletingActive) await this.select(this.create(cwd));
+				await this.retiring.get(target.id);
+				await this.chats.get(target.id)?.close(); this.chats.delete(target.id);
+				const lock = acquireSessionOwnership(join(this.store.dataDir, "pi"), target.id);
+				try {
+					const paths = assistantPaths(this.store.dataDir, "wiki", target.owner, target.id);
+					if (target.file && existsSync(target.file)) {
+						readSession(target.file, cwd, target.id, paths.dir);
+						rmSync(target.file);
+					}
+					this.index.remove(target); this.identities.delete(target.id); this.save();
+				} finally { lock.release(); }
+				if (deletingActive && document) { this.active.identity.documentPath = document; this.active.identity.updated = Date.now(); this.index.save(this.active.identity); this.save(); }
+				return context();
+			} else if (["chat-document","chat-resume","chat-open","chat-new","new-conversation"].includes(String(action))) {
+				if (target && target.id !== current.id) {
+					await this.releaseOwner?.(target.id);
+					const identity = this.index.takeWiki(target, this.clientId);
+					if (identity.wikiUsesChatModel && this.wikiModel) {
+						identity.model = { provider: this.wikiModel.provider, modelId: this.wikiModel.id };
+					}
+					this.identities.set(identity.id, identity);
+					await this.select(identity, action === "chat-document" && !target.count);
+				} else if (action === "new-conversation" || action === "chat-new" || action === "chat-document" && !target && (current.count || current.documentPath)) await this.select(this.create(cwd), true);
+			} else throw Error("Unknown Wiki action");
+			if (document) this.active.identity.documentPath = document;
+			this.active.identity.updated = Date.now(); this.index.save(this.active.identity); this.save(); return context();
+		} finally { this.wikiOperation = false; }
 	}
+
 	async close() {
 		this.disposed = true;
 		this.auth?.cancel();
