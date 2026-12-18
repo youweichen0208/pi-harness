@@ -66,7 +66,12 @@ try {
 	assert.equal(await workflow.locator(".changes-file-head .add").textContent(), "+2");
 	assert.equal(await workflow.locator(".change-directory").textContent(), ".github/workflows");
 	assert.equal(await workflow.locator(".changes-line.add").count(), 2);
-	assert.match(await panel.locator("[data-change-file='newfile.txt'] .changes-line.add code").innerText(), /brand new/);
+	// The diff body uses content-visibility: auto. Its header can already
+	// be present while Chrome still skips layout for the code below it.
+	const addition = ".changes-panel [data-change-file='newfile.txt'] .changes-line.add code";
+	await page.locator(addition).scrollIntoViewIfNeeded();
+	await page.waitForFunction(selector => document.querySelector(selector)?.innerText, addition);
+	assert.match(await page.locator(addition).innerText(), /brand new/);
 	await panel.getByRole("button", { name: "File list" }).click();
 	await panel.locator(".changes-files button", { hasText: "ci.yml" }).click();
 	await panel.locator(".review-options").click();

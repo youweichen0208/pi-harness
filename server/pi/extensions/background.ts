@@ -27,7 +27,9 @@ export class Background {
 		const output = new JobOutput(this.dataDir, id);
 		const child = spawn(process.execPath, [fileURLToPath(new URL("../job-runner.js", import.meta.url)), id], {
 			cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-			stdio: ["ignore", "pipe", "pipe", "ipc"], detached: process.platform !== "win32", windowsHide: true,
+			// Keep the leader verifiable after a Worker crash. On Windows libuv
+			// otherwise kills the leader on Worker exit, leaving descendants behind.
+			stdio: ["ignore", "pipe", "pipe", "ipc"], detached: true, windowsHide: true,
 		});
 		const job = { id, label: (label?.trim() || command).slice(0, 240), type: "bash_task", status: "running" } satisfies PiJob;
 		const started = Date.now();
