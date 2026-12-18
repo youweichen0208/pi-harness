@@ -146,7 +146,7 @@ export function ModelCatalog({ models, current, conversationId, send, tests, cho
 				onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === "Enter") e.preventDefault(); }} />
 		</label>}
 		<div className="model-catalog-list">
-			{catalog?.unavailable && <p role="status">{t("modelRecheckFailed")}</p>}
+			{catalog?.unavailable && <p role="status">{catalog.error ? `${t("modelRecheckFailed")} · ${catalog.error}` : t("modelRecheckFailed")}</p>}
 			{!visible.length && <div className="model-catalog-empty">
 				{!count && <FiBox aria-hidden="true" />}
 				<p>{t(count ? "modelSearchEmpty" : "modelCatalogEmpty")}</p>

@@ -162,6 +162,12 @@ export interface UiSummaryFiles {
 
 export interface ThinkingStatus { mode: "level"; level: string }
 
+export interface UiMessageDiagnostic {
+	type: string;
+	message: string;
+	timestamp?: number;
+}
+
 export interface UiMessage {
 	archived?: boolean;
 	thinkingLevel?: string;
@@ -181,6 +187,8 @@ export interface UiMessage {
 	/** Provider-reported usage for one assistant response. */
 	usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 	errorMessage?: string;
+	/** Provider / SDK structured diagnostics attached to an assistant message. */
+	diagnostics?: UiMessageDiagnostic[];
 	/** Present on toolResult messages; links to the assistant message's toolCall block. */
 	toolCallId?: string;
 	toolName?: string;
@@ -228,7 +236,15 @@ export interface UiToolDetails extends UiFileResult {
 	timedOut?: boolean;
 	matchCount?: number;
 	truncated?: boolean;
-	truncation?: { truncated: true };
+	truncation?: {
+		truncated: true;
+		truncatedBy?: string;
+		totalLines?: number;
+		outputLines?: number;
+		totalBytes?: number;
+		outputBytes?: number;
+	};
+	fullOutputError?: string;
 	terminalId?: string;
 	commandId?: string;
 	lines?: number;
@@ -249,6 +265,7 @@ export interface PiAgent {
 	parentToolCallId?: string;
 	detached?: boolean;
 	durationMs?: number;
+	error?: string;
 }
 export interface PiJob {
 	truncated?: boolean;
@@ -308,7 +325,7 @@ export interface PiModelPickerRow {
 }
 export interface PiActivity {
 	agentEvents?: { id: string; at: number; name: string; detail?: string }[];
-	events: { name: string; at: number }[];
+	events: { name: string; at: number; detail?: string }[];
 	todos: PiTodo[];
 	jobs?: PiJob[];
 	agents: PiAgent[];
@@ -1102,7 +1119,7 @@ export type ServerMessage =
 	| { type: "pi_tui_output"; conversationId: string; data: string; reset?: boolean }
 	| { type: "logout_accounts"; conversationId: string; requestId: string; error?: string; provider: string; accounts: { credentialId: number; provider: string; label: string; detail?: string; type: "api_key" | "oauth"; active: boolean }[] }
 	| { type: "pi_model_picker_result"; conversationId: string; error?: string; requestId: string; recent: number; total: number; rows: PiModelPickerRow[] }
-	| { type: "pi_model_catalog_result"; conversationId: string; requestId: string; providers: PiConfiguredProvider[]; unavailable?: boolean }
+	| { type: "pi_model_catalog_result"; conversationId: string; requestId: string; providers: PiConfiguredProvider[]; unavailable?: boolean; error?: string }
 	| { type: "pi_test_model_result"; conversationId: string; requestId: string; status: PiModelTestStatus; httpStatus?: number; elapsedMs: number }
 
 	| PlaygroundChatEvent
@@ -1217,7 +1234,7 @@ export type ServerMessage =
 	 *  prompt template + skill commands). Pushed on attach, on project switch
 	 *  and on request (get_commands). */
 	| { type: "slash_commands"; commands: SlashCommandInfo[] }
-	| { type: "reload_status"; conversationId: string; requestId: string; phase: "running" | "done"; timestamp: number; durationMs?: number; extensions?: number; skills?: number; prompts?: number; resources?: { extensions: string[]; skills: string[]; prompts: string[] }; errors?: { path: string; message: string }[] }
+	| { type: "reload_status"; conversationId: string; requestId: string; phase: "running" | "done"; timestamp: number; durationMs?: number; extensions?: number; skills?: number; prompts?: number; resources?: { extensions: string[]; skills: string[]; prompts: string[] }; errors?: { path: string; message: string }[]; warnings?: { path: string; message: string }[] }
 	| { type: "notice"; conversationId?: string; level: "info" | "warning" | "error"; text: string }
 	/** The watched git dir changed outside the panel (terminal commit,
 	 *  CLI, IDE) — the client should re-run its scm_status query. */
@@ -1640,6 +1657,7 @@ export interface PlaygroundChatState {
 	history: { id: string; title: string }[];
 	proposals: { id: string; conversationId: string; base: string; version: string; code: string; explanation: string }[];
 	error?: string;
+	notice?: string;
 	interrupted?: boolean;
 }
 export type PlaygroundChatEvent =

@@ -9,6 +9,7 @@ import "../patch-node-pty.js";
 import { spawn, type IPty } from "node-pty";
 import { nodeEnvironment } from "./connection.js";
 import { HostGate, type HostIdentity, type HostOperation, type HostRequest } from "./identity.js";
+import { summarizeTerminalOutput } from "./diagnostics.js";
 import { describeError, type Selection } from "./ipc.js";
 import { isRecord } from "./presentation.js";
 import { piProfile } from "./storage-path.js";
@@ -130,8 +131,15 @@ export class NativeTui {
 			timeout = setTimeout(() => { if (!this.active) this.stop(); }, 30_000);
 			const status = await ended;
 			if (!this.active && this.pipe && this.stopping) return;
-			if (!this.active) throw Error("Pi TUI did not bind to this session");
-			if (status.exitCode || status.signal) throw Error("Pi TUI interrupted. Review the conversation before resending.");
+			if (!this.active) {
+				const snippet = summarizeTerminalOutput(this.replay);
+				throw Error(snippet ? `Pi TUI did not bind to this session: ${snippet}` : "Pi TUI did not bind to this session");
+			}
+			if (status.exitCode || status.signal) {
+				const snippet = summarizeTerminalOutput(this.replay, 512);
+				const detail = snippet ? ` (${snippet})` : "";
+				throw Error(`Pi TUI interrupted. Review the conversation before resending.${detail}`);
+			}
 		} finally {
 			this.terminal = undefined;
 			this.active = false;

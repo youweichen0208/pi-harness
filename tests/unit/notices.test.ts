@@ -31,6 +31,19 @@ describe("notice aggregation", () => {
 		expect(notices.map(n => n.id)).toEqual([2, 3, 4, 5, 6, 7]);
 		expect(appendNotice([], warning)[0].count ?? 1).toBe(1);
 	});
+	it("evicts oldest info notices before dropping errors or warnings", () => {
+		let notices: Notice[] = [
+			{ id: 1, level: "error", text: "critical error" },
+			{ id: 2, level: "info", text: "info 1" },
+			{ id: 3, level: "warning", text: "warn 1" },
+			{ id: 4, level: "info", text: "info 2" },
+			{ id: 5, level: "info", text: "info 3" },
+			{ id: 6, level: "info", text: "info 4" },
+		];
+		notices = appendNotice(notices, { id: 7, level: "error", text: "second error" });
+		expect(notices).toHaveLength(6);
+		expect(notices.map(n => n.id)).toEqual([1, 3, 4, 5, 6, 7]);
+	});
 });
 
 

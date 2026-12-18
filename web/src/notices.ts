@@ -12,7 +12,13 @@ export function appendNotice(notices: Notice[], incoming: Notice): Notice[] {
 	if (existing >= 0) return notices.map((notice, index) => index === existing
 		? { ...notice, count: (notice.count ?? 1) + 1 }
 		: notice);
-	return [...notices, incoming].slice(-6);
+	const next = [...notices, incoming];
+	if (next.length <= 6) return next;
+	if (incoming.level !== "info") {
+		const evict = next.findIndex(notice => notice.level === "info");
+		if (evict >= 0) return next.filter((_, index) => index !== evict);
+	}
+	return next.slice(-6);
 }
 
 /** Legacy server notice envelope: only missing-directory stat failures. */

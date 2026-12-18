@@ -107,6 +107,23 @@ export class PlaygroundChat {
 				if (this.state.running && event.state.idle && this.observedTurn) { this.finish(); return; }
 				break;
 			case "delta": this.state.streaming = applyDelta(this.state.streaming, event); break;
+			case "notice": this.state.notice = event.message; break;
+			case "auto_retry_start": {
+				const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+				this.state.notice = `Retrying (${event.attempt}/${event.maxAttempts}, ${seconds}s): ${event.errorMessage}`;
+				break;
+			}
+			case "auto_retry_end":
+				if (!event.success && event.finalError) this.state.error = `Auto-retry failed: ${event.finalError}`;
+				break;
+			case "compaction_end":
+				if (event.errorMessage) this.state.error = `Compaction failed (${event.reason}): ${event.errorMessage}`;
+				break;
+			case "summarization_retry_scheduled": {
+				const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+				this.state.notice = `Retrying summary (${event.attempt}/${event.maxAttempts}, ${seconds}s): ${event.errorMessage}`;
+				break;
+			}
 			case "error": this.state.error = event.message; break;
 			case "external_change": this.state.error = "Playground conversation changed externally. Reopen the assistant."; break;
 		}
@@ -219,7 +236,7 @@ export class PlaygroundChat {
 					this.frozen = structuredClone(req.context!);
 					this.observedTurn = false;
 					this.state.running = this.meta.running = true;
-					this.state.error = undefined; this.state.interrupted = false;
+					this.state.error = undefined; this.state.notice = undefined; this.state.interrupted = false;
 					this.save(); this.emit();
 					sent = true;
 					await this.session.request({ kind: "prompt", text: prompt });

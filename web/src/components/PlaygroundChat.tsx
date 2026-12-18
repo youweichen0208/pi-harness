@@ -73,6 +73,7 @@ export function PlaygroundChat({ context, apply }: { context: PlaygroundChatCont
 			</article>)}
 		</div>
 		{(error || state?.error || applyError) && <p role="alert">{applyError ? t("pgChatStaleProposal") : error === "pgChatUnconfirmed" ? t("pgChatUnconfirmed") : error === "Error: pgChatModelUnavailable" ? t("pgChatModelUnavailable") : error || state?.error}</p>}
+		{state?.notice && !error && !state.error && !applyError && <p role="status">{state.notice}</p>}
 		{state && !modelReady && <p className="pg-model-help" role="status">
 			{t("pgChatModelUnavailable")}
 			{host.manageModels && <button type="button" disabled={locked} onClick={() => host.manageModels?.()}>{t("modelSetup")}</button>}

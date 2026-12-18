@@ -68,7 +68,9 @@ interface MessageListProps {
 function ReloadEvent({ event }: { event: ReloadStatus }) {
 	const t = useT();
 	const errors = event.errors ?? [];
+	const warnings = event.warnings ?? [];
 	const failed = event.phase === "done" && errors.length > 0;
+	const hasWarnings = event.phase === "done" && warnings.length > 0;
 	const summary = event.phase === "running" ? t("reloadRunning")
 		: failed ? t("reloadPartial", { count: errors.length }) : t("reloadDone");
 	const counts = event.extensions === undefined ? "" : t("reloadCounts", {
@@ -87,7 +89,13 @@ function ReloadEvent({ event }: { event: ReloadStatus }) {
 			<span className={event.phase === "running" ? "reload-dots" : "reload-mark"} aria-hidden="true">{event.phase === "running" ? <><i /><i /><i /></> : failed ? "!" : "✓"}</span>
 			<span>{summary}{event.phase === "done" && counts ? ` · ${counts}${duration}` : duration}</span>
 		</div>
-		{failed && <details className="reload-errors"><summary>{t("reloadDetails")}</summary><ul>{errors.map((error, index) => <li key={`${error.path}-${index}`}><strong>{error.path || t("reloadGeneralError")}</strong><span>{error.message}</span></li>)}</ul></details>}
+		{(failed || hasWarnings) && <details className="reload-errors">
+			<summary>{failed ? t("reloadDetails") : t("reloadWarnings", { count: warnings.length })}</summary>
+			<ul>
+				{errors.map((error, index) => <li key={`err-${error.path}-${index}`}><strong>{error.path || t("reloadGeneralError")}</strong><span>{error.message}</span></li>)}
+				{warnings.map((warning, index) => <li key={`warn-${warning.path}-${index}`}><strong>{warning.path || t("reloadGeneralError")}</strong><span>{warning.message}</span></li>)}
+			</ul>
+		</details>}
 	</div>;
 }
 

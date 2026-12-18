@@ -128,6 +128,7 @@ export function ActivityAgent({ agent, events, focus, transcript, active, connec
 				<button type="submit" className="activity-send" aria-label={t("piSteer")} title={t("piSteer")}
 					disabled={!connected || !instruction.trim()}><FiArrowUp aria-hidden="true" /></button>
 			</form>}
+			{agent.error && <p className="pi-note" role="alert">{agent.error}</p>}
 			{agent.task && <details className="agent-assignment">
 				<summary><span>{t("agentAssignment")}</span>{role && <small title={role}>{role}</small>}</summary>
 				<p dir="auto">{agent.task}</p>

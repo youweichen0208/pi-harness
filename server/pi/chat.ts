@@ -104,6 +104,7 @@ export class PiChat {
 	private admissions = 0;
 	private unwatch?: () => void;
 	private conflict = false;
+	private lastModelsError?: string;
 	private stamp?: WorkerState["stamp"];
 	private surfaces = new Map<string, import("./extension-ui.js").UiFrame>();
 	private dialogs = new Set<string>();
@@ -211,6 +212,12 @@ export class PiChat {
 		}
 		this.state.runtime!.needsModel = !this.state.model;
 		if (this.wiki) this.state.tools = this.wiki.tools.map(tool => tool.name);
+		if (catalog.error && catalog.error !== this.lastModelsError) {
+			this.lastModelsError = catalog.error;
+			this.emit({ type: "notice", conversationId: this.identity.id, level: "warning", text: `models.json error: ${catalog.error}` });
+		} else if (!catalog.error) {
+			this.lastModelsError = undefined;
+		}
 	}
 
 	/** Read-only selection, including sessions owned by the external CLI. */
@@ -335,7 +342,11 @@ export class PiChat {
 		const runtime = this.state.runtime!;
 		runtime.runtimeId = undefined;
 		runtime.readOnly = true;
-		try { if (!this.wiki) this.plans.cold(); } catch { this.state.plan = undefined; }
+		try { if (!this.wiki) this.plans.cold(); }
+		catch (planError) {
+			this.state.plan = undefined;
+			this.emit({ type: "notice", conversationId: this.identity.id, level: "warning", text: `Could not restore plan state: ${describeError(planError)}` });
+		}
 		runtime.bashRunning = false;
 		this.state.activeTools = [];
 		this.state.activity!.pending = false;
@@ -363,10 +374,39 @@ export class PiChat {
 			case "compaction_end":
 			case "auto_retry_start":
 			case "auto_retry_end":
+			case "summarization_retry_scheduled":
+			case "summarization_retry_attempt_start":
+			case "summarization_retry_finished":
 			case "agent_settled": {
 				if (event.type === "agent_settled") this.wiki?.revokeSource();
+				let detail: string | undefined;
+				if (event.type === "auto_retry_start") {
+					const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+					detail = `attempt ${event.attempt}/${event.maxAttempts} (${seconds}s): ${event.errorMessage}`;
+					this.emit({ type: "notice", conversationId, level: "warning", text: `Retrying (${event.attempt}/${event.maxAttempts}, ${seconds}s): ${event.errorMessage}` });
+				} else if (event.type === "auto_retry_end") {
+					detail = event.success ? `succeeded after ${event.attempt}` : `failed after ${event.attempt}${event.finalError ? `: ${event.finalError}` : ""}`;
+					if (!event.success && event.finalError) {
+						this.emit({ type: "notice", conversationId, level: "error", text: `Auto-retry failed after ${event.attempt} attempt(s): ${event.finalError}` });
+					}
+				} else if (event.type === "compaction_start") {
+					detail = event.reason;
+				} else if (event.type === "compaction_end") {
+					detail = event.errorMessage
+						? `failed (${event.reason}): ${event.errorMessage}`
+						: event.aborted ? `aborted (${event.reason})` : `${event.reason}`;
+					if (event.errorMessage) {
+						this.emit({ type: "notice", conversationId, level: "error", text: `Compaction failed (${event.reason}): ${event.errorMessage}` });
+					}
+				} else if (event.type === "summarization_retry_scheduled") {
+					const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+					detail = `attempt ${event.attempt}/${event.maxAttempts} (${seconds}s): ${event.errorMessage}`;
+					this.emit({ type: "notice", conversationId, level: "warning", text: `Retrying summary (${event.attempt}/${event.maxAttempts}, ${seconds}s): ${event.errorMessage}` });
+				} else if (event.type === "summarization_retry_attempt_start") {
+					detail = event.reason ? `${event.source} (${event.reason})` : event.source;
+				}
 				const events = this.state.activity!.events;
-				events.push({ name: event.type, at: Math.max(Date.now(), (events.at(-1)?.at ?? 0) + 1) });
+				events.push({ name: event.type, at: Math.max(Date.now(), (events.at(-1)?.at ?? 0) + 1), ...(detail ? { detail } : {}) });
 				if (events.length > 128) events.shift();
 				break;
 			}
@@ -400,7 +440,7 @@ export class PiChat {
 				}
 				break;
 			case "error": this.fail(event.message); break;
-			case "notice": this.emit({ type: "notice", conversationId, level: "info", text: event.message }); break;
+			case "notice": this.emit({ type: "notice", conversationId, level: event.level ?? "info", text: event.message }); break;
 		}
 	}
 
@@ -466,8 +506,8 @@ export class PiChat {
 		const status = { type: "reload_status", conversationId: this.identity.id, requestId, timestamp: started } as const;
 		this.emit({ ...status, phase: "running" });
 		try {
-			const { resources, errors } = await this.request<ReloadResult>({ kind: "reload" });
-			this.emit({ ...status, phase: "done", resources, errors, durationMs: Date.now() - started,
+			const { resources, errors, warnings } = await this.request<ReloadResult>({ kind: "reload" });
+			this.emit({ ...status, phase: "done", resources, errors, ...(warnings?.length ? { warnings } : {}), durationMs: Date.now() - started,
 				extensions: resources.extensions.length, skills: resources.skills.length, prompts: resources.prompts.length });
 		} catch (error) {
 			this.emit({ ...status, phase: "done", errors: [{ path: "/reload", message: describeError(error) }], durationMs: Date.now() - started });

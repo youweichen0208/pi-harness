@@ -239,7 +239,7 @@ export class PiWorkbench {
 			if (chat.isOpen || chat.state.runtime?.ready) this.staleCatalogs.add(chat);
 		}
 		if (refreshActive && this.sinks.size && !this.busy && !this.wikiOperation && !this.paused() && !this.disposed)
-			void this.initialize().catch(() => this.emit({ type: "notice", level: "error", text: "Could not refresh Pi models" }));
+			void this.initialize().catch(error => this.emit({ type: "notice", level: "error", text: "Could not refresh Pi models: " + describeError(error) }));
 	}
 
 	private async openWithCatalog(chat: PiChat) {
@@ -595,8 +595,8 @@ export class PiWorkbench {
 						try {
 							if (!profile) throw Error("No active profile");
 							source({ type: "pi_model_catalog_result", requestId, conversationId, providers: configuredProviders(profile) });
-						} catch {
-							source({ type: "pi_model_catalog_result", requestId, conversationId, providers: [], unavailable: true });
+						} catch (error) {
+							source({ type: "pi_model_catalog_result", requestId, conversationId, providers: [], unavailable: true, error: describeError(error) });
 						}
 						return;
 					}

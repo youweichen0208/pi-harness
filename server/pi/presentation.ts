@@ -1,7 +1,8 @@
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
-import type { UiContentBlock, UiMessage } from "../protocol.js";
+import type { UiContentBlock, UiMessage, UiMessageDiagnostic } from "../protocol.js";
 import { parseDelegateNotification } from "../delegate-notification.js";
 import { parseUserAttachments, visibleUserPrompt } from "../user-attachments.js";
+import { describeError } from "./ipc.js";
 import { projectToolResult } from "./tool-presentation.js";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -131,6 +132,33 @@ export interface ProjectedMessageResult {
 	narrationIndices: Set<number>;
 }
 
+function projectDiagnostics(raw: unknown): UiMessageDiagnostic[] | undefined {
+	if (!Array.isArray(raw) || !raw.length) return;
+	const out: UiMessageDiagnostic[] = [];
+	for (const item of raw.slice(0, 32)) {
+		if (!isRecord(item) || typeof item.type !== "string" || !item.type) continue;
+		let message = "";
+		if (isRecord(item.error) && typeof item.error.message === "string" && item.error.message.trim()) {
+			message = item.error.message.trim();
+		} else if (isRecord(item.details) && Array.isArray(item.details.transformations)) {
+			const dropped = item.details.transformations.filter(t => isRecord(t) && t.type === "drop");
+			if (dropped.length) {
+				const reasons = [...new Set(dropped.flatMap(t => typeof t.reason === "string" && t.reason ? [t.reason] : []))];
+				message = `${dropped.length} reasoning block(s) dropped${reasons.length ? ` (${reasons.join(", ")})` : ""}`;
+			}
+		} else if (isRecord(item.details) && typeof item.details.message === "string" && item.details.message.trim()) {
+			message = item.details.message.trim();
+		}
+		const text = describeError(message || item.type).slice(0, 1000);
+		out.push({
+			type: item.type.slice(0, 128),
+			message: text,
+			...(milliseconds(item.timestamp) ? { timestamp: item.timestamp } : {}),
+		});
+	}
+	return out.length ? out : undefined;
+}
+
 export function projectMessageWithMap(value: unknown, index: number, entryId?: string, durations?: Readonly<Record<string, number>>, full = false): ProjectedMessageResult | undefined {
 	const indexMap = new Map<number, number>();
 	const narrationIndices = new Set<number>();
@@ -162,6 +190,7 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 			...(value.cancelled === true ? { cancelled: true } : {}),
 			...(value.excludeFromContext === true ? { excludeFromContext: true } : {}),
 			...(value.truncated === true || boundedOutput.truncated ? { truncated: true } : {}),
+			...(typeof value.fullOutputError === "string" && value.fullOutputError.trim() ? { fullOutputError: describeError(value.fullOutputError).slice(0, 1000) } : {}),
 		}];
 		if (Array.isArray(value.images)) {
 			for (const img of value.images) {
@@ -209,6 +238,10 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 	if (milliseconds(value.completedAt) && value.completedAt >= (out.timestamp ?? 0)) out.completedAt = value.completedAt;
 	if (milliseconds(value.duration)) out.durationMs = value.duration;
 	for (const key of ["model", "provider", "stopReason", "errorMessage", "toolCallId", "toolName", "customType"] as const) if (typeof value[key] === "string") out[key] = value[key].slice(0, 200_000);
+	if (role === "assistant") {
+		const diagnostics = projectDiagnostics(value.diagnostics);
+		if (diagnostics) out.diagnostics = diagnostics;
+	}
 	if (typeof value.isError === "boolean") out.isError = value.isError;
 	if (isRecord(value.usage)) {
 		const number = (key: string) => typeof value.usage === "object" && value.usage !== null && typeof (value.usage as Record<string, unknown>)[key] === "number" ? (value.usage as Record<string, number>)[key] : 0;

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { mkdirSync, statSync } from "node:fs";
 import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import type { Selection } from "./ipc.js";
+import { describeError, type Selection } from "./ipc.js";
 import { projectModel } from "./presentation.js";
 import { piPath, piProfile } from "./storage-path.js";
 
@@ -64,5 +64,7 @@ export async function loadModels(cwd: string, selection?: Selection, refresh = f
 	const accounts = registry.getProviders().filter(item => item.auth.oauth || registry.hasConfiguredAuth(item.id)).map(item => ({
 		provider: item.id, name: item.name, loggedIn: registry.hasConfiguredAuth(item.id), enabled: !!item.auth.oauth,
 	}));
-	return { profile, models, accounts, model, level: selection?.thinkingLevel ?? settings.getDefaultThinkingLevel() };
+	const rawError = registry.getError();
+	const error = rawError ? describeError(rawError) : undefined;
+	return { profile, models, accounts, model, level: selection?.thinkingLevel ?? settings.getDefaultThinkingLevel(), error };
 }

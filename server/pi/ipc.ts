@@ -57,14 +57,23 @@ export type WorkerAction =
 export interface ReloadResult {
 	resources: { extensions: string[]; skills: string[]; prompts: string[] };
 	errors: { path: string; message: string }[];
+	warnings?: { path: string; message: string }[];
 }
 
 export type PiEvent =
 	| { type: "ui"; frame: import("./extension-ui.js").UiFrame }
-	| { type: "agent_settled" | "auto_retry_start" | "auto_retry_end" | "compaction_start" | "compaction_end" }
+	| { type: "agent_settled" }
+	| { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
+	| { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string }
+	| { type: "compaction_start"; reason: "manual" | "threshold" | "overflow" }
+	| { type: "compaction_end"; reason: "manual" | "threshold" | "overflow"; aborted: boolean; willRetry: boolean; errorMessage?: string }
+	| { type: "summarization_retry_scheduled"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
+	| { type: "summarization_retry_attempt_start"; source: "branchSummary" | "compaction"; reason?: "manual" | "threshold" | "overflow" }
+	| { type: "summarization_retry_finished" }
 	| { type: "state"; state: WorkerState }
 	| { type: "delta"; messageId: string; delta: { type: string; contentIndex: number; delta: string } }
-	| { type: "error" | "notice"; message: string }
+	| { type: "error"; message: string }
+	| { type: "notice"; level?: "info" | "warning" | "error"; message: string }
 	| { type: "external_change"; busy: boolean }
 	| Extract<ServerMessage, { type: "tool_status" }>
 	| { type: "tool_delta"; toolCallId: string; toolName: string; delta: string; replace: boolean };
@@ -73,7 +82,7 @@ export type Reply =
 	| { ok: false; error: string };
 
 export type ToChild = { type: "action"; id: number; action: WorkerAction } | ({ type: "reply"; id: number } & Reply);
-export type ToHost = HostRequest | { type: "event"; event: PiEvent } | ({ type: "result"; id: number } & Reply);
+export type ToHost = HostRequest | { type: "event"; event: PiEvent } | { type: "crash"; message: string } | ({ type: "result"; id: number } & Reply);
 
 export function describeError(error: unknown) {
 	return (error instanceof Error ? error.message : String(error)).slice(0, 4096)

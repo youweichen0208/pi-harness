@@ -1,6 +1,6 @@
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { SlashCommandInfo, UiMessage } from "../protocol.js";
-import type { PiEvent, WorkerState } from "./ipc.js";
+import { describeError, type PiEvent, type WorkerState } from "./ipc.js";
 import type { guardedSession } from "./session-file.js";
 import { displayArguments, isRecord, projectMessageWithMap, projectModel, transcript } from "./presentation.js";
 
@@ -18,7 +18,7 @@ function commands(session: AgentSession): SlashCommandInfo[] {
 }
 
 export class SessionEvents {
-	private active = new Map<string, { toolCallId: string; toolName: string; startedAt: number }>();
+	private active = new Map<string, { toolCallId: string; toolName: string; startedAt: number; parentToolCallId?: string }>();
 	private durations = new Map<string, number>();
 	private messageIndex = 0;
 	private settled = true;
@@ -83,7 +83,7 @@ export class SessionEvents {
 			plan: this.plan?.view(), sessionId: s.sessionId, file: s.sessionFile!, stamp: this.file.stamp, conflict: this.file.detached,
 			idle: this.idle, isStreaming: !this.idle, bashRunning: s.isBashRunning, isCompacting: s.isCompacting,
 			isRetrying: s.isRetrying, streamingMessage: this.live, name: s.sessionName, messages,
-			activeTools: [...this.active.values()], model: projectModel(s.model) ?? null,
+			activeTools: [...this.active.values()].map(({ toolCallId, toolName, startedAt }) => ({ toolCallId, toolName, startedAt })), model: projectModel(s.model) ?? null,
 			tools: s.getActiveToolNames(), thinkingLevel: s.thinkingLevel, availableThinkingLevels: s.getAvailableThinkingLevels(),
 			runSettings: { autoCompaction: s.autoCompactionEnabled, autoRetry: s.autoRetryEnabled,
 				steeringMode: s.steeringMode, followUpMode: s.followUpMode, cacheWarming: mode },
@@ -185,7 +185,10 @@ export class SessionEvents {
 				this.publish(true);
 				return;
 			case "tool_execution_start": {
-				const tool = { toolCallId: event.toolCallId, toolName: event.toolName, startedAt: Date.now() };
+				const tool = {
+					toolCallId: event.toolCallId, toolName: event.toolName, startedAt: Date.now(),
+					...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
+				};
 				this.active.set(tool.toolCallId, tool);
 				this.send({ type: "tool_status", ...tool, running: true, isError: false, argumentsText: displayArguments(event.args).slice(0, 64000) });
 				break;
@@ -204,7 +207,9 @@ export class SessionEvents {
 				const durationMs = start && Math.max(0, completedAt - start.startedAt);
 				if (durationMs !== undefined) this.durations.set(event.toolCallId, durationMs);
 				const details = isRecord(event.result) && isRecord(event.result.details) ? event.result.details : undefined;
+				const parentToolCallId = event.parentToolCallId ?? start?.parentToolCallId;
 				this.send({ type: "tool_status", toolCallId: event.toolCallId, toolName: event.toolName, isError: event.isError,
+					...(parentToolCallId ? { parentToolCallId } : {}),
 					running: false, startedAt: start?.startedAt, completedAt, durationMs,
 					exitCode: typeof details?.exitCode === "number" ? details.exitCode : undefined });
 				this.active.delete(event.toolCallId);
@@ -220,10 +225,52 @@ export class SessionEvents {
 			case "queue_update":
 				break;
 			case "auto_retry_start":
+				this.send({
+					type: "auto_retry_start",
+					attempt: event.attempt,
+					maxAttempts: event.maxAttempts,
+					delayMs: event.delayMs,
+					errorMessage: describeError(event.errorMessage),
+				});
+				break;
 			case "auto_retry_end":
+				this.send({
+					type: "auto_retry_end",
+					success: event.success,
+					attempt: event.attempt,
+					...(event.finalError ? { finalError: describeError(event.finalError) } : {}),
+				});
+				break;
 			case "compaction_start":
+				this.send({ type: "compaction_start", reason: event.reason });
+				break;
 			case "compaction_end":
-				this.send({ type: event.type });
+				this.send({
+					type: "compaction_end",
+					reason: event.reason,
+					aborted: event.aborted,
+					willRetry: event.willRetry,
+					...(event.errorMessage ? { errorMessage: describeError(event.errorMessage) } : {}),
+				});
+				break;
+			case "summarization_retry_scheduled":
+				this.send({
+					type: "summarization_retry_scheduled",
+					attempt: event.attempt,
+					maxAttempts: event.maxAttempts,
+					delayMs: event.delayMs,
+					errorMessage: describeError(event.errorMessage),
+				});
+				break;
+			case "summarization_retry_attempt_start":
+				this.send({
+					type: "summarization_retry_attempt_start",
+					source: event.source,
+					...("reason" in event && event.reason ? { reason: event.reason } : {}),
+				});
+				break;
+			case "summarization_retry_finished":
+				this.send({ type: "summarization_retry_finished" });
 				break;
 			default: return;
 		}

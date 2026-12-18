@@ -76,6 +76,13 @@ export const Message = memo(function Message(props: MessageProps) {
 						{errorRepeatCount > 1 && <span className="msg-error-count" aria-label={t("messageErrorRepeated", { n: errorRepeatCount })}>×{errorRepeatCount}</span>}
 					</div>
 				)}
+				{!!message.diagnostics?.length && (
+					<div className="reply-output-limit" role="status">
+						{message.diagnostics.map((diagnostic, index) => (
+							<span key={`${diagnostic.type}-${index}`} title={diagnostic.type}>{diagnostic.message}</span>
+						))}
+					</div>
+				)}
 				{thinkingOnly && <div className="reply-output-limit" role="status">{t("replyThinkingOnly")}</div>}
 				{outputLimited && (
 					<div className="msg-error reply-output-limit" role="status">

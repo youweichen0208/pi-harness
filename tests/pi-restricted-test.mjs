@@ -180,3 +180,34 @@ test("revoked OAuth fails before HTTP and asks the user to sign in again", async
 	assert(!visible.includes(secret));
 	assert.match(visible, /sign in again/i);
 });
+
+test("restricted OAuth distinguishes synchronization and network failures without leaking secrets", async t => {
+	const { start, local, events, sharedModels } = await environment(t);
+	const { CredentialSynchronizationError } = await import("@earendil-works/pi-coding-agent");
+	const path = join(process.env.PI_CODING_AGENT_DIR, "auth.json");
+	const secret = "fixture-secret-" + randomUUID();
+	for (const [provider, makeError, pattern] of [
+		["sync-fail-loopback", () => new CredentialSynchronizationError("sync-fail-loopback", "refresh", undefined, { cause: Error(secret) }), /synchroniz/i],
+		["net-fail-loopback", () => Object.assign(Error("fetch failed " + secret), { cause: Object.assign(Error("connect ETIMEDOUT " + secret), { code: "ETIMEDOUT" }) }), /network|authentication server/i],
+	]) {
+		writeFileSync(path, JSON.stringify({ [provider]: { type: "oauth", access: "expired", refresh: secret, expires: Date.now() - 5000 } }), { mode: 0o600 });
+		const runtime = await sharedModels();
+		const model = { ...runtime.getModel("fixture", "fixture-chat"), provider };
+		runtime.registerNativeProvider({ ...runtime.getProvider("fixture"), id: provider, getModels: () => [model],
+			auth: { oauth: {
+				async login() { throw Error("unexpected"); },
+				async refresh() { throw makeError(); },
+				toAuth(c) { return { apiKey: c.access }; },
+			} },
+		});
+		await runtime.refresh({ allowNetwork: false });
+		const { session } = await start("wiki", bridge("wiki_read", async () => {}), { provider, modelId: model.id });
+		let message;
+		try { await turn(session, "Read"); } catch (error) { message = error.message; }
+		assert.equal(local.requests.length, 0);
+		const visible = JSON.stringify([message, events]);
+		assert(!visible.includes(secret));
+		assert.match(visible, pattern);
+		assert.match(visible, /sign in again/i);
+	}
+});

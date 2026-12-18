@@ -8,11 +8,12 @@ export const agentEntry = "harness:subagent";
 const terminal = new Set(["completed", "failed", "aborted", "interrupted"]);
 export function agentIndex(value: unknown): PiAgent | undefined {
 	if (!value || typeof value !== "object") return;
-	const { id, title, name, status, task, parentToolCallId, durationMs } = value as PiAgent;
+	const { id, title, name, status, task, parentToolCallId, durationMs, error } = value as PiAgent;
 	if (!validSessionId(id) || typeof name !== "string" || typeof task !== "string" || typeof parentToolCallId !== "string"
 		|| (!terminal.has(status) && status !== "running")) return;
 	return { id, title: typeof title === "string" ? title.slice(0, 100) : undefined, name: name.slice(0, 128), status, task: task.slice(0, 600), parentToolCallId: parentToolCallId.slice(0, 512),
-		durationMs: Number.isSafeInteger(durationMs) ? durationMs : undefined };
+		durationMs: Number.isSafeInteger(durationMs) ? durationMs : undefined,
+		...(typeof error === "string" && error.trim() ? { error: error.slice(0, 400) } : {}) };
 }
 
 /** A running entry from a previous process can never imply a live job. */

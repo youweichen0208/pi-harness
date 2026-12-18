@@ -34,21 +34,39 @@ export class WorkerConnection {
 	private closing?: Promise<void>;
 	private ended: Promise<void>;
 	private error?: Error;
+	private crashMessage?: string;
+	private stderrTail = "";
+	private stderrEnded = false;
 
 	constructor(private options: ConnectionOptions) {
 		this.gate = new HostGate(options.identity, options.operations);
 		this.child = fork(new URL("./worker.js", import.meta.url), [], {
 			cwd: options.cwd ?? options.identity.workspace, execPath: process.execPath, execArgv: [],
 			...(process.platform === "win32" && { windowsHide: true }),
-			env: nodeEnvironment(options.env), stdio: ["ignore", "ignore", "ignore", "ipc"],
+			env: nodeEnvironment(options.env), stdio: ["ignore", "ignore", "pipe", "ipc"],
 			serialization: "advanced",
 		});
+		const stderr = this.child.stderr;
+		if (stderr) {
+			stderr.setEncoding("utf8");
+			stderr.on("data", (chunk: string) => {
+				this.stderrTail = (this.stderrTail + chunk).slice(-16_384);
+			});
+			stderr.once("end", () => { this.stderrEnded = true; });
+			stderr.once("close", () => { this.stderrEnded = true; });
+		} else {
+			this.stderrEnded = true;
+		}
 		this.ended = new Promise<void>(resolve => {
+			let settled = false;
 			const finish = (reason: string) => {
 				if (this.closed) return;
 				this.closed = true;
 				this.gate.revoke();
-				const failure = this.error ?? Error(reason);
+				const detail = this.crashMessage || this.stderrTail.trim();
+				const message = !this.closing && detail ? `${reason}: ${describeError(detail)}` : reason;
+				const failure = this.error ?? Error(message);
+				if (!this.closing && detail) console.error(`[pi-worker] ${message}`);
 				for (const { timer, reject } of this.pending.values()) {
 					clearTimeout(timer);
 					reject(failure);
@@ -57,7 +75,18 @@ export class WorkerConnection {
 				resolve();
 				options.exit(this.closing ? undefined : failure);
 			};
-			this.child.once("exit", (code, signal) => finish("Pi worker exited (" + (signal ?? code) + ")"));
+			const finalizeExit = (reason: string) => {
+				if (settled) return;
+				settled = true;
+				if (this.closing || this.crashMessage || this.stderrEnded) {
+					finish(reason);
+					return;
+				}
+				const timer = setTimeout(() => finish(reason), 75);
+				timer.unref();
+				this.child.once("close", () => { clearTimeout(timer); finish(reason); });
+			};
+			this.child.once("exit", (code, signal) => finalizeExit("Pi worker exited (" + (signal ?? code) + ")"));
 			this.child.on("error", error => {
 				this.error = error;
 				if (!this.child.pid) finish("Unable to start Pi worker");
@@ -65,6 +94,10 @@ export class WorkerConnection {
 		});
 		this.child.on("message", (packet: ToHost) => {
 			if (this.closed || !packet || typeof packet !== "object") return;
+			if (packet.type === "crash" && typeof packet.message === "string") {
+				this.crashMessage = describeError(packet.message);
+				return;
+			}
 			if (packet.type === "event" && !this.closing) options.event(packet.event);
 			if (packet.type === "host") {
 				void this.gate.dispatch(packet).then(

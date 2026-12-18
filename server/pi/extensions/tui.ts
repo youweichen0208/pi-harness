@@ -132,7 +132,12 @@ const register: ExtensionFactory = async pi => {
 	});
 	pi.on("session_start", async (_, ctx) => {
 		try { await channel.attach(ctx); current = ctx; display(); }
-		catch { ctx.shutdown(); }
+		catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			ctx.ui.notify(message, "error");
+			process.stderr.write(`Pi TUI attach failed: ${message}\n`);
+			ctx.shutdown();
+		}
 	});
 	pi.on("session_tree", (_, ctx) => { current = ctx; display(); });
 	pi.on("session_before_tree", () => ({ cancel: !!tasks.running || !!children.running || plan.reviewing }));

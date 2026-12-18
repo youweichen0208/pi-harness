@@ -8,7 +8,7 @@ import { applyDelta, assistantPaths, assistantPrompt } from "./pi/assistant.js";
 import { loadModels } from "./pi/models.js";
 import { piPath, validSessionId } from "./pi/session-file.js";
 import { answer, type HostTool } from "./pi/host-tools.js";
-import type { PiEvent, Selection, WorkerState } from "./pi/ipc.js";
+import { describeError, type PiEvent, type Selection, type WorkerState } from "./pi/ipc.js";
 import type { NodeAgentState, UiMessage } from "./protocol.js";
 
 export interface NodeAgentOperations {
@@ -109,6 +109,22 @@ export class NodeAgent {
 				break;
 			}
 			case "notice": this.set({ notice: event.message }); break;
+			case "auto_retry_start": {
+				const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+				this.set({ notice: `Retrying (${event.attempt}/${event.maxAttempts}, ${seconds}s): ${event.errorMessage}` });
+				break;
+			}
+			case "auto_retry_end":
+				if (!event.success && event.finalError) this.set({ error: `Auto-retry failed: ${event.finalError}` }, true);
+				break;
+			case "compaction_end":
+				if (event.errorMessage) this.set({ error: `Compaction failed (${event.reason}): ${event.errorMessage}` }, true);
+				break;
+			case "summarization_retry_scheduled": {
+				const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+				this.set({ notice: `Retrying summary (${event.attempt}/${event.maxAttempts}, ${seconds}s): ${event.errorMessage}` });
+				break;
+			}
 			case "error": this.set({ error: event.message }, true); break;
 			case "external_change": this.set({ error: "SSH 助手对话已在外部更改，请重新连接" }, true); break;
 		}
@@ -173,7 +189,7 @@ export class NodeAgent {
 		if (this.closing) return;
 		if (this.busy || this.creating || this.state.dialogs.length) { this.catalogDirty = true; return; }
 		try { await this.replace(false); }
-		catch { if (!this.closing) this.set({ phase: "ready", model: undefined, models: [], error: "无法刷新 SSH 助手模型" }, true); }
+		catch (error) { if (!this.closing) this.set({ phase: "ready", model: undefined, models: [], error: "无法刷新 SSH 助手模型：" + describeError(error) }, true); }
 	}
 
 	private async replace(fresh: boolean, selection?: Selection) {

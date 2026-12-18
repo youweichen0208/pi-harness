@@ -31,7 +31,7 @@ const ALL = [
 	"pi-subagent-test", "pi-task-control-test", "subagent-tabs-browser-test",
 	"pi-plan-extension-test", "pi-plan-journal-test", "pi-plan-test",
 	"pi-plan-browser-test", "pi-long-ask-browser-test", "pi-plan-review-browser-test",
-	"pi-lifecycle-test", "pi-worker-test", "pi-auth-test", "pi-relay-guard-test", "test-env-test",
+	"pi-lifecycle-test", "pi-worker-test", "pi-diagnostics-test", "pi-auth-test", "pi-relay-guard-test", "test-env-test",
 	"test-integrity-test", "smoke-runner-test", "isolated-server-test",
 	"model-config-preservation-test", "model-connectivity-test", "pi-workbench-test", "pi-stream-state-test",
 	"session-export-protocol-test", "settings-test", "context-edit-contract-test",

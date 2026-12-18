@@ -3,7 +3,8 @@ import { mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
 	createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
-	createMcpExtension, SessionManager, ModelRuntime, type AgentSession, type AgentSessionRuntime,
+	createCodemodeExtension, createMcpExtension, createToolSearchExtension,
+	SessionManager, ModelRuntime, type AgentSession, type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
 import { assistantServices, assertRestricted } from "./assistant-runtime.js";
 import { customTools } from "./host-tools.js";
@@ -14,6 +15,7 @@ import { PlanExtension } from "./extensions/plan.js";
 import { executionPrompt } from "./extensions/plan-state.js";
 import { ExtensionUI } from "./extension-ui.js";
 import { SessionEvents } from "./events.js";
+import { collectReloadDiagnostics, collectRuntimeDiagnostics, formatExtensionError } from "./diagnostics.js";
 import { describeError, type PiEvent, type ReloadResult, type Selection, type WorkerAction, type WorkerBoot } from "./ipc.js";
 import { piPath, piProfile } from "./storage-path.js";
 import { fingerprint, guardedSession, readSession, sameFingerprint, saveBranch, watchSession } from "./session-file.js";
@@ -89,7 +91,7 @@ export class SessionRuntime {
 					model: selected(services.modelRuntime, { provider: assistant.model.provider, modelId: assistant.model.id }),
 					thinkingLevel: model?.thinkingLevel as Level | undefined, tools: tools.map(t => t.name), customTools: tools,
 				});
-				return { ...result, services, diagnostics: services.diagnostics };
+				return { ...result, services, diagnostics: collectRuntimeDiagnostics(services, result.modelFallbackMessage, !!result.session.model) };
 			}
 			this.plan = new PlanExtension(switchTo?.generation ?? this.boot.runtimeId, () => this.events?.publish());
 			const selection = switchTo?.model ?? model;
@@ -104,8 +106,10 @@ export class SessionRuntime {
 			const services = await createAgentSessionServices({
 				cwd, agentDir, modelRuntime,
 				resourceLoaderOptions: {
-					// The SDK provides the factory. Only its CLI registers it automatically.
+					// The SDK provides built-in extension factories; only its CLI registers them automatically.
 					extensionFactories: [
+						{ name: "codemode", factory: createCodemodeExtension(), builtin: true, replaceable: true },
+						{ name: "tool-search", factory: createToolSearchExtension(), builtin: true, replaceable: true },
 						{ name: "mcp", factory: createMcpExtension(), builtin: true, replaceable: true },
 						{ name: "harness-plan", factory: this.plan.factory },
 						{ name: "harness-subagents", factory: this.children.factory },
@@ -131,7 +135,7 @@ export class SessionRuntime {
 				model: selection ? selected(modelRuntime, selection) : undefined,
 				thinkingLevel: selection?.thinkingLevel as Level | undefined,
 			});
-			return { ...result, services, diagnostics: services.diagnostics };
+			return { ...result, services, diagnostics: collectRuntimeDiagnostics(services, result.modelFallbackMessage, !!result.session.model) };
 		}, { cwd, agentDir, sessionManager: manager });
 		this.runtime.setBeforeSessionInvalidate(() => this.detach());
 		this.runtime.setRebindSession(session => this.bind(session));
@@ -148,9 +152,17 @@ export class SessionRuntime {
 		this.ui = new ExtensionUI(session.sessionId, frame => this.send({ type: "ui", frame }));
 		await session.bindExtensions({
 			mode: "rpc", uiContext: this.ui.context(session.extensionRunner.getUIContext()),
-			onError: failure => this.send({ type: "error", message: describeError(failure.error) }),
+			onError: failure => this.send({ type: "error", message: formatExtensionError(failure) }),
 		});
 		if (this.boot.assistant) assertRestricted(session, this.boot.hostTools ?? [], this.boot.assistant);
+		this.publishDiagnostics();
+	}
+
+	private publishDiagnostics() {
+		if (this.switching) return;
+		for (const diagnostic of this.runtime.takeUnreportedDiagnostics()) {
+			this.send({ type: "notice", level: diagnostic.type, message: diagnostic.message });
+		}
 	}
 
 	private detach() {
@@ -251,6 +263,7 @@ export class SessionRuntime {
 					if (this.switching) {
 						this.boot = { ...this.boot, id: session.sessionId, file: session.sessionFile, runtimeId: this.switching.generation };
 						this.switching = undefined;
+						this.publishDiagnostics();
 					}
 					this.commit = undefined;
 					committed = true;
@@ -368,6 +381,7 @@ export class SessionRuntime {
 				case "reload": {
 					await s.reload();
 					const loader = s.resourceLoader, result = loader.getExtensions();
+					const { errors, warnings } = collectReloadDiagnostics(s);
 					this.events.checkpoint(true);
 					return {
 						resources: {
@@ -375,7 +389,8 @@ export class SessionRuntime {
 							skills: loader.getSkills().skills.map(skill => skill.name),
 							prompts: loader.getPrompts().prompts.map(prompt => prompt.name),
 						},
-						errors: result.errors.slice(0, 32).map(e => ({ path: basename(e.path), message: describeError(e.error) })),
+						errors,
+						...(warnings.length ? { warnings } : {}),
 					} satisfies ReloadResult;
 				}
 				default: throw Error("Unsupported Pi worker request");

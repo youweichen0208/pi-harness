@@ -86,6 +86,7 @@ function AgentConversation({ agent, state, visible, connected, send }: Pick<Pane
 					load(page.before);
 				}}>{t("piEarlierMessages")}</button>}
 			{page && <SubagentTranscript messages={page.messages} running={running} instruction={instruction} />}
+			{agent.error && <p className="subagent-notice" role="alert">{agent.error}</p>}
 			{!connected ? <p className="subagent-notice">{t("toolLiveDisconnected")}</p>
 				: failed ? <p className="subagent-notice" role="alert">{t("agentTabFailed")} <button type="button" onClick={() => load()}>{t("retry")}</button></p>
 				: !page ? <p className="subagent-notice" role="status">{t("loading")}</p>

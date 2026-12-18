@@ -1,5 +1,6 @@
 import { jobIndex, todoList } from "./extensions/task-state.js";
 import { agentIndex } from "./extensions/agent-history.js";
+import { describeError } from "./ipc.js";
 import type { UiMessage, UiToolDetails, UiFileResult } from "../protocol.js";
 
 /** Explicit projection. Tool results can contain arbitrary nested provider
@@ -28,7 +29,20 @@ export function projectToolResult(out: UiMessage, source: Record<string, unknown
 		const value = source[key];
 		if (typeof value === "string") details[key] = value.slice(0, 8192);
 	}
-	if (source.truncation) details.truncation = { truncated: true };
+	if (source.truncation) {
+		const info: NonNullable<UiToolDetails["truncation"]> = { truncated: true };
+		if (typeof source.truncation === "object" && source.truncation !== null && !Array.isArray(source.truncation)) {
+			const raw = source.truncation as Record<string, unknown>;
+			if (typeof raw.truncatedBy === "string") info.truncatedBy = raw.truncatedBy.slice(0, 64);
+			for (const key of ["totalLines", "outputLines", "totalBytes", "outputBytes"] as const) {
+				if (typeof raw[key] === "number" && Number.isSafeInteger(raw[key]) && raw[key] >= 0) info[key] = raw[key];
+			}
+		}
+		details.truncation = info;
+	}
+	if (typeof source.fullOutputError === "string" && source.fullOutputError.trim()) {
+		details.fullOutputError = describeError(source.fullOutputError).slice(0, 1000);
+	}
 	if (typeof source.diff === "string") {
 		details.diff = source.diff.slice(0, 200_000);
 		if (details.diff !== source.diff) details.diffTruncated = true;

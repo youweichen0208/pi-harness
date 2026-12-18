@@ -202,6 +202,7 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 					{!json && !snapshot && more}
 					{!imageOnly && !output && result?.toolOutputUrl && <span>{t("toolOutputFileOnly")}</span>}
 					{truncated && <p className="trunc-note">{t("toolOutputTruncated")}</p>}
+					{details?.fullOutputError && <p className="trunc-note" role="status">{t("fullOutputSaveFailed")} · {details.fullOutputError}</p>}
 					{images.map((url, i) => <figure key={i} className="execution-image">
 						<a href={url} target="_blank" rel="noreferrer"><img src={url} alt={target.path || t("toolResultImage")} loading="lazy" /></a>
 						<a href={url} download={imageDownload(url, i, read ? target.path : "")}>{t("downloadImage")}</a>

@@ -27,7 +27,13 @@ export function ConversationWorkingStatus({ state, connected, silenceNotified, t
 }) {
 	const t = useT();
 	if (!state.isStreaming || silenceNotified) return null;
-	if (connected && (state.activity?.compacting || state.activity?.retrying)) return <div className="working-status" role="status">{executionText(state.activity.compacting ? "piCompacting" : "piRetrying")}</div>;
+	if (connected && (state.activity?.compacting || state.activity?.retrying)) {
+		const latest = state.activity.events.findLast(e => state.activity?.compacting
+			? e.name === "compaction_start" || e.name === "summarization_retry_scheduled"
+			: e.name === "auto_retry_start");
+		const label = executionText(state.activity.compacting ? "piCompacting" : "piRetrying");
+		return <div className="working-status" role="status" title={latest?.detail}>{latest?.detail ? `${label} · ${latest.detail}` : label}</div>;
+	}
 	if (!connected) return <div className="agent-working disconnected" role="status">{t("workDisconnected")}</div>;
 	const completed = new Map([...toolStatuses].filter(([, s]) => !s.running && (!s.conversationId || s.conversationId === state.conversationId)));
 	const messages = state.streamingMessage ? [...state.messages.filter(m => m.id !== state.streamingMessage?.id), { ...state.streamingMessage, role: "assistant" }] : state.messages;

@@ -43,6 +43,24 @@ async function dispatch(action: WorkerAction): Promise<unknown> {
 	return session.action(action);
 }
 
+let crashing = false;
+function crash(error: unknown) {
+	if (crashing) return;
+	crashing = true;
+	const message = describeError(error);
+	if (process.connected && process.send) {
+		try {
+			process.send({ type: "crash", message } satisfies ToHost, () => process.exit(1));
+			setTimeout(() => process.exit(1), 250).unref();
+			return;
+		} catch { /* Fall through to stderr + exit. */ }
+	}
+	process.stderr.write(message + "\n");
+	process.exit(1);
+}
+
+process.on("uncaughtException", crash);
+process.on("unhandledRejection", crash);
 process.on("disconnect", close);
 process.on("SIGTERM", close);
 process.on("message", (message: ToChild) => {

@@ -6,6 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { PiActivity, PiAgent } from "../../protocol.js";
 import { agentEntry, childSession, savedAgents } from "./agent-history.js";
+import { collectRuntimeDiagnostics, formatExtensionError } from "../diagnostics.js";
 import { describeError } from "../ipc.js";
 
 const childTools = ["read", "grep", "find", "ls", "bash", "write", "edit"];
@@ -52,8 +53,38 @@ export class Subagents {
 		this.options.changed();
 	}
 
+	private pushEvent(id: string, name: string, detail?: string) {
+		this.events.push({ id, at: Date.now(), name, ...(detail ? { detail } : {}) });
+		if (this.events.length > 120) this.events.shift();
+		clearTimeout(this.timer);
+		this.timer = undefined;
+		this.options.changed();
+	}
+
 	private progress(id: string, event: AgentSessionEvent) {
 		const name = event.type;
+		if (name === "auto_retry_start") {
+			const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+			this.pushEvent(id, name, `${event.attempt}/${event.maxAttempts} (${seconds}s): ${describeError(event.errorMessage).slice(0, 400)}`);
+			return;
+		}
+		if (name === "auto_retry_end") {
+			this.pushEvent(id, name, event.success ? `succeeded (${event.attempt})` : `failed (${event.attempt})${event.finalError ? `: ${describeError(event.finalError).slice(0, 400)}` : ""}`);
+			return;
+		}
+		if (name === "compaction_start") {
+			this.pushEvent(id, name, event.reason);
+			return;
+		}
+		if (name === "compaction_end") {
+			this.pushEvent(id, name, event.errorMessage ? `failed: ${describeError(event.errorMessage).slice(0, 400)}` : event.aborted ? "aborted" : event.reason);
+			return;
+		}
+		if (name === "summarization_retry_scheduled") {
+			const seconds = Math.max(1, Math.round(event.delayMs / 1000));
+			this.pushEvent(id, name, `${event.attempt}/${event.maxAttempts} (${seconds}s): ${describeError(event.errorMessage).slice(0, 400)}`);
+			return;
+		}
 		if (name !== "agent_start" && name !== "agent_end" && name !== "turn_start" && name !== "turn_end" &&
 			name !== "message_update" && name !== "message_end" && name !== "tool_execution_start" && name !== "tool_execution_end") return;
 		let detail: string | undefined;
@@ -65,6 +96,10 @@ export class Subagents {
 				this.events.splice(this.events.indexOf(last), 1);
 				detail = ((last.detail ?? "") + delta.delta).slice(-1024);
 			} else detail = delta.delta.slice(-1024);
+		} else if (event.type === "message_end" && event.message.role === "assistant" && event.message.stopReason === "error" && event.message.errorMessage) {
+			detail = describeError(event.message.errorMessage).slice(0, 400);
+		} else if (event.type === "tool_execution_end") {
+			detail = event.isError ? `${event.toolName} (error)` : event.toolName;
 		} else if ("toolName" in event) detail = event.toolName;
 		this.events.push({ id, at: Date.now(), name, detail });
 		if (this.events.length > 120) this.events.shift();
@@ -125,7 +160,7 @@ export class Subagents {
 		const abort = () => { void this.cancel(job).catch(() => {}); };
 		signal?.addEventListener("abort", abort, { once: true });
 		let off: (() => void) | undefined;
-		let summary = "", status = "failed";
+		let summary = "", status = "failed", failureDetail: string | undefined;
 		try {
 			const manager = childSession(dataDir, ctx.sessionManager.getSessionId(), id, ctx.cwd);
 			const runtime = job.runtime = await createAgentSessionRuntime(async ({ sessionManager, sessionStartEvent }) => {
@@ -137,12 +172,18 @@ export class Subagents {
 				});
 				const result = await createAgentSessionFromServices({ services, sessionManager, sessionStartEvent,
 					model: ctx.model, thinkingLevel: ctx.thinkingLevel, tools: [...allowed] });
-				return { ...result, services, diagnostics: services.diagnostics };
+				return { ...result, services, diagnostics: collectRuntimeDiagnostics(services, result.modelFallbackMessage, !!result.session.model) };
 			}, { cwd: ctx.cwd, agentDir, sessionManager: manager });
 			const bind = async (s: AgentSession) => {
-				await s.bindExtensions({ mode: "rpc" });
+				await s.bindExtensions({
+					mode: "rpc",
+					onError: failure => this.pushEvent(id, "extension_error", formatExtensionError(failure).slice(0, 400)),
+				});
 				if (s.getAllTools().some(t => !allowed.has(t.name)) || s.getActiveToolNames().some(t => !allowed.has(t))) {
 					throw Error("Unexpected tools in a child session");
+				}
+				for (const diagnostic of runtime.takeUnreportedDiagnostics()) {
+					this.pushEvent(id, "diagnostic", `${diagnostic.type}: ${diagnostic.message.slice(0, 400)}`);
 				}
 				off = s.subscribe(event => this.progress(id, event));
 			};
@@ -156,15 +197,18 @@ export class Subagents {
 			if (last.stopReason === "aborted") job.cancelled = true;
 			summary = last.content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n").slice(0, 2000);
 			status = "completed";
-		} catch (error) { summary = describeError(error).slice(0, 500); }
+		} catch (error) {
+			failureDetail = describeError(error).slice(0, 400);
+			summary = failureDetail;
+		}
 		finally {
 			off?.();
 			signal?.removeEventListener("abort", abort);
 			try { await job.runtime?.dispose(); }
 			finally {
 				this.jobs.delete(id);
-				if (job.cancelled || signal?.aborted) { status = "aborted"; summary = ""; }
-				job.agent = { ...job.agent, status, durationMs: Date.now() - job.started };
+				if (job.cancelled || signal?.aborted) { status = "aborted"; summary = ""; failureDetail = undefined; }
+				job.agent = { ...job.agent, status, durationMs: Date.now() - job.started, ...(status === "failed" && failureDetail ? { error: failureDetail } : {}) };
 				this.record(job.agent);
 			}
 		}

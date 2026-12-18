@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import { CredentialSynchronizationError } from "@earendil-works/pi-coding-agent";
 import { sharedModels } from "./models.js";
 import { piPath } from "./session-file.js";
 import type { EntryType, HostOperation } from "./identity.js";
@@ -43,6 +44,27 @@ export function isolateAssistant(dataDir: string, entry: AssistantEntry, clientI
 	return { ...paths, env };
 }
 
+const networkAuthCodes = new Set([
+	"ETIMEDOUT", "ECONNREFUSED", "ECONNRESET", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH",
+	"UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET",
+]);
+
+function findSyncError(error: unknown, depth = 0): CredentialSynchronizationError | undefined {
+	if (!error || typeof error !== "object" || depth > 4) return undefined;
+	if (error instanceof CredentialSynchronizationError) return error;
+	const cause = (error as { cause?: unknown }).cause;
+	return cause !== undefined ? findSyncError(cause, depth + 1) : undefined;
+}
+
+function isNetworkOrTimeoutError(error: unknown, depth = 0): boolean {
+	if (!error || typeof error !== "object" || depth > 4) return false;
+	const record = error as { name?: unknown; code?: unknown; message?: unknown; cause?: unknown };
+	if (record.name === "TimeoutError") return true;
+	if (typeof record.code === "string" && networkAuthCodes.has(record.code)) return true;
+	if (record.message === "fetch failed") return true;
+	return record.cause !== undefined && isNetworkOrTimeoutError(record.cause, depth + 1);
+}
+
 /** Capture the selected model and endpoint on the trusted side. The other
  * end never chooses an auth file, a destination URL, or another provider. */
 export async function assistantModel(selection: Selection | undefined, instructions: string) {
@@ -67,7 +89,18 @@ export async function assistantModel(selection: Selection | undefined, instructi
 				const { apiKey, headers, baseUrl: requestUrl } = resolved.auth;
 				return { apiKey, headers, baseUrl: requestUrl };
 			}
-		} catch { signal.throwIfAborted(); }
+		} catch (error) {
+			signal.throwIfAborted();
+			// Never echo raw OAuth refresh errors across assistant boundaries: a third-party
+			// or malformed refresh error may embed credential material. Classify safely instead.
+			const sync = findSyncError(error);
+			if (sync) {
+				throw Error(`Could not synchronize credentials (${sync.operation}). Retry or sign in again in model settings.`);
+			}
+			if (isNetworkOrTimeoutError(error)) {
+				throw Error("Could not reach the authentication server to refresh credentials. Retry or sign in again in model settings.");
+			}
+		}
 		throw Error("Model credentials expired. Sign in again in model settings.");
 	};
 	return { boot, authorize };
