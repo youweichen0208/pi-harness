@@ -12,7 +12,7 @@ import { workers } from "./managed-session.js";
 import { WorkerCapacityError } from "./pool.js";
 import { piPath, readSession, sameWorkspace } from "./session-file.js";
 import { describeError } from "./ipc.js";
-import { homedir } from "node:os";
+import { hasLegacyData } from "./storage-path.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -102,7 +102,7 @@ export class PiWorkbench {
 		const initial = projectRootKey(candidate) ? resolve(candidate) : projectRootKey(cwd) ? resolve(cwd) : null;
 		if (!initial) throw Error("Workspace unavailable");
 		this.active = this.chat(this.selected(initial) ?? this.create(initial));
-		this.legacy = !wikiWindow && (existsSync(join(homedir(), ".omp")) || existsSync(join(store.dataDir, "omp"))) && this.index.noteLegacy(clientId);
+		this.legacy = !wikiWindow && hasLegacyData(store.dataDir) && this.index.noteLegacy(clientId);
 		this.active.state.runtime!.legacyData = this.legacy;
 		this.save();
 	}

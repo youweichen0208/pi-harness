@@ -1,7 +1,7 @@
 import { VERSION as piVersion } from "@earendil-works/pi-coding-agent";
 import { closeModels, type ChatModelSource } from "./pi/models.js";
 import { ConversationIndex } from "./pi/catalog.js";
-import { piPath } from "./pi/session-file.js";
+import { piPath } from "./pi/storage-path.js";
 import { PiWorkbench } from "./pi/workbench.js";
 import { ClientStateStore } from "./client-state.js";
 import { clientIdleMsFromEnv } from "./client-eviction.js";
@@ -28,6 +28,7 @@ import { WikiService } from "./wiki-service.js";
  *   PI_WEB_CWD      workspace the agent operates in (default: process.cwd())
  *   PI_WEB_DATA_DIR   workbench state and Pi workbench index
  *   PI_CODING_AGENT_DIR   official Pi agent directory
+ *   PI_WEB_PRESERVE_PATH=1   keep the supplied PATH without platform additions
  */
 import { createReadStream, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { stat } from "node:fs/promises";
@@ -65,7 +66,7 @@ import type { ClientMessage, ServerMessage } from "./protocol.js";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const CWD = resolve(process.env.PI_WEB_CWD ?? process.cwd());
-const DATA_DIR = resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+const DATA_DIR = piPath(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
 const sharedWiki = new WikiService(join(DATA_DIR, "wiki"));
 
 /** Bind address. Default is loopback ONLY — the service is a local personal
@@ -93,19 +94,22 @@ const AUTH_TOKEN = process.env.PI_WEB_TOKEN?.trim() ?? "";
 // worker processes inherit process.env, so leaving it there would hand the secret to
 // anything the agent runs (and into model context via `env`). Nothing re-reads it.
 delete process.env.PI_WEB_TOKEN;
+// Managed installations can supply a fixed tool search path. Leave it
+// untouched and skip installation of additional shell tools in that case.
+const preservePath = process.env.PI_WEB_PRESERVE_PATH === "1";
 // Windows 轻量 bash 兜底：把 <home>/.pi-web/bin 前置到 PATH（SDK 的 bash 工具经
 // findBashOnPath 会找到其中的 bash.exe），并在无 Git Bash 时后台下载 busybox-w32。
 // 终端面板的 shell 探测链也已包含该目录（见 terminals.ts resolveShell）。
-if (process.platform === "win32") {
+if (process.platform === "win32" && !preservePath) {
 	process.env.PATH = `${windowsBashDir()}${delimiter}${process.env.PATH ?? ""}`;
-	void ensureWindowsBash();
+	if (process.env.PI_OFFLINE !== "1") void ensureWindowsBash();
 }
 
 // macOS 从 Dock / Spotlight / launchd 启动时不经过登录 shell，`~/.zprofile` 里的
 // `brew shellenv` 不会执行，PATH 只剩 /usr/bin:/bin:/usr/sbin:/sbin。于是桌面版
 // 终端里 npm / node / git 全是 command not found。这里追加系统标准目录（不前置、
 // 不猜 nvm 等版本管理器），见 shell-path.ts。
-ensureMacosShellPath();
+if (!preservePath) ensureMacosShellPath();
 
 const app = express();
 app.use("/api/wiki", express.json({ limit: "68mb" }));

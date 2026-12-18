@@ -36,7 +36,7 @@ pi-harness 是官方 Pi（`@earendil-works/pi-coding-agent`）的 React 工作�
 | HTTP / WebSocket 协议 | `server/index.ts`、`server/protocol.ts`、`web/src/types.ts`；改协议同步更新 `server/protocol-version.ts` 与 `web/src/protocol-version.ts`。 |
 | 工作台与协议状态 | `server/pi/workbench.ts`、`server/pi/chat.ts`、`server/pi/events.ts`、`web/src/use-chat.ts`。 |
 | 会话 Worker 与权限 | `server/pi/managed-session.ts`、`server/pi/pool.ts`、`server/pi/connection.ts`、`server/pi/ipc.ts`、`server/pi/identity.ts`、`server/pi/worker.ts`、`server/pi/runtime.ts`、`server/pi/host-tools.ts`。 |
-| 对话归属、锁与交接 | `server/pi/catalog.ts`、`server/pi/ownership.ts`、`server/pi/session-file.ts`、`server/pi/plan-journal.ts`、`server/pi/tui.ts`、`server/pi/tui-wire.ts`、`server/pi/extensions/tui.ts`。 |
+| 对话归属、锁与交接 | `server/pi/storage-path.ts`、`server/pi/catalog.ts`、`server/pi/ownership.ts`、`server/pi/session-file.ts`、`server/pi/plan-journal.ts`、`server/pi/tui.ts`、`server/pi/tui-wire.ts`、`server/pi/extensions/tui.ts`。 |
 | 模型、登录与受限助手 | `server/pi/models.ts`、`server/pi/model-config.ts`、`server/pi/provider-auth.ts`、`server/pi/assistant.ts`、`server/pi/assistant-runtime.ts`、`server/pi/wiki.ts`。 |
 | 内置 Extension | `server/pi/extensions/plan.ts`、`server/pi/extensions/subagents.ts`、`server/pi/extensions/tasks.ts` 与 `server/pi/extensions/background.ts`。另查 `server/pi/plan-host.ts`、`server/pi/job-registry.ts` 和对应 UI（`web/src/components/ActivityPanel.tsx`、`SubagentPanel.tsx`、`WorkspaceOverview.tsx`、`web/src/components/PiPlanCard.tsx`、`web/src/components/PiAskCard.tsx`）。 |
 | 界面与样式 | `web/src/components/` 相关组件与对应浏览器用例；`web/src/i18n.tsx` 同步中英文，`web/src/styles.css` 仅用设计令牌（过 `npm run check:design`）。 |

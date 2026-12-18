@@ -1,25 +1,29 @@
-<?xml version="1.0" encoding="UTF-16"?>
+<?xml version="1.0" encoding="UTF-8"?>
 <!--
   pi-harness Task Scheduler task — Windows auto-start at logon.
 
-  The easy way (no admin needed, generates everything for you):
-    npm i -g pi-harness
-    pi-harness server install --port 8787 --cwd C:\path\to\project
-    pi-harness server status | restart | stop | uninstall
+  Install the per-user task in PowerShell
+    npm i -g @youweichen/pi-harness
+    $env:PI_CODING_AGENT_DIR = "$HOME\.pi\agent"
+    $env:PI_WEB_DATA_DIR = "$HOME\.pi-web"
+    Set-Location C:\path\to\project
+    pi-harness server install
+    pi-harness server status
 
-  Manual install with this template (edit the paths below first):
-    schtasks /Create /TN "pi-harness" /XML pi-harness-task.xml /F
+  To register this template with the generated PowerShell launcher, edit the paths and run
+    $xml = Get-Content pi-harness-task.xml -Raw -Encoding UTF8
+    $xml.Replace('encoding="UTF-8"', 'encoding="UTF-16"') | Set-Content pi-task.xml -Encoding Unicode
+    schtasks /Create /TN "pi-harness" /XML pi-task.xml /F
     schtasks /Run /TN "pi-harness"
 
-  Notes:
+  Task settings
     - The task runs the PowerShell launcher the CLI generates at
       %APPDATA%\pi-harness\pi-harness.ps1 with -WindowStyle Hidden, so the
       server runs with no black console window (nothing to accidentally
       close/kill). The ps1 sets PORT/PI_WEB_CWD, cd's to the workspace,
       launches node, and appends output to %USERPROFILE%\pi-harness.log.
-      Preview both generated files with: pi-harness server install --print
-    - Save this file as UTF-16 LE (schtasks requires it; the CLI does this
-      automatically when it writes the task XML).
+      Use the print option of pi-harness server install to preview both files.
+    - The conversion above writes UTF-16 LE, as does the CLI.
     - LogonTrigger = starts when you log in, same as a launchd user agent.
       For boot-start without login, use Docker instead (see README).
 -->

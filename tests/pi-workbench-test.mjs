@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
-import { readFile, mkdir, writeFile, stat } from "node:fs/promises";
+import { readFile, mkdir, writeFile, stat, readdir, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { testEnv } from "./lib/test-env.mjs";
 import { offlineCase } from "./lib/pi-suite.mjs";
 import { textOf, resultFor } from "./lib/pi-workbench.mjs";
 import { nonce, read } from "./lib/pi-case-utils.mjs";
+
+await offlineCase("workbench data cannot point into a legacy profile", async c => {
+	const old = join(c.home, ".omp"), alias = join(c.home, "previous");
+	await mkdir(old);
+	await symlink(old, alias, "junction");
+	const env = testEnv({ ...profileEnv(c.data, { home: c.home }), PI_WEB_CWD: c.cwd, PI_WEB_DATA_DIR: join(alias, "new") });
+	await assert.rejects(async () => {
+		const server = await startIsolatedHarness({ env });
+		await server.stop();
+	}, /legacy data directory/);
+	assert.deepEqual(await readdir(old), [], "startup must not create keys, Wiki or plugin directories");
+}, { noRequests: true });
 
 await offlineCase("workbench", async c => {
 	const secret = nonce();

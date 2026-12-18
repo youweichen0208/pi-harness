@@ -5,12 +5,14 @@ import { dirname, join } from "node:path";
 import { createServer, type Socket } from "node:net";
 import { fileURLToPath } from "node:url";
 import { getAgentDir, getPackageDir } from "@earendil-works/pi-coding-agent";
+import "../patch-node-pty.js";
 import { spawn, type IPty } from "node-pty";
 import { nodeEnvironment } from "./connection.js";
 import { HostGate, type HostIdentity, type HostOperation, type HostRequest } from "./identity.js";
 import { describeError, type Selection } from "./ipc.js";
 import { isRecord } from "./presentation.js";
-import { fingerprint, piPath, readSession, sameFingerprint, type FileFingerprint } from "./session-file.js";
+import { piProfile } from "./storage-path.js";
+import { fingerprint, readSession, sameFingerprint, type FileFingerprint } from "./session-file.js";
 import { receiveLines, sendLine } from "./tui-wire.js";
 
 export interface TuiOptions {
@@ -113,7 +115,7 @@ export class NativeTui {
 			const argv = [cli, "--offline", "--session", file, "--session-dir", dirname(file), "--extension", extension];
 			if (model) argv.push("--provider", model.provider, "--model", model.modelId);
 			if (model?.thinkingLevel) argv.push("--thinking", model.thinkingLevel);
-			const env = nodeEnvironment({ ...process.env, TERM: "xterm-256color", PI_CODING_AGENT_DIR: piPath(getAgentDir(), dataDir),
+			const env = nodeEnvironment({ ...process.env, TERM: "xterm-256color", PI_CODING_AGENT_DIR: piProfile(getAgentDir(), cwd, dataDir),
 				PI_SKIP_VERSION_CHECK: "1", PI_HARNESS_TUI: JSON.stringify({ address, token, sessionId, runtimeId, dataDir }) });
 			const terminal = this.terminal = spawn(process.execPath, argv, {
 				cwd, name: "xterm-256color", cols: this.options.cols, rows: this.options.rows, env,

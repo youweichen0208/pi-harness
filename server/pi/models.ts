@@ -4,7 +4,7 @@ import { getAgentDir, ModelRuntime, SettingsManager } from "@earendil-works/pi-c
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { Selection } from "./ipc.js";
 import { projectModel } from "./presentation.js";
-import { piPath } from "./session-file.js";
+import { piPath, piProfile } from "./storage-path.js";
 
 export interface ChatModelSource {
 	profile: string;
@@ -25,7 +25,7 @@ const profiles = new Map<string, Promise<ModelRuntime>>();
 /** Ordinary agents and this host use the SDK's credential locks. All
  * restricted workers share this host instance, never a copied auth file. */
 export function sharedModels(agentDir = getAgentDir()) {
-	const profile = piPath(agentDir);
+	const profile = piProfile(agentDir);
 	const current = profiles.get(profile);
 	if (current) return current;
 	mkdirSync(profile, { recursive: true, mode: 0o700 });
@@ -45,7 +45,7 @@ export async function closeModels() {
 }
 
 export async function loadModels(cwd: string, selection?: Selection, refresh = false) {
-	const profile = piPath(getAgentDir());
+	const profile = piProfile(getAgentDir(), cwd);
 	const registry = await sharedModels(profile);
 	const revision = modelRevision(profile);
 	if (refresh || revisions.get(registry) !== revision) {

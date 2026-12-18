@@ -1,7 +1,6 @@
 # pi-harness Electron 桌面版发布 CI
-# 在 tag（v*）推送时触发：三平台各自构建安装包并上传到 GitHub Releases
-# （electron-builder.yml 里的 publish: provider: github 配置生效）。
-# 也支持手动触发（workflow_dispatch），比如某个平台构建失败要单独重跑。
+# 手动运行只验证平台，不创建或修改 Release。推送匹配版本的标签后，
+# 三个平台均通过安装、离线、升级和回退验证且渲染比对及 CI 通过，才上传发布附件。
 #
 # 当前不签名（Mac / Windows 都没配证书）：
 #   - macOS：只有 ad-hoc 签名、未公证，首次打开会被 Gatekeeper 拦。
@@ -37,32 +36,31 @@ on:
         default: all
 
 permissions:
-  contents: write
+  contents: read
   actions: read
 
 jobs:
   prepare-release:
     runs-on: ubuntu-latest
+    outputs:
+      previous: ${{ steps.baseline.outputs.previous }}
     steps:
       - uses: actions/checkout@v5
-      - name: Create GitHub release for tag
-        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      - name: Resolve the rollback release
+        id: baseline
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           version=$(node -p "require('./package.json').version")
-          test "$RELEASE_TAG" = "v$version"
-          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            args=(--verify-tag --title "$RELEASE_TAG" --draft)
-            if [ -f ".github/release-notes/$RELEASE_TAG.md" ]; then
-              args+=(--notes-file ".github/release-notes/$RELEASE_TAG.md")
-            else
-              args+=(--notes "Desktop release $version")
-            fi
-            if [[ "$version" == *-* ]]; then args+=(--prerelease); fi
-            gh release create "$RELEASE_TAG" "${args[@]}"
+          if [ "$GITHUB_EVENT_NAME" = push ]; then test "$GITHUB_REF_NAME" = "v$version"; fi
+          if [ "$version" = 3.0.0 ]; then
+            previous=v2.13.2
+          else
+            previous=$(gh release list --exclude-drafts --exclude-pre-releases --limit 20 --json tagName --jq '.[].tagName' | grep -Fxv "v$version" | head -1)
           fi
+          test -n "$previous"
+          gh release view "$previous" >/dev/null
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
 
   build-mac:
     needs: prepare-release
@@ -86,8 +84,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check desktop packaging and service configuration
+        run: node --test tests/desktop-pi-package-test.mjs
+
       - name: Build web + server
         run: npm run build
+
+      - name: Verify the pinned SDK
+        run: npm run test:pi-contract
 
       - name: Verify Pi workbench and host capabilities
         run: |
@@ -105,9 +109,9 @@ jobs:
           app="release/mac-arm64/pi.app"
           root="$app/Contents/Resources/app"
           executable="$app/Contents/MacOS/pi"
+          codesign --verify --deep --strict "$app"
           node tests/packaged-server-start-test.mjs "$executable" "$root"
           codesign --verify --deep --strict "$app"
-
 
       - name: Verify packaged desktop rendering
         run: node tests/windows-rendering-test.mjs release/mac-arm64/pi.app/Contents/MacOS/pi
@@ -119,42 +123,49 @@ jobs:
           path: tests/scratch/rendering
           if-no-files-found: warn
 
-      - name: Verify DMG installation and previous-version data
+      - name: Verify DMG install, upgrade, rollback and Wiki companion
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREVIOUS: ${{ needs.prepare-release.outputs.previous }}
         run: |
           previous="$RUNNER_TEMP/pi-previous"
           installed="$RUNNER_TEMP/pi-installed"
           mount="$RUNNER_TEMP/pi-dmg"
+          state=$(mktemp -d)
           mkdir -p "$previous" "$installed" "$mount"
-          # Previous version = latest published release; the first release has none and skips the upgrade-data check.
-          prev=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
-          if [ -n "$prev" ]; then
-            gh release download "$prev" --pattern '*mac-arm64.zip' --dir "$previous"
-            ditto -x -k "$previous/"*mac-arm64.zip "$previous"
-            ditto "$previous/pi.app" "$installed/pi.app"
-            node tests/packaged-upgrade-test.mjs seed "$installed/pi.app/Contents/MacOS/pi" "$installed/pi.app/Contents/Resources/app" "$RUNNER_TEMP/pi-upgrade-state"
-            rm -rf "$installed/pi.app"
-          fi
+          gh release download "$PREVIOUS" --pattern '*mac-arm64.zip' --dir "$previous"
+          ditto -x -k "$previous/"*mac-arm64.zip "$installed"
+          app="$installed/pi.app"
+          executable="$app/Contents/MacOS/pi"
+          root="$app/Contents/Resources/app"
+          node tests/packaged-upgrade-test.mjs seed "$executable" "$root" "$state"
+          mv "$app" "$previous/"
           hdiutil attach release/*mac-arm64.dmg -mountpoint "$mount" -nobrowse -readonly
-          ditto "$mount/pi.app" "$installed/pi.app"
+          ditto "$mount/pi.app" "$app"
           hdiutil detach "$mount"
-          node tests/packaged-server-start-test.mjs "$installed/pi.app/Contents/MacOS/pi" "$installed/pi.app/Contents/Resources/app"
-          if [ -n "$prev" ]; then node tests/packaged-upgrade-test.mjs verify "$installed/pi.app/Contents/MacOS/pi" "$installed/pi.app/Contents/Resources/app" "$RUNNER_TEMP/pi-upgrade-state"; fi
+          codesign --verify --deep --strict "$app"
+          node tests/packaged-server-start-test.mjs "$executable" "$root"
+          node tests/packaged-upgrade-test.mjs verify "$executable" "$root" "$state"
+          node tests/packaged-upgrade-test.mjs rollback "$previous/pi.app/Contents/MacOS/pi" "$previous/pi.app/Contents/Resources/app" "$state"
+          node tests/packaged-upgrade-test.mjs resume "$executable" "$root" "$state"
+          node tests/wiki-companion-test.mjs "$app"
+          node tests/wiki-companion-cold-test.mjs "$app"
+          codesign --verify --deep --strict "$app"
 
-      - name: Verify macOS Wiki companion
-        run: |
-          node --test tests/local-rpc-test.mjs
-          node tests/wiki-companion-test.mjs release/mac-arm64/pi.app
-          node tests/wiki-companion-cold-test.mjs release/mac-arm64/pi.app
-          codesign --verify --deep --strict release/mac-arm64/pi.app
-
-      - name: Upload verified macOS packages
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="v$(node -p "require('./package.json').version")"
-          gh release upload "$tag" release/*.dmg release/*.zip release/*.blockmap release/latest-mac.yml --clobber
+      - name: Stage verified packages for the release job
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-mac
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+          path: |
+            release/*.dmg
+            release/*.zip
+            release/*.blockmap
+            release/latest-mac.yml
 
   build-win:
     needs: prepare-release
@@ -178,6 +189,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check desktop packaging and service configuration
+        run: node --test tests/desktop-pi-package-test.mjs
+
       - name: Build web + server
         run: npm run build
 
@@ -188,6 +202,12 @@ jobs:
       # server/patch-node-pty.ts 处理，不能把整条冒烟测试标成可忽略。
       - name: Terminal smoke test (plain Node)
         run: node tests/terminal-smoke-test.mjs
+
+      - name: Verify restart handoff on Windows
+        run: node tests/restart-handoff-test.mjs
+
+      - name: Verify the pinned SDK
+        run: npm run test:pi-contract
 
       - name: Verify Pi workbench and host capabilities
         run: |
@@ -213,7 +233,6 @@ jobs:
           $portable = Get-ChildItem release/*win-x64.exe | Select-Object -First 1
           ./tests/portable-relaunch-test.ps1 -PortableExe $portable.FullName
 
-
       - name: Verify packaged desktop rendering
         run: node tests/windows-rendering-test.mjs release/win-unpacked/pi.exe
 
@@ -224,48 +243,51 @@ jobs:
           path: tests/scratch/rendering
           if-no-files-found: warn
 
-      - name: Verify NSIS installation and previous-version data
+      - name: Verify NSIS install, upgrade and rollback
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREVIOUS: ${{ needs.prepare-release.outputs.previous }}
         run: |
           $previous = Join-Path $env:RUNNER_TEMP 'pi-previous'
           $dest = Join-Path $env:LOCALAPPDATA 'Programs\pi-release-test'
-          # Previous version = latest published release; the first release has none and skips the upgrade-data check.
-          $prev = (gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
-          if ($prev) {
-            gh release download $prev --pattern '*win-x64.zip' --dir $previous
-            if ($LASTEXITCODE -ne 0) { throw 'Previous release download failed' }
-            $zip = Get-ChildItem "$previous/*win-x64.zip" | Select-Object -First 1
-            Expand-Archive $zip.FullName "$previous/app"
-            New-Item -ItemType Directory -Force -Path $dest | Out-Null
-            Copy-Item "$previous/app/*" $dest -Recurse
-            node tests/packaged-upgrade-test.mjs seed "$dest/pi.exe" "$dest/resources/app" "$env:RUNNER_TEMP/pi-upgrade-state"
-            if ($LASTEXITCODE -ne 0) { throw 'Previous runtime seed failed' }
+          $state = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("pi-upgrade-" + [guid]::NewGuid()))).FullName
+          gh release download $env:PREVIOUS --pattern '*win-x64.zip' --pattern '*setup-x64.exe' --dir $previous
+          if ($LASTEXITCODE -ne 0) { throw 'Previous release download failed' }
+          $zip = Get-ChildItem "$previous/*win-x64.zip" | Select-Object -First 1
+          Expand-Archive $zip.FullName "$previous/app"
+          function Install-PiCandidate([string]$directory) {
+            $installer = Get-ChildItem "$directory/*setup-x64.exe" | Select-Object -First 1
+            $proc = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', '/currentuser', "/D=$dest") -PassThru
+            if (-not $proc.WaitForExit(180000) -or $proc.ExitCode -ne 0) { throw 'NSIS installation failed' }
           }
-          $installer = Get-ChildItem release/*setup-x64.exe | Select-Object -First 1
-          $proc = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', '/currentuser', "/D=$dest") -PassThru
-          if (-not $proc.WaitForExit(180000) -or $proc.ExitCode -ne 0) { throw 'NSIS installation failed' }
+          Install-PiCandidate $previous
+          node tests/packaged-upgrade-test.mjs seed "$dest/pi.exe" "$dest/resources/app" $state
+          if ($LASTEXITCODE -ne 0) { throw 'Previous runtime seed failed' }
+          Install-PiCandidate 'release'
           node tests/packaged-server-start-test.mjs "$dest/pi.exe" "$dest/resources/app"
-          if ($LASTEXITCODE -ne 0) { throw 'Installed server failed' }
-          if ($prev) {
-            node tests/packaged-upgrade-test.mjs verify "$dest/pi.exe" "$dest/resources/app" "$env:RUNNER_TEMP/pi-upgrade-state"
-            if ($LASTEXITCODE -ne 0) { throw 'Previous-version data failed' }
-          }
+          if ($LASTEXITCODE -ne 0) { throw 'Installed server or terminal failed' }
+          node tests/packaged-upgrade-test.mjs verify "$dest/pi.exe" "$dest/resources/app" $state
+          if ($LASTEXITCODE -ne 0) { throw 'Previous-version data failed' }
+          node tests/packaged-upgrade-test.mjs rollback "$previous/app/pi.exe" "$previous/app/resources/app" $state
+          if ($LASTEXITCODE -ne 0) { throw 'Rollback failed' }
+          node tests/packaged-upgrade-test.mjs resume "$dest/pi.exe" "$dest/resources/app" $state
+          if ($LASTEXITCODE -ne 0) { throw 'Pi session recovery failed' }
 
-      - name: Publish verified Windows packages
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $version = (Get-Content package.json | ConvertFrom-Json).version
-          $tag = "v$version"
-          gh release view $tag
-          if ($LASTEXITCODE -ne 0) { throw "Release draft is missing" }
-          $assets = Get-ChildItem release -File | Where-Object { $_.Extension -in '.exe', '.zip', '.blockmap' -or $_.Name -eq 'latest.yml' }
-          if ($assets.Count -lt 5) { throw "Windows release assets are incomplete" }
-          gh release upload $tag @($assets.FullName) --clobber
-          if ($LASTEXITCODE -ne 0) { throw "Release upload failed" }
+      - name: Stage verified packages for the release job
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-win
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+          path: |
+            release/*.exe
+            release/*.zip
+            release/*.blockmap
+            release/latest.yml
 
   build-linux:
     needs: prepare-release
@@ -283,7 +305,7 @@ jobs:
       - name: Install system deps (node-gyp)
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-setuptools 2>/dev/null || true
+          sudo apt-get install -y -qq python3-setuptools xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1
 
       - name: Check lockfile registry
         run: npm run check:lockfile
@@ -291,8 +313,14 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Check desktop packaging and service configuration
+        run: node --test tests/desktop-pi-package-test.mjs
+
       - name: Build web + server
         run: npm run build
+
+      - name: Verify the pinned SDK
+        run: npm run test:pi-contract
 
       - name: Verify Pi workbench and host capabilities
         run: |
@@ -311,38 +339,53 @@ jobs:
           executable="$PWD/release/linux-unpacked/pi-harness"
           node tests/packaged-server-start-test.mjs "$executable" "$root"
 
+      - name: Verify AppImage without host FUSE
+        run: |
+          image=$(realpath release/*.AppImage)
+          extracted=$(mktemp -d)
+          (cd "$extracted" && "$image" --appimage-extract >/dev/null)
+          root="$extracted/squashfs-root"
+          node tests/packaged-server-start-test.mjs "$root/pi-harness" "$root/resources/app"
 
-      - name: Verify deb installation and previous-version data
+      - name: Verify deb install, upgrade, rollback and desktop rendering
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PREVIOUS: ${{ needs.prepare-release.outputs.previous }}
         run: |
           previous="$RUNNER_TEMP/pi-previous"
+          state=$(mktemp -d)
           mkdir -p "$previous"
-          # Previous version = latest published release; the first release has none and skips the upgrade-data check.
-          prev=$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')
-          if [ -n "$prev" ]; then
-            gh release download "$prev" --pattern '*.deb' --dir "$previous"
-            dpkg-deb -x "$previous/"*.deb "$previous/app"
-            oldroot=$(dirname "$(find "$previous/app" -path '*/resources/app/package.json' -print -quit)")
-            # Linux builds name the executable pi-harness (3c7ddcc); older packages may still ship pi.
-            oldexe="$oldroot/../../pi-harness"; [ -x "$oldexe" ] || oldexe="$oldroot/../../pi"
-            node tests/packaged-upgrade-test.mjs seed "$oldexe" "$oldroot" "$RUNNER_TEMP/pi-upgrade-state"
-          fi
-          sudo apt-get update
+          gh release download "$PREVIOUS" --pattern '*.deb' --dir "$previous"
+          sudo apt-get install -y "$previous/"*.deb
+          root=$(dirname "$(dpkg -L pi-harness | sed -n '\|/resources/app/package.json$|p')")
+          node tests/packaged-upgrade-test.mjs seed "$root/../../pi-harness" "$root" "$state"
           sudo apt-get install -y ./release/*.deb
           package=$(dpkg-deb -f release/*.deb Package)
           test "$package" = pi-harness
           test "$(dpkg-query -W -f='${Version}' "$package")" = "$(node -p "require('./package.json').version")"
           root=$(dirname "$(dpkg -L "$package" | sed -n '\|/resources/app/package.json$|p')")
           node tests/packaged-server-start-test.mjs "$root/../../pi-harness" "$root"
-          if [ -n "$prev" ]; then node tests/packaged-upgrade-test.mjs verify "$root/../../pi-harness" "$root" "$RUNNER_TEMP/pi-upgrade-state"; fi
+          node tests/packaged-upgrade-test.mjs verify "$root/../../pi-harness" "$root" "$state"
+          xvfb-run -a node tests/windows-rendering-test.mjs "$root/../../pi-harness"
+          sudo apt-get install -y --allow-downgrades "$previous/"*.deb
+          oldroot=$(dirname "$(dpkg -L pi-harness | sed -n '\|/resources/app/package.json$|p')")
+          node tests/packaged-upgrade-test.mjs rollback "$oldroot/../../pi-harness" "$oldroot" "$state"
+          sudo apt-get install -y ./release/*.deb
+          node tests/packaged-upgrade-test.mjs resume "$root/../../pi-harness" "$root" "$state"
 
-      - name: Upload verified Linux packages
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="v$(node -p "require('./package.json').version")"
-          gh release upload "$tag" release/*.AppImage release/*.deb release/latest-linux.yml --clobber
+      - name: Stage verified packages for the release job
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: installers-linux
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 2
+          overwrite: true
+          path: |
+            release/*.deb
+            release/*.AppImage
+            release/latest-linux.yml
 
   compare-rendering:
     needs: [build-mac, build-win]
@@ -360,6 +403,9 @@ jobs:
         run: node scripts/compare-desktop-rendering.mjs rendering
 
   publish-release:
+    permissions:
+      contents: write
+      actions: read
     needs: [build-mac, build-win, build-linux, compare-rendering]
     if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
@@ -370,11 +416,37 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           test "$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --limit 50 --json conclusion --jq 'any(.[]; .conclusion == "success")')" = true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: installers-*
+          merge-multiple: true
+          path: installers
+      - name: Create GitHub release for tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          test "$RELEASE_TAG" = "v$version"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')" = true
+          else
+            args=(--verify-tag --title "$RELEASE_TAG" --draft)
+            if [ -f ".github/release-notes/$RELEASE_TAG.md" ]; then
+              args+=(--notes-file ".github/release-notes/$RELEASE_TAG.md")
+            else
+              args+=(--notes "Desktop release $version")
+            fi
+            if [[ "$version" == *-* ]]; then args+=(--prerelease); fi
+            gh release create "$RELEASE_TAG" "${args[@]}"
+          fi
+
       - name: Verify attachments and publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          gh release upload "$RELEASE_TAG" installers/* --clobber
           gh release view "$RELEASE_TAG" --json assets > /tmp/release-assets.json
           node --input-type=module <<'NODE'
           import { readFileSync } from 'node:fs';

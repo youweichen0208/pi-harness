@@ -1,40 +1,21 @@
 import { createHash } from "node:crypto";
 import { closeSync, constants, mkdirSync, writeFileSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, watch, type FSWatcher } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 import { CURRENT_SESSION_VERSION, getAgentDir, parseSessionEntries, SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { piPath, piProfile } from "./storage-path.js";
+
+export { piPath };
 
 export function validSessionId(value: unknown): value is string {
 	return typeof value === "string" && value.length <= 200 && /^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/.test(value);
 }
 
-/** Resolve even missing targets through existing symlink parents. A profile
- * override must not cause the SDK to interpret the previous runtime's data. */
-export function piPath(path: string, dataDir = process.env.PI_WEB_DATA_DIR) {
-	function canonical(value: string): string {
-		try { return realpathSync.native(value); }
-		catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT" || value === dirname(value)) throw error;
-			return resolve(canonical(dirname(value)), basename(value));
-		}
-	}
-	const value = resolve(path);
-	const real = canonical(value);
-	const inside = (root: string, target: string) => {
-		const rel = relative(root, target);
-		return rel !== ".." && !rel.startsWith(".." + sep) && !isAbsolute(rel);
-	};
-	if ([value, real].some(p => p.split(sep).some(part => part.toLowerCase() === ".omp")) ||
-		dataDir && inside(resolve(canonical(resolve(dataDir)), "omp"), real)) {
-		throw Error("Pi storage cannot overlap a legacy data directory");
-	}
-	return value;
-}
-
 export function officialDirectory(cwd: string) {
 	// Match the CLI's pre-trust sessionDir lookup. A relative setting is
 	// relative to this workspace, not the server's process.cwd().
+	const profile = piProfile(getAgentDir(), cwd);
 	const override = process.env.PI_CODING_AGENT_SESSION_DIR;
-	const settings = override ? SettingsManager.inMemory({ sessionDir: override }) : SettingsManager.create(cwd, piPath(getAgentDir()));
+	const settings = override ? SettingsManager.inMemory({ sessionDir: override }) : SettingsManager.create(cwd, profile);
 	const custom = settings.getSessionDir();
 	return piPath(SessionManager.create(cwd, custom ? resolve(cwd, custom) : undefined).getSessionDir());
 }

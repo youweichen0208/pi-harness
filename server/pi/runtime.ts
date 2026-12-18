@@ -15,7 +15,8 @@ import { executionPrompt } from "./extensions/plan-state.js";
 import { ExtensionUI } from "./extension-ui.js";
 import { SessionEvents } from "./events.js";
 import { describeError, type PiEvent, type ReloadResult, type Selection, type WorkerAction, type WorkerBoot } from "./ipc.js";
-import { fingerprint, guardedSession, piPath, readSession, sameFingerprint, saveBranch, watchSession } from "./session-file.js";
+import { piPath, piProfile } from "./storage-path.js";
+import { fingerprint, guardedSession, readSession, sameFingerprint, saveBranch, watchSession } from "./session-file.js";
 
 export type HostCall = (name: string, args: unknown) => Promise<unknown>;
 type Send = (event: PiEvent) => void;
@@ -65,7 +66,7 @@ export class SessionRuntime {
 		const { cwd, agentDir, dir, file, id, expected, model, dataDir } = this.boot;
 		const { assistant, hostTools } = this.boot;
 		if ((this.boot.entry !== "chat") !== !!assistant) throw Error("Invalid restricted Pi worker configuration");
-		piPath(agentDir, dataDir);
+		piProfile(agentDir, assistant ? undefined : cwd, dataDir);
 		piPath(dir, dataDir);
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		if (file) {

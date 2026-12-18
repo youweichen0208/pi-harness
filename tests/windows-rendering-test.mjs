@@ -26,11 +26,11 @@ const transcript = [
 let app;
 try {
 	for (const scale of process.platform === 'win32' ? [1, 1.25, 1.5] : [1]) {
-		app = await electron.launch({ ...(process.argv[2] ? { executablePath: resolve(process.argv[2]) } : {}), args: [...(process.argv[2] ? [] : ['.']), `--force-device-scale-factor=${scale}`, `--user-data-dir=${join(base, `profile-${scale}`)}`], env: { ...testEnv(), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: fixtureDataDir(join(base, `data-${scale}`)), PI_CODING_AGENT_DIR: agentDir } });
+		app = await electron.launch({ ...(process.argv[2] ? { executablePath: resolve(process.argv[2]) } : {}), args: [...(process.argv[2] ? [] : ['.']), `--force-device-scale-factor=${scale}`, `--user-data-dir=${join(base, `profile-${scale}`)}`], env: { ...testEnv(), HOME: base, USERPROFILE: base, PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: fixtureDataDir(join(base, `data-${scale}`)), PI_CODING_AGENT_DIR: agentDir } });
 		let page;
 		for (let i = 0; i < 200; i++) { page = app.windows().find(p => p.url().startsWith('http://127.0.0.1:')); if (page) break; await sleep(100); }
 		assert(page, 'local app window starts'); page.setDefaultTimeout(15000);
-		let conversation = false, socketRoute, workspaceId;
+		let conversation = false, socketRoute, workspaceId, legacyNotice = false;
 		await page.routeWebSocket('**/ws*', socket => {
 			socketRoute = socket;
 			const upstream = socket.connectToServer();
@@ -50,6 +50,7 @@ try {
 				if (message.type === 'plugins' || message.type === 'slash_commands') return;
 				if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
 					workspaceId = message.state.workspaceId;
+					legacyNotice ||= Boolean(message.state.runtime?.legacyData);
 					if (message.state.runtime) message.state.runtime = { ...message.state.runtime, needsModel: false };
 					message.state.messages = conversation ? transcript : [];
 					message.state.isStreaming = false;
@@ -75,6 +76,7 @@ try {
 		const fonts = [], failures = [];
 		page.on('response', response => { if (/\.woff2(?:\?|$)/.test(response.url())) { fonts.push({ url: new URL(response.url()).pathname, status: response.status() }); if (!response.ok()) failures.push(response.url()); } });
 		await page.reload(); await page.locator('.conn-dot.ok').first().waitFor({ state: 'attached' });
+		assert(!legacyNotice, 'render fixture must not inherit a legacy profile from the host');
 		await page.locator('.compact-workspace-trigger').click();
 		await page.locator('.workspace-picker-create').click();
 		await page.getByLabel('Workspace 名称', { exact: true }).fill('Rendering');

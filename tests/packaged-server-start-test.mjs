@@ -3,7 +3,7 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // the checkout's node_modules. No model calls or user configuration are needed.
 import assert from "node:assert/strict";
 import { fork, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, realpathSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync, realpathSync } from "node:fs";
 import WebSocket from "ws";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -16,9 +16,10 @@ import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const [executable, appRoot] = process.argv.slice(2).map((p) => realpathSync(resolve(p)));
 assert(executable && appRoot, "Usage: node tests/packaged-server-start-test.mjs <executable> <resources/app>");
+assert(existsSync(join(appRoot, ".github/release-notes/v3.0.0.md")), "Missing the offline upgrade and rollback guide");
 assert(!existsSync(join(appRoot, "extensions")), "Desktop must not ship application extensions");
 assert(!existsSync(join(appRoot, ".context-eval")), "Desktop must not ship local evaluation data");
-for (const directory of [".claude", ".playwright-mcp", ".scratch"]) {
+for (const directory of [".claude", ".playwright-mcp", ".scratch", ".pi", ".pi-web", ".pi-web-desktop", ".omp", ".env", "tests"]) {
 	assert(!existsSync(join(appRoot, directory)), `Desktop must not ship local development directory ${directory}`);
 }
 assert(!JSON.parse(readFileSync(join(appRoot, "package.json"), "utf8")).pi?.extensions?.length, "Desktop must not declare application extensions");
@@ -33,6 +34,12 @@ for (const name of ["unified", "remark-parse", "@vscode/ripgrep", "@lezer/python
 for (const name of ["pi-ai", "pi-coding-agent"]) {
 	const sdk = join(appRoot, "node_modules", "@earendil-works", name);
 	assert.equal(JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version, "1.10.0");
+}
+const ptyFiles = ["windowsConoutConnection.js", "windowsPtyAgent.js", "conpty_console_list_agent.js"];
+const ptyContents = () => ptyFiles.map(name => readFileSync(join(appRoot, "node_modules/node-pty/lib", name), "utf8"));
+const before = ptyContents();
+if (process.platform === "win32") {
+	for (const text of before) assert.match(text, /pi-harness:/, "ConPTY helpers must be patched at build time");
 }
 const playgroundMethods = pathToFileURL(join(appRoot, "dist/server/playground-methods.js")).href;
 execFileSync(executable, ["--input-type=module", "--eval", `
@@ -75,6 +82,24 @@ execFileSync(executable, ["--input-type=module", "--eval", `
 	}
 `], {cwd:appRoot,env:{...testEnv(),...runtime,ELECTRON_RUN_AS_NODE:"1"},timeout:90000,stdio:"inherit"});
 console.log("PASS fresh packaged Jupyter cells share the bundled interpreter");
+
+// Jedi starts another Python process. Its cache must not change the sealed
+// resources in the installed app, even when the current user owns the bundle.
+const bytecode = () => readdirSync(resolve(appRoot, "../python"), { recursive: true }).filter(name => name.endsWith(".pyc")).sort();
+const initialBytecode = bytecode();
+execFileSync(executable, ["--input-type=module", "--eval", `
+	import assert from 'node:assert/strict';
+	import { analyzePython } from './dist/server/playground-python-language.js';
+	const code = 'message = "hello"\\nmessage.upp';
+	const python = { command: process.env.PI_WEB_PYTHON, args: [] };
+	const result = await analyzePython(python, code, code.length, 'completion', new AbortController().signal);
+	assert(result.items.some(item => item.label === 'upper'));
+`], {
+	cwd: appRoot, env: { ...testEnv(), ...runtime, ELECTRON_RUN_AS_NODE: "1", PYTHONDONTWRITEBYTECODE: "" },
+	timeout: 60000, stdio: "inherit",
+});
+assert.deepEqual(bytecode(), initialBytecode, "Jedi must leave the installed Python tree unchanged");
+console.log("PASS bundled Python completion without bytecode writes");
 if (process.platform === "win32") {
 	const helper = readFileSync(join(appRoot, "node_modules/node-pty/lib/conpty_console_list_agent.js"), "utf8");
 	assert.match(helper, /pi-harness: the console may already be gone during ConPTY teardown/);
@@ -169,3 +194,4 @@ try {
 execFileSync(process.execPath, [resolve("tests/pi-packaged-test.mjs"), appRoot, executable], {
 	env: testEnv(), timeout: 180000, stdio: "inherit",
 });
+assert.deepEqual(ptyContents(), before, "Runtime must leave the signed application unchanged");

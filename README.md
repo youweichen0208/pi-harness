@@ -4,7 +4,7 @@
 
 pi-harness 是官方 Pi 的 Web 与 Electron 工作台。你可以在同一窗口规划和执行任务、检查文件改动、运行项目终端、连接 SSH 节点，或在独立的 Wiki 对话中整理文档。普通对话与官方 Pi CLI 共用模型配置和对话格式。
 
-从 2.x 升级前请先看[旧数据与回退](#旧数据与回退)。本分支固定使用 Pi SDK 1.10.0，安装时包含内置 Pi TUI，首次启动无需另装全局 Pi。
+从 2.x 升级前请先看[旧数据与回退](#旧数据与回退)和 [3.0.0 变更说明](.github/release-notes/v3.0.0.md)。桌面安装包自带运行环境、Pi SDK 1.10.0 和 Pi TUI，首次启动无需另装 Node.js 或 Pi。
 
 ## 从源码运行
 
@@ -143,6 +143,10 @@ npm start
 
 服务默认监听回环地址。可用 `pi-harness server install` 安装本机后台服务，`pi-harness server status` 查看状态。容器部署可在仓库运行 `docker compose up -d --build`。在 [Compose 文件](docker-compose.yml) 中挂载要操作的项目到 `/workspace`，保留 `/data` 卷。容器内的 Pi 配置与工作台数据分别位于 `/data/pi/agent` 和 `/data/pi-harness`。需要配置主机名和访问令牌时，使用 `PI_WEB_ALLOW_HOSTS`、`PI_WEB_TOKEN`。不要公开未受保护的终端或文件接口。
 
+在自定义目录部署时，先设置 `PI_WEB_DATA_DIR` 与 `PI_CODING_AGENT_DIR`，再用 `pi-harness server install --print` 检查将要生成的服务配置。保留已有的容器数据卷，旧模型目录 `/data/omp-home` 供 2.x 回退使用。
+
+受管环境可设置 `PI_WEB_PRESERVE_PATH=1`，让工作台沿用启动时的 `PATH`，跳过 macOS 的附加工具目录和 Windows 的备用 Shell 安装。`PI_OFFLINE=1` 跳过桌面启动时的自动更新检查和 Windows 备用 Shell 下载。连接在线模型仍然需要网络，主动发起的请求也可能联网。
+
 开发验收使用临时目录和本地模型夹具。浏览器用例需要 Chromium，Linux 上的 Electron 用例需要图形会话或 Xvfb。安装依赖前先校验锁文件。
 
 ```sh
@@ -171,7 +175,7 @@ git diff --check
 
 ## English
 
-pi-harness brings official Pi 1.10.0 to the browser and Electron. It combines a project terminal, files, Git review, SSH, Wiki, Playground and an embedded Pi TUI. Web and desktop share the interface. The CLI ships with the SDK.
+pi-harness brings official Pi 1.10.0 to the browser and Electron. It combines a project terminal, files, Git review, SSH, Wiki, Playground and an embedded Pi TUI. The desktop packages include Node.js, the Pi SDK and the matching CLI. The npm package uses your installed Node.js.
 
 ### Start and choose a model
 
@@ -195,9 +199,15 @@ In Wiki, press `Cmd+K` or `Ctrl+K` to search filenames and text. Press Enter to 
 
 To recover a deleted file or folder, open **Recent changes** and select **Restore**. Choose **Restore a copy** if the original path is taken. Each library keeps up to 100 records within a 128 MiB backup budget. Older records are removed as the library reaches these limits.
 
+### Deploying a service
+
+Set `PI_WEB_DATA_DIR` for workbench state and `PI_CODING_AGENT_DIR` for Pi. Review the generated service with `pi-harness server install --print` before installing it. A Compose deployment uses `/data/pi-harness` and `/data/pi/agent` on the same persistent volume. Keep the previous `/data/omp-home` for rollback.
+
+Set `PI_WEB_PRESERVE_PATH=1` to keep the supplied `PATH` and skip platform-specific shell setup. `PI_OFFLINE=1` suppresses automatic desktop update checks and the Windows shell download. Online providers and explicitly requested network operations still require connectivity.
+
 ### Upgrading from 2.x
 
-Stop the running service and back up your profiles before switching. The browser protocol changes from v93 to v94. Keep any unsent text and refresh open tabs. Pi reads `~/.pi/agent` by default. Web and desktop use `~/.pi-web` and `~/.pi-web-desktop` respectively. Set `PI_CODING_AGENT_DIR` and `PI_WEB_DATA_DIR` to choose other locations. Workbench records for 3.x live under `<dataDir>/pi/`.
+Read the [3.0.0 breaking changes](.github/release-notes/v3.0.0.md). Stop the running service and back up your profiles before switching. The browser protocol changes from v93 to v94. Keep any unsent text and refresh open tabs. Pi reads `~/.pi/agent` by default. Web and desktop use `~/.pi-web` and `~/.pi-web-desktop` respectively. Set `PI_CODING_AGENT_DIR` and `PI_WEB_DATA_DIR` to choose other locations. Workbench records for 3.x live under `<dataDir>/pi/`.
 
 The app checks only whether `~/.omp` or `<dataDir>/omp/` exists. To read your original conversations, stop 3.x and reopen 2.13.2 with its original data directory. Keep the new Pi profile separate. Reopen 3.x with the same Pi and workbench paths to resume your new conversations.
 

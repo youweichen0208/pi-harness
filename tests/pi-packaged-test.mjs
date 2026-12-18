@@ -1,10 +1,10 @@
 /** Use only the shipped server, SDK and CLI. The provider is a loopback fixture. */
 import assert from "node:assert/strict";
-import { access, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { testEnv } from "./lib/test-env.mjs";
+import { packagedEnv } from "./lib/packaged-env.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { scriptedProvider } from "./lib/pi-contract-provider.mjs";
 import { profileEnv } from "./lib/pi-profile.mjs";
@@ -37,12 +37,11 @@ const wikiTools = ["wiki_list_documents", "wiki_read", "wiki_search", "wiki_writ
 let server, chat, wiki;
 try {
 	await mkdir(cwd);
-	const env = testEnv({
+	const env = packagedEnv(temp, root, executable, {
 		...profileEnv(data, { models: fixture.models, settings: {
 			lastChangelogVersion: "1.10.0", quietStartup: true, defaultThinkingLevel: "off",
 		} }),
-		PI_WEB_CWD: cwd, PI_WEB_PKG_ROOT: root, PI_WEB_NODE_RUNTIME: executable,
-		NODE_PATH: "", NODE_OPTIONS: "", ELECTRON_RUN_AS_NODE: "1",
+		PI_WEB_CWD: cwd,
 	});
 	const boot = () => startIsolatedHarness({
 		executable, args: [join(root, "dist/server/index.js")], env, timeoutMs: 60000,
@@ -57,6 +56,23 @@ try {
 	fixture.reply = () => "desktop-answer";
 	assert.equal(await chat.turn("Hello from Web"), "desktop-answer");
 	assert.equal(fixture.requests.length, 1);
+	// A shell echo of our input cannot satisfy this assertion. The marker
+	// exists only on disk and must make the full trip back through the PTY.
+	const marker = randomUUID(), terminalId = "installed-" + randomUUID();
+	await writeFile(join(cwd, "pty.txt"), marker + "\n");
+	await chat.request({ type: "terminal_create", terminalId, cwd, cols: 120, rows: 30 },
+		m => m.type === "terminal_list" && m.terminals.some(t => t.id === terminalId && t.running));
+	const command = process.platform === "win32"
+		? 'powershell.exe -NoProfile -NonInteractive -Command "if (Get-Command -Name node,npm,pi -ErrorAction SilentlyContinue) { exit 1 }; Get-Content pty.txt"'
+		: "if command -v node || command -v npm || command -v pi; then echo GLOBAL_RUNTIME_FOUND; else cat pty.txt; fi";
+	chat.send({ type: "terminal_input", terminalId, data: command + "\r" });
+	await chat.wait(() => {
+		const output = chat.events.filter(m => m.type === "terminal_output" && m.terminalId === terminalId).map(m => m.data).join("");
+		assert.doesNotMatch(output, /[\r\n]GLOBAL_RUNTIME_FOUND[\r\n]/, "terminal added a global runtime to PATH");
+		return output.includes(marker);
+	}, "installed terminal read/write");
+	await chat.request({ type: "terminal_kill", terminalId }, m => m.type === "terminal_exit" && m.terminalId === terminalId);
+	console.log("PASS installed terminal read/write with no global Node or Pi on PATH");
 	const term = terminal(chat);
 	await term.open();
 	fixture.reply = () => "terminal-answer";

@@ -17,7 +17,6 @@ directories:
   buildResources: build
 
 # Electron 主进程入口（已在 package.json main 中指定）
-# 默认行为：打包所有文件，排除常见开发文件
 
 # 不用 asar。两个原因，都是实打实踩过的：
 #
@@ -37,36 +36,28 @@ directories:
 # 额外的路径拼接。代价是文件数量多一些、源码没打包，对这个项目无所谓。
 asar: false
 
-# 默认会把整个项目目录带上，这里去掉运行时用不到的部分（源码、测试、CI 配置）。
-# 生产依赖 node_modules 由 electron-builder 自己剪枝并始终包含，不用在这里列。
+# 只打包运行文件，避免把工作区、会话目录或本地配置带进安装包。
+# 生产依赖由 electron-builder 解析并剪枝。
 files:
-  - "**/*"
-  - "!release/**"
-  - "!assets/skills/**"
-  - "!server/**"
-  - "!extensions/**"
-  - "!tests/**"
-  - "!scripts/**"
-  - "!web/src/**"
-  - "!web/public/**"
-  - "!.github/**"
-  - "!.pi/**"
-  - "!.omp/**"
-  - "!.env*"
-  - "!deploy/**"
-  - "!dev/**"
-  - "!.context-eval/**"
-  # Local worktrees may contain previous .app bundles; .gitignore is not a packaging filter.
-  - "!.claude/**"
-  - "!.playwright-mcp/**"
-  - "!.scratch/**"
-  - "!*.tgz"
-  - "!Dockerfile"
-  - "!docker-compose.yml"
-  - "!.dockerignore"
-  - "!AGENTS.md"
-  # Cowork 在仓库根建的目录，可能装着随手生成的文件，别跟着 app 发出去
-  - "!Claude outputs/**"
+  - "dist/**/*"
+  - "web/dist/**/*"
+  - "electron/**/*"
+  - "assets/notebook/**/*"
+  - "assets/desktop-control/**/*"
+  - "bin/**/*"
+  - "LICENSE"
+  - "README.md"
+
+# Pi 的帮助文档和扩展示例由 SDK 按包目录定位。默认依赖剪枝会移除 README 和 examples。
+extraResources:
+  - from: ".github/release-notes/v3.0.0.md"
+    to: "app/.github/release-notes/v3.0.0.md"
+  - from: "node_modules/@earendil-works/pi-coding-agent"
+    to: "app/node_modules/@earendil-works/pi-coding-agent"
+    filter:
+      - "README.md"
+      - "docs/**/*"
+      - "examples/**/*"
 
 # 原生模块：electron-builder 自动 rebuild（node-pty 等）
 # 不需要额外配置，默认行为就是 rebuild

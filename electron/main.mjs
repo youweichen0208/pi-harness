@@ -1,5 +1,6 @@
 import { companionSocket, serveCompanion, reachHost, launchApp, wikiTargetKey, preferenceKeys } from "./wiki-companion.mjs";
 import { createAppUpdater } from "./app-updater.mjs";
+import { piPath } from "../dist/server/pi/storage-path.js";
 /**
  * pi-harness Electron 桌面版主进程。
  *
@@ -43,12 +44,13 @@ const { autoUpdater } = electronUpdaterPkg;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(__dirname, "..");
+const dataDir = piPath(process.env.PI_WEB_DATA_DIR || join(process.env.HOME || process.env.USERPROFILE || app.getPath("home"), ".pi-web-desktop"));
 const explicitUserData = app.commandLine.getSwitchValue("user-data-dir");
-if (explicitUserData) app.setPath("userData", resolve(explicitUserData));
+if (explicitUserData) app.setPath("userData", piPath(explicitUserData, dataDir));
 const isWikiCompanion = process.env.PI_WIKI_COMPANION === "1";
 if (isWikiCompanion) {
 	app.setName("pi 知识库");
-	app.setPath("userData", join(process.env.PI_WEB_DATA_DIR || join(app.getPath("home"), ".pi-web-desktop"), "wiki-browser"));
+	app.setPath("userData", piPath(join(dataDir, "wiki-browser"), dataDir));
 }
 const isDev = !app.isPackaged || !!process.env.DEV;
 
@@ -86,9 +88,7 @@ const frozenWindows = new Set();
 let quitLeaseTimer;
 let clientId;
 const embeddedBrowser = installEmbeddedBrowser(() => mainWindow, () => `http://127.0.0.1:${serverPort}`, () => clientId);
-const dataDir = process.env.PI_WEB_DATA_DIR || join(
-	process.env.HOME || process.env.USERPROFILE || "~", ".pi-web-desktop",
-);
+
 
 // ── 路径 ──
 
@@ -851,7 +851,9 @@ function setupAutoUpdater() {
 		if (!win || win.isDestroyed() || event.senderFrame !== win.webContents.mainFrame) throw Error("Forbidden");
 		return appUpdater.run(action);
 	});
-	if (!isDev) setTimeout(() => void appUpdater.run("check"), 5000);
+	// Offline startup must not contact the release service. A previously
+	// downloaded update can still be installed explicitly.
+	if (!isDev && process.env.PI_OFFLINE !== "1") setTimeout(() => void appUpdater.run("check"), 5000);
 }
 
 // ── 应用生命周期 ──

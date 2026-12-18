@@ -40,6 +40,16 @@ try {
 		...profileEnv(join(base, "data"), { entries: ["chat", "wiki"], models }) });
 	host = await electron.launch({ executablePath: join(bundle, "Contents/MacOS/pi"), args: [`--user-data-dir=${join(base, "host-browser")}`], env });
 	hostProcess = host.process();
+	// Offline launch must not attempt the automatic release check. Intercept
+	// it before the startup timer fires, even when no network is available.
+	const checkMarker = join(base, "update-check");
+	await host.evaluate(({ app }, marker) => {
+		const require = process.getBuiltinModule("node:module").createRequire(app.getAppPath() + "/package.json");
+		require("electron-updater").autoUpdater.checkForUpdates = async () => {
+			require("node:fs").writeFileSync(marker, "checked");
+		};
+	}, checkMarker);
+	const checkDeadline = Date.now() + 5500;
 	const main = await pageFor(host, "127.0.0.1");
 	await main.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	await configureKnowledge(main, cwd);
@@ -115,6 +125,8 @@ try {
 	assert(originalMemory?.sessionId, "document history must reference a session before quitting");
 	assert.equal(restoredMemory.sessionId, originalMemory.sessionId, "document history restores its native session");
 	assert.equal(await reopened.evaluate(() => localStorage.getItem("pi-harness:theme")), "sage");
+	await sleep(Math.max(0, checkDeadline - Date.now()));
+	assert(!existsSync(checkMarker), "PI_OFFLINE must suppress automatic release checks");
 	await host.evaluate(async ({ app, dialog }, marker) => {
 		const { createRequire } = process.getBuiltinModule("node:module");
 		const require = createRequire(app.getAppPath() + "/package.json");

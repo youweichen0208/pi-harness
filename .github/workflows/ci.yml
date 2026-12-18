@@ -68,6 +68,34 @@ jobs:
       - name: Pi browser regressions with loopback providers
         run: xvfb-run -a npm run test:pi-browser
 
+  distribution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm run check:lockfile
+      - run: npm ci
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      - run: npm run build
+      - name: Install the packed CLI outside the source tree
+        run: |
+          package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          npm install --prefix "$RUNNER_TEMP/pi-installed" --omit=dev "$RUNNER_TEMP/$package"
+          node tests/pi-npm-test.mjs "$RUNNER_TEMP/pi-installed"
+      - name: Verify the production image with loopback networking only
+        run: |
+          docker compose config --quiet
+          docker build -t pi-harness:ci .
+          docker run --rm --network none \
+            -v "$PWD/tests/lib:/app/tests/lib:ro" \
+            -v "$PWD/tests/pi-npm-test.mjs:/app/tests/pi-npm-test.mjs:ro" \
+            pi-harness:ci node tests/pi-npm-test.mjs --container
+
   node-workbench:
     strategy:
       fail-fast: false

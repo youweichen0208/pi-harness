@@ -24,6 +24,12 @@ module.exports = async function afterPack(context) {
 	const packagedRoot = context.electronPlatformName === "darwin"
 		? path.join(context.appOutDir, `${product}.app`, "Contents/Resources/app")
 		: path.join(context.appOutDir, "resources/app");
+	if (context.electronPlatformName === "win32") {
+		// The installed app may be read-only. Patch the actual shipped files
+		// before signing, independently of any test or development server.
+		const { patchWindowsPtyFiles } = require(path.join(packagedRoot, "dist/server/patch-windows-pty.js"));
+		patchWindowsPtyFiles(path.join(packagedRoot, "node_modules/node-pty"));
+	}
 	require("./bundle-python.cjs")(path.dirname(packagedRoot), context.electronPlatformName, context.arch);
 	if (context.electronPlatformName !== "darwin") return;
 
