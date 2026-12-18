@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { nonce, read } from "./lib/omp-case-utils.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { nonce, read } from "./lib/pi-case-utils.mjs";
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
 await offlineCase("reload-ui", async c => {
@@ -16,25 +16,26 @@ await offlineCase("reload-ui", async c => {
 	const skill = page.locator(".slash-name", { hasText: "/skill:reload-probe" });
 	const hasSkill = commands => commands.some(command => command.source === "skill" && command.name === "skill:reload-probe");
 	const initial = await wire.wait(() => wire.events.findLast(e => e.type === "slash_commands")?.commands, "initial command inventory");
-	assert(initial.some(command => command.name === "reload-plugins" && command.source === "builtin"));
+	assert(initial.some(command => command.name === "reload" && command.source === "builtin"));
 	assert(!hasSkill(initial));
 	await input.fill("draft");
 	assert.equal(await page.locator(".composer-hint").count(), 0);
 
 	async function reload(added) {
 		const before = wire.events.length, sent = wire.sent.length, requests = c.requests.length;
-		await input.fill("/reload-plugins ");
+		await input.fill("/reload ");
 		await input.press("Enter");
 		const prompt = await wire.wait(() => wire.sent.slice(sent).find(m => m.type === "prompt"), "reload from the composer");
-		assert.equal(prompt.text, "/reload-plugins");
+		assert.equal(prompt.text, "/reload");
 		const receipt = await wire.wait(() => wire.events.slice(before).find(e => e.type === "prompt_result" && e.requestId === prompt.requestId && e.receipt !== "processing"), "reload command receipt");
 		assert(receipt.ok && receipt.commandExecuted && receipt.attachmentsConsumed === false);
-		const notice = await wire.wait(() => wire.events.slice(before).find(e => e.type === "notice" && e.conversationId === wire.id && /Reloaded plugin skills/i.test(e.text)), "native plugin reload result");
-		assert.match(notice.text, /restart omp/i);
-		await page.getByText(notice.text, { exact: true }).first().waitFor();
+		const statuses = wire.events.slice(before).filter(e => e.type === "reload_status" && e.conversationId === wire.id && e.requestId === prompt.requestId);
+		assert.deepEqual(statuses.map(e => e.phase), ["running", "done"]);
+		assert.equal(statuses[1].resources.skills.includes("reload-probe"), added);
+		await page.locator(".reload-event .reload-mark").first().waitFor();
 		await wire.wait(() => wire.events.slice(before).some(e => e.type === "slash_commands" && hasSkill(e.commands) === added), "updated command inventory without refresh", 5000);
 		assert(!wire.sent.slice(sent).some(m => m.type === "get_commands"), "the update must arrive without a manual request");
-		assert.equal(c.requests.length, requests, "native plugin reload is a local command");
+		assert.equal(c.requests.length, requests, "resource reload is a local command");
 		assert.equal(await input.inputValue(), "");
 		await input.fill("/reload-pr");
 		if (added) await skill.waitFor();
@@ -68,7 +69,7 @@ Reply with exactly ${stamp}.`);
 	await page.keyboard.press("Escape");
 	c.evidence.push("native reload notice, browser autocomplete add and remove, refreshed skill execution");
 
-	// Stored legacy events remain readable. The current OMP command emits a notice.
+	// Stored events stay scoped and readable when reconnecting.
 	const prior = { type: "reload_status", phase: "done", conversationId: wire.id, timestamp: Date.now(),
 		extensions: 1, skills: 2, prompts: 0, durationMs: 1700,
 		resources: { extensions: ["demo"], skills: ["a", "b"], prompts: [] } };
@@ -90,5 +91,5 @@ Reply with exactly ${stamp}.`);
 	assert.match(await failed.locator(".reload-errors").innerText(), /broken\.ts[\s\S]*Invalid extension/);
 	await page.setViewportSize({ width: 390, height: 780 });
 	await page.waitForFunction(() => innerWidth === 390 && document.documentElement.scrollWidth <= innerWidth + 1);
-	c.evidence.push("session-scoped legacy reload summaries, failure details and mobile width");
+	c.evidence.push("session-scoped reload summaries, failure details and mobile width");
 }, { browser: true });

@@ -14,7 +14,7 @@ types.set("oga", "audio/ogg");
 types.set("aif", "audio/aiff");
 types.set("opus", "audio/ogg");
 // A WebM upload can also be video. Preserve the audio distinction in the
-// file reference because OMP's persisted file tag has no MIME attribute.
+// file reference because the persisted file tag has no MIME attribute.
 types.delete("webm");
 
 export function audioFormat(value: unknown) {

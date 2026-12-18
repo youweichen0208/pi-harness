@@ -1,19 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FiActivity, FiAlertCircle, FiBox, FiCheckCircle, FiRefreshCw, FiSearch } from "react-icons/fi";
 import { useT } from "../i18n";
-import type { ClientMessage, ModelInfo, OmpConfiguredProvider, OmpModelTestStatus, ServerMessage } from "../types";
+import type { ClientMessage, ModelInfo, PiConfiguredProvider, PiModelTestStatus, ServerMessage } from "../types";
 import { randomUuid } from "../uuid";
 
 type Send = (msg: ClientMessage) => boolean;
-type Catalog = Extract<ServerMessage, { type: "omp_model_catalog_result" }>;
-type Request = Extract<ClientMessage, { type: "omp_test_model" }>;
-type Result = Pick<Extract<ServerMessage, { type: "omp_test_model_result" }>, "status" | "elapsedMs" | "httpStatus">;
+type Catalog = Extract<ServerMessage, { type: "pi_model_catalog_result" }>;
+type Request = Extract<ClientMessage, { type: "pi_test_model" }>;
+type Result = Pick<Extract<ServerMessage, { type: "pi_test_model_result" }>, "status" | "elapsedMs" | "httpStatus">;
 
 const messages = {
 	ok: "modelTestOk", auth: "modelTestAuth", missing: "modelTestMissing", limited: "modelTestLimited",
 	invalid: "modelTestInvalid", network: "modelTestNetwork", credentials: "modelTestCredentials",
 	timeout: "modelTestTimeout", http: "modelTestHttp", response: "modelTestResponse", busy: "modelTestBusy",
-} as const satisfies Record<OmpModelTestStatus, string>;
+} as const satisfies Record<PiModelTestStatus, string>;
 
 export function useModelTests(conversationId: string, send: Send) {
 	const [results, setResults] = useState<Map<string, Result>>(new Map());
@@ -27,11 +27,11 @@ export function useModelTests(conversationId: string, send: Send) {
 	}
 	useEffect(() => {
 		const receive = (event: Event) => {
-			const msg = (event as CustomEvent<Extract<ServerMessage, { type: "omp_test_model_result" }>>).detail;
+			const msg = (event as CustomEvent<Extract<ServerMessage, { type: "pi_test_model_result" }>>).detail;
 			if (msg.conversationId === conversationId && msg.requestId === current.current?.requestId) finish(msg);
 		};
-		window.addEventListener("omp_test_model_result", receive);
-		return () => window.removeEventListener("omp_test_model_result", receive);
+		window.addEventListener("pi_test_model_result", receive);
+		return () => window.removeEventListener("pi_test_model_result", receive);
 	}, [conversationId]);
 	useEffect(() => {
 		if (!pending) return;
@@ -43,7 +43,7 @@ export function useModelTests(conversationId: string, send: Send) {
 		const requestId = randomUuid();
 		current.current = { row, requestId };
 		setPending(current.current);
-		if (!send({ type: "omp_test_model", conversationId, requestId, ...request })) finish({ status: "network", elapsedMs: 0 });
+		if (!send({ type: "pi_test_model", conversationId, requestId, ...request })) finish({ status: "network", elapsedMs: 0 });
 	}
 	// Discard stale feedback as soon as a draft's connection or row changes.
 	function clear(all = false) {
@@ -92,11 +92,11 @@ export function ModelTestResult({ tests, row }: { tests: ModelTests; row: string
 	</div>;
 }
 
-type Group = { provider: string; connection?: OmpConfiguredProvider; configuredIds?: Set<string>; items: Map<string, string> };
+type Group = { provider: string; connection?: PiConfiguredProvider; configuredIds?: Set<string>; items: Map<string, string> };
 
 export function ModelCatalog({ models, current, conversationId, send, tests, choose, selected, busy, refreshing, refresh }: {
 	models: ModelInfo[]; current?: string; conversationId: string; send: Send; tests: ModelTests;
-	choose(connection: OmpConfiguredProvider, id: string): void; selected?: string; busy: boolean; refreshing: boolean; refresh(): void;
+	choose(connection: PiConfiguredProvider, id: string): void; selected?: string; busy: boolean; refreshing: boolean; refresh(): void;
 }) {
 	const t = useT();
 	const [query, setQuery] = useState("");
@@ -107,9 +107,9 @@ export function ModelCatalog({ models, current, conversationId, send, tests, cho
 			const msg = (e as CustomEvent<Catalog>).detail;
 			if (msg.conversationId === conversationId && msg.requestId === requestId) setCatalog(msg);
 		};
-		window.addEventListener("omp_model_catalog_result", receive);
-		send({ type: "omp_model_catalog", conversationId, requestId });
-		return () => window.removeEventListener("omp_model_catalog_result", receive);
+		window.addEventListener("pi_model_catalog_result", receive);
+		send({ type: "pi_model_catalog", conversationId, requestId });
+		return () => window.removeEventListener("pi_model_catalog_result", receive);
 	}, [send, conversationId, models]);
 
 	// Show the native picker immediately, even for account-only providers.

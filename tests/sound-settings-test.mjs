@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("sound-settings", async c => {
 	await c.start({ lang: "zh" });

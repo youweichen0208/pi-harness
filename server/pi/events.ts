@@ -27,6 +27,7 @@ export class SessionEvents {
 	private pending?: NodeJS.Immediate;
 	private changed = false;
 	private admissions = 0;
+	private warmingCost?: number;
 	private completedThinking = new Map<number, Record<number, number>>();
 	private thinkingStarted = new Map<number, number>();
 	private thinkingDurations: Record<number, number> = {};
@@ -59,6 +60,14 @@ export class SessionEvents {
 		const s = this.session;
 		const stats = s.getSessionStats();
 		const contextUsage = s.getContextUsage();
+		const mode = s.settingsManager.getCacheWarmingMode();
+		const warming = s.cacheWarmingStatus;
+		if (warming && (full || this.warmingCost === undefined)) {
+			// Match Pi's getSessionStats scope, including costs before compaction.
+			// The native total already includes these usage entries.
+			this.warmingCost = s.sessionManager.getEntries().reduce((sum, entry) =>
+				entry.type === "usage" && entry.kind === "cache_warm" ? sum + entry.usage.cost.total : sum, 0);
+		}
 		let messages;
 		if (full) {
 			messages = transcript(s.sessionManager, this.completedThinking);
@@ -77,9 +86,12 @@ export class SessionEvents {
 			activeTools: [...this.active.values()], model: projectModel(s.model) ?? null,
 			tools: s.getActiveToolNames(), thinkingLevel: s.thinkingLevel, availableThinkingLevels: s.getAvailableThinkingLevels(),
 			runSettings: { autoCompaction: s.autoCompactionEnabled, autoRetry: s.autoRetryEnabled,
-				steeringMode: s.steeringMode, followUpMode: s.followUpMode, cacheWarming: s.settingsManager.getCacheWarmingMode() },
+				steeringMode: s.steeringMode, followUpMode: s.followUpMode, cacheWarming: mode },
 			queue: { steering: [...s.getSteeringMessages()], followUp: [...s.getFollowUpMessages()] },
 			stats: { totalMessages: stats.totalMessages, tokens: stats.tokens, cost: stats.cost,
+				cacheWarming: warming && (stats.totalMessages || this.warmingCost || warming.state !== "inactive")
+					? { mode, state: warming.state, nextWarmAt: warming.nextWarmAt, cost: this.warmingCost ?? 0 }
+					: undefined,
 				contextUsage: contextUsage ?? { contextWindow: s.model?.contextWindow ?? 0, tokens: null, percent: null } },
 			...(catalog && { commands: commands(s) }),
 		};
@@ -136,9 +148,19 @@ export class SessionEvents {
 				this.live = projection.message;
 				if ((delta.type === "text_delta" || delta.type === "thinking_delta") && last?.id === this.live.id) {
 					const contentIndex = projection.indexMap.get(delta.contentIndex);
-					if (contentIndex !== undefined && last.content[contentIndex]?.type === this.live.content[contentIndex]?.type) {
-						this.send({ type: "delta", messageId: this.live.id, delta: { type: delta.type, contentIndex, delta: delta.delta } });
-						return;
+					// The SDK can deliver several events with the same advancing partial.
+					// Forward only a verified append to the visible block. A newer,
+					// redacted or bounded projection must replace the partial instead.
+					if (contentIndex !== undefined && last.content.length === this.live.content.length) {
+						const before = last.content[contentIndex], after = this.live.content[contentIndex];
+						const append = delta.type === "text_delta"
+							? before?.type === "text" && after?.type === "text" && !after.truncated && after.text === before.text + delta.delta
+							: before?.type === "thinking" && after?.type === "thinking" && !after.redacted && !after.truncated &&
+								after.thinking === before.thinking + delta.delta;
+						if (append) {
+							this.send({ type: "delta", messageId: this.live.id, delta: { type: delta.type, contentIndex, delta: delta.delta } });
+							return;
+						}
 					}
 				}
 				if (delta.type === "toolcall_delta") this.publish();
@@ -184,11 +206,17 @@ export class SessionEvents {
 			case "bash_execution_update":
 				if (event.id) this.send({ type: "tool_delta", toolCallId: event.id, toolName: "user_bash", delta: event.delta, replace: false });
 				return;
+			case "entry_appended":
+				if (event.entry.type !== "usage" || event.entry.kind !== "cache_warm") return;
+				this.warmingCost = undefined;
+				break;
 			case "queue_update":
+				break;
 			case "auto_retry_start":
 			case "auto_retry_end":
 			case "compaction_start":
 			case "compaction_end":
+				this.send({ type: event.type });
 				break;
 			default: return;
 		}

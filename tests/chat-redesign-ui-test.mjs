@@ -1,18 +1,14 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** 3a/4a real-app regression with a deterministic, model-free reply. */
 import assert from 'node:assert/strict';
 import { verifyComposerSizing } from './lib/composer-sizing.mjs';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
-const port = 9242;
-assert.equal(await portUp(port), false, `Port ${port} busy`);
 const root = mkdtempSync(join(tmpdir(), 'pi-design14-'));
 const cwd = join(root, 'workspace'); mkdirSync(cwd);
 writeFileSync(join(cwd, 'README.md'), '# Design review\n\n## Overview\n\nA local test document.\n');
@@ -21,10 +17,8 @@ const reply = "## 当前设计树\n\n```text\n根: 产出架构\n├── A. �
 let messages = [{id:"user",role:"user",timestamp:time,content:[{type:"text",text:"请设计架构"}]},{id:"reply",role:"assistant",timestamp:time+1,content:[{type:"text",text:reply}]}];
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') }, stdio: ['ignore', 'pipe', 'pipe'] });
-	let log = ''; server.stderr.on('data', data => log += data); server.stdout.on('data', data => log += data);
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	assert(await portUp(port), log);
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, 'data'), { models: { providers: {} } }) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, permissions: ['clipboard-read', 'clipboard-write'] });
 	const page = await context.newPage(); page.setDefaultTimeout(10000);
@@ -36,7 +30,7 @@ try {
 		socket = route; const upstream = route.connectToServer();
 		route.onMessage(wire => {
 			const message = JSON.parse(String(wire));
-			if (['prompt', 'abort', 'recall_queue'].includes(message.type)) {
+			if (['prompt', 'abort', 'clear_queue'].includes(message.type)) {
 				submitted.push(message);
 				if (message.type === 'prompt') route.send(JSON.stringify({ type: 'prompt_result', requestId: message.requestId, conversationId: snapshot.state.conversationId, ok: true }));
 				return;
@@ -46,7 +40,7 @@ try {
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
-				Object.assign(message.state, { messages, omp: projectedOmp(message.state), isStreaming: forceRunning });
+				Object.assign(message.state, { messages, ...projectedPi(message.state), isStreaming: forceRunning });
 				if (forceRunning) message.state.queue = { steering: ["skill:server-ops"], followUp: ["pending message"] };
 				snapshot = structuredClone(message);
 			}
@@ -93,6 +87,6 @@ try {
 	console.log('PASS 3a/4a: tree, recommendations, notes, multi-section answers, selection, send and narrow layout');
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); if(server.exitCode===null) await new Promise(resolve=>server.once('exit',resolve)); }
+	await server?.stop();
 	rmSync(root, {recursive:true,force:true});
 }

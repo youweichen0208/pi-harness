@@ -41,11 +41,17 @@ jobs:
       - name: Build web + server
         run: npm run build
 
-      - name: Validate native OMP RPC and TUI
-        run: npm run test:omp-binary
+      - name: Validate the pinned Pi SDK
+        run: npm run test:pi-contract
 
       - name: Validate workbench worker recovery
-        run: npm run test:omp-workbench
+        run: node tests/pi-lifecycle-test.mjs
+
+      - name: Validate Pi terminal handoff
+        run: node tests/pi-tui-test.mjs
+
+      - name: Validate restart handoff
+        run: node tests/restart-handoff-test.mjs
 
       # 先在普通 Node 下跑一遍终端冒烟测试：确认 node-pty 自带的
       # prebuilds/win32-x64/pty.node 在真机 Windows 上能正常 spawn/收发数据。

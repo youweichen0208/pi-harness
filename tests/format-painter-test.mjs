@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
 // Format painter in the Notes editor: both hosts share RichMarkdownEditor, so the
 // behaviour proven here is the behaviour Wiki gets. The rules under test are the

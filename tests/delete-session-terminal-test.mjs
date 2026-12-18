@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { seedHistory } from "./lib/pi-history-fixture.mjs";
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -72,7 +72,7 @@ class Client {
 			await sleep(50);
 		}
 		throw new Error("Timed out waiting for " + predicate + " with " + this.state?.sessionFile + " " +
-			JSON.stringify([this.state?.errorMessage, this.state?.omp?.needsModel, this.received.filter(m => m.type === "notice").slice(-2)]));
+			JSON.stringify([this.state?.errorMessage, this.state?.runtime?.needsModel, this.received.filter(m => m.type === "notice").slice(-2)]));
 	}
 	/** Create a terminal in the ACTIVE workspace and wait until it is live. */
 	async createTerminal(terminalId, cwd) {
@@ -116,7 +116,7 @@ try {
 	client = new Client(ws);
 	client.send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: "delete-session-terminal-test" });
 	await client.waitForType("ready");
-	await client.waitForState((state) => Boolean(state.conversationId && state.omp?.ready));
+	await client.waitForState((state) => Boolean(state.conversationId && state.runtime?.ready));
 
 	// -- 1. deleting the session that created a live terminal ------------------
 	client.send({ type: "switch_session", path: sessionA });
@@ -165,7 +165,8 @@ try {
 	await client.expectAlive(terminalB, "STILL_B");
 
 	// -- 3. last conversation of a project ------------------------------------
-	client.send({ type: "switch_session", path: sessionD });
+	// File paths are scoped to the current workspace. Cross-project switches use the owned conversation ID.
+	client.send({ type: "switch_conversation", id: chats[2].id });
 	await client.waitForState((state) => state.sessionFile === sessionD);
 	check("project switched to the solo workspace", realpathSync(client.state.cwd) === realpathSync(soloDir));
 	const terminalD = "term-solo";

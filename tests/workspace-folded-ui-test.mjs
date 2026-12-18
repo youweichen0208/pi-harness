@@ -1,17 +1,14 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { openTool } from "./lib/chat-actions.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {mkdtempSync,mkdirSync,writeFileSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {setTimeout as sleep} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {CHROME_PATH} from './lib/chrome.mjs';
-import {portUp} from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 
-const port=8994;
 const root=mkdtempSync(join(tmpdir(),'folded-ui-'));
 const cwd=join(root,'notes');mkdirSync(cwd);mkdirSync(join(cwd,'docs'));
 writeFileSync(join(cwd,'AGENTS.md'),'# Guide\n');
@@ -29,11 +26,8 @@ const messages=[
 ];
 let server,browser;
 try {
-	assert.equal(await portUp(port),false);
-	server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_CWD:cwd,PI_WEB_DATA_DIR:join(root,'data'),PI_WEB_OMP_HOME:join(root,'agent')},stdio:['ignore','pipe','pipe']});
-	let log='';server.stderr.on('data',chunk=>log+=chunk);
-	for(let i=0;i<80&&!await portUp(port);i++)await sleep(250);
-	assert(await portUp(port),log);
+	server = await startIsolatedHarness({ env: {PI_WEB_CWD:cwd,...profileEnv(join(root,'data'), { models: { providers: {} } })} });
+	const { port } = server;
 	browser=await chromium.launch({executablePath:CHROME_PATH});
 	const page=await browser.newPage({viewport:{width:1600,height:900}});page.setDefaultTimeout(10000);
 	await page.routeWebSocket('**/ws',route=>{
@@ -41,7 +35,7 @@ try {
 		route.onMessage(wire=>upstream.send(wire));
 		upstream.onMessage(wire=>{
 			const message=JSON.parse(wire.toString());
-			if(message.type==='snapshot')Object.assign(message.state,{messages,omp: projectedOmp(message.state),model:{id:'glm-5.3',name:'GLM 5.3',provider:'volc-glm'}});
+			if(message.type==='snapshot')Object.assign(message.state,{messages,...projectedPi(message.state),model:{id:'glm-5.3',name:'GLM 5.3',provider:'volc-glm'}});
 			route.send(JSON.stringify(message));
 		});
 	});
@@ -107,4 +101,4 @@ try {
 	await page.locator('button[data-tree-node="AGENTS.md"]').click();
 	await page.locator('.wiki-document-heading h1').waitFor();
 	console.log('PASS non-Git state, shared widths, full history and file tree preview');
-} finally { await browser?.close();if(server && server.exitCode===null){server.kill('SIGTERM');await new Promise(resolve=>server.once('exit',resolve));}rmSync(root,{recursive:true,force:true}); }
+} finally { await browser?.close(); await server?.stop(); rmSync(root,{recursive:true,force:true}); }

@@ -1,4 +1,4 @@
-export type ActivitySection = "todos" | "agents" | "jobs" | "questions" | "goal" | "session";
+export type ActivitySection = "todos" | "agents" | "jobs" | "session";
 export interface ActivityTarget {
 	conversationId: string;
 	section?: ActivitySection;
@@ -8,5 +8,5 @@ export interface ActivityTarget {
 	revealOnly?: boolean;
 }
 export function openActivity(conversationId: string, section: ActivitySection, target?: Pick<ActivityTarget, "agentId" | "jobId">) {
-	window.dispatchEvent(new CustomEvent<ActivityTarget>("omp_activity_open", { detail: { conversationId, section, ...target } }));
+	window.dispatchEvent(new CustomEvent<ActivityTarget>("pi_activity_open", { detail: { conversationId, section, ...target } }));
 }

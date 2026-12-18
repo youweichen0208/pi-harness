@@ -1,4 +1,4 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** #149: foreign workspace paths reach the shared viewer without file reads. */
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { startIsolatedHarness } from './lib/isolated-server.mjs';
 const root = mkdtempSync(join(tmpdir(), 'pi-external-preview-'));
 let server, browser;
 try {
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	for (const lang of ['zh', 'en']) {
 		for (const [cwd, path, outside, fullPath] of [
@@ -40,7 +40,7 @@ try {
 				});
 				upstream.onMessage(raw => {
 					const message = JSON.parse(String(raw));
-					if (message.type === 'snapshot') Object.assign(message.state, { cwd, omp: projectedOmp(message.state) });
+					if (message.type === 'snapshot') Object.assign(message.state, { cwd, ...projectedPi(message.state) });
 					if (message.type !== 'snapshot_delta' && message.type !== 'files') route.send(JSON.stringify(message));
 				});
 			});

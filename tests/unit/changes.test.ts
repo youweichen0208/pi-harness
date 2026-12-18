@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import type { UiMessage } from "../../server/protocol.js";
 import { changedWords, foldDiff, parseUnifiedDiff, turnChanges, reviewTurns, turnChangeSummaries } from "../../web/src/changes.js";
 
-test("the current OMP turn includes only finished changes and advances on the next real user message", () => {
+test("the current Pi turn includes only finished changes and advances on the next real user message", () => {
 	const messages: UiMessage[] = [
 		{ id: "u1", role: "user", content: [] },
 		{ id: "a1", role: "assistant", content: [{ type: "toolCall", id: "old", name: "write", argumentsText: '{"path":"old.txt","content":"old"}' }] },

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { activityHistory, visibleAgents } from "../../web/src/activity-history.js";
 import { chatToolState } from "../../web/src/chat-tool-state.js";
 import { buildTranscript, type Work } from "../../web/src/chat-transcript.js";
-import type { OmpJob, UiMessage } from "../../server/protocol.js";
+import type { PiJob, UiMessage } from "../../server/protocol.js";
 
 const result: UiMessage = { id: "t-r", role: "toolResult", toolCallId: "r", toolName: "bash", content: [] };
 test("distinguishes tool lifecycle before the authoritative result", () => {
@@ -22,7 +22,7 @@ test("a late start without a result is interrupted at settlement", () => {
 	expect(chatToolState({ streaming: true, abandoned: true, liveOutput: "start" })).toBe("interrupted");
 });
 test("background work can outlive a tool call but a stale start never claims success", () => {
-	const job: OmpJob = { type: "bash", id: "j", status: "running" };
+	const job: PiJob = { type: "bash", id: "j", status: "running" };
 	for (const [streaming, expected] of [[false, "interrupted"], [true, "background"]] as const) {
 		expect(chatToolState({ streaming, result: { ...result, jobs: [job] } })).toBe(expected);
 	}
@@ -38,7 +38,7 @@ test("background work can outlive a tool call but a stale start never claims suc
 });
 
 test("a later job with a reused ID cannot overwrite a saved delivery or its agent status", () => {
-	const job: OmpJob = { id: "Scout", type: "task", status: "running" };
+	const job: PiJob = { id: "Scout", type: "task", status: "running" };
 	const agent = { id: "Scout", name: "scout", task: "Check data", status: "pending" };
 	const launch = { ...result, agents: [agent], jobs: [job] };
 	const delivery: UiMessage = { id: "d", role: "custom", customType: "async-result", content: [],
@@ -55,7 +55,7 @@ test("a later job with a reused ID cannot overwrite a saved delivery or its agen
 
 test("a settled session and the next prompt cannot revive a launch missing its delivery", () => {
 	const agent = { id: "Probe", name: "scout", task: "Inspect", status: "pending" };
-	const job: OmpJob = { id: "job", type: "task", agentId: "Probe", status: "running" };
+	const job: PiJob = { id: "job", type: "task", agentId: "Probe", status: "running" };
 	const launch = { ...result, agents: [agent], jobs: [job] };
 	const current: UiMessage = { id: "next", role: "user", content: [] };
 	for (const history of [activityHistory([launch], false), activityHistory([launch, current], true)]) {

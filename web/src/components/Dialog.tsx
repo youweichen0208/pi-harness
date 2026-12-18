@@ -1,6 +1,5 @@
-import { OmpFormDialog } from "./OmpFormDialog";
 import { useEffect, useRef, useState } from "react";
-import type { ClientMessage, ServerMessage, OmpFormData, UiAskAnswer, UiAskQuestion } from "../types";
+import type { ClientMessage, ServerMessage, UiAskAnswer, UiAskQuestion } from "../types";
 import { useT } from "../i18n";
 
 interface DialogProps {
@@ -19,7 +18,7 @@ export function Dialog({ dialog, send }: DialogProps) {
 	const [inputValue, setInputValue] = useState("");
 	const [sel, setSel] = useState(0);
 
-	const respond = (value: string | boolean | UiAskAnswer[] | OmpFormData | null) => {
+	const respond = (value: string | boolean | UiAskAnswer[] | null) => {
 		send({ type: "dialog_response", conversationId: dialog.conversationId, id: dialog.id, value });
 	};
 
@@ -27,7 +26,7 @@ export function Dialog({ dialog, send }: DialogProps) {
 		setInputValue(dialog.kind === "editor" ? String(dialog.args[0] ?? "") : "");
 		setSel(dialog.initialIndex ?? 0);
 		if (dialog.kind === "select") rootRef.current?.querySelector<HTMLButtonElement>(`[data-option-index="${dialog.initialIndex ?? 0}"]`)?.focus();
-		if (dialog.kind === "form" || dialog.kind === "ask") {
+		if (dialog.kind === "ask") {
 			// The form and the prompt receipt can arrive in the same render.
 			// Let the form handle Escape while the submitted text is clearing,
 			// but leave a new, unsent draft focused.
@@ -69,7 +68,6 @@ export function Dialog({ dialog, send }: DialogProps) {
 				</button>
 			</div>
 
-			{dialog.kind === "form" && dialog.form && <OmpFormDialog key={dialog.id} form={dialog.form} submit={respond} />}
 			{dialog.kind === "ask" && <AskQuestions key={dialog.id} questions={dialog.questions ?? []} timed={dialog.timeoutMs !== undefined} respond={respond} />}
 
 			{dialog.kind === "select" && (
@@ -161,31 +159,31 @@ export function Dialog({ dialog, send }: DialogProps) {
 	);
 }
 
-/** OMP owns question order, cancellation and timeouts. This form only collects answers. */
+/** Pi owns question order, cancellation and timeouts. This form only collects answers. */
 function AskQuestions({ questions, timed, respond }: { questions: UiAskQuestion[]; timed: boolean; respond(value: UiAskAnswer[] | null): void }) {
 	const t = useT();
 	const [answers, setAnswers] = useState<UiAskAnswer[]>(() => questions.map(question => ({ id: question.id, selectedOptions: [] })));
 	const update = (index: number, change: (answer: UiAskAnswer) => UiAskAnswer) => setAnswers(current => current.map((answer, i) => i === index ? change(answer) : answer));
 	return <form className="dialog-ask" onSubmit={event => { event.preventDefault(); respond(answers); }}>
-		{timed && <p className="dialog-hint" role="status">{t("ompAskTimeout")}</p>}
+		{timed && <p className="dialog-hint" role="status">{t("piAskTimeout")}</p>}
 		{questions.map((question, index) => <fieldset className="dialog-ask-question" key={index}>
 			<legend>{question.header && <strong>{question.header} · </strong>}{question.question}</legend>
-			{question.multi && <p className="dialog-hint">{t("ompAskMultiple")}</p>}
+			{question.multi && <p className="dialog-hint">{t("piAskMultiple")}</p>}
 			<div className="dialog-options">{question.options.map((option, optionIndex) => <label className="dialog-option dialog-ask-option" key={optionIndex}>
 				<input type={question.multi ? "checkbox" : "radio"} name={`ask-${index}`} checked={answers[index].selectedOptions.includes(option.label)} onChange={() => update(index, answer => ({ ...answer,
 					selectedOptions: question.multi ? answer.selectedOptions.includes(option.label) ? answer.selectedOptions.filter(label => label !== option.label) : [...answer.selectedOptions, option.label] : [option.label],
 					...(!question.multi ? { customInput: "" } : {}),
 				}))} />
-				<span>{option.label}{question.recommended === optionIndex && <small className="dialog-ask-recommended">{t("ompAskRecommended")}</small>}
+				<span>{option.label}{question.recommended === optionIndex && <small className="dialog-ask-recommended">{t("piAskRecommended")}</small>}
 					{option.description && <span className="dialog-ask-description">{option.description}</span>}
 					{option.preview && <pre className="dialog-ask-preview">{option.preview}</pre>}
 				</span>
 			</label>)}</div>
-			<label className="dialog-ask-other">{t("ompAskCustom")}
+			<label className="dialog-ask-other">{t("piAskCustom")}
 				<textarea className="dialog-input" rows={2} value={answers[index].customInput ?? ""} onChange={event => update(index, answer => ({ ...answer, customInput: event.target.value, ...(!question.multi && event.target.value.trim() ? { selectedOptions: [] } : {}) }))} />
 			</label>
 		</fieldset>)}
-		<p className="dialog-hint">{t("ompAskUnanswered")}</p>
+		<p className="dialog-hint">{t("piAskUnanswered")}</p>
 		<div className="dialog-actions">
 			<button type="button" className="btn" onClick={() => respond(null)}>{t("cancel")}</button>
 			<button type="submit" className="btn primary">{t("ok")}</button>

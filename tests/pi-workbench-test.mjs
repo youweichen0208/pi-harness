@@ -23,7 +23,12 @@ await offlineCase("workbench", async c => {
 			return read("evidence.txt");
 		}
 		assert(JSON.stringify(body).includes(marker));
-		return { blocks: [{ thinking: "verified", signature: "fixture" }, "round " + n] };
+		return { blocks: [{ thinking: "verified", signature: "fixture" }, {
+			text: "round " + n,
+			// Wait for the empty block to cross the bridge so this turn covers a
+			// genuine incremental update as well as the coalesced provider case.
+			beforeText: () => wire.wait(() => wire.state.streamingMessage?.content.some(b => b.type === "text" && !b.text), "empty text block", 5000),
+		}] };
 	};
 	let wire = await c.start({ cycleModels: true });
 	const id = wire.id;
@@ -31,8 +36,8 @@ await offlineCase("workbench", async c => {
 	assert.equal(wire.state.runtime.version, "1.10.0");
 	assert(!("omp" in wire.state));
 	assert(!wire.state.sessionFile);
-	const picker = await wire.request({ type: "omp_model_picker", conversationId: id, requestId: randomUUID(), query: "" },
-		m => m.type === "omp_model_picker_result");
+	const picker = await wire.request({ type: "pi_model_picker", conversationId: id, requestId: randomUUID(), query: "" },
+		m => m.type === "pi_model_picker_result");
 	assert.equal(picker.rows.length, 2);
 	assert.equal(picker.rows.find(row => row.current).id, c.model);
 	const alternative = c.model + "-second";

@@ -22,10 +22,10 @@ await withSnapshotBrowser([["web", 1480, "en"], ["darwin", 1120, "zh", "graphite
 	let held;
 	let done = false;
 	const reply = (msg, messages, before) => emit({
-		type: "omp_subagent_transcript", requestId: msg.requestId, subagentId: msg.id, conversationId: msg.conversationId,
+		type: "pi_subagent_transcript", requestId: msg.requestId, subagentId: msg.id, conversationId: msg.conversationId,
 		messages, before,
 	});
-	respond("omp_activity", msg => {
+	respond("pi_activity", msg => {
 		if (msg.action !== "transcript") return;
 		if (held) { held.resolve(msg); return; }
 		if (msg.before === 1) return reply(msg, [message("past", "Earlier page")]);
@@ -88,10 +88,10 @@ await withSnapshotBrowser([["web", 1480, "en"], ["darwin", 1120, "zh", "graphite
 	assert.equal((await page.locator(".file-list-host").boundingBox()).width, treeWidth);
 	await tab("Live").click();
 	await current.getByText("Earlier page").waitFor();
-	const actions = sent.filter(m => m.type === "omp_activity" && m.action !== "transcript" && m.action !== "refresh");
+	const actions = sent.filter(m => m.type === "pi_activity" && m.action !== "transcript" && m.action !== "refresh");
 	assert.deepEqual(actions, [
-		{ type: "omp_activity", id: "Live", conversationId: base.conversationId, action: "steer", text: "Only for Live" },
-		{ type: "omp_activity", id: "Live", conversationId: base.conversationId, action: "cancel" },
+		{ type: "pi_activity", id: "Live", conversationId: base.conversationId, action: "steer", text: "Only for Live" },
+		{ type: "pi_activity", id: "Live", conversationId: base.conversationId, action: "cancel" },
 	]);
 	assert(!sent.some(m => m.type === "prompt" || m.type === "abort"));
 	done = true;

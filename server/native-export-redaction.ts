@@ -1,6 +1,6 @@
 import { redactExport } from "./export-redaction.js";
 
-/** OMP HTML exports embed a single base64 JSON tree, including sub-sessions and trace. */
+/** Pi HTML exports embed the session as a base64 JSON tree. */
 export function redactNativeHtml(html: string) {
 	const pattern = /(<script id="session-data" type="application\/json">)([A-Za-z0-9+/=\s]+)(<\/script>)/g;
 	const matches = [...html.matchAll(pattern)];

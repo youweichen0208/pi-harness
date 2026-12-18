@@ -121,7 +121,12 @@ test("prompt acceptance, native follow-up, fork and external CLI write isolation
 		assert(readFileSync(state.file, "utf8").includes("hello"));
 		await conn.request({ kind: "prompt", text: "queued", mode: "followUp" });
 		provider.reply = () => "second";
-		response.resolve("first");
+		// A single synchronous SSE response can be coalesced into a snapshot.
+		// Hold the next chunk until the Worker has published the partial.
+		response.resolve({ text: "fir", continuation: async () => {
+			await until(() => events.some(e => e.state?.streamingMessage?.content.some(block => block.type === "text" && block.text === "fir")));
+			return "st";
+		} });
 		await until(async () => {
 			const now = await conn.request({ kind: "state" });
 			return now.idle && now.messages.length >= 4;
@@ -129,7 +134,9 @@ test("prompt acceptance, native follow-up, fork and external CLI write isolation
 		const final = await conn.request({ kind: "state" });
 		assert(final.idle);
 		assert.equal(final.messages.length, 4);
-		assert(events.some((e) => e.type === "delta"));
+		assert(events.some(e => e.type === "delta" && e.delta.type === "text_delta" && e.delta.delta === "st"));
+		assert.equal(final.messages[1].content[0].text, "first");
+		assert.equal(final.messages[3].content[0].text, "second");
 		const result = await conn.request({ kind: "fork", id: randomUUID(), target: final.messages[2].entryId, position: "before" });
 		assert(!readFileSync(result.file, "utf8").includes("queued"));
 		provider.reply = () => hold.promise;

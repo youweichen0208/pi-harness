@@ -34,13 +34,6 @@ export async function openBrowser(url, options, lang = "en") {
 				await input.press("Enter");
 				return wire.wait(() => wire.sent.slice(after).find(m => m.type === "prompt" && m.text === text), "browser prompt");
 			},
-			async answer(kind, code) {
-				const dialog = page.locator(`[data-dialog-kind="${kind}"]`);
-				if (kind === "ask") await dialog.getByText("Fixture", { exact: true }).click();
-				else await dialog.locator('input[name="proof"]').fill(code);
-				await dialog.locator("button[type=submit]").click();
-				await dialog.waitFor({ state: "detached" });
-			},
 			async transcript(agent) {
 				await openTaskPanel(page, "en");
 				const panel = page.locator(".activity-panel:visible");
@@ -49,10 +42,10 @@ export async function openBrowser(url, options, lang = "en") {
 				await article.locator(".agent-toggle").click();
 				await article.getByRole("button", { name: "View transcript" }).click();
 			},
-			async answerVisible(code) {
+			async answerVisible(code, promptCount = 1) {
 				// Child transcripts reuse the message renderer and can stay mounted after Escape.
 				await page.locator(".messages .msg-assistant .msg-text").filter({ hasText: code }).last().waitFor();
-				assert.equal(wire.sent.filter(m => m.type === "prompt").length, 1);
+				assert.equal(wire.sent.filter(m => m.type === "prompt").length, promptCount);
 			},
 		};
 	} catch (error) { await browser.close(); throw error; }

@@ -1,5 +1,5 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
 import { startIsolatedHarness } from './lib/isolated-server.mjs';
 import { openPanelShortcut, checkBrowserExpansion, openWorkbenchView } from './lib/workbench-navigation.mjs';
@@ -27,11 +27,11 @@ try {
 			upstream.onMessage(wire => {
 				const message = JSON.parse(wire.toString());
 				if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
-					message.state.omp = projectedOmp(message.state, {
+					Object.assign(message.state, projectedPi(message.state, {
 						todos: Array.from({ length: 5 }, (_, i) => ({
 							phase: 'Implement service', text: 'Step ' + (i + 1), status: i === 0 ? 'completed' : i === 1 ? 'in_progress' : 'pending',
 						})),
-					});
+					}));
 				}
 				if (message.type === 'git_branch') message.notRepo = false;
 				if (message.type === 'scm_data' && message.kind === 'status') Object.assign(message, { ok: true, notRepo: false, files: Array.from({ length: changeCount }, (_, i) => ({ path: `changed-${i}.ts`, x: ' ', y: 'M' })) });
@@ -168,7 +168,7 @@ try {
 			await page.locator('.activity-panel:visible').waitFor();
 			if (docked) assert.equal(await page.locator('.workspace-tasks .pane-toggle').count(), 0);
 			else assert.equal(await tasks.getAttribute('aria-expanded'), 'true');
-			assert.equal(await page.locator('.omp-todo-list [data-step]').count(), 5);
+			assert.equal(await page.locator('.pi-todo-list [data-step]').count(), 5);
 			assert(await page.locator(docked ? '.workspace-tasks .activity-panel' : '.drawer-tasks.open .activity-panel').isVisible());
 			await page.locator('.right-files-pane [role=tree]').waitFor({ state: 'hidden' });
 			if (!docked) await page.locator('.drawer-tasks.open .fluid-drawer-close').click();
@@ -179,7 +179,7 @@ try {
 				assert.equal(await nav.locator('.workspace-files-toggle').getAttribute('aria-expanded'), 'false');
 				await openPanelShortcut(page, 'files');
 				await page.locator('.tree-root:focus').waitFor();
-				assert(await page.locator('.omp-todo-list').isHidden());
+				assert(await page.locator('.pi-todo-list').isHidden());
 				changeCount++;
 				socket.send(JSON.stringify({ type: 'scm_changed' }));
 				await page.locator('.tab-change-count', { hasText: String(changeCount) }).waitFor();
@@ -223,7 +223,7 @@ try {
 		await page.locator('.sound-master input').waitFor({ state: 'visible' });
 		await page.locator('.sound-menu-summary').click();
 		await page.locator('.dd-menu').getByRole('button', { name: '所有设置', exact: true }).click();
-		await page.locator('.settings-tab', { hasText: 'Oh My Pi' }).click();
+		await page.locator('.settings-tab', { hasText: 'Pi' }).click();
 		assert.equal(await page.locator('.settings-modal li', { hasText: 'rpiv-todo' }).count(), 0, 'removed bundled todo must not return');
 		await page.locator('.settings-tab', { hasText: '系统提示词' }).click();
 		await page.locator('.settings-modal pre').waitFor({ state: 'attached' });

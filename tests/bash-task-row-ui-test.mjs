@@ -1,6 +1,6 @@
 /** Keep legacy bash_task records readable without invoking any shell. */
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { captureClipboard, expandWork, jumpToTool, openTool } from "./lib/chat-actions.mjs";
 
 const time = Date.now();

@@ -12,39 +12,22 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
  * 自包含：独立端口 + 临时 data-dir + 临时 workspace，自行清理。Linux 上
  * （无递归 watch）仅验证 fallback 不炸 + 浅层变化仍工作，跳过深层断言。
  */
-import { spawn, execFile } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { realpathSync } from "node:fs";
 import WebSocket from "ws";
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
-const PORT = 8966;
-const HOST = `http://127.0.0.1:${PORT}`;
-const HEADLESS = false;
-
-const server = null;
 let ws;
 let clientId = "";
 let reqId = 0;
 const pendingFiles = [];
 let lastFileChanged = null;
-let child = null;
+let server;
 
 function sleep(ms) {
 	return new Promise((r) => setTimeout(r, ms));
-}
-
-async function waitReady() {
-	for (let i = 0; i < 60; i++) {
-		try {
-			const r = await fetch(`${HOST}/api/health`);
-			if (r.ok) return;
-		} catch {}
-		await sleep(500);
-	}
-	throw new Error("server not ready");
 }
 
 function send(msg) {
@@ -82,23 +65,8 @@ async function main() {
 	let ok = false;
 	let failure = null;
 	try {
-		child = spawn(
-			realpathSync(process.execPath),
-			[join("dist", "server", "index.js")],
-			{
-				env: {
-					...testEnv(),
-					PORT: String(PORT),
-					PI_WEB_CWD: workspace,
-					PI_WEB_DATA_DIR: dataDir,
-					PI_WEB_HOST: "127.0.0.1",
-				},
-				stdio: ["ignore", "pipe", "pipe"],
-			},
-		);
-		child.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
-		await waitReady();
-
+		server = await startIsolatedHarness({ env: { PI_WEB_CWD: workspace, ...profileEnv(dataDir) } });
+		const HOST = "http://127.0.0.1:" + server.port;
 		ws = new WebSocket(`${HOST.replace("http", "ws")}/ws`);
 		await new Promise((r) => ws.on("open", r));
 		ws.on("message", (raw) => {
@@ -174,18 +142,8 @@ async function main() {
 		failure = err;
 	} finally {
 		try { ws?.close(); } catch {}
-		if (child?.pid) {
-			// win32 用 taskkill /T 杀进程树；posix 直接 SIGTERM（否则 server 子进程
-			// 泄漏占住端口，下一次跑套件在 PORT 上 EADDRINUSE）。
-			if (process.platform === "win32") {
-				execFile("taskkill", ["/F", "/T", "/PID", String(child.pid)], () => {});
-			} else {
-				try { process.kill(child.pid, "SIGTERM"); } catch {}
-			}
-		}
-		await sleep(500);
-		try { rmSync(dataDir, { recursive: true, force: true }); } catch {}
-		try { rmSync(workspace, { recursive: true, force: true }); } catch {}
+		await server?.stop();
+		for (const path of [dataDir, workspace]) rmSync(path, { recursive: true, force: true, maxRetries: 10 });
 	}
 	if (failure) {
 		console.error("✗", failure.message);

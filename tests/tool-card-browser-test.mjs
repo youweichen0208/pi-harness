@@ -1,7 +1,7 @@
 /** Generic native tool and ACP disclosure regression (#45). */
 import assert from "node:assert/strict";
 import { captureClipboard, openTool } from "./lib/chat-actions.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await withSnapshotBrowser([["web", 1400, "zh"]], async ({ page, snapshot, emit, base }) => {
 	const clipboard = await captureClipboard(page);

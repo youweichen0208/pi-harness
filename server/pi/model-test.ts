@@ -1,10 +1,10 @@
-import type { ClientMessage, OmpModelEndpoint, OmpModelTestStatus } from "../protocol.js";
+import type { ClientMessage, PiModelEndpoint, PiModelTestStatus } from "../protocol.js";
 import { isRecord } from "./presentation.js";
 import { literalApiKey, readPiProvider, supportsModelApi, supportsModelEndpoint, validModelId, validProviderId } from "./model-config.js";
 
-type TestRequest = Extract<ClientMessage, { type: "omp_test_model" }>;
-type TestOutcome = { status: OmpModelTestStatus; httpStatus?: number };
-type Endpoint = OmpModelEndpoint & { apiKey: string; authHeader?: boolean };
+type TestRequest = Extract<ClientMessage, { type: "pi_test_model" }>;
+type TestOutcome = { status: PiModelTestStatus; httpStatus?: number };
+type Endpoint = PiModelEndpoint & { apiKey: string; authHeader?: boolean };
 const routes = { "anthropic-messages": "/v1/messages", "openai-completions": "/chat/completions", "openai-responses": "/responses" };
 const prompt = "Reply OK.";
 

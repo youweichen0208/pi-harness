@@ -1,13 +1,11 @@
-import { preview as available } from "../preview";
-import { uploadAudioType } from "../../../server/upload-types.js";
 import { ComposerAttachments } from "./ComposerAttachments";
 import { ComposerQueue } from "./ComposerQueue";
 import { ComposerScene } from "./ComposerScene";
 import { useComposerChoices } from "./ComposerChoices";
 import { RemoteNodePicker } from "./RemoteNodePicker";
 import { privateCommand, useWorkbenchCommands } from "./WorkbenchCommands";
-import { OmpModePicker } from "./OmpModePicker";
-import { OmpComposerTools } from "./OmpComposerTools";
+import { PiModePicker } from "./PiModePicker";
+import { PiComposerTools } from "./PiComposerTools";
 import { copyText } from "../clipboard";
 import { getClientId } from "../use-chat";
 import type { WikiCoordinator } from "../wiki-coordinator";
@@ -23,7 +21,7 @@ import { WikiSnapshotRange, type WikiExcerpt } from "./WikiSnapshotRange";
 import { randomUuid } from "../uuid";
 import { memo, useCallback, useId, useImperativeHandle, useLayoutEffect, useEffect, useMemo, useRef, useState } from "react";
 import { FiAlertCircle, FiInfo, FiPlus, FiArrowUp, FiX } from "react-icons/fi";
-import type { ClientMessage, WikiProjectReference, PromptAttachment, ServerMessage, ModelInfo, OmpUsageLimit, SlashCommandInfo, UiState } from "../types";
+import type { ClientMessage, WikiProjectReference, PromptAttachment, ServerMessage, ModelInfo, SlashCommandInfo, UiState } from "../types";
 import { useT, useI18n } from "../i18n";
 import { isRasterImage } from "../image-paste";
 
@@ -37,16 +35,11 @@ export interface ChatInputProps {
 	skillInputRef?: MutableRefObject<((command: string) => boolean) | null>;
 	hostId?: string;
 	browserInputRef?: MutableRefObject<((owner: string, screenshot?: File) => boolean) | null>;
-	continueShortcuts?: string;
 	bashRunning?: boolean;
-	ompReady?: boolean;
+	piReady?: boolean;
 	wikiNeedsModel?: boolean;
 	interactive?: UiState["plan"];
-	hasGoal?: boolean;
-	desktopAudio?: boolean;
-	webRtcAudio?: boolean;
 	tokensPerSecond?: number | null;
-	usageLimit?: OmpUsageLimit | null;
 	remoteNode?: { revision?: number; onOpenWorkbench: () => void };
 	coordinator?: WikiCoordinator;
 	sessionId?: string;
@@ -87,7 +80,6 @@ export interface ChatInputProps {
 		thinkingLevel: UiState["thinkingLevel"];
 		availableThinkingLevels: UiState["availableThinkingLevels"];
 		model: UiState["model"];
-		routedModel?: UiState["routedModel"];
 		wiki?: UiState["wiki"];
 	} | null;
 	models: ModelInfo[];
@@ -113,7 +105,6 @@ export interface ChatInputProps {
 		mimeType?: string;
 		/** Raw uploaded file bytes (no workspace path). */
 		fileData?: string;
-		audioRef?: PromptAttachment["audioRef"];
 		uploadPath?: string;
 		size?: number;
 		/** Stable key for pasted images (path is ""). */
@@ -136,14 +127,14 @@ export interface ChatInputProps {
 	onManageModels: (provider?: string) => void;
 	sessions?: import("../types").SessionSummary[];
 	sessionFile?: string | null;
-	onImageSettings?: () => void;
+	onRuntimeSettings?: () => void;
 }
 
 export const ChatInput = memo(function ChatInput({
 	skillInputRef,
 	browserInputRef, hostId,
 	wikiNeedsModel,
-	remoteNode, continueShortcuts, bashRunning, ompReady, interactive, hasGoal, desktopAudio, webRtcAudio, tokensPerSecond, usageLimit, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, draftOnly, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
+	remoteNode, bashRunning, piReady, interactive, tokensPerSecond, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, draftOnly, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
 	stats,
 	ready, promptResult, verifying, pendingCount = 0, queue, workingStatus,
@@ -164,7 +155,7 @@ export const ChatInput = memo(function ChatInput({
 	onNotice,
 	onSent,
 	onRestoreAttachments,
-	onManageModels, onImageSettings, sessions, sessionFile,
+	onManageModels, onRuntimeSettings, sessions, sessionFile,
 }: ChatInputProps) {
 	const t = useT();
 	// Per-conversation chip dismissal: closing the chip hides it until the
@@ -190,7 +181,7 @@ export const ChatInput = memo(function ChatInput({
 	}, [receiptWarning]);
 	const mounted = useRef(true);
 	const [submissionEpoch, setSubmissionEpoch] = useState(0);
-	const pendingSubmit = useRef<{ id: string; sessionId?: string; conversation: string; text: string; queued: boolean; preserveDraft?: boolean; attachments: ChatInputProps["attachments"] } | null>(null);
+	const pendingSubmit = useRef<{ id: string; sessionId?: string; conversation: string; text: string; queued: boolean; attachments: ChatInputProps["attachments"] } | null>(null);
 
 	const { locale } = useI18n();
 	const drafts = useRef(new Map<string, string>());
@@ -217,7 +208,7 @@ export const ChatInput = memo(function ChatInput({
 	};
 
 	useLayoutEffect(() => {
-		// Wiki inputs are keyed by stable OMP session ID; runtime IDs may change
+		// Wiki inputs are keyed by stable Pi session ID; runtime IDs may change
 		// while reopening that same session. Keep the persisted draft intact.
 		if (draftStorageKey) { draftKey.current = activeConversationId; return; }
 		if (draftKey.current !== activeConversationId) {
@@ -247,7 +238,6 @@ export const ChatInput = memo(function ChatInput({
 		if (pending.sessionId !== sessionId) {
 			setReceiptWarning("acceptedElsewhere"); return;
 		}
-		if (pending.preserveDraft) return;
 		if (promptResult.attachmentsConsumed !== false) setExcerpt(null);
 		if (promptResult.attachmentsConsumed !== false) onSent(pending.conversation, pending.attachments);
 		if (pending.conversation === activeConversationId && pending.sessionId === sessionId) {
@@ -263,7 +253,7 @@ export const ChatInput = memo(function ChatInput({
 				const saved = JSON.parse(sessionStorage.getItem(pendingKey) ?? "null");
 				if (saved && typeof saved.id === "string" && typeof saved.text === "string" && typeof saved.conversation === "string") {
 					pendingSubmit.current = { ...saved, attachments: [] };
-					if (!saved.preserveDraft) setText(value => value || saved.text);
+					setText(value => value || saved.text);
 				}
 			} catch { /* Invalid browser metadata does not permit replay. */ }
 		}
@@ -323,19 +313,19 @@ export const ChatInput = memo(function ChatInput({
 		pendingCaret.current = undefined;
 		if (caret?.value === text) taRef.current?.setSelectionRange(caret.position, caret.position);
 	}, [text]);
-	const workbench = useWorkbenchCommands({ sessions, sessionFile, interactive, hasGoal, slashCommands: catalog, activeConversationId,
-		ready, streaming, accounts, send, onNotice, onManageModels, onImageSettings, modelState, desktopAudio, webRtcAudio });
+	const workbench = useWorkbenchCommands({ sessions, sessionFile, interactive, slashCommands: catalog, activeConversationId,
+		ready, streaming, accounts, send, onNotice, onManageModels, onRuntimeSettings });
 	const slashCommands = ordinaryChat ? workbench.commands : catalog;
 	const picker = useComposerChoices({
-		active: ready && active, conversationId: activeConversationId, text, insertDraft, send, input: taRef, slashCommands,
-		roles: false, onNotice,
+		active: ready && active, conversationId: activeConversationId, text, insertDraft, input: taRef, slashCommands,
+		onNotice,
 	});
 	// Fetch from the active native session. Visible history may be paged or truncated.
 	const copyRequest = useRef<{ id: string; targeted: boolean } | null>(null);
 	useEffect(() => () => { copyRequest.current = null; }, [activeConversationId, sessionId, ready, active]);
 	useEffect(() => {
 		const receive = (event: Event) => {
-			const reply = (event as CustomEvent<Extract<ServerMessage, { type: "omp_last_assistant_result" }>>).detail;
+			const reply = (event as CustomEvent<Extract<ServerMessage, { type: "pi_last_assistant_result" }>>).detail;
 			if (!copyRequest.current || reply?.requestId !== copyRequest.current.id || reply.conversationId !== activeConversationId) return;
 			const { targeted } = copyRequest.current;
 			copyRequest.current = null;
@@ -345,8 +335,8 @@ export const ChatInput = memo(function ChatInput({
 				() => onNotice("error", t("slashCopyFailed")),
 			);
 		};
-		window.addEventListener("omp_last_assistant_result", receive);
-		return () => window.removeEventListener("omp_last_assistant_result", receive);
+		window.addEventListener("pi_last_assistant_result", receive);
+		return () => window.removeEventListener("pi_last_assistant_result", receive);
 	}, [activeConversationId, onNotice, t]);
 
 	const handleFiles = (files: FileList | File[] | null) => {
@@ -454,27 +444,19 @@ export const ChatInput = memo(function ChatInput({
 	const answeredCount = choices.filter(question => isAnswered(question, questionState.answers, questionState.custom)).length;
 	const unanswered = choices.filter(question => !isAnswered(question, questionState.answers, questionState.custom)).map(question => question.id);
 	const modelUnavailable = isCurrentModelUnavailable(modelState?.model ?? null, models, modelsLoading);
-	// Only an exact configured operator input may resume. Letters remain
-	// ordinary answers while a question is active. Attachments always go through
-	// the regular composer, never into a continuation.
-	const shortcut = !modelState?.wiki && text.length === 1 && !!continueShortcuts?.includes(text)
-		&& !(answering && text === "c") && !autoFile && !attachments.length;
-	const submit = (queue = false, override?: string, replace = false) => {
+	const submit = (queue = false, override?: string) => {
 		if (bashRunning) return;
-		const operation = replace ? "abort_and_prompt" : shortcut && !queue && override === undefined ? "resume" : undefined;
 		if (verifying) { onNotice("info", t("treeVerifying")); return; }
 		const trimmed = (override ?? text).trim();
 		const slash = /^\/([^\s]+)/u.exec(trimmed)?.[1];
 		const command = slash ? slashCommands.find(c => c.name === slash)
 			?? slashCommands.find(c => c.source === "builtin" && slash.startsWith(c.name + ":")) : undefined;
 		const retainFiles = !modelState?.wiki && (command?.source === "extension" || command?.source === "builtin"
-			|| !command && /^\/(?:btw|tree|fork)(?:\s|$)/.test(trimmed));
-		const preset = command?.source === "builtin" && command.name === "modelpreset";
-		const preserveDraft = preset && override !== undefined;
-		const hasRawAttach = attachments.some((a) => a.imageData || a.fileData || a.audioRef || a.uploadPath);
+			|| !command && /^\/(?:tree|fork)(?:\s|$)/.test(trimmed));
+		const hasRawAttach = attachments.some((a) => a.imageData || a.fileData || a.uploadPath);
 		if (attachments.some(a => a.pasteState) || pendingSubmit.current || !connected || (!trimmed && !hasRawAttach)) return;
 		if (wikiNeedsModel) { onManageModels(); return; }
-		// An OMP command or alias always takes precedence.
+		// A Pi command or alias always takes precedence.
 		if (!command && trimmed === "/help") {
 			picker.showHelp();
 			setText("");
@@ -486,15 +468,14 @@ export const ChatInput = memo(function ChatInput({
 			const outcome = workbench.run(command, args);
 			if (outcome !== "pass") {
 				if (outcome === "clear") setText("");
-				if (outcome === "debug") insertDraft("/debug ", 0, text.length);
 				return;
 			}
 		}
 		if (!command && trimmed === "/copy" || command?.route === "workbench" && command.name === "copy") {
 			const requestId = randomUuid();
-			const target = args === "code" || args === "local" ? args : ["cmd","command"].includes(args) ? "cmd" : args ? "link" : undefined;
+			const target = args === "code" ? args : ["cmd","command"].includes(args) ? "cmd" : args ? "link" : undefined;
 			copyRequest.current = { id: requestId, targeted: !!target };
-			if (!send({ type: "omp_last_assistant", conversationId: activeConversationId, requestId, target })) {
+			if (!send({ type: "pi_last_assistant", conversationId: activeConversationId, requestId, target })) {
 				copyRequest.current = null;
 				onNotice("error", t("slashCopyFailed"));
 				return;
@@ -504,13 +485,13 @@ export const ChatInput = memo(function ChatInput({
 			return;
 		}
 		if (interactive && (interactive.phase !== "ready" || interactive.panel || interactive.review)) {
-			if (interactive.review && command?.route && command.name === "plan-review") {
-				document.querySelector(".omp-plan-card")?.scrollIntoView({ block: "nearest" });
+			if (interactive.review && command?.name === "plan-review") {
+				document.querySelector(".pi-plan-card")?.scrollIntoView({ block: "nearest" });
 				setText("");
-			} else onNotice("info", t(interactive.phase !== "ready" ? "ompSwitchingMode" : interactive.review ? "ompReviewHint" : "ompPanelHint"));
+			} else onNotice("info", t(interactive.phase !== "ready" ? "piSwitchingMode" : interactive.review ? "piReviewHint" : "piPanelHint"));
 			return;
 		}
-		// Enter steers and Alt+Enter follows up. Replacement requires an explicit click.
+		// Enter steers and Alt+Enter follows up.
 		const selectedProject = wikiProject;
 		const selectedReferences = wikiReferences ? [...wikiReferences] : [];
 		const readAttachment = (id: string) => {
@@ -533,8 +514,7 @@ export const ChatInput = memo(function ChatInput({
 			if (!mounted.current || (coordinator && !sendLease.current?.current())) return;
 			// SDK images follow the text block. Put marked uploads first, in reading order,
 			// and bind each in-text image reference to its actual SDK image ordinal.
-			// A preset action never needs the unsent files in the composer.
-			const files = preset ? [] : attachments;
+			const files = attachments;
 			const pasted = files.filter(a => a.marker && trimmed.includes(a.marker))
 				.sort((a, b) => trimmed.indexOf(a.marker!) - trimmed.indexOf(b.marker!));
 			const ordered = [...pasted, ...files.filter(a => !pasted.includes(a))];
@@ -570,8 +550,8 @@ export const ChatInput = memo(function ChatInput({
 			if (!/^[\/!]/.test(trimmed)) {
 				if (selectedProject) promptText += "\n\n" + t("wikiProjectPrompt", { workspace: selectedProject.workspaceName, path: JSON.stringify(selectedProject.path) });
 			}
-			if (send({ type: "prompt", operation, wikiProject: selectedProject ? { workspaceId: selectedProject.workspaceId, path: selectedProject.path } : undefined, target: sessionId ? { cwd, conversationId: activeConversationId, sessionId } : undefined, text: promptText, queue, requestId, attachments: outgoing })) {
-				const receipt = { id: requestId, sessionId, conversation: activeConversationId, text: preserveDraft ? trimmed : text, queued: streaming, preserveDraft };
+			if (send({ type: "prompt", wikiProject: selectedProject ? { workspaceId: selectedProject.workspaceId, path: selectedProject.path } : undefined, target: sessionId ? { cwd, conversationId: activeConversationId, sessionId } : undefined, text: promptText, queue, requestId, attachments: outgoing })) {
+				const receipt = { id: requestId, sessionId, conversation: activeConversationId, text, queued: streaming };
 				pendingSubmit.current = { ...receipt, attachments: files };
 				try { if (!privateCommand(receipt.text)) sessionStorage.setItem(pendingKey, JSON.stringify(receipt)); } catch { /* Live connection still tracks the receipt. */ }
 				setSubmissionEpoch(value => value + 1);
@@ -626,7 +606,7 @@ export const ChatInput = memo(function ChatInput({
 			if (e.repeat) return;
 			if (draftMode) setMode("chat");
 			else if (text) setText("");
-			else if (bashRunning) send({ type: "omp_activity", conversationId: activeConversationId, action: "abort_bash" });
+			else if (bashRunning) send({ type: "pi_activity", conversationId: activeConversationId, action: "abort_bash" });
 			else if (streaming) stop();
 			return;
 		}
@@ -651,12 +631,12 @@ export const ChatInput = memo(function ChatInput({
 		</div>
 	);
 	// Both states use the same compact controls in the bottom toolbar.
-	const hasDraftContent = Boolean(text.trim()) || attachments.some(a => a.imageData || a.fileData || a.audioRef || a.uploadPath);
+	const hasDraftContent = Boolean(text.trim()) || attachments.some(a => a.imageData || a.fileData || a.uploadPath);
 	const pending = pendingSubmit.current;
-	const submitted = pending && !pending.preserveDraft && pending.conversation === activeConversationId && pending.sessionId === sessionId && pending.text === text;
+	const submitted = pending && pending.conversation === activeConversationId && pending.sessionId === sessionId && pending.text === text;
 	const renderActions = () => (
 		<div className="inputbox-actions">
-			{(streaming || bashRunning) && <button type="button" className="btn composer-action stop" title={`${t("stopTask")} · Esc`} aria-label={t(bashRunning ? "ompAbortBash" : "stopTask")} onClick={bashRunning ? () => send({ type: "omp_activity", conversationId: activeConversationId, action: "abort_bash" }) : stop}><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11" rx="2" /></svg></button>}
+			{(streaming || bashRunning) && <button type="button" className="btn composer-action stop" title={`${t("stopTask")} · Esc`} aria-label={t(bashRunning ? "piAbortBash" : "stopTask")} onClick={bashRunning ? () => send({ type: "pi_activity", conversationId: activeConversationId, action: "abort_bash" }) : stop}><svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11" rx="2" /></svg></button>}
 			{!bashRunning && (!streaming || hasDraftContent) && <button type="button" className="btn composer-action send" title={shortcutHint} aria-describedby={shortcutId} aria-label={t(draftMode ? "composerDraftSend" : "sendTip")}
 				disabled={!connected || verifying || attachments.some(a => a.pasteState) || !hasDraftContent}
 				onClick={() => submit()}><FiArrowUp strokeWidth={3} aria-hidden="true" /></button>}
@@ -669,30 +649,26 @@ export const ChatInput = memo(function ChatInput({
 				{add ?? <button type="button" className="btn composer-attach" title={t("uploadFile")} aria-label={t("uploadFile")} disabled={!connected} onClick={upload}><FiPlus aria-hidden="true" /></button>}
 				<ModelPicker
 					state={modelState}
-					separateEffort={ordinaryChat && !!ompReady && connected}
+					separateEffort={ordinaryChat && !!piReady && connected}
 					models={models}
 					accounts={interactive ? undefined : accounts} modelsLoading={modelsLoading}
 					send={send}
 					onManageModels={onManageModels}
-					onOpenPresets={ordinaryChat && connected && ompReady && !streaming && !interactive?.panel && !interactive?.review &&
-						slashCommands.some(c => c.name === "modelpreset" && c.source === "builtin" && !c.unavailable)
-						? () => submit(false, "/modelpreset") : undefined}
 					compact
 				/>
-				{ordinaryChat && ompReady && !available.plan && <button type="button" className="chip" disabled title={t("previewDisabled")} aria-label={"Plan · " + t("previewDisabled")}>Plan</button>}
-				{ordinaryChat && ompReady && available.plan && <OmpModePicker key={activeConversationId} connected={connected} session={interactive} send={send}
-					goal={!!hasGoal} streaming={streaming} conversationId={activeConversationId} notify={onNotice} />}
+				{ordinaryChat && piReady && <PiModePicker key={activeConversationId} connected={connected} session={interactive} send={send}
+					streaming={streaming} conversationId={activeConversationId} notify={onNotice} />}
 			</div>
 			<div className="input-tools-right">
-				<UsagePopover stats={stats} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} usageLimit={usageLimit} send={send} />
+				<UsagePopover stats={stats} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} send={send} />
 				{renderActions()}
 			</div>
 		</div>
 	);
 	const renderTools = (onAssociate?: () => void) => (
-		<OmpComposerTools ready={!!ompReady && connected && !interactive}
+		<PiComposerTools ready={!!piReady && connected && !interactive}
 			renderDraftBar={draftMode ? renderDraftBar : undefined}
-			toolbar={ompReady ? toolbar : () => toolbar()} onModeChange={toggleMode}
+			toolbar={piReady ? toolbar : () => toolbar()} onModeChange={toggleMode}
 			onUpload={upload} onAssociate={onAssociate}
 		/>
 	);
@@ -740,11 +716,7 @@ export const ChatInput = memo(function ChatInput({
 			{wikiReferences && wikiReferences.length > 0 && <div className="wiki-reference-chips">{wikiReferences.filter(path => path !== autoFile?.path).map(path => <button key={path} title={path} aria-label={`${t("removeAttachment")} ${path}`} onClick={() => onRemoveWikiReference?.(path)}><span>{path.split("/").at(-1)}</span><span aria-hidden="true">×</span></button>)}</div>}
 			<div className={`inputbox chat-composer${ordinaryChat ? " main-composer" : ""}${hasDraftContent ? " has-draft" : ""}`} data-input-mode={ordinaryChat ? mode : undefined}>
 				{active && <ComposerScene />}
-			{bashRunning ? <div className="composer-receipt-status" role="status">{t("ompBashBusy")}</div>
-				: shortcut ? <div className="composer-receipt-status" role="status">{t(streaming ? "ompInterruptAndContinue" : "ompShortcut")}</div>
-				: streaming && !interactive && !modelState?.wiki && wikiReferences === undefined && hasDraftContent && !/^[!/]/.test(text.trimStart()) &&
-					<div className="omp-replace"><button type="button" className="queue-item-action" disabled={!connected || verifying || !!pendingSubmit.current || attachments.some(a => a.pasteState)}
-						onClick={() => submit(false, undefined, true)}>{t("ompReplace")}</button></div>}
+			{bashRunning && <div className="composer-receipt-status" role="status">{t("piBashBusy")}</div>}
 			{receiptWarning && <div className="composer-receipt-status" role="status"><FiInfo aria-hidden="true" /> {t(receiptWarning === "unknown" ? "promptReceiptUnknown" : "promptReceiptAcceptedElsewhere")}</div>}
 			{wikiReferences !== undefined && autoFile && (autoFile.oversize || limitReached || range) &&
 				<WikiSnapshotRange key={autoFile.id} id={autoFile.id} disabled={!connected || !!pending}
@@ -776,7 +748,7 @@ export const ChatInput = memo(function ChatInput({
 						onSelect={e => picker.setCursor(e.currentTarget.selectionStart)}
 						value={text}
 						rows={1}
-						placeholder={t(!connected && !draftOnly ? "placeholderConnecting" : interactive?.panel ? "ompPanelHint" : interactive?.review ? "ompReviewHint" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : draftMode ? "composerDraftPlaceholder" : ordinaryChat ? "composerPlaceholder" : "composerWikiPlaceholder")}
+						placeholder={t(!connected && !draftOnly ? "placeholderConnecting" : interactive?.panel ? "piPanelHint" : interactive?.review ? "piReviewHint" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : draftMode ? "composerDraftPlaceholder" : ordinaryChat ? "composerPlaceholder" : "composerWikiPlaceholder")}
 						disabled={!connected && !draftOnly}
 						onChange={e => {
 							setText(e.currentTarget.value);
@@ -790,15 +762,12 @@ export const ChatInput = memo(function ChatInput({
 					<FiAlertCircle aria-hidden="true" /><span>{t("wikiModelRequired")}</span>
 					<button type="button" onClick={() => onManageModels()}>{t("wikiConfigureModel")}</button>
 				</p> : modelUnavailable && <p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("modelUnavailableSelectAnother")}</p>}
-				{ordinaryChat && modelState?.model && !modelState.model.audio &&
-					attachments.some(a => a.audioRef || a.mimeType?.startsWith("audio/") || uploadAudioType(a.name)) &&
-					<p className="composer-model-warning" role="status"><FiAlertCircle aria-hidden="true" />{t("audioFileOnly")}</p>}
 				{/* Keep the toolbar mounted while the native runtime starts.
 				    Changing its owner must still dispose voice and SSH state. */}
 				{active && ordinaryChat ? (
 					<RemoteNodePicker hostId={hostId ?? ""} key={`${activeConversationId}:${sessionId}`}
 						cwd={cwd} conversationId={activeConversationId} sessionId={sessionId ?? ""}
-						ready={!!remoteNode && !!hostId && !!sessionId && !!ompReady && connected}
+						ready={!!remoteNode && !!hostId && !!sessionId && !!piReady && connected}
 						revision={remoteNode?.revision} onOpenWorkbench={remoteNode?.onOpenWorkbench}>
 						{renderTools}
 					</RemoteNodePicker>

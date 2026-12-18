@@ -353,7 +353,7 @@ try {
 		assert.equal(directAvailable, false, "embedded_browser is absent outside desktop chat");
 		assert.equal(client.state.runtime.permissions, undefined);
 		const denied = await client.request({
-			type: "omp_permission", conversationId: client.id, key: "browserGlobal", enabled: true, version: "stale",
+			type: "pi_permission", conversationId: client.id, key: "browserGlobal", enabled: true, version: "stale",
 		}, e => e.type === "notice" && e.level === "error");
 		assert.match(denied.text ?? denied.message, /Desktop permission unavailable/);
 	}

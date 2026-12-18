@@ -1,15 +1,14 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 /** Real browser/Electron and HTTP regression for the read-only SQLite sidebar. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, readFileSync, writeFileSync, copyFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium, _electron as electron } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "sqlite-ui-"));
@@ -40,13 +39,10 @@ try {
 		}
 		assert(page);
 	} else {
-		assert.equal(await portUp(8993), false);
-		server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...env, PORT: "8993" }, stdio: "ignore" });
-		for (let i = 0; i < 100 && !(await portUp(8993)); i++) await sleep(100);
-		assert(await portUp(8993));
+		server = await startIsolatedHarness({ env });
 		browser = await chromium.launch({ executablePath: CHROME_PATH });
 		page = await browser.newPage({ viewport: { width: 1440, height: 950 } });
-		await page.goto("http://127.0.0.1:8993");
+		await page.goto("http://127.0.0.1:" + server.port);
 	}
 	const errors = [];
 	page.on("pageerror", (error) => errors.push(error.message));
@@ -126,7 +122,6 @@ try {
 } finally {
 	await browser?.close();
 	if (app) await app.close();
-	if (server?.pid && server.exitCode === null && server.signalCode === null) {
-		server.kill("SIGTERM"); await new Promise((resolve) => server.once("exit", resolve));
-	}
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true });
 }

@@ -1,20 +1,15 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 // Verify the row target paints as one continuous band: the gutter follows the
 // row highlight instead of staying grey. The band
 // belongs to the gutter gesture (click the row's gutter), not the structure menu.
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 9389;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-gutter-band-'));
 
 writeFileSync(join(base, 'note.md'), '# Band\n\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| a | b | c |\n| d | e | f |\n');
@@ -22,8 +17,8 @@ writeFileSync(join(base, 'note.md'), '# Band\n\n| 列1 | 列2 | 列3 |\n| --- | 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
@@ -67,6 +62,6 @@ try {
 	console.log('PASS row target band: the gutter follows the row highlight and keeps its content-box shape');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

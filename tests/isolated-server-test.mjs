@@ -8,7 +8,7 @@ import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs"
 const fixture = `
 import { createServer } from 'node:http';
 const port = Number(process.env.PORT);
-createServer((_req, res) => { res.setHeader('content-type','application/json'); res.end(JSON.stringify({pid:process.pid})); })
+createServer((_req, res) => { res.setHeader('content-type','application/json'); res.end(JSON.stringify({ok:true,pid:process.pid})); })
  .listen(port, '127.0.0.1', () => console.log('http://localhost:' + port));
 `;
 const args = ["--input-type=module", "--eval", fixture];
@@ -39,6 +39,10 @@ test("child bind collision retries while leaving the competing listener untouche
 		assert.equal(foreignRequests, 0, "occupied candidates are never probed as if they were our server");
 		assert(occupied.listening);
 	} finally { await harness?.stop(); await close(occupied); }
+});
+
+test("a child with the expected PID must also report successful health", async () => {
+	await assert.rejects(startIsolatedHarness({ args: ["--input-type=module", "--eval", fixture.replace("ok:true", "ok:false")] }), /unhealthy/);
 });
 
 test("non-collision startup errors fail without retries", async () => {

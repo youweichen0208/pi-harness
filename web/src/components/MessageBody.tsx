@@ -8,8 +8,7 @@ import { preserveUserTree } from "../user-message-presentation";
 import { jobLabels, jobTitle } from "../activity-history";
 import { durationText } from "../tool-presentation";
 import { compactCommandLabel } from "../bash-presentation";
-import { MessageAudio } from "./MessageAudio";
-import type { UiAudioBlock, UiContentBlock, UiTextBlock, UiMessage, PromptAttachment } from "../types";
+import type { UiContentBlock, UiTextBlock, UiMessage, PromptAttachment } from "../types";
 import { Markdown, ReplyDocument } from "./Markdown";
 import { StreamMarkdown } from "./StreamMarkdown";
 import { useStreamText } from "./use-stream-text";
@@ -192,7 +191,6 @@ export function MessageBody({ block, failedCall, user, live, immediate, answerKe
 	}
 
 
-	if (block.type === "audio") return <MessageAudio block={block as UiAudioBlock} />;
 	if (block.type === "image" && typeof block.dataUrl === "string") {
 		return <a className="msg-image" href={block.dataUrl} target="_blank" rel="noreferrer">
 			<img src={block.dataUrl} alt={t("attachment")} loading="lazy" />
@@ -205,7 +203,7 @@ export function MessageBody({ block, failedCall, user, live, immediate, answerKe
 			<summary>
 				<span>{block.language === "python" ? "Python" : "Ran"}</span>
 				<code>{compactCommandLabel(command)}</code>
-				{block.excludeFromContext === true && <span>{executionText("ompBashExcluded")}</span>}
+				{block.excludeFromContext === true && <span>{executionText("piBashExcluded")}</span>}
 				{typeof block.exitCode === "number" && <span data-error={!!block.exitCode}>{executionText("exitCode", { code: block.exitCode })}</span>}
 				{block.cancelled === true && <span>{executionText("cancelled")}</span>}
 				<FiChevronRight className="execution-chevron" />
@@ -263,7 +261,7 @@ export function BackgroundResult({ message, wrap }: { message: UiMessage; wrap?:
 						!message.content.length && <span>{executionText("traceEmpty")}</span>}
 					{truncated && <p className="trunc-note">{executionText("truncated")}</p>}
 				</div>
-				{message.content.map((block, index) => (block.type === "image" || block.type === "audio") && <MessageBody key={index} block={block} source={message.id} />)}
+				{message.content.map((block, index) => (block.type === "image") && <MessageBody key={index} block={block} source={message.id} />)}
 			</>}
 		</ToolCard>}
 	</div>;

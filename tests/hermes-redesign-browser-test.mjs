@@ -1,6 +1,6 @@
 import { openPanelShortcut } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot, emit, base, sent, respond }) => {
@@ -8,11 +8,11 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot, emit, 
 	const todos = [{ phase: "优化面板", text: longTitle, status: "completed" }, { phase: "优化面板", text: "修改 example.ts", status: "in_progress" }];
 	const send = () => snapshot({ isStreaming: true }, { todos });
 	send();
-	assert.equal(sent.filter(m => m.type === "omp_activity").length, 0, "opening files does not request activity");
+	assert.equal(sent.filter(m => m.type === "pi_activity").length, 0, "opening files does not request activity");
 	const files = page.locator(".right-files-pane");
 	const tasks = page.locator(".activity-panel");
 	const tree = files.getByRole("tree", { includeHidden: true });
-	const list = tasks.locator(".omp-todo-list");
+	const list = tasks.locator(".pi-todo-list");
 	const row = list.locator("li").filter({ hasText: "修改 example.ts" });
 	const taskTitle = tasks.getByRole("heading", { level: 2, name: "任务", exact: true });
 	const fileShortcut = page.locator(".workspace-files-toggle");
@@ -43,13 +43,13 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot, emit, 
 	assert((await summary.boundingBox()).height > compactHeight, "the full task is readable without hovering");
 	await remove.press("Escape");
 	assert(await remove.isHidden() && await summary.evaluate(el => document.activeElement === el));
-	assert.equal(sent.filter(m => m.type === "omp_set_todos").length, 0, "reading a task is local");
+	assert.equal(sent.filter(m => m.type === "pi_set_todos").length, 0, "reading a task is local");
 	const fileBox = await files.boundingBox();
 	const projectBox = await page.locator(".workspace-directory").boundingBox();
 	const taskBox = await tasks.boundingBox();
 	assert.equal(fileBox, null);
 	assert(taskBox.x > projectBox.x + projectBox.width);
-	assert.equal(sent.filter(m => m.type === "omp_activity" && m.action === "refresh").length, 1, "only the explicit task visit refreshes activity");
+	assert.equal(sent.filter(m => m.type === "pi_activity" && m.action === "refresh").length, 1, "only the explicit task visit refreshes activity");
 	await taskTitle.click();
 	assert(await row.isVisible(), "the task heading cannot hide a running task");
 	assert.deepEqual(await tasks.boundingBox(), taskBox);
@@ -73,7 +73,7 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot, emit, 
 	await showAllTasks.click();
 	await list.getByText("41.ts", { exact: true }).waitFor();
 	assert.equal(await list.locator("li").count(), todos.length);
-	const activity = tasks.locator(".omp-activity");
+	const activity = tasks.locator(".pi-activity");
 	await activity.evaluate(el => { el.scrollTop = 200; });
 	assert.equal(await activity.evaluate(el => el.scrollTop), 200);
 	await openTaskPanel(page, "zh");
@@ -130,7 +130,7 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot, emit, 
 	assert.equal(await draft.inputValue(), "保留未提交的内容");
 	await draft.press("Escape");
 	assert(await draft.isHidden() && await tasks.isVisible() && await tree.isHidden());
-	assert.equal(sent.filter(m => m.type === "omp_set_todos" || m.type === "prompt").length, 0);
+	assert.equal(sent.filter(m => m.type === "pi_set_todos" || m.type === "prompt").length, 0);
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 });
 console.log("PASS shared right column, independent scrolling, task drafts and exclusive mobile drawers");

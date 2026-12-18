@@ -9,19 +9,12 @@ export const effortLabels = {
 	high: "effortHigh",
 	xhigh: "effortXhigh",
 	max: "effortMax",
-	persistent: "effortPersistent",
 } as const;
 
 export function ThinkingLabel({ status }: { status?: ThinkingStatus | null }) {
 	const t = useT();
 	if (!status) return null;
 	const key = effortLabels[status.level as keyof typeof effortLabels];
-	const level = key ? t(key) : status.level;
-	const text =
-		status.mode === "fixed"
-			? t("thinkingFixed", { level: level ?? "" })
-			: status.mode === "level"
-				? level
-				: t(status.mode === "auto" ? "thinkingAuto" : status.mode === "single" ? "thinkingSingle" : "thinkingAdaptive");
+	const text = key ? t(key) : status.level;
 	return <span className="thinking-level-label">{text}</span>;
 }

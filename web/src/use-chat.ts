@@ -139,8 +139,6 @@ export interface ChatState {
 	slashCommands: SlashCommandInfo[];
 	/** Open terminal tabs (metadata only; streams go through the bridge). */
 	terminals: TerminalMeta[];
-	/** Goal / review status (set via the goal bar). */
-
 	/** Settings-panel state (system prompt, skill/extension toggles, presets). */
 	settings: UiSettingsState | null;
 	/** Last source-control query result (scm_status / scm_filediff /
@@ -261,8 +259,6 @@ type Action =
 	| { type: "clear_pending_echo" };
 
 const MAX_TERM_BUFFER = 200_000;
-
-/** Initial (inactive) goal status before the server pushes the first one. */
 
 /**
  * Bridges terminal output from the socket to live xterm instances. Output for
@@ -808,10 +804,10 @@ export function useChat() {
 			switch (msg.type) {
 				case "playground_chat_state": case "playground_chat_result": case "playground_chat_error":
 					playgroundChatEvent(msg); break;
-				case "omp_model_catalog_result": case "omp_test_model_result":
-				case "plan_history_result": case "omp_interaction_result": case "omp_session_preview_result": case "omp_activity_open": case "omp_btw_history": case "omp_subagent_transcript": case "omp_last_assistant_result": case "omp_prediction_result": case "omp_audio_event": case "logout_accounts": case "omp_model_picker_result":
+				case "pi_model_catalog_result": case "pi_test_model_result":
+				case "plan_history_result": case "pi_interaction_result": case "pi_subagent_transcript": case "pi_last_assistant_result": case "logout_accounts": case "pi_model_picker_result":
 					window.dispatchEvent(new CustomEvent(msg.type, { detail: msg })); break;
-				case "omp_tui_output": window.dispatchEvent(new CustomEvent("omp-tui-output", { detail: msg })); break;
+				case "pi_tui_output": window.dispatchEvent(new CustomEvent("pi-tui-output", { detail: msg })); break;
 				case "provider_auth": dispatch(msg); break;
 				case "worker_capacity":
 					pushNotice("warning", t("workerCapacity", { limit: msg.limit, busy: msg.busy.map(item => item.sessionId).join(", ") }));
@@ -928,7 +924,6 @@ export function useChat() {
 					}).catch(error => pushNotice("error", translate.current("downloadFailed", { error: error instanceof Error ? error.message : String(error) })));
 					break;
 				case "notice": {
-					if ((!msg.conversationId || msg.conversationId === authoritative.current.activeConversationId) && /MCP|mcp/i.test(msg.text)) window.dispatchEvent(new CustomEvent("pi-mcp-notice", { detail: msg.text }));
 					const id = ++noticeId.current;
 					dispatch({
 						type: "notice",
@@ -937,7 +932,6 @@ export function useChat() {
 					break;
 				}
 				case "reload_status":
-					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					dispatch({ type: "reload_status", event: msg });
 					break;
 				case "sessions":
@@ -998,7 +992,6 @@ export function useChat() {
 					dispatch({ type: "file_content", content: msg });
 					break;
 				case "models":
-					window.dispatchEvent(new Event("pi-image-catalog-changed"));
 					dispatch({ type: "models", models: msg.models, accounts: msg.accounts, loading: false });
 					break;
 				case "scm_data":

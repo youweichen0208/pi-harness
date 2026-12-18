@@ -3,10 +3,10 @@ import { useState } from "react";
 import { openActivity } from "../activity-links";
 import { stepStatus } from "../activity-labels";
 import { executionText, useT } from "../i18n";
-import type { OmpTodo } from "../types";
+import type { PiTodo } from "../types";
 import { useDisclosure } from "./ChatDisclosure";
 
-function StepRows({ todos }: { todos: OmpTodo[] }) {
+function StepRows({ todos }: { todos: PiTodo[] }) {
 	const t = useT();
 	return todos.map((task, i) => <div key={i} data-step={task.status}>
 		{task.phase && task.phase !== todos[i - 1]?.phase && <h4>{task.phase}</h4>}
@@ -18,7 +18,7 @@ function StepRows({ todos }: { todos: OmpTodo[] }) {
 }
 
 /** The tool's own snapshot can differ from the conversation's current checklist. */
-export function ToolSteps({ todos, requested, full }: { todos: OmpTodo[]; requested: boolean; full: boolean }) {
+export function ToolSteps({ todos, requested, full }: { todos: PiTodo[]; requested: boolean; full: boolean }) {
 	const t = useT();
 	const [showAll, setShowAll] = useState(false);
 	const limit = 5;
@@ -32,7 +32,7 @@ export function ToolSteps({ todos, requested, full }: { todos: OmpTodo[]; reques
 	</section>;
 }
 
-export function StepProgress({ id, todos, conversationId }: { id: string; todos: OmpTodo[]; conversationId?: string }) {
+export function StepProgress({ id, todos, conversationId }: { id: string; todos: PiTodo[]; conversationId?: string }) {
 	const t = useT();
 	const [open, toggle] = useDisclosure("steps:" + id, false);
 	const done = todos.filter(task => task.status === "completed").length;
@@ -47,7 +47,7 @@ export function StepProgress({ id, todos, conversationId }: { id: string; todos:
 			</svg>}
 			<span>{done}/{total} {total === 1 ? "step" : "steps"}</span><FiChevronRight className="execution-chevron" />
 		</button>
-		{open && <section className="execution-checklist" aria-label={t("ompTodos")}>
+		{open && <section className="execution-checklist" aria-label={t("piTodos")}>
 			<StepRows todos={todos} />
 			{conversationId && <button type="button" className="execution-open-tasks" onClick={() => openActivity(conversationId, "todos")}>{t("openActivity")} <FiArrowUpRight /></button>}
 		</section>}

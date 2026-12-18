@@ -1,6 +1,6 @@
 // Exercise rejected drafts, the workbench /new command and blank chat reuse.
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("session-draft", async c => {
 	c.reply = () => "First answer";
@@ -31,7 +31,7 @@ await offlineCase("session-draft", async c => {
 	});
 	await input.fill("Draft for the first conversation");
 	await newChat();
-	await wire.wait(() => wire.id !== firstId && wire.state.omp?.ready, "new chat binding");
+	await wire.wait(() => wire.id !== firstId && wire.state.runtime?.ready, "new chat binding");
 	await welcome.waitFor();
 	await page.waitForFunction(() => window.welcomeStarts === 1);
 	const nextId = wire.id;
@@ -43,7 +43,7 @@ await offlineCase("session-draft", async c => {
 		const sent = wire.sent.length;
 		await action();
 		await wire.wait(() => wire.sent.slice(sent).some(m => m.type === "new_chat") &&
-			wire.events.slice(after).some(m => m.type === "snapshot" && m.state.omp?.ready), "blank chat reuse");
+			wire.events.slice(after).some(m => m.type === "snapshot" && m.state.runtime?.ready), "blank chat reuse");
 		assert.equal(wire.id, nextId);
 		await welcome.waitFor();
 		await page.waitForFunction(previous => window.welcomeStarts === previous + 1, previousStarts);

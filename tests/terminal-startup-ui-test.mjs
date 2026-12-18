@@ -1,5 +1,5 @@
 import { openWorkbenchView, seedWorkspaceCatalog } from "./lib/workbench-navigation.mjs";
-import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { seedHistory } from "./lib/pi-history-fixture.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
 import assert from 'node:assert/strict';

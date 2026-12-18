@@ -1,6 +1,6 @@
 /** A running command must not displace the paragraph above it. */
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openTool } from "./lib/chat-actions.mjs";
 
 const filler = "The quick brown fox jumps over the lazy dog. ".repeat(6);

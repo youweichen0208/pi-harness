@@ -1,6 +1,6 @@
 import { activityHistory } from "./activity-history.js";
 import { hasAssistantText, hasThought, isEmptyReply } from "./assistant-content.js";
-import type { OmpAgent, OmpJob, OmpTodo, UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../../server/protocol.js";
+import type { PiAgent, PiJob, PiTodo, UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../../server/protocol.js";
 import { matchToolResults, toolKey, type ToolMatch } from "./tool-results.js";
 import { retriedEditIds } from "./edit-write-presentation.js";
 import { hasFileOutcome } from "./task-outputs.js";
@@ -12,7 +12,7 @@ export interface Action {
 	key: string;
 	/** Manual disclosure follows a call across live and saved message IDs. */
 	disclosureId?: string;
-	/** The message and block stay stable when OMP repairs a provisional call ID. */
+	/** The message and block stay stable when Pi repairs a provisional call ID. */
 	disclosureSlot?: string;
 	/** One-based position among calls sharing a provider ID in this turn. */
 	occurrence?: number;
@@ -20,7 +20,7 @@ export interface Action {
 	index: number;
 	block: UiThinkingBlock | UiToolCallBlock;
 	result?: UiMessage;
-	jobs?: OmpJob[];
+	jobs?: PiJob[];
 	retried?: boolean;
 	live?: boolean;
 }
@@ -40,7 +40,7 @@ interface Turn {
 	user?: UiMessage;
 	lastWork?: string;
 	lastReply?: UiMessage;
-	todos?: OmpTodo[];
+	todos?: PiTodo[];
 }
 interface Transcript {
 	/** Every native block belongs to exactly one visible row. */
@@ -53,7 +53,7 @@ interface Transcript {
 	turns: Map<string, Turn>;
 	results: Map<string, ToolMatch>;
 	retried: Set<string>;
-	jobs: Map<string, OmpJob[]>;
+	jobs: Map<string, PiJob[]>;
 	agentOwners: Map<string, string>;
 	current: Turn;
 	tail?: Work;
@@ -131,12 +131,9 @@ function append(state: Transcript, message: UiMessage, live = false) {
 			action.disclosureSlot = JSON.stringify([state.current.user?.id, message.id, index, item.name]);
 		}
 		const separate = boundary(action);
-		// Keep a retry series visible as one failed group. OMP sometimes
-		// interleaves goal status reads and thoughts with completion retries.
 		const failedTool = separate === "failure" && item.type === "toolCall" ? item.name : undefined;
 		const previousFailure = state.tail?.failedTool;
-		const retry = previousFailure && (failedTool === previousFailure ||
-			!separate && previousFailure === "goal" && (item.type === "thinking" || item.name === "goal"));
+		const retry = previousFailure && failedTool === previousFailure;
 		if (!state.tail || !retry && (separate || previousFailure) || knowledge(state.tail.actions[0]) !== knowledge(action)) {
 			const slot = state.anchor ? "work-after:" + state.anchor : "work-start:" + action.key;
 			state.tail = { kind: "work", key: action.key, slot, owner: message.id, actions: [], failedTool };
@@ -148,7 +145,7 @@ function append(state: Transcript, message: UiMessage, live = false) {
 		state.current.lastWork = work.key;
 		if (item.type === "toolCall") state.toolOwners.set(key, work.owner);
 		if (work.owner !== message.id) donor = work.owner;
-		// A native proposal belongs to preparation. Approval can resume OMP
+		// A native proposal belongs to preparation. Approval can resume Pi
 		// without another user message, including in a fresh execution context.
 		if (separate === "isolate" || item.type === "toolCall" && item.name === "propose") state.tail = undefined;
 	}
@@ -158,7 +155,7 @@ function append(state: Transcript, message: UiMessage, live = false) {
 	state.parts.set(message.id, parts);
 }
 
-export function buildTranscript(messages: readonly UiMessage[], barriers = new Set<number>(), roster?: readonly OmpAgent[], jobs?: readonly OmpJob[]): Transcript {
+export function buildTranscript(messages: readonly UiMessage[], barriers = new Set<number>(), roster?: readonly PiAgent[], jobs?: readonly PiJob[]): Transcript {
 	const results = matchToolResults(messages);
 	const { byResult, agentOwners } = activityHistory(messages, true, roster, jobs);
 	const state: Transcript = {
@@ -204,7 +201,7 @@ export function actionInterval(action: Action, status?: ToolView["status"]) {
 		if (start !== undefined && end !== undefined && end >= start) return { start, end };
 		return;
 	}
-	// OMP creates a toolResult at completion (including out-of-order
+	// Pi creates a toolResult at completion (including out-of-order
 	// completion in a parallel batch). Its timestamp alone gives no start.
 	const end = status?.completedAt ?? result?.completedAt ?? result?.timestamp;
 	if (end === undefined) return;
@@ -240,7 +237,6 @@ export function actionSummary(actions: readonly Action[]) {
 		else if (["read", "grep", "ast_grep", "find", "glob", "ls"].includes(name)) labels.add("explored files");
 		else if (["bash", "bash_task", "python", "eval", "remote_command", "remote_exec"].includes(name)) labels.add("ran commands");
 		else if (name === "todo" || name === "todo_write") labels.add("updated tasks");
-		else if (name === "goal") labels.add("updated goal");
 		else if (name === "task") labels.add("delegated tasks");
 		else if (name === "propose") labels.add("proposed plan");
 		else if (name === "lsp" || name === "diagnostics") labels.add("inspected code");

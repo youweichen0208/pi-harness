@@ -6,13 +6,13 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "disconnected-stop-"));
 let server, browser;
 try {
 	server = await startIsolatedHarness({ env: {
-		PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "agent"),
+		PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: join(root, "agent"),
 	} });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage();
@@ -45,7 +45,7 @@ try {
 			if (msg.type === "snapshot") {
 				conversations.set(current, msg.state.conversationId);
 				Object.assign(msg.state, {
-					isStreaming: true, streamingMessage: null, omp: projectedOmp(msg.state),
+					isStreaming: true, streamingMessage: null, ...projectedPi(msg.state),
 					messages: [{ id: "question", role: "user", content: [{ type: "text", text: "Check " + current }] }],
 				});
 			}

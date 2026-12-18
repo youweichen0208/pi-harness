@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** Version of the running pi-harness package, independent of the OMP release lock. */
+/** Version of the running pi-harness package, independent of the Pi SDK version. */
 export function appVersion(root?: string): string {
 	const here = dirname(fileURLToPath(import.meta.url));
 	const candidates = root ? [root] : [process.env.PI_WEB_PKG_ROOT, resolve(here, ".."), resolve(here, "..", "..")];

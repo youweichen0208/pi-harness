@@ -1,14 +1,14 @@
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { OmpAgent } from "../../protocol.js";
+import type { PiAgent } from "../../protocol.js";
 import { piPath, readSession, validSessionId } from "../session-file.js";
 
 export const agentEntry = "harness:subagent";
 const terminal = new Set(["completed", "failed", "aborted", "interrupted"]);
-export function agentIndex(value: unknown): OmpAgent | undefined {
+export function agentIndex(value: unknown): PiAgent | undefined {
 	if (!value || typeof value !== "object") return;
-	const { id, title, name, status, task, parentToolCallId, durationMs } = value as OmpAgent;
+	const { id, title, name, status, task, parentToolCallId, durationMs } = value as PiAgent;
 	if (!validSessionId(id) || typeof name !== "string" || typeof task !== "string" || typeof parentToolCallId !== "string"
 		|| (!terminal.has(status) && status !== "running")) return;
 	return { id, title: typeof title === "string" ? title.slice(0, 100) : undefined, name: name.slice(0, 128), status, task: task.slice(0, 600), parentToolCallId: parentToolCallId.slice(0, 512),
@@ -17,7 +17,7 @@ export function agentIndex(value: unknown): OmpAgent | undefined {
 
 /** A running entry from a previous process can never imply a live job. */
 export function savedAgents(branch: readonly SessionEntry[]) {
-	const agents = new Map<string, OmpAgent>();
+	const agents = new Map<string, PiAgent>();
 	for (const entry of branch) {
 		if (entry.type !== "custom" || entry.customType !== agentEntry) continue;
 		const agent = agentIndex(entry.data);

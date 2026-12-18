@@ -1,6 +1,6 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import assert from 'node:assert/strict';
 import { expandWork } from './lib/chat-actions.mjs';
 import { chromium, _electron as electron } from 'playwright-core';
@@ -42,7 +42,7 @@ try {
 	let base, upstreamSettings;
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		const upstream = route.connectToServer(); upstreamSettings = value => upstream.send(JSON.stringify({ type: "set_settings", toolsWrap: value })); route.onMessage(w => upstream.send(w));
-		upstream.onMessage(w => { const m = JSON.parse(String(w)); if (m.type === 'snapshot' || m.type === 'snapshot_delta') { base = { ...base, ...m.state }; route.send(JSON.stringify({ type: 'snapshot', state: { ...base, omp: projectedOmp(base), isStreaming: false, messages, streamingMessage: null } })); } else route.send(w); });
+		upstream.onMessage(w => { const m = JSON.parse(String(w)); if (m.type === 'snapshot' || m.type === 'snapshot_delta') { base = { ...base, ...m.state }; route.send(JSON.stringify({ type: 'snapshot', state: { ...base, ...projectedPi(base), isStreaming: false, messages, streamingMessage: null } })); } else route.send(w); });
 	});
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
 	page.setDefaultTimeout(8000);

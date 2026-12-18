@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("download", async c => {
 	const name = "报告.zip", bytes = Buffer.from("PK\u0003\u0004\0zipcontent-测试内容");

@@ -49,6 +49,7 @@ export async function localModel(current, model = "fixture") {
 				} else {
 					const text = typeof part === "string" ? part : part.text;
 					start({ type: "text", text: "" });
+					if (part.beforeText) await part.beforeText();
 					delta({ type: "text_delta", text });
 				}
 				if (part.hold) await part.hold;

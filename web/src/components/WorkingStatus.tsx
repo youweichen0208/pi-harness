@@ -1,7 +1,7 @@
 import type { UiState, ToolStatus } from "../types";
 import { useEffect, useState } from "react";
 import { executionText, useT } from "../i18n";
-import { conversationWait, repeatingGoal, type WaitStage } from "../waiting-indicator";
+import { conversationWait, type WaitStage } from "../waiting-indicator";
 
 function WaitingIndicator({ stage, onStop }: { stage: WaitStage; onStop?: () => void }) {
 	const t = useT();
@@ -27,14 +27,10 @@ export function ConversationWorkingStatus({ state, connected, silenceNotified, t
 }) {
 	const t = useT();
 	if (!state.isStreaming || silenceNotified) return null;
-	if (connected && (state.activity?.compacting || state.activity?.retrying || state.activity?.advisorWaiting?.length)) return <div className="working-status" role="status">{executionText(state.activity.compacting ? "ompCompacting" : state.activity.retrying ? "ompRetrying" : "ompAdvisorWaiting")}</div>;
+	if (connected && (state.activity?.compacting || state.activity?.retrying)) return <div className="working-status" role="status">{executionText(state.activity.compacting ? "piCompacting" : "piRetrying")}</div>;
 	if (!connected) return <div className="agent-working disconnected" role="status">{t("workDisconnected")}</div>;
 	const completed = new Map([...toolStatuses].filter(([, s]) => !s.running && (!s.conversationId || s.conversationId === state.conversationId)));
 	const messages = state.streamingMessage ? [...state.messages.filter(m => m.id !== state.streamingMessage?.id), { ...state.streamingMessage, role: "assistant" }] : state.messages;
-	if (onStop && repeatingGoal(messages)) return <div className="waiting-indicator waiting-repeat" role="status">
-		<span>{executionText("waitRepeatedGoal")}</span>
-		<button className="waiting-stop" type="button" onClick={onStop}>{executionText("waitStop")}</button>
-	</div>;
 	const stage = conversationWait(messages, completed, state.streamingMessage?.id, state.activity);
 	return stage && <WaitingIndicator key={`${state.conversationId}:${stage.key}:${stage.label}`} stage={stage} onStop={onStop} />;
 }

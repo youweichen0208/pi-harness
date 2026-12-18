@@ -1,6 +1,6 @@
-// Paste, drop, file picker and removal, followed by an image-only OMP prompt.
+// Paste, drop, file picker and removal, followed by an image-only Pi prompt.
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("image-paste-browser", async c => {
 	c.reply = () => "Received both images";
@@ -38,7 +38,7 @@ await offlineCase("image-paste-browser", async c => {
 	assert.equal((await input.inputValue()).trim(), "");
 	await page.locator(".composer-action.send").click();
 	await c.browser.answerVisible("Received both images");
-	await wire.wait(() => !wire.state.isStreaming && wire.activity.events.some(e => e.name === "session_settled"), "image prompt settlement");
+	await wire.wait(() => !wire.state.isStreaming && wire.activity.events.some(e => e.name === "agent_settled"), "image prompt settlement");
 	assert.equal(await chips.count(), 0);
 	const images = c.requests[0].messages.at(-1).content.filter(b => b.type === "image");
 	assert.equal(images.length, 2);
@@ -53,7 +53,7 @@ await offlineCase("image-paste-browser", async c => {
 		...sent.map(a => "data:" + a.mimeType + ";base64," + a.imageData),
 		...images.map(b => "data:" + b.source.media_type + ";base64," + b.source.data),
 	]);
-	// Check client downsampling on the actual WebSocket payload. OMP can
+	// Check client downsampling on the actual WebSocket payload. Pi can
 	// independently upscale very small inputs ahead of the provider request.
 	assert.deepEqual(widths.slice(0, 2), [1568, 32]);
 	assert(widths[2] > widths[3] && widths[2] <= 1568 && widths[3] > 0);

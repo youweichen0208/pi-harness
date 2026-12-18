@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { FiChevronDown } from "react-icons/fi";
 
 interface DropdownProps {
@@ -17,7 +17,7 @@ interface DropdownProps {
 	 * dropdown). */
 	fit?: boolean;
 	/** Which side of the trigger the menu opens on. "down" (default) drops below;
-	 * "up" floats above it — for bottom-anchored bars (e.g. the goal bar) where
+	 * "up" floats above it — for bottom-anchored controls where
 	 * dropping down would overflow the viewport. */
 	direction?: "down" | "up";
 	/** Extra class(es) for the .dd-menu panel itself (e.g. "dd-menu-model"
@@ -43,6 +43,28 @@ export function Dropdown({
 	keyboardNavigation = false,
 }: DropdownProps) {
 	const ref = useRef<HTMLDivElement>(null);
+
+	// Upward composer menus need the space above their trigger in local CSS
+	// pixels. A viewport unit alone can put the search field off-screen at zoom.
+	useLayoutEffect(() => {
+		const anchor = ref.current;
+		const composer = anchor?.closest(".chat-composer");
+		if (!open || !anchor || !composer) return;
+		const measure = () => {
+			const bounds = anchor.getBoundingClientRect();
+			const zoom = anchor.currentCSSZoom || bounds.height / anchor.offsetHeight || 1;
+			const space = Math.floor(bounds.top / zoom) - 16;
+			anchor.style.setProperty("--composer-menu-space", Math.max(0, space) + "px");
+		};
+		measure();
+		const observer = new ResizeObserver(measure);
+		observer.observe(composer);
+		observer.observe(anchor.ownerDocument.documentElement);
+		return () => {
+			observer.disconnect();
+			anchor.style.removeProperty("--composer-menu-space");
+		};
+	}, [open]);
 
 	useEffect(() => {
 		if (!open) return;

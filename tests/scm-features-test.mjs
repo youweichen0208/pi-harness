@@ -2,24 +2,20 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /* SCM v2 features protocol test: lazy history, remote branches, and the
  * git-dir watcher (external change → scm_changed push).
  * Run: npm run build && node scm-features-test.mjs */
-import { spawn, execSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync, rmSync } from "node:fs";
+import { execSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import WebSocket from "ws";
 import { testEnv, scrubHostEnv } from "./lib/test-env.mjs";
 
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+
 scrubHostEnv();
 
-const here = dirname(dirname(fileURLToPath(import.meta.url))); // tests/ → repo root
-const NODE = realpathSync(process.execPath);
-const PORT = 31200 + Math.floor(Math.random() * 5000);
 const workdir = mkdtempSync(join(tmpdir(), "piweb-scmfeat-"));
 const repo = join(workdir, "repo");
-process.env.PI_WEB_CWD = repo;
-process.env.PI_WEB_DATA_DIR = join(workdir, "data");
-process.env.PORT = String(PORT);
 
 let pass = 0;
 let fail = 0;
@@ -54,40 +50,7 @@ writeFileSync(join(repo, "new.txt"), "untracked content\nsecond line\n");
 writeFileSync(join(repo, "binary.bin"), Buffer.from([0, 1, 2, 3]));
 writeFileSync(join(repo, "large.txt"), "x".repeat(600 * 1024));
 
-const server = spawn(NODE, [join(here, "dist", "server", "index.js")], {
-	cwd: here,
-	stdio: ["ignore", "pipe", "pipe"],
-	detached: true,
-});
-server.on("error", (e) => console.error("[srv]", e.message));
-process.on("exit", () => {
-	try {
-		process.kill(-server.pid, "SIGKILL");
-	} catch {
-		/* gone */
-	}
-	try {
-		rmSync(workdir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
-	} catch {
-		/* temp cleanup later */
-	}
-});
-
-async function waitServer() {
-	for (let i = 0; i < 60; i++) {
-		try {
-			const r = await fetch(`http://127.0.0.1:${PORT}/api/health`);
-			if (r.ok) return;
-		} catch {
-			/* not up yet */
-		}
-		await sleep(250);
-	}
-	throw new Error("server did not start");
-}
-
-async function main() {
-	await waitServer();
+async function main(PORT) {
 	console.log("server up");
 
 	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
@@ -167,10 +130,14 @@ async function main() {
 
 	ws.close();
 	console.log(`\n${pass} passed, ${fail} failed`);
-	process.exit(fail > 0 ? 1 : 0);
+	process.exitCode = fail > 0 ? 1 : 0;
 }
 
-main().catch((e) => {
-	console.error("E2E FAILED:", e.message);
-	process.exit(1);
-});
+let server;
+try {
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: repo, ...profileEnv(join(workdir, "data")) } });
+	await main(server.port);
+} finally {
+	await server?.stop();
+	rmSync(workdir, { recursive: true, force: true, maxRetries: 10 });
+}

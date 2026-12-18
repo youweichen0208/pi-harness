@@ -1,7 +1,7 @@
 import type { ReviewTurn } from "./changes.js";
 
 export interface WorkspaceArtifact {
-	kind: "plan" | "local" | "file";
+	kind: "plan" | "file";
 	path: string;
 	title: string;
 }
@@ -9,7 +9,6 @@ export interface WorkspaceArtifact {
 // Use the same confirmed edits as Review. A read, a shell argument or a failed
 // write alone is not evidence that the conversation produced a document.
 const documentFile = /\.(?:md|markdown|mdx|txt|html?|csv|svg|pdf|png|jpe?g|webp|gif|ipynb)$/i;
-const localText = /\.(?:md|markdown|mdx|txt|html?|csv|svg|ipynb)$/i;
 
 export function artifactPaths(turns: readonly ReviewTurn[]) {
 	const paths = new Set<string>();
@@ -30,14 +29,9 @@ export function artifactTitle(path: string) {
 		.replace(/(^| )([a-z])/g, word => word.toUpperCase()).trim() || name;
 }
 
-export function workspaceArtifacts(files: readonly string[], local: readonly string[], plan?: { id: string; title: string }) {
+export function workspaceArtifacts(files: readonly string[], plan?: { id: string; title: string }) {
 	const rows: WorkspaceArtifact[] = [];
 	if (plan) rows.push({ kind: "plan", path: plan.id, title: plan.title || "PLAN.md" });
-	for (const path of local) {
-		// PLAN.md is already represented by the live, editable review.
-		if (!localText.test(path) || (plan && path === "PLAN.md")) continue;
-		rows.push({ kind: "local", path, title: artifactTitle(path) });
-	}
 	for (const path of files) rows.push({ kind: "file", path, title: artifactTitle(path) });
 	return rows;
 }

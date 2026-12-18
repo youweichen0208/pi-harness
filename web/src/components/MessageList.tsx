@@ -1,5 +1,5 @@
 import { PlanHistory } from "./PlanHistory";
-import { OmpInteractive } from "./OmpInteractive";
+import { PiInteractive } from "./PiInteractive";
 import { ChatDisclosure, ChatFollowing, SearchReveal } from "./ChatDisclosure";
 import { TurnLinks, useReviewTurns } from "../changes-context";
 import { buildTranscript, streamTranscript } from "../chat-transcript";
@@ -18,7 +18,6 @@ import { turnChangeSummaries } from "../changes";
 import { ChangeSummaryCard } from "./ChangeSummaryCard";
 import { withoutRetiredPlans } from "../retired-plan";
 import { ConversationWorkingStatus } from "./WorkingStatus";
-import { goalEventText, goalCompletedText, groupGoalEvents } from "../goal-events";
 import { FiArrowDown } from "react-icons/fi";
 import type {
 	PromptAttachment,
@@ -125,7 +124,6 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 		() => collectQuestionAttachments(state.messages),
 		[state.messages],
 	);
-	const goalEvents = useMemo(() => groupGoalEvents(state.messages), [state.messages]);
 	const timeGaps = useMemo(() => messageTimeGaps(state.messages), [state.messages]);
 	const repeatedUsers = useMemo(() => repeatedUserMessages(state.messages), [state.messages]);
 	const repeatedErrors = useMemo(() => repeatedAssistantErrors(state.messages, new Set(timeGaps.keys())), [state.messages, timeGaps]);
@@ -162,7 +160,7 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 	const questions = useMemo(() => {
 		const qs: { id: string; text: string }[] = [];
 		for (const m of state.messages) {
-			if (m.role !== "user" || repeatedUsers.hidden.has(m.id) || goalEventText(m) || goalCompletedText(m)) continue;
+			if (m.role !== "user" || repeatedUsers.hidden.has(m.id)) continue;
 			const text = questionTitle(m);
 			if (!text) continue;
 			qs.push({ id: m.id, text });
@@ -191,21 +189,12 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 				{timeline.length === 0 && !state.streamingMessage && !state.plan && <ChatWelcome key={welcomeKey} />}
 				{visibleTimeline.map((item) => {
 					if (item.kind === "reload") return <ReloadEvent key={`reload-${item.event.requestId}`} event={item.event} />;
-					if (item.kind === "cwd") return <div key={`cwd-${item.event.timestamp}`} className="goal-event cwd-event" role="status"><UiIcon name="turn" /><span>{t("cwdSwitchEvent", { path: item.event.cwd.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~") })}</span></div>;
+					if (item.kind === "cwd") return <div key={`cwd-${item.event.timestamp}`} className="cwd-event" role="status"><UiIcon name="turn" /><span>{t("cwdSwitchEvent", { path: item.event.cwd.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~") })}</span></div>;
 					const { message: m, index: i } = item;
-					if (goalEvents.absorbed.has(m.id)) return null;
 					const withGap = (content: ReactNode) => {
 						const label = timeGaps.get(i);
 						return label ? <Fragment key={m.id}><div className="time-gap" aria-label={t("timeGapAt", { time: label })} title={m.timestamp ? new Date(m.timestamp).toLocaleString() : undefined}><span>{label}</span></div>{content}</Fragment> : content;
 					};
-					const event = goalEvents.groups.get(m.id);
-					if (event) return withGap(<div key={m.id} className={`goal-event ${event.kind}`} data-msg-id={m.id}>
-						<span aria-hidden="true">{event.kind === "complete" ? "✓" : "◎"}</span><span>{t(event.kind === "complete" ? "goalEventComplete" : "goalEventSet", { text: event.text })}</span>
-						{event.ids.length > 1 && <span className="goal-event-count">×{event.ids.length}</span>}
-						{event.kind === "complete" && <details className="goal-event-details"><summary>{t("goalReviewDetails")}</summary><pre>{m.content.map(block => block.type === "text" ? block.text : "").join("\n")}</pre></details>}
-						{event.ids.slice(1).map((id) => <span key={id} data-msg-id={id} />)}
-					</div>);
-
 					// Repeats keep an anchor so search and question jumps still land on the shown copy.
 					if (repeatedUsers.hidden.has(m.id) || repeatedErrors.hidden.has(m.id) || emptyReplies.has(m.id) && m.id !== state.streamingMessage?.id) return <span key={m.id} data-msg-id={m.id} hidden />;
 					if (model.owners.has(m.id) || m.role === "toolResult" || m.role === "system") return null;
@@ -267,7 +256,7 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 						<span className="pending-echo-tag" role="status">{t("sending")}</span>
 					</div>
 				)}
-				{state.plan && !state.wiki && <OmpInteractive session={state.plan} conversationId={state.conversationId} connected={connected} />}
+				{state.plan && !state.wiki && <PiInteractive session={state.plan} conversationId={state.conversationId} connected={connected} />}
 				{/* 贴底跟随的探测哨兵：被挤出视口即内容变高（见 IntersectionObserver）。 */}
 				<div className="messages-end" ref={endRef} aria-hidden="true" />
 

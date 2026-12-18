@@ -12,7 +12,7 @@ function instant() {
 }
 
 /** Pace only the visible prefix. The message, copy source and native lifecycle
- * always use OMP's full value. A saved row mounted from history has no buffer. */
+ * always use Pi's full value. A saved row mounted from history has no buffer. */
 export function useStreamText(text: string, live: boolean, immediate = false) {
 	const [shown, setShown] = useState(() => live && !immediate && !instant()
 		? streamPrefix(text, text.length > 4096 ? text.length : 10) : null);

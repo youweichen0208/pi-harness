@@ -50,7 +50,7 @@ function OverviewGroup<T>({ name, label, entries, initialOpen, keep, render, act
 		</button>{action}</h3>
 		<div id={id} className="overview-reveal" aria-hidden={!open}>
 			<div><div className="overview-entries">
-				{!entries.length && <p>{t(name === "artifacts" ? "overviewEmpty" : "ompActivityEmpty")}</p>}
+				{!entries.length && <p>{t(name === "artifacts" ? "overviewEmpty" : "piActivityEmpty")}</p>}
 				{(all ? entries : preview).map(render)}
 				{entries.length > preview.length && <button type="button" className="overview-all" aria-expanded={all}
 					onClick={() => setAll(!all)}>{t(all ? "overviewLess" : "overviewAll")}</button>}
@@ -101,12 +101,10 @@ export function TaskOverview({ state, roster, active, send, checked, changed, on
 		onShowChat();
 		if (item.kind === "plan") {
 			requestAnimationFrame(() => {
-				const plan = document.querySelector<HTMLElement>(".omp-plan-card :is(.omp-plan-body, .omp-plan-source)");
+				const plan = document.querySelector<HTMLElement>(".pi-plan-card :is(.pi-plan-body, .pi-plan-source)");
 				plan?.focus({ preventScroll: true });
 				plan?.scrollIntoView({ block: "nearest" });
 			});
-		} else {
-			window.dispatchEvent(new CustomEvent("pi:preview-session-file", { detail: { conversationId: state?.conversationId, name: item.path } }));
 		}
 	};
 
@@ -136,9 +134,9 @@ export function TaskOverview({ state, roster, active, send, checked, changed, on
 		}} />
 		<OverviewGroup name="artifacts" label={t("overviewArtifacts")} entries={artifacts} initialOpen render={item => {
 			const Icon = /^(?:walkthrough|guide|readme)\b/i.test(item.title) ? LuBookOpenText : LuFileText;
-			return <button type="button" key={item.kind + ":" + item.path} className="overview-row" disabled={item.kind !== "plan" && (!active || (item.kind === "local" && !!state?.runtime?.tui))}
-				title={item.kind === "plan" ? item.title : (item.kind === "local" ? "local://" : "") + item.path} onClick={() => openArtifact(item)}>
-				<Icon aria-hidden="true" /><ArtifactName title={item.kind === "local" && item.path === "PLAN.md" ? t("overviewPlan") : item.title} />
+			return <button type="button" key={item.kind + ":" + item.path} className="overview-row" disabled={item.kind !== "plan" && !active}
+				title={item.kind === "plan" ? item.title : item.path} onClick={() => openArtifact(item)}>
+				<Icon aria-hidden="true" /><ArtifactName title={item.title} />
 			</button>;
 		}} />
 	</>;

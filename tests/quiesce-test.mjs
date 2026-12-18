@@ -8,15 +8,14 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
  *
  * Run: node quiesce-test.mjs  (after npm run build)
  */
-import { spawn } from "node:child_process";
-import { mkdtempSync, existsSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { WebSocket } from "ws";
 import { createConnection } from "node:net";
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
-const PORT = 8911;
 const REPO = resolve(process.cwd());
 const DATA = mkdtempSync(join(tmpdir(), "pi-web-quiesce-"));
 const HOST = "127.0.0.1";
@@ -31,24 +30,9 @@ function check(name, cond, extra = "") {
 	}
 }
 
-const server = spawn(
-	process.execPath,
-	[join(REPO, "dist", "server", "index.js")],
-	{
-		env: {
-			...testEnv(),
-			PORT: String(PORT),
-			PI_WEB_DATA_DIR: DATA,
-			PI_WEB_CWD: REPO,
-		},
-		stdio: ["ignore", "pipe", "pipe"],
-		windowsHide: true,
-	},
-);
-let serverLog = "";
-server.stdout.on("data", (d) => (serverLog += d.toString()));
-server.stderr.on("data", (d) => (serverLog += d.toString()));
 
+const server = await startIsolatedHarness({ env: { PI_WEB_CWD: REPO, ...profileEnv(DATA) } });
+const { port: PORT } = server;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function waitFor(pred, timeoutMs = 15000, desc = "") {
@@ -175,7 +159,7 @@ async function main() {
 		);
 		check("server started + control socket reachable", up);
 		if (!up) {
-			console.log(serverLog);
+			console.log(server.logs);
 			return;
 		}
 
@@ -286,11 +270,11 @@ async function main() {
 
 		console.log("\n" + (failures === 0 ? "🎉 ALL PASS" : `💥 ${failures} FAILURES`));
 	} finally {
-		server.kill("SIGTERM");
-		await sleep(500);
-		if (serverLog.includes("Error")) console.log("--- server log tail ---\n" + serverLog.slice(-2000));
-		process.exit(failures === 0 ? 0 : 1);
+		await server.stop();
+		rmSync(DATA, { recursive: true, force: true, maxRetries: 10 });
+		if (server.logs.includes("Error")) console.log("--- server log tail ---\n" + server.logs.slice(-2000));
+		if (failures) process.exitCode = 1;
 	}
 }
 
-main();
+await main();

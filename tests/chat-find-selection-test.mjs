@@ -1,4 +1,4 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** Real browser, isolated transcript fixture; no model or external database calls. */
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 const root = mkdtempSync(join(tmpdir(), "pi-chat-find-"));
 let server, browser;
 try {
@@ -19,7 +19,7 @@ try {
 		const upstream = route.connectToServer();
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
-			if (message.type === "snapshot") Object.assign(message.state, { omp: projectedOmp(message.state), isStreaming: false, streamingMessage: null, messages: [
+			if (message.type === "snapshot") Object.assign(message.state, { ...projectedPi(message.state), isStreaming: false, streamingMessage: null, messages: [
 				{ id: "question", role: "user", content: [{ type: "text", text: "Inspect the log" }] },
 				{ id: "answer", role: "assistant", content: [{ type: "text", text: "alpha keyword\n\nalpha keyword" }] },
 			] });

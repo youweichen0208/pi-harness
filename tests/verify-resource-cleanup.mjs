@@ -7,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 const outputDir = 'tests/scratch/review-data';
 const root = process.argv[2] ?? outputDir;
 const observed = new Map();
-for (const mode of ['omp', 'sdk', 'web', 'electron', 'web-default', 'electron-default', 'web-history', 'electron-history', 'native-tools']) {
+for (const mode of ['pi', 'sdk', 'web', 'electron', 'web-default', 'electron-default', 'web-history', 'electron-history', 'native-tools']) {
 	const directory = join(root, mode); if (!existsSync(directory)) continue;
 	for (const round of readdirSync(directory).filter(name => name.startsWith('round-'))) {
 		for (const filename of ['samples.jsonl', 'process.jsonl']) {

@@ -1,23 +1,20 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /**
  * Chat and Terminal start with a clear work area. Files and Tasks share an
  * optional column without discarding expanded directories or task drafts.
  */
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 8977;
-assert.equal(await portUp(port), false, `Port ${port} busy`);
 const root = mkdtempSync(join(tmpdir(), 'pi-files-views-'));
 const cwd = join(root, 'workspace');
 mkdirSync(join(cwd, 'src'), { recursive: true });
@@ -27,9 +24,8 @@ execFileSync('git', ['init', '-q'], { cwd });
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') }, stdio: 'ignore' });
-	for (let i = 0; i < 150 && !await portUp(port); i++) await sleep(100);
-	assert(await portUp(port), 'server starts');
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, ...profileEnv(join(root, 'data'), { models: { providers: {} } }) } });
+	const { port } = server;
 
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
@@ -42,7 +38,7 @@ try {
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
-				route.send(JSON.stringify({ ...message, state: { ...message.state, omp: projectedOmp(message.state), isStreaming: false, messages: [] } }));
+				route.send(JSON.stringify({ ...message, state: { ...message.state, ...projectedPi(message.state), isStreaming: false, messages: [] } }));
 				return;
 			}
 			if (message.type !== 'snapshot_delta') route.send(JSON.stringify(message));
@@ -105,7 +101,7 @@ try {
 	assert(await page.locator('[data-nav-id=chat][aria-current=page]').isVisible());
 	assert(await terminal.isHidden());
 	await activity.locator('.activity-new-task').click();
-	const draft = activity.locator('.omp-inline-form input').first();
+	const draft = activity.locator('.pi-inline-form input').first();
 	await draft.fill('Keep my local draft');
 	await toggle.click();
 	assert(await activity.isHidden() && await nestedFile.isVisible());
@@ -164,6 +160,6 @@ try {
 	console.log('PASS optional Files and Tasks switch independently of views, keep drafts and leave no empty column');
 } finally {
 	await browser?.close().catch(() => {});
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(root, { recursive: true, force: true });
 }

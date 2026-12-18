@@ -6,7 +6,7 @@ import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { contrastRatios } from "./lib/contrast.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "code-workspace-"));
 const cwd = join(root, "pi-harness");

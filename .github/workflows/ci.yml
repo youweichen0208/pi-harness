@@ -9,7 +9,7 @@ on:
 jobs:
   ci:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
 
@@ -24,7 +24,7 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # 协议双端手工同步校验（server/protocol.ts ↔ web/src/types.ts）
+      # 协议版本与前端类型导出校验
       - name: Check protocol sync
         run: node scripts/check-protocol-sync.mjs
 
@@ -45,11 +45,10 @@ jobs:
       - name: Design tokens and unit tests
         run: npm test
 
-      - name: Prepare missing smoke and OMP test dependencies
+      - name: Prepare offline smoke and Electron dependencies
         run: |
-          packages=()
+          packages=(xvfb xauth libgtk-3-0t64 libnss3 libasound2t64 libgbm1)
           python3 -c "import ensurepip, venv" 2>/dev/null || packages+=(python3-venv)
-          command -v clangd || packages+=(clangd)
           if (( ${#packages[@]} )); then
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends "${packages[@]}"
@@ -60,32 +59,14 @@ jobs:
 
       # 零 token 协议冒烟（每个测试自起隔离 server：独立端口 + 临时 data-dir）
       - name: Protocol smoke tests
-        run: node tests/run-smoke.mjs
+        run: xvfb-run -a npm run test:smoke
 
-      - name: Native OMP tools with isolated local model fixtures
+      - name: Locked Pi SDK contracts and offline context fixtures
         run: |
-          node --test tests/context-session-test.mjs
-          node tests/omp-session-controls-test.mjs
-          node tests/omp-native-tools-browser-test.mjs
-          node tests/omp-interactive-browser-test.mjs
-          node tests/omp-plan-review-browser-test.mjs
-          node tests/omp-presets-browser-test.mjs
-          node tests/omp-message-audio-browser-test.mjs
-          node tests/omp-transcript-browser-test.mjs
-          node tests/omp-background-browser-test.mjs
-          node tests/omp-operator-browser-test.mjs
-          npm run test:omp-ui-stress
-          npm run test:omp-stability
-          npm run test:omp-native
-          npm run test:omp-advanced -- --fixture-model=qwen4-max --scenario=task-control,ast,lsp,rules,memory --browser --max-requests=16
-          npm run test:omp-advanced -- --fixture-model=qwen3.8-max --scenario=operator,topics --max-requests=5
-          npm run test:omp-advanced -- --scenario=files,bash,eval,mcp,skill,goal,queue,compact,handoff,tree,wiki-write,ssh,playground
-          npm run test:omp-advanced -- --fixture-model=qwen3.8-max --scenario=files,task,extension,mcp,playground --browser
-
-      - name: Native OMP background Eval and Task
-        run: |
-          npm run test:omp-workbench -- --background=eval
-          npm run test:omp-workbench -- --background=task
+          npm run test:pi-contract
+          npm run test:context-eval
+      - name: Pi browser regressions with loopback providers
+        run: xvfb-run -a npm run test:pi-browser
 
   node-workbench:
     strategy:
@@ -104,9 +85,15 @@ jobs:
       - run: npm ci
       - run: npm run build:server
       - run: node tests/node-workbench-test.mjs
-      - run: node tests/omp-workbench-test.mjs
-      - run: node tests/omp-install-test.mjs
-      - run: npm run test:omp-binary
+      - run: npm run test:pi-contract
+      - run: node tests/pi-workbench-test.mjs
+      - run: node tests/pi-lifecycle-test.mjs
+      - run: node tests/pi-tui-test.mjs
+      - run: node tests/pi-job-safety-test.mjs
+      - run: node tests/pi-tasks-test.mjs
+      # Always run both Windows-specific checks individually. A smoke skip is not a pass.
+      - run: node tests/terminal-smoke-test.mjs
+      - run: node tests/restart-handoff-test.mjs
 
   desktop-rendering:
     strategy:
@@ -130,9 +117,9 @@ jobs:
           node tests/desktop-toolbar-test.mjs
           node tests/workspace-overview-browser-test.mjs
           node tests/workspace-tools-browser-test.mjs
-      - name: Native OMP child activity and extension forms with local fixtures
+      - name: Pi child activity and extension dialogs with local fixtures
         run: |
-          npm run test:omp-advanced -- --scenario=task,extension --browser
+          node tests/pi-task-control-test.mjs --browser
           node tests/extension-ui-test.mjs --browser
           node tests/questionnaire-test.mjs
       - name: Workspace and editor browser regressions
@@ -179,8 +166,11 @@ jobs:
           node tests/run-recovery-ui-test.mjs
           node tests/session-export-browser-test.mjs
           npm run test:freeze
-      - name: OMP startup, dialogs and protocol framing
-        run: npx vitest run tests/unit/omp-extension-ui.test.ts tests/unit/omp-framing.test.ts tests/unit/omp-transport.test.ts
+      - name: Pi worker ownership and multi-step plan interactions
+        run: |
+          npx vitest run tests/unit/pi-ownership.test.ts
+          node tests/pi-plan-browser-test.mjs
+          node tests/pi-long-ask-browser-test.mjs
       - name: SCM operations and worktrees (local Git only)
         run: |
           npx vitest run tests/unit/scm-operations.test.ts tests/unit/scm-review.test.ts
@@ -192,8 +182,10 @@ jobs:
         run: |
           node tests/thinking-stability-browser-test.mjs
           node tests/thinking-layout-stability-test.mjs
-      - name: Real OMP thinking, settings, Goal, Todos and usage limits in browser
-        run: node tests/omp-thinking-and-controls-browser-test.mjs
+      - name: Pi model settings and tasks
+        run: |
+          node tests/model-config-ui-test.mjs
+          node tests/pi-tasks-browser-test.mjs
       - run: npx electron-builder install-app-deps
       - name: Actual Electron typography and DPI regression
         run: node tests/windows-rendering-test.mjs

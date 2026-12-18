@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { expandWork } from "./lib/chat-actions.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
 
@@ -40,6 +40,6 @@ await withSnapshotBrowser([["web", 1440, "en"]], async ({ page, snapshot, sent }
 	assert.equal(await page.locator(".execution-checklist [data-step=completed]").count(), 4);
 	assert.equal(await page.locator(".execution-checklist .execution-open-tasks").count(), 0, "history never controls the current Todo list");
 	assert.equal(await page.locator('[data-tool-call-id^="todo-"]').count(), 4);
-	assert(!sent.some(m => m.type === "prompt" || m.type === "omp_set_todos"));
+	assert(!sent.some(m => m.type === "prompt" || m.type === "pi_set_todos"));
 });
 console.log("PASS streamed Todo calls, task progress, auto-clear and preserved transcript");

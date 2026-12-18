@@ -1,16 +1,13 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Zero-token HTTP integration: authentication, real-path boundaries, PDF search, versioned edits and history.
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import WebSocket from 'ws';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
-const port = 8996, clientId = 'wiki-protocol', token = 'wiki-test-only';
-assert.equal(await portUp(port), false, 'isolated port must be free');
+const clientId = 'wiki-protocol', token = 'wiki-test-only';
 const base = mkdtempSync(join(tmpdir(), 'wiki-protocol-')), workspace = join(base, 'work');
 mkdirSync(workspace); writeFileSync(join(workspace, 'note.md'), '# Notes\n\nsearch phrase');
 writeFileSync(join(base, 'outside.txt'), 'outside');
@@ -20,10 +17,10 @@ let pdf = '%PDF-1.4\n', offsets = [];
 for (let i = 0; i < objects.length; i++) { offsets.push(Buffer.byteLength(pdf)); pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`; }
 const xref = Buffer.byteLength(pdf); pdf += `xref\n0 6\n0000000000 65535 f \n${offsets.map(n => String(n).padStart(10, '0') + ' 00000 n ').join('\n')}\ntrailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
 writeFileSync(join(workspace, 'report.pdf'), pdf);
-const server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: token, PI_WEB_DATA_DIR: join(base, 'data'), PI_WEB_OMP_HOME: join(base, 'agent'), PI_WEB_CWD: workspace }, stdio: 'ignore' });
+const server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: token, ...profileEnv(join(base, 'data'), { models: { providers: {} } }), PI_WEB_CWD: workspace } });
+const { port } = server;
 let ws;
 try {
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
 	ws = new WebSocket(`ws://127.0.0.1:${port}/ws?token=${token}`);
 	const state = await new Promise((resolve, reject) => {
 		const timer = setTimeout(() => reject(new Error('snapshot timeout')), 10000);
@@ -119,5 +116,5 @@ try {
 	assert.equal((await request('new-conversation', { path: 'note.md', conversationId: state.conversationId })).status, 400, 'stale navigation cannot replace current session');
 	console.log('PASS Wiki HTTP auth/origin/workspace boundaries, PDF full-text/media, saves and persistent undo');
 } finally {
-	ws?.terminate(); await stopFixtureServer(server); rmSync(base, { recursive: true, force: true, maxRetries: 10 });
+	ws?.terminate(); await server?.stop(); rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

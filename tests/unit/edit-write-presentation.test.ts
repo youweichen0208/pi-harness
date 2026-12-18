@@ -89,8 +89,8 @@ test("preview drops trailing context so it does not fake a fold at the cut", () 
 	expect(clampDiffPreview(Array.from({ length: 20 }, (_, index) => context(index + 1)))).toHaveLength(EDIT_WRITE_PREVIEW_LINES);
 });
 
-test("OMP tool results preserve native unified hunks, file identity and line numbers", async () => {
-	const { projectMessage } = await import("../../server/omp/presentation.js");
+test("Pi tool results preserve native unified hunks, file identity and line numbers", async () => {
+	const { projectMessage } = await import("../../server/pi/presentation.js");
 	const diff = "@@ -8,2 +9,2 @@\n unchanged\n-old\n+new";
 	const message = projectMessage({ role: "toolResult", toolCallId: "e", toolName: "edit", content: [], details: {
 		path: "src/main.ts", diff, firstChangedLine: 10, oldText: "unrelated source content",

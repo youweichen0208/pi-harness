@@ -1,22 +1,18 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { testEnv } from './lib/test-env.mjs';
-import { portUp } from './lib/port-utils.mjs';
-const root = mkdtempSync(join(tmpdir(), 'node-simple-')), port = 9471;
+const root = mkdtempSync(join(tmpdir(), 'node-simple-'));
 
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
 	writeFileSync(join(root, 'config'), 'Host demo\n HostName example.invalid\n User tester\n');
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), HOME: root, USERPROFILE: root, PORT: String(port), PI_WEB_CWD: root, ...profileEnv(join(root, "data"), { entries: ["chat", "ssh"] }) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, ...profileEnv(join(root, "data"), { home: root }) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 	await page.goto(`http://127.0.0.1:${port}`);
@@ -122,6 +118,6 @@ try {
 	console.log('PASS four entry points, SSH config import, Xshell form, collapsed settings and narrow layout');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(root, { recursive: true, force: true });
 }

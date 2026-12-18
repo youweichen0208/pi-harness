@@ -1,6 +1,6 @@
 import { expect, test, vi } from "vitest";
 import { parseUserAttachments, resolveNativeAttachments, frozenAttachmentText, visibleUserPrompt } from "../../server/user-attachments.js";
-import { projectMessage } from "../../server/omp/presentation.js";
+import { projectMessage } from "../../server/pi/presentation.js";
 
 const file = '\n<file path="a.txt">\n```\n  "quoted"\nline two\n```\n</file>';
 test("legacy Wiki guidance stays in the transcript but not the displayed question", () => {
@@ -39,7 +39,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { buildAttachmentMessages } from "../../server/attachments.js";
-import { composeOmpPrompt } from "../../server/omp/attachments.js";
+import { composePiPrompt } from "../../server/pi/attachments.js";
 
 test("real file construction keeps Markdown fences, multiple cards and frozen restoration", async () => {
 	const root = await mkdtemp(join(tmpdir(), "pi-fence-test-"));
@@ -50,7 +50,7 @@ test("real file construction keeps Markdown fences, multiple cards and frozen re
 		vi.stubEnv("PI_WEB_DATA_DIR", root);
 		const ctx = { cwd: root, clientId: "fixture", emit: () => {} };
 		const asides = await buildAttachmentMessages(ctx, [{ path: "a.ts", mode: "inline" }, { path: "b.md", mode: "inline" }, { path: "b.md", mode: "lines", lines: { start: 2, end: 4 } }, { path: "", name: "upload.md", fileData: Buffer.from(markdown).toString("base64") }]);
-		const text = composeOmpPrompt("question", asides).message;
+		const text = composePiPrompt("question", asides).message;
 		const parsed = parseUserAttachments(text);
 		expect(parsed.text).toBe("question"); expect(parsed.attachments).toHaveLength(4);
 		expect(parsed.attachments[3].preview).toBe(markdown);
@@ -61,7 +61,7 @@ test("real file construction keeps Markdown fences, multiple cards and frozen re
 		const session = { sessionManager: { getEntry: () => ({ type: "message", message: { role: "user", content: text } }) } };
 		await rm(join(root, "b.md"));
 		const restored = resolveNativeAttachments(session, [{ path: "ignored", nativeRef: { entryId, index: 1 } }]);
-		expect(composeOmpPrompt("again", await buildAttachmentMessages(ctx, restored)).message).toBe("again\n\n" + parsed.attachments[1].raw);
+		expect(composePiPrompt("again", await buildAttachmentMessages(ctx, restored)).message).toBe("again\n\n" + parsed.attachments[1].raw);
 	} finally { vi.unstubAllEnvs(); await rm(root, { recursive: true, force: true }); }
 });
 

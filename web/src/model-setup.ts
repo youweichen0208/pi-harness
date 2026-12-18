@@ -1,8 +1,8 @@
 import type { ClientMessage } from "../../server/protocol.js";
 
-export type ModelRequest = Extract<ClientMessage, { type: "omp_configure_model" }>;
+export type ModelRequest = Extract<ClientMessage, { type: "pi_configure_model" }>;
 export type ModelApi = ModelRequest["api"];
-export type ModelPreset = "custom" | "bailian" | "official";
+export type ServiceTemplate = "custom" | "bailian" | "official";
 
 /** A pasted column or comma-separated list. Keep provider paths, case and order intact. */
 export function modelIdList(rows: string[]) {
@@ -15,8 +15,8 @@ export const MODEL_PROTOCOLS = {
 	"openai-responses": { title: "OpenAI", detail: "Responses", suffix: "/responses", id: "responses" },
 } as const satisfies Record<ModelApi, { title: string; detail: string; suffix: string; id: string }>;
 
-/** Keep separate provider ids. OMP binds a provider's credentials to one API and endpoint. */
-export function modelTemplate(preset: ModelPreset, api: ModelApi) {
+/** Keep separate provider ids. Pi binds a provider's credentials to one API and endpoint. */
+export function modelTemplate(preset: ServiceTemplate, api: ModelApi) {
 	const anthropic = api === "anthropic-messages";
 	const protocol = MODEL_PROTOCOLS[api];
 	switch (preset) {

@@ -1,7 +1,7 @@
 import type { UiMessage } from "../../server/protocol.js";
 
 /** Custom messages that render their own card, so they need no content blocks. */
-const SELF_RENDERING_CUSTOM = new Set(["acp-delegate", "goal-review", "goal-wizard"]);
+const SELF_RENDERING_CUSTOM = new Set(["acp-delegate"]);
 
 /** Whether a message with zero content blocks still owns a transcript row.
  *

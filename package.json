@@ -12,9 +12,6 @@
     "pi-harness": "bin/pi-harness.mjs"
   },
   "main": "electron/main.mjs",
-  "imports": {
-    "#omp-runtime": "./runtime/ensure-omp.mjs"
-  },
   "files": [
     "bin/",
     "dist/",
@@ -24,8 +21,7 @@
     "assets/notebook/",
     "assets/desktop-control/",
     "README.md",
-    "LICENSE",
-    "!dist/server/omp/**"
+    "LICENSE"
   ],
   "keywords": [
     "pi",
@@ -55,12 +51,9 @@
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p web/tsconfig.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "node --test tests/check-design-tokens-test.mjs && npm run check:design && vitest run",
     "test:unit": "vitest run",
-    "test:context-eval": "npm run build:server && node --test tests/context-corpus-test.mjs tests/context-eval-test.mjs tests/context-session-test.mjs tests/context-omp-model-test.mjs",
+    "test:context-eval": "npm run build:server && node --test tests/context-corpus-test.mjs tests/context-eval-test.mjs tests/context-session-test.mjs tests/context-pi-model-test.mjs",
     "test:smoke": "node tests/run-smoke.mjs",
-    "test:omp-binary": "node --import tsx tests/omp-binary-test.mjs",
-    "test:omp-npm": "node tests/omp-npm-test.mjs",
     "check:lockfile": "node scripts/check-lockfile.mjs",
-    "check:omp-capabilities": "node scripts/check-omp-capabilities.mjs",
     "check:protocol": "node scripts/check-protocol-sync.mjs",
     "check:testenv": "node scripts/check-test-env.mjs",
     "check:test-integrity": "node scripts/check-test-integrity.mjs",
@@ -74,16 +67,6 @@
     "build:electron:linux": "electron-builder build --linux",
     "publish:electron": "electron-builder build --publish always",
     "check:design": "node scripts/check-design-tokens.mjs",
-    "test:omp-workbench": "node tests/omp-workbench-test.mjs",
-    "test:omp-advanced": "node tests/omp-advanced-test.mjs",
-    "test:omp-stability": "node tests/omp-advanced-test.mjs --scenario=vision,switch,reconnect,parallel,long,million --max-requests=44",
-    "test:omp-conditional": "node tests/omp-conditional-test.mjs --browser",
-    "test:omp-audio": "node tests/omp-audio-test.mjs",
-    "test:omp-ui-stress": "node tests/execution-stress-browser-test.mjs && node tests/omp-long-ask-browser-test.mjs",
-    "test:omp-interactive": "node tests/omp-interactive-test.mjs && node tests/omp-modes-presets-test.mjs && node tests/omp-interactive-browser-test.mjs && node tests/omp-plan-review-browser-test.mjs && node tests/omp-presets-browser-test.mjs && node tests/omp-message-audio-browser-test.mjs",
-    "test:omp-native": "node tests/omp-advanced-test.mjs --scenario=auto-compact-off,auto-compact,fallback --max-requests=30 && node tests/omp-context-tools-test.mjs && node tests/omp-remote-test.mjs && npm run test:omp-conditional && npm run test:omp-audio",
-    "test:omp-live": "node tests/omp-live-workbench-test.mjs",
-    "test:omp-web-live": "node tests/omp-web-live-test.mjs",
     "test:pi-contract": "node --test tests/pi-contract-test.mjs",
     "test:pi-browser": "node tests/pi-tui-browser-test.mjs && node tests/remote-node-picker-browser-test.mjs && node tests/playground-chat-test.mjs --browser && node tests/node-agent-test.mjs --browser && node tests/pi-tasks-browser-test.mjs && node tests/pi-task-control-test.mjs --browser && node tests/subagent-tabs-browser-test.mjs && node tests/pi-plan-browser-test.mjs && node tests/pi-long-ask-browser-test.mjs && node tests/pi-plan-review-browser-test.mjs && node tests/pi-version-browser-test.mjs && node tests/model-config-ui-test.mjs && node tests/model-protocol-browser-test.mjs && node tests/wiki-assistant-test.mjs && node tests/wiki-bootstrap-model-test.mjs && node tests/wiki-chat-model-browser-test.mjs && node tests/wiki-history-browser-test.mjs && node tests/wiki-links-browser-test.mjs && node tests/thinking-layout-stability-test.mjs && node tests/current-file-protocol-test.mjs --browser && node tests/extension-ui-test.mjs --browser && node tests/project-new-chat-test.mjs && node tests/project-switch-test.mjs && node tests/long-history-browser-test.mjs"
   },

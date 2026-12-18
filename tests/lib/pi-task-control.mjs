@@ -50,26 +50,26 @@ export async function taskControl(c) {
 			wire.activity.agents.find(a => a.status === "running"), "running child");
 		assert.equal(wire.activity.stream.subagents, "events");
 		await wire.wait(() => wire.activity.agentEvents?.some(e => e.id === agent.id && e.name === "agent_start"), "nested agent start");
-		const panel = page?.locator(".omp-activity");
+		const panel = page?.locator(".pi-activity");
 		const article = panel?.locator('article[data-agent-id="' + agent.id + '"]');
 		if (page) {
 			await article.locator(".agent-toggle").click();
 			await article.getByText(/Live child events/).waitFor();
 			await article.getByRole("button", { name: "Steer agent" }).click();
-			await panel.locator("form.omp-activity-section textarea").fill(message);
-			await panel.locator("form.omp-activity-section button[type=submit]").click();
+			await panel.locator("form.pi-activity-section textarea").fill(message);
+			await panel.locator("form.pi-activity-section button[type=submit]").click();
 		} else wire.action("steer", { id: agent.id, text: message });
 		const transcript = async () => page ? article.getByRole("button", { name: "View transcript" }).click() : wire.action("transcript", { id: agent.id });
 		// Wait for a subsequent native request to round trip before allowing the
 		// held model turn to reach its next step boundary.
 		await transcript();
-		await wire.wait(() => wire.events.some(e => e.type === "omp_subagent_transcript" && e.subagentId === agent.id), "child transcript");
+		await wire.wait(() => wire.events.some(e => e.type === "pi_subagent_transcript" && e.subagentId === agent.id), "child transcript");
 		first.resolve();
 		await wire.wait(() => c.requests.some(body => childRequest(body) &&
 			JSON.stringify(body.messages).includes(marker)), "next child request containing the steering message");
 		const after = wire.events.length;
 		await transcript();
-		const log = await wire.wait(() => wire.events.slice(after).find(e => e.type === "omp_subagent_transcript" && e.subagentId === agent.id), "steered child transcript");
+		const log = await wire.wait(() => wire.events.slice(after).find(e => e.type === "pi_subagent_transcript" && e.subagentId === agent.id), "steered child transcript");
 		assert(log.messages.some(m => m.role === "user" && textOf(m).includes(marker)));
 		resultFor(log.messages, "read", { contains: proof, requests: c.requests });
 		assert(wire.activity.agentEvents.some(e => e.id === agent.id && e.name === "tool_execution_end" && e.detail === "read"));
@@ -77,7 +77,7 @@ export async function taskControl(c) {
 		assert(!wire.messages.some(m => m.role === "user" && textOf(m).includes(marker)));
 		c.evidence.push("running child received steering at next step, transcript attribution checked");
 		if (page) {
-			await article.locator(".omp-subagent-msg").filter({ hasText: marker }).waitFor();
+			await article.locator(".pi-subagent-msg").filter({ hasText: marker }).waitFor();
 			await article.getByRole("button", { name: "Cancel", exact: true }).click();
 		} else wire.action("cancel", { id: agent.id });
 		await wire.wait(() => wire.activity.agents.some(a => a.id === agent.id && a.status === "aborted"), "native child cancellation");

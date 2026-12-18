@@ -1,4 +1,4 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 // Exercise the clipboard through the browser and inspect the local provider request.
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -66,7 +66,7 @@ try {
 		ctx.drawImage(bitmap, 0, 0);
 		return [...ctx.getImageData(0, 0, 1, 1).data];
 	})), images.map(p => p.image_url.url));
-	// OMP may recompress PNGs. Compare channels with a small codec tolerance.
+	// Pi may recompress PNGs. Compare channels with a small codec tolerance.
 	for (const [index, expected] of [[0, 255, 0, 255], [0, 0, 255, 255]].entries()) {
 		assert(expected.every((channel, i) => Math.abs(channel - pixels[index][i]) <= 4), JSON.stringify(pixels));
 	}

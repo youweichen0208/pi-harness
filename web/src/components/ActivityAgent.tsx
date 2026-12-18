@@ -10,12 +10,12 @@ import { elapsedLabel } from "../bash-presentation";
 import { executionText, useI18n, useT } from "../i18n";
 import { taskPreview } from "../task-presentation";
 import { durationText } from "../tool-presentation";
-import type { OmpActivity, OmpAgent, ServerMessage } from "../types";
+import type { PiActivity, PiAgent, ServerMessage } from "../types";
 
-type Transcript = Extract<ServerMessage, { type: "omp_subagent_transcript" }>;
-type AgentEvents = NonNullable<OmpActivity["agentEvents"]>;
+type Transcript = Extract<ServerMessage, { type: "pi_subagent_transcript" }>;
+type AgentEvents = NonNullable<PiActivity["agentEvents"]>;
 
-export function runningAgent(agent: OmpAgent) {
+export function runningAgent(agent: PiAgent) {
 	return agent.status === "running" || agent.status === "started";
 }
 
@@ -43,7 +43,7 @@ export function AgentTimeline({ events }: { events: AgentEvents }) {
 	const [open, setOpen] = useState(false);
 	const clock = open && new Intl.DateTimeFormat(locale, { timeStyle: "medium", hour12: false });
 	return <details className="agent-events" onToggle={event => setOpen(event.currentTarget.open)}>
-		<summary>{t("ompChildEvents")}<small>{events.length}</small></summary>
+		<summary>{t("piChildEvents")}<small>{events.length}</small></summary>
 		{clock && <ol className="activity-events">{events.slice().reverse().map((event, i) => {
 			const key = Object.hasOwn(eventLabels, event.name) && eventLabels[event.name as keyof typeof eventLabels];
 			return <li key={event.at + "-" + (events.length - i)}>
@@ -55,7 +55,7 @@ export function AgentTimeline({ events }: { events: AgentEvents }) {
 }
 
 interface AgentProps {
-	agent: OmpAgent;
+	agent: PiAgent;
 	events?: AgentEvents;
 	focus?: ActivityTarget;
 	transcript?: Transcript;
@@ -98,13 +98,13 @@ export function ActivityAgent({ agent, events, focus, transcript, active, connec
 				title={t("agentOpenTab", { name: title })} onClick={onOpen}><FiSidebar aria-hidden="true" /></button>
 		</h4>
 		<div id={id + "-body"} className="agent-inspector" hidden={!open}>
-			{!agent.task && role && <p className="omp-note">{role}</p>}
+			{!agent.task && role && <p className="pi-note">{role}</p>}
 			<div className="agent-controls">
 				<button type="button" disabled={!connected} onClick={() => { setShowLog(true); onTranscript(); }}>
-					<FiFileText aria-hidden="true" />{t("ompTranscript")}
+					<FiFileText aria-hidden="true" />{t("piTranscript")}
 				</button>
 				{active && <>
-					<button type="button" aria-label={t("ompSteer")} disabled={!connected} aria-expanded={steering} onClick={() => setSteering(value => !value)}>
+					<button type="button" aria-label={t("piSteer")} disabled={!connected} aria-expanded={steering} onClick={() => setSteering(value => !value)}>
 						<FiSend aria-hidden="true" />{t("agentSteerShort")}
 					</button>
 					<button type="button" className="agent-cancel" disabled={!connected} onClick={onCancel}>
@@ -112,7 +112,7 @@ export function ActivityAgent({ agent, events, focus, transcript, active, connec
 					</button>
 				</>}
 			</div>
-			{active && steering && <form className="omp-activity-section activity-composer" onSubmit={event => {
+			{active && steering && <form className="pi-activity-section activity-composer" onSubmit={event => {
 				event.preventDefault();
 				if (connected && instruction.trim() && onSteer(instruction)) {
 					setInstruction("");
@@ -120,12 +120,12 @@ export function ActivityAgent({ agent, events, focus, transcript, active, connec
 				}
 			}}>
 				<div className="activity-recipient">
-					<span title={title}>{t("ompSteer")} · {title}</span>
+					<span title={title}>{t("piSteer")} · {title}</span>
 					<button type="button" className="icon-btn" aria-label={t("cancel")} onClick={() => setSteering(false)}><FiX /></button>
 				</div>
 				<textarea autoFocus required rows={2} maxLength={16000} value={instruction} onChange={e => setInstruction(e.target.value)}
-					aria-label={t("ompSteer") + " · " + title} placeholder={t("activitySteerHint")} />
-				<button type="submit" className="activity-send" aria-label={t("ompSteer")} title={t("ompSteer")}
+					aria-label={t("piSteer") + " · " + title} placeholder={t("activitySteerHint")} />
+				<button type="submit" className="activity-send" aria-label={t("piSteer")} title={t("piSteer")}
 					disabled={!connected || !instruction.trim()}><FiArrowUp aria-hidden="true" /></button>
 			</form>}
 			{agent.task && <details className="agent-assignment">
@@ -135,8 +135,8 @@ export function ActivityAgent({ agent, events, focus, transcript, active, connec
 			{!!events?.length && <AgentTimeline events={events} />}
 			{transcript && <details open={showLog} className="agent-transcript" onToggle={event => setShowLog(event.currentTarget.open)}>
 				<summary>{t("agentTranscript")}<small>{transcript.messages.length}</small></summary>
-				{transcript.before !== undefined && <button type="button" className="btn" disabled={!connected} onClick={() => onTranscript(transcript.before)}>{t("ompEarlierMessages")}</button>}
-				{!transcript.messages.length && <p className="omp-note">{t(transcript.unavailable ? "activityTranscriptMissing" : "ompActivityEmpty")}</p>}
+				{transcript.before !== undefined && <button type="button" className="btn" disabled={!connected} onClick={() => onTranscript(transcript.before)}>{t("piEarlierMessages")}</button>}
+				{!transcript.messages.length && <p className="pi-note">{t(transcript.unavailable ? "activityTranscriptMissing" : "piActivityEmpty")}</p>}
 				<SubagentTranscript messages={transcript.messages} running={active} />
 			</details>}
 		</div>

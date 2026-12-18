@@ -19,7 +19,7 @@ export async function scriptedProvider() {
 			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 			const reply = typeof result === "string" ? { text: result } : result;
 			if (body.model === "qwen-4-max") anthropic(res, body.model, reply);
-			else openai(res, body.model, reply);
+			else await openai(res, body.model, reply);
 		} catch (error) { failures.push(error); res.destroy(); }
 	});
 	const port = await listenIsolated(server);
@@ -44,7 +44,7 @@ export async function scriptedProvider() {
 	return fixture;
 }
 
-function openai(res, model, { text, calls }) {
+async function openai(res, model, { text, calls, continuation }) {
 	const id = "chatcmpl-" + randomUUID();
 	const chunk = (delta, finish_reason = null) => res.write("data: " + JSON.stringify({
 		id, object: "chat.completion.chunk", model, created: Math.floor(Date.now() / 1000),
@@ -54,6 +54,8 @@ function openai(res, model, { text, calls }) {
 	chunk({ role: "assistant", content: text, tool_calls: calls?.map(({ id, name, input }, index) => ({
 		index, id, type: "function", function: { name, arguments: JSON.stringify(input) },
 	})) });
+	// Tests can wait until the first partial is visible before streaming more.
+	if (continuation) chunk({ content: await continuation() });
 	chunk({}, calls ? "tool_calls" : "stop");
 	res.end("data: [DONE]\n\n");
 }

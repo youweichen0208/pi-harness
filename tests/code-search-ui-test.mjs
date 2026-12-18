@@ -1,17 +1,14 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 /** Real WebSocket/ripgrep/browser regression, with stale batches injected at the UI boundary. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9244;
-assert.equal(await portUp(port), false, `Port ${port} busy`);
 const root = mkdtempSync(join(tmpdir(), "pi-code-search-ui-"));
 const cwd = join(root, "workspace");
 mkdirSync(cwd);
@@ -20,9 +17,8 @@ let server, browser, socket;
 let failFileSearch = true;
 const requests = [], errors = [];
 try {
-	server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "agent") }, stdio: "ignore" });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	assert(await portUp(port));
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, "data"), { models: { providers: {} } }) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage();
 	page.setDefaultTimeout(10000);
@@ -115,7 +111,6 @@ try {
 	console.log("PASS code search: streamed hits, preview window, open line, cancellation, stale identity, regex, filename failure and retry");
 } finally {
 	await browser?.close();
-	server?.kill();
-	if (server && server.exitCode === null) await new Promise(resolve => server.once("exit", resolve));
+	await server?.stop();
 	rmSync(root, { recursive: true, force: true });
 }

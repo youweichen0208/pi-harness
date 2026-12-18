@@ -1,12 +1,12 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { OmpJob, OmpTodo } from "../../protocol.js";
+import type { PiJob, PiTodo } from "../../protocol.js";
 
 export const todoEntry = "harness:todos";
 export const jobEntry = "harness:job";
 export const isJobId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 const statuses = new Set(["pending", "in_progress", "completed", "abandoned"]);
-export function todoList(phases: unknown): OmpTodo[] {
-	const todos: OmpTodo[] = [];
+export function todoList(phases: unknown): PiTodo[] {
+	const todos: PiTodo[] = [];
 	let size = 0;
 	if (!Array.isArray(phases) || phases.length > 128) throw Error("Invalid todo phases");
 	for (const phase of phases) {
@@ -21,9 +21,9 @@ export function todoList(phases: unknown): OmpTodo[] {
 	return todos;
 }
 
-export function jobIndex(value: unknown): OmpJob | undefined {
+export function jobIndex(value: unknown): PiJob | undefined {
 	if (!value || typeof value !== "object") return;
-	const { id, label, type, status, exitCode, durationMs, truncated } = value as OmpJob;
+	const { id, label, type, status, exitCode, durationMs, truncated } = value as PiJob;
 	if (!isJobId(id) || type !== "bash_task" || typeof label !== "string" ||
 		!["running", "completed", "failed", "cancelled", "interrupted"].includes(status)) return;
 	return { id, type, label: label.slice(0, 240), status, exitCode: Number.isSafeInteger(exitCode) ? exitCode : undefined,
@@ -31,8 +31,8 @@ export function jobIndex(value: unknown): OmpJob | undefined {
 }
 
 export function savedTasks(branch: readonly SessionEntry[]) {
-	let todos: OmpTodo[] = [];
-	const jobs = new Map<string, OmpJob>();
+	let todos: PiTodo[] = [];
+	const jobs = new Map<string, PiJob>();
 	for (const entry of branch) {
 		if (entry.type !== "custom") continue;
 		if (entry.customType === todoEntry) {

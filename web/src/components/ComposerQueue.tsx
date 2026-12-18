@@ -15,7 +15,7 @@ export function ComposerQueue({ queue, activeConversationId, pendingCount, conne
 		<div className="composer-queue-head">
 			{pendingCount > 1 ? <button type="button" className="queue-toggle" aria-expanded={queueOpen} onClick={() => setQueueOpen(!queueOpen)}>{t("pendingMessages", { n: pendingCount })} {queueOpen ? "▴" : "▾"}</button> : <span className="queue-single"><span className="queue-badge">{t(queued[0]?.steer ? "queueSteerTag" : "queueFollowTag")}</span><span className="queued-text" title={queuedMessagePreview(queued[0]?.text ?? "")}>{queuedMessagePreview(queued[0]?.text ?? "")}</span></span>}
 			{pendingCount === 1 && <span className="queue-when">{t(queued[0]?.steer ? "deliverySteerHint" : "deliveryFollowHint")}</span>}
-			<button type="button" className="recall-queue" disabled={!connected} onClick={() => send({ type: "clear_queue", conversationId: activeConversationId })}>
+			<button type="button" className="clear-queue" disabled={!connected} onClick={() => send({ type: "clear_queue", conversationId: activeConversationId })}>
 				<FiX aria-hidden="true" />{t("clearQueue")}
 			</button>
 		</div>

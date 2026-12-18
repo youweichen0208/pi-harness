@@ -1,20 +1,18 @@
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 // Exercise the shipped server with the shipped Electron runtime, without using
 // the checkout's node_modules. No model calls or user configuration are needed.
-import { removeOmpFixture, cachedOmp } from "./lib/remove-omp-fixture.mjs";
 import assert from "node:assert/strict";
 import { fork, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync, rmSync, realpathSync } from "node:fs";
 import WebSocket from "ws";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { createServer } from "node:net";
-import { once } from "node:events";
 import { pathToFileURL } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { createRequire } from "node:module";
 import { relative, isAbsolute } from "node:path";
 import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const [executable, appRoot] = process.argv.slice(2).map((p) => realpathSync(resolve(p)));
 assert(executable && appRoot, "Usage: node tests/packaged-server-start-test.mjs <executable> <resources/app>");
@@ -32,7 +30,10 @@ for (const name of ["unified", "remark-parse", "@vscode/ripgrep", "@lezer/python
 	const inside = relative(appRoot, resolved);
 	assert(!isAbsolute(inside) && inside !== ".." && !inside.startsWith(`..${process.platform === "win32" ? "\\" : "/"}`), `${name} must resolve inside the packaged app: ${resolved}`);
 }
-assert(!existsSync(join(appRoot, "node_modules", "@earendil-works")), "Desktop must contain only the OMP runtime");
+for (const name of ["pi-ai", "pi-coding-agent"]) {
+	const sdk = join(appRoot, "node_modules", "@earendil-works", name);
+	assert.equal(JSON.parse(readFileSync(join(sdk, "package.json"), "utf8")).version, "1.10.0");
+}
 const playgroundMethods = pathToFileURL(join(appRoot, "dist/server/playground-methods.js")).href;
 execFileSync(executable, ["--input-type=module", "--eval", `
 	import assert from 'node:assert/strict';
@@ -117,57 +118,24 @@ await new Promise((resolve, reject) => {
 	worker.send({ absolute: databasePath, offset: 0 }, (error) => { if (error) finish(error); });
 });
 console.log("PASS packaged SQLite worker: table and row data");
-const listener = createServer();
-await new Promise((resolve, reject) => {
-	listener.once("error", reject);
-	listener.listen(0, "127.0.0.1", resolve);
-});
-const port = listener.address().port;
-await new Promise((resolve) => listener.close(resolve));
-assert(port >= 8900);
-let output = "";
-let failure;
-const child = fork(join(appRoot, "dist/server/index.js"), [], {
-	execPath: executable,
-	cwd: workspace,
+const server = await startIsolatedHarness({
+	executable, cwd: workspace, args: [join(appRoot, "dist/server/index.js")], ipc: true, timeoutMs: 30000,
 	env: {
-		...agentRuntimeEnvironment(appRoot, join(temp, "data"), executable),
+		PI_WEB_NODE_RUNTIME: agentRuntimeEnvironment(appRoot, join(temp, "data"), executable).PI_WEB_NODE_RUNTIME,
 		NODE_PATH: "",
 		NODE_OPTIONS: "",
 		ELECTRON_RUN_AS_NODE: "1",
-		PORT: String(port),
-		PI_WEB_HOST: "127.0.0.1",
 		PI_WEB_CWD: workspace,
 		PI_WEB_DATA_DIR: join(temp, "data"),
-		PI_WEB_OMP_HOME: join(temp, "home"),
-		PI_WEB_OMP_CACHE_DIR: join(temp, "data", "omp", "runtime"),
+		PI_CODING_AGENT_DIR: join(temp, "home"),
 		PI_WEB_PKG_ROOT: appRoot,
 		PI_WEB_NO_BROWSER: "1",
 		// An explicitly configured unavailable interpreter still reports an error.
 		PI_WEB_PYTHON: join(temp, "missing-python"),
 	},
-	stdio: ["ignore", "pipe", "pipe", "ipc"],
-	serialization: "json",
 });
-child.stdout.on("data", (chunk) => { output = (output + chunk).slice(-20000); });
-child.stderr.on("data", (chunk) => { output = (output + chunk).slice(-20000); });
-child.on("error", (error) => { failure = error; });
-child.on("exit", (code, signal) => { failure = new Error(`Packaged server exited: ${code ?? signal}`); });
+const { port } = server;
 try {
-	let healthy = false;
-	for (let n = 0; n < 150; n++) {
-		if (failure) throw failure;
-		try {
-			const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1000) });
-			const health = await response.json();
-			assert.equal(health.ok, true);
-			assert.equal(health.pid, child.pid);
-			healthy = true;
-			break;
-		} catch {}
-		await new Promise((resolve) => setTimeout(resolve, 200));
-	}
-	assert(healthy, "Packaged server health check timed out");
 	const page = await fetch(`http://127.0.0.1:${port}/`);
 	assert.equal(page.status, 200);
 	assert.match(await page.text(), /<div id="root">/);
@@ -190,18 +158,14 @@ try {
 	} finally { ws.terminate(); }
 	console.log(`PASS packaged server: ${appRoot}`);
 } catch (error) {
-	console.error(output);
+	console.error(server.logs);
 	throw error;
 } finally {
-	if (child.pid && child.exitCode === null && child.signalCode === null) {
-		const exited = once(child, "exit");
-		child.kill();
-		await exited;
-	}
-	await removeOmpFixture(temp, [join(temp, "home")], cachedOmp(join(temp, "data", "omp", "runtime")));
+	await server.stop();
+	rmSync(temp, { recursive: true, force: true, maxRetries: 10 });
 }
 
-// Run the ordinary and restricted Wiki handshakes with the bundled OMP executable.
-execFileSync(process.execPath, [resolve("tests/omp-packaged-test.mjs"), appRoot, executable], {
+// Run the ordinary and restricted Wiki handshakes with the bundled Pi SDK.
+execFileSync(process.execPath, [resolve("tests/pi-packaged-test.mjs"), appRoot, executable], {
 	env: testEnv(), timeout: 180000, stdio: "inherit",
 });

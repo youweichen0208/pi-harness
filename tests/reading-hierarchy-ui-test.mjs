@@ -1,6 +1,6 @@
 import { openPanelShortcut } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { expandWork, openTool } from "./lib/chat-actions.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
 

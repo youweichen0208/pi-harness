@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { profileEnv } from './lib/omp-profile.mjs';
+import { profileEnv } from './lib/pi-profile.mjs';
 const root = mkdtempSync(join(tmpdir(), 'pi-node-discovery-browser-'));
 let server, browser, discoveries = 0;
 try {

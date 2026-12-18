@@ -1,6 +1,6 @@
 import { disposeElectronFixture, electronWindow } from "./lib/electron-window.mjs";
 import { testEnv } from "./lib/test-env.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Real Electron: the Wiki window is a second BrowserWindow (ADR-0003); closing
 // it (or quitting the app) must wait for Wiki saves, including failure.

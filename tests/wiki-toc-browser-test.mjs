@@ -1,19 +1,14 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { wikiInsert } from "./lib/wiki-toolbar.mjs";
 /** Maintained table of contents in the Wiki editor: insert, live regeneration, removal and byte preservation. No model calls. */
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9272;
-assert.equal(await portUp(port), false, "isolated port must be free");
 const base = realpathSync(mkdtempSync(join(tmpdir(), "wiki-toc-")));
 const cwd = join(base, "workspace");
 mkdirSync(cwd);
@@ -27,19 +22,15 @@ const stale = "# Stale\n\n<!-- toc -->\n- [Old](#old)\n<!-- /toc -->\n\n## Fresh
 const stalePath = join(cwd, "stale.md");
 writeFileSync(stalePath, stale);
 
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, "data")) }, stdio: ["ignore", "pipe", "pipe"] });
-let log = "", browser;
-server.stdout.on("data", data => { log += data; }); server.stderr.on("data", data => { log += data; });
+const server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, "data")) } });
+const { port } = server;
+let browser;
 const wait = async (check, label) => {
 	for (let i = 0; i < 100; i++) { if (await check()) return; await new Promise(r => setTimeout(r, 100)); }
 	throw new Error(`Timeout: ${label}`);
 };
 const tocOf = text => text.match(/<!-- toc -->[\s\S]*?<!-- \/toc -->/)?.[0];
 try {
-	for (let i = 0; i < 150 && !await portUp(port); i++) {
-		assert.equal(server.exitCode, null, log);
-		await new Promise(resolve => setTimeout(resolve, 100));
-	}
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(15000);
@@ -101,9 +92,9 @@ try {
 	await close();
 	assert.deepEqual(errors, []);
 	console.log("PASS wiki toc: fresh display without writes, toolbar/slash insert, no duplicates, live regeneration, jump, removal and byte preservation");
-} catch (error) { console.error(log.slice(-6000)); throw error; }
+} catch (error) { console.error(server.logs.slice(-6000)); throw error; }
 finally {
 	await browser?.close();
-	if (server.exitCode === null && server.signalCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; }
+	await server.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

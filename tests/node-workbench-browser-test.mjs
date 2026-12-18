@@ -1,29 +1,26 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import ssh2 from "ssh2";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { startMockSsh } from "./lib/mock-ssh.mjs";
 import { chromium } from "playwright-core";
-import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { testEnv } from "./lib/test-env.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 mkdirSync(join(root, "tests/scratch"), { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), "pi-node-browser-"));
 
-const port = 8946, sshPort = 22946;
 const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs1", format: "pem" });
-const mock = await startMockSsh(root, sshPort, [ssh2.utils.parseKey(privateKey)]);
-const server = spawn(process.execPath, [join(root, "dist/server/index.js")], { cwd: root, env: { ...testEnv(), HOME: dataDir, USERPROFILE: dataDir, PORT: String(port), PI_WEB_CWD: dataDir, ...profileEnv(dataDir, { entries: ["chat", "ssh"] }) }, stdio: "ignore" });
+const mock = await startMockSsh(root, undefined, [ssh2.utils.parseKey(privateKey)]);
+const server = await startIsolatedHarness({ env: { PI_WEB_CWD: dataDir, ...profileEnv(dataDir, { home: dataDir }) } });
+const { port } = server;
 let browser;
 try {
-	for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
 	const prompts = [];
@@ -56,7 +53,7 @@ try {
 	await form.getByLabel("分组").fill("开发");
 	await form.getByLabel("名称").fill("alpha");
 	await form.getByLabel("地址").fill("127.0.0.1");
-	await form.getByLabel("端口").fill(String(sshPort));
+	await form.getByLabel("端口").fill(String(mock.port));
 	await form.getByLabel("用户名").fill("tester");
 	await form.getByLabel("默认目录").fill("/home/test");
 	await form.locator('input[type="password"]').fill("secret123");
@@ -92,7 +89,7 @@ try {
 	await second.getByLabel("分组").fill("测试");
 	await second.getByLabel("名称").fill("beta");
 	await second.getByLabel("地址").fill("127.0.0.1");
-	await second.getByLabel("端口").fill(String(sshPort));
+	await second.getByLabel("端口").fill(String(mock.port));
 	await second.getByLabel("用户名").fill("tester");
 	await second.locator('input[type="password"]').fill("secret123");
 	await second.getByRole("button", { name: "连接并保存" }).click();
@@ -112,7 +109,7 @@ try {
 	await page.locator(".node-entry-options").getByRole("button", { name: /^Xshell/ }).click();
 	const sourceDir = join(dataDir, "xshell-sessions"); mkdirSync(sourceDir);
 	const sessionFile = join(sourceDir, "imported.xsh");
-	const sourceText = `[CONNECTION]\nHost=127.0.0.1\nPort=${sshPort}\nProtocol=SSH\n[CONNECTION:AUTHENTICATION]\nUserName=tester\nMethod=0\n`;
+	const sourceText = `[CONNECTION]\nHost=127.0.0.1\nPort=${mock.port}\nProtocol=SSH\n[CONNECTION:AUTHENTICATION]\nUserName=tester\nMethod=0\n`;
 	writeFileSync(sessionFile, sourceText, "utf16le");
 	// UTF-16 LE Xshell sessions use a BOM.
 	writeFileSync(sessionFile, Buffer.concat([Buffer.from([255,254]), Buffer.from(sourceText, "utf16le")]));
@@ -194,5 +191,5 @@ try {
 	if (page) { await page.screenshot({ path: join(root, "tests/scratch/node-xshell7-failure.png") }); }
 	throw error;
 } finally {
-	await browser?.close(); await stopFixtureServer(server); mock.close(); rmSync(dataDir, { recursive: true, force: true });
+	await browser?.close(); await server.stop(); mock.close(); rmSync(dataDir, { recursive: true, force: true });
 }

@@ -1,6 +1,6 @@
 import { expandWork, openTool } from "./lib/chat-actions.mjs";
 import assert from 'node:assert/strict';
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openSessionControls } from "./lib/workbench-navigation.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, snapshot, sent, emit }) => {
@@ -83,7 +83,7 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, snapshot, 
 	snapshot({ messages: [changeUser, longCall, longResult], isStreaming: true }, { compacting: true });
 	await page.locator('.working-status', { hasText: 'Compacting context' }).waitFor();
 	assert(sent.some(m => m.type === 'abort'));
-	assert(sent.some(m => m.type === 'omp_activity' && m.action === 'abort_retry' && m.conversationId === base.conversationId));
+	assert(sent.some(m => m.type === 'pi_activity' && m.action === 'abort_retry' && m.conversationId === base.conversationId));
 	assert(!sent.some(m => m.type === 'prompt'), 'Stopping or cancelling a retry must not replay a write');
 	await page.setViewportSize({ width: 390, height: 844 });
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));

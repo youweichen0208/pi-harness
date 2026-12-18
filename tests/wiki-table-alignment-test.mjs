@@ -1,3 +1,4 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 // Header/body column alignment. Every row carries a leading gutter — header rows
 // included, as a `th` — so the browser puts each header label directly above the
 // column it names. Without the header gutter, column 1 held both the header's
@@ -6,20 +7,14 @@
 // so column 1 holds BOTH the header's first cell and the body's gutter: the
 // gutter is stretched to the header cell's width and every header label sits one
 // column to the left of the body it names.
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 9392;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-align-'));
 
 writeFileSync(join(base, 'note.md'), '# Align\n\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| a | b | c |\n| d | e | f |\n');
@@ -27,8 +22,8 @@ writeFileSync(join(base, 'note.md'), '# Align\n\n| 列1 | 列2 | 列3 |\n| --- |
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
@@ -67,6 +62,6 @@ try {
 	console.log('PASS table column alignment: each header label sits above the column it names, gutters stay 14px');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import type { OmpJob } from "../../protocol.js";
+import type { PiJob } from "../../protocol.js";
 import type { HostCall } from "../runtime.js";
 import { JobOutput } from "../job-output.js";
 
@@ -12,13 +12,13 @@ function completion() {
 	return { resolve, promise };
 }
 
-type End = Exclude<OmpJob["status"], "running">;
+type End = Exclude<PiJob["status"], "running">;
 type Live = { output: JobOutput; finish: (status: End, code?: number) => Promise<void>; done: Promise<void> };
 
 export class Background {
 	private live = new Map<string, Live>();
 	private starting = 0;
-	constructor(private dataDir: string, private host: HostCall, private save: (job: OmpJob) => void) {}
+	constructor(private dataDir: string, private host: HostCall, private save: (job: PiJob) => void) {}
 	get running() { return this.live.size + this.starting; }
 
 	async start(cwd: string, command: string, label?: string, signal?: AbortSignal) {
@@ -29,7 +29,7 @@ export class Background {
 			cwd, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
 			stdio: ["ignore", "pipe", "pipe", "ipc"], detached: process.platform !== "win32", windowsHide: true,
 		});
-		const job = { id, label: (label?.trim() || command).slice(0, 240), type: "bash_task", status: "running" } satisfies OmpJob;
+		const job = { id, label: (label?.trim() || command).slice(0, 240), type: "bash_task", status: "running" } satisfies PiJob;
 		const started = Date.now();
 		const ended = completion();
 		const closed = completion();

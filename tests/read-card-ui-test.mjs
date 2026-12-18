@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { captureClipboard, openTool } from "./lib/chat-actions.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"], ["web", 375, "en", "graphite"]], async ({ page, snapshot, width }) => {
 	const clipboard = await captureClipboard(page);

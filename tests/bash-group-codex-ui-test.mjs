@@ -2,7 +2,7 @@
  * snapshots and tool statuses, without starting a model request. */
 import assert from "node:assert/strict";
 import { captureClipboard, expandWork, jumpToTool, openTool } from "./lib/chat-actions.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 const user = id => ({ id, role: "user", content: [{ type: "text", text: "Check " + id }] });
 const assistant = (id, ...content) => ({ id, role: "assistant", content });

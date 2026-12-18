@@ -1,24 +1,21 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { selectTableFrame } from "./lib/table-frame.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:net';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 const root = mkdtempSync(join(tmpdir(),'rich-notes-'));
-const probe = createServer(); await new Promise(r => probe.listen(0,'127.0.0.1',r)); const port = probe.address().port; await new Promise(r => probe.close(r)); assert(port >= 8900);
-const base = `http://127.0.0.1:${port}`, token = 'rich-notes-test';
-let server, browser, log = '';
+const token = "rich-notes-test";
+let server, browser, base;
 const sleep = ms => new Promise(r => setTimeout(r,ms));
 const api = (path, method = 'GET', body) => fetch(`${base}${path}?token=${token}`,{method,headers:{'Content-Type':'application/json'},body:body === undefined ? undefined : JSON.stringify(body)});
 async function until(fn) { for(let i=0;i<100;i++) { if(await fn()) return; await sleep(100); } throw Error('Condition timeout'); }
 try {
-	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:token,PI_WEB_CWD:root,PI_WEB_DATA_DIR:join(root,'data'),PI_WEB_OMP_HOME:join(root,'agent')},stdio:['ignore','pipe','pipe']});
-	server.stdout.on('data',d=>log+=d); server.stderr.on('data',d=>log+=d);
-	await until(async()=>{ try{return (await fetch(`${base}/api/health`)).ok;}catch{return false;} });
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: token, PI_WEB_CWD: root, ...profileEnv(join(root, "data"), { models: { providers: {} } }) } });
+	base = "http://127.0.0.1:" + server.port;
 	const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jZioAAAAASUVORK5CYII=';
 	assert.equal((await api('/api/notes/assets','POST',{data:Buffer.from('<svg/>').toString('base64')})).status,400);
 	const image = await (await api('/api/notes/assets','POST',{data:png})).json();
@@ -122,5 +119,9 @@ try {
 	await page.setViewportSize({width:600,height:800}); await page.evaluate(()=>document.documentElement.dataset.appearance='dark');
 	mkdirSync('tests/scratch',{recursive:true});await page.screenshot({path:'tests/scratch/rich-notes-mobile.png',fullPage:true});
 	assert.deepEqual(errors,[]);console.log('PASS rich Notes: formats, alignment, table undo, safe HTML, nesting, disclosure, preview, assets, cards, copy survival, narrow/dark');
-} catch(error) {console.error(log.slice(-3000));throw error;}
-finally {await browser?.close();if(server?.exitCode===null){server.kill('SIGTERM');await Promise.race([new Promise(r=>server.once('exit',r)),sleep(5000)]);if(server.exitCode===null)server.kill('SIGKILL');}rmSync(root,{recursive:true,force:true});}
+} catch (error) { console.error(server?.logs.slice(-3000)); throw error; }
+finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true });
+}

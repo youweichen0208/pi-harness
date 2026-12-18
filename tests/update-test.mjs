@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { openBrowser } from "./lib/omp-browser.mjs";
+import { openBrowser } from "./lib/pi-browser.mjs";
 
 const { version: current } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 const latest = (Number(current.split(".")[0]) + 1) + ".0.0";
@@ -24,7 +24,7 @@ try {
 	const cwd = join(root, "work");
 	await mkdir(cwd);
 	harness = await startIsolatedHarness({
-		env: { PI_WEB_CWD: cwd, PI_WEB_OMP_HOME: join(root, "home"), PI_WEB_DATA_DIR: join(root, "data") },
+		env: { PI_WEB_CWD: cwd, PI_CODING_AGENT_DIR: join(root, "home"), PI_WEB_DATA_DIR: join(root, "data") },
 		args: ["--import", "data:text/javascript," + encodeURIComponent(registry), "dist/server/index.js"],
 	});
 	browser = await openBrowser("http://127.0.0.1:" + harness.port);

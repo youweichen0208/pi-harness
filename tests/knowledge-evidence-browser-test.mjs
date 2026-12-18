@@ -1,11 +1,11 @@
 // Historical evidence can still be displayed. Exercise FilesService with a
-// scoped resolver here. Ordinary OMP chats have no resolver or Ask/Learn host.
+// scoped resolver here. Ordinary Pi chats have no resolver or Ask/Learn host.
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FilesService } from "../dist/server/files-service.js";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await withSnapshotBrowser([["web", 1440, "en"]], async ({ page, base, sent, emit, respond, snapshot }) => {
 	const { cwd: repoA, conversationId } = base;

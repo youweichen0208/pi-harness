@@ -1,3 +1,5 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 /**
  * Paste classification in the real editor: pasted Markdown must arrive as rich
  * nodes, delimited LaTeX as a formula, bare TeX untouched, and the saved source
@@ -5,30 +7,20 @@
  * can prove `insertHTML` and the serializer agree.
  */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
 const base = mkdtempSync(join(tmpdir(), "pi-paste-"));
-const port = 8998;
 const file = join(base, "paste.md");
 writeFileSync(file, "# 粘贴测试\n\n原有段落。\n");
 
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ["dist/server/index.js"], {
-		env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: base, PI_WEB_DATA_DIR: join(base, "data"), PI_WEB_OMP_HOME: join(base, "agent") },
-		stdio: "ignore",
-	});
-	for (let i = 0; i < 100 && !(await portUp(port)); i++) await sleep(100);
-	assert(await portUp(port));
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: base, ...profileEnv(join(base, "data"), { models: { providers: {} } }) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
@@ -106,5 +98,5 @@ try {
 	console.log("paste-format e2e: ok");
 } finally {
 	await browser?.close();
-	server?.kill();
+	await server?.stop();
 }

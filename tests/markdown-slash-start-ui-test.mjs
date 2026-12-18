@@ -1,22 +1,17 @@
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
 import {mkdtempSync, rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {setTimeout as sleep} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
 import {CHROME_PATH} from './lib/chrome.mjs';
-import {portUp} from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 const base=mkdtempSync(join(tmpdir(),'pi-slash-start-'));
-const port=8994;
 writeFileSync(join(base,'note.md'),'# Highlight test\n\nOriginal paragraph.\n');
 let server,browser;
 try {
-	assert.equal(await portUp(port),false);
-	server=spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_CWD:base,PI_WEB_DATA_DIR:join(base,'data'),PI_WEB_OMP_HOME:join(base,'agent')},stdio:'ignore'});
-	for(let i=0;i<100&&!await portUp(port);i++) await sleep(100);
+	server = await startIsolatedHarness({ env: {PI_WEB_CWD:base,...profileEnv(join(base,'data'), { models: { providers: {} } })} });
+	const { port } = server;
 	browser=await chromium.launch({executablePath:CHROME_PATH});
 	const page=await browser.newPage({viewport:{width:1440,height:950}});
 	page.setDefaultTimeout(16000);
@@ -86,6 +81,6 @@ try {
 
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

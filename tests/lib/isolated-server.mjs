@@ -12,7 +12,7 @@ function checkedPort(port) {
 	return port;
 }
 
-/** Wait for the child to release its OMP profile before removing a test root. */
+/** Wait for the child to release its Pi profile before removing a test root. */
 export async function stopFixtureServer(child) {
 	if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
 	const exited = new Promise(resolve => child.once("exit", resolve));
@@ -43,13 +43,14 @@ export async function listenIsolated(server, { nextPort = nextTestPort, attempts
 /** Start the real harness on a high port. Only bind collisions are retried;
  * other startup failures remain failures. Ready requires this child's bind log
  * and PID, so an unrelated HTTP server is never mistaken for the fixture. */
-export async function startIsolatedHarness({ env = {}, desktopClientId, embeddedBrowser = false, nextPort = nextTestPort, attempts = 8, timeoutMs = 20000, onOutput = () => {}, executable = process.execPath, args = ["dist/server/index.js"] } = {}) {
+export async function startIsolatedHarness({ env = {}, cwd, ipc = false, desktopClientId, embeddedBrowser = false, nextPort = nextTestPort, attempts = 8, timeoutMs = 20000, onOutput = () => {}, executable = process.execPath, args = ["dist/server/index.js"] } = {}) {
 	for (let attempt = 0; attempt < attempts; attempt++) {
 		const port = checkedPort(nextPort());
 		const child = spawn(executable, args, {
+			cwd,
 			env: testEnv({ ...env, PORT: String(port), PI_WEB_HOST: "127.0.0.1",
 				...(desktopClientId && { PI_WEB_DESKTOP_CLIENT_ID: desktopClientId, PI_EMBEDDED_BROWSER: embeddedBrowser ? "1" : "0" }) }),
-			stdio: desktopClientId ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
+			stdio: desktopClientId || ipc ? ["ignore", "pipe", "pipe", "ipc"] : ["ignore", "pipe", "pipe"],
 		});
 		let logs = "", closed = false, spawnError;
 		const output = chunk => { logs = (logs + chunk).slice(-16000); onOutput(String(chunk)); };
@@ -59,9 +60,8 @@ export async function startIsolatedHarness({ env = {}, desktopClientId, embedded
 		const stop = async () => {
 			if (closed) return;
 			if (child.pid && child.exitCode === null && child.signalCode === null) child.kill();
-			// OMP's own shutdown escalates at 35 / 38 seconds. Killing the
-			// harness sooner can orphan a detached RPC process (e.g. during
-			// a pending native microphone permission request).
+			// The server's own shutdown escalates at 35 / 38 seconds. Allow the
+			// host to dispose workers and reap its background process groups.
 			const force = setTimeout(() => { if (!closed && child.pid) child.kill("SIGKILL"); }, 45000);
 			try { await completion; } finally { clearTimeout(force); }
 		};
@@ -76,12 +76,14 @@ export async function startIsolatedHarness({ env = {}, desktopClientId, embedded
 				if (logs.includes(`http://localhost:${port}`)) {
 					try {
 						const response = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1000) });
-						if (response.ok && (await response.json()).pid === child.pid && child.exitCode === null && child.signalCode === null) {
+						const health = await response.json();
+						if (health.pid !== child.pid) throw Error("Test server health belongs to a different process");
+						if (!response.ok || health.ok !== true) throw Error("Test server is unhealthy");
+						if (child.exitCode === null && child.signalCode === null) {
 							return { child, port, stop, get logs() { return logs; } };
 						}
-						throw Error("Test server health belongs to a different process");
 					} catch (error) {
-						if (error.message === "Test server health belongs to a different process") throw error;
+						if (error.message.startsWith("Test server ")) throw error;
 					}
 				}
 				await sleep(25);

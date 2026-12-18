@@ -1,19 +1,14 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 // The two left strips must not look alike: a data row's strip selects that row and
 // says so on hover; the header's strip only aligns the columns and does nothing.
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 9397;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-gutter-affordance-'));
 
 writeFileSync(join(base, 'note.md'), '# Gutter\n\n| 列 1 | 列 2 |\n| --- | --- |\n| a | b |\n| c | d |\n');
@@ -21,8 +16,8 @@ writeFileSync(join(base, 'note.md'), '# Gutter\n\n| 列 1 | 列 2 |\n| --- | ---
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
@@ -84,6 +79,6 @@ try {
 	console.log('PASS gutter affordance: the header spacer is inert chrome, the data strip is a labelled row control');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

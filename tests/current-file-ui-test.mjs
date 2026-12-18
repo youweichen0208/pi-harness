@@ -4,7 +4,7 @@ import { startIsolatedHarness } from "./lib/isolated-server.mjs";
  *  (or Electron with --electron): the chip strictly mirrors the preview panel,
  *  every message carries a fresh snapshot of the editor draft, and opening
  *  another file replaces — never accumulates — the chip. */
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -38,7 +38,7 @@ try {
 		const upstream = route.connectToServer();
 		upstream.onMessage(raw => {
 			const m = JSON.parse(String(raw));
-			if ((m.type === "snapshot" || m.type === "snapshot_delta") && m.state.omp?.ready) bound.resolve();
+			if ((m.type === "snapshot" || m.type === "snapshot_delta") && m.state.runtime?.ready) bound.resolve();
 			route.send(raw);
 		});
 		route.onMessage((wire) => {
@@ -51,7 +51,7 @@ try {
 	});
 	await page.goto(app ? page.url() : `http://127.0.0.1:${server.port}`);
 	page.setDefaultTimeout(15000);
-	await Promise.race([bound.promise, new Promise((_, reject) => setTimeout(() => reject(Error("OMP session unavailable")), 30000).unref())]);
+	await Promise.race([bound.promise, new Promise((_, reject) => setTimeout(() => reject(Error("Pi session unavailable")), 30000).unref())]);
 	const chip = page.locator(".attach-chip.current-file");
 	const input = page.locator(".inputbox textarea");
 	const submit = async (text) => { await input.fill(text); await input.press("Enter"); };

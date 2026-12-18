@@ -27,8 +27,6 @@ import { tmpdir } from "node:os";
 let scrubbed = false;
 // Automatic model discovery must never read the developer's other agents.
 function isolateModelSources(env) {
-	env.PI_WEB_OMP_CACHE_DIR ??= process.env.HARNESS_TEST_OMP_CACHE || join(tmpdir(), "pi-harness-test-omp");
-	env.PI_WEB_OMP_HOME ??= join(tmpdir(), `pi-test-no-external-omp-${process.pid}`);
 	const root = join(tmpdir(), `pi-test-no-external-sources-${process.pid}`);
 	env.PI_CODING_AGENT_DIR ??= join(root, "agent");
 	env.PI_SKIP_VERSION_CHECK = "1";

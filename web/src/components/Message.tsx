@@ -48,13 +48,11 @@ export const Message = memo(function Message(props: MessageProps) {
 	if (!message.content.length && !keepsEmptyContentRow(message)) return null;
 	if (message.role === "custom" && message.customType === "acp-delegate") return <DelegateNotification message={message} />;
 	const isFileAttachment = message.role === "custom" && message.customType === "file";
-	const isGoalReview = message.role === "custom" && (message.customType === "goal-review" || message.customType === "goal-wizard");
 	const assistant = message.role === "assistant";
-	const title = message.role === "branchSummary" ? t("role.branch") : message.role === "compactionSummary" ? t("role.compaction") :
-		isGoalReview ? t(message.customType === "goal-wizard" ? "goalWizardCard" : "goalBarTitle") : null;
+	const title = message.role === "branchSummary" ? t("role.branch") : message.role === "compactionSummary" ? t("role.compaction") : null;
 	const parts = props.parts ?? message.content.map((block, index) => ({ kind: "body" as const, block, index }));
 	return (
-		<div className={"msg msg-" + message.role + (isGoalReview ? " msg-goal-review" : "")} data-role={message.role} data-msg-id={message.id}>
+		<div className={"msg msg-" + message.role} data-role={message.role} data-msg-id={message.id}>
 			{title && <h3 className="msg-section-title">{title}</h3>}
 			{(message.label || message.siblings) && <div className="message-tree-controls">
 				{message.label && <span className="tree-label">{message.label}</span>}

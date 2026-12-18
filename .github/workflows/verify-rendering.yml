@@ -5,10 +5,10 @@ on:
     paths:
       - 'web/**'
       - 'electron/**'
-      - 'server/omp/**'
+      - 'server/pi/**'
       - 'tests/windows-rendering-test.mjs'
       - 'scripts/compare-desktop-rendering.mjs'
-      - 'tests/omp-workbench-test.mjs'
+      - 'tests/pi-workbench-test.mjs'
       - '.github/workflows/verify-rendering.yml'
 permissions:
   contents: read
@@ -37,16 +37,16 @@ jobs:
       - run: npm run check:lockfile
       - run: npm ci
       - run: npm run build
-      - name: Native OMP workbench
-        run: node tests/omp-workbench-test.mjs
+      - name: Native Pi workbench
+        run: node tests/pi-workbench-test.mjs
       - uses: astral-sh/setup-uv@v7
         with:
           version: "0.11.16"
       - name: Package actual desktop application
         run: npx electron-builder --${{ matrix.target }} --dir --publish never
-      - name: Packaged OMP runtime
+      - name: Packaged Pi runtime
         shell: bash
-        run: node tests/omp-packaged-test.mjs "${{ matrix.root }}" "${{ matrix.executable }}"
+        run: node tests/pi-packaged-test.mjs "${{ matrix.root }}" "${{ matrix.executable }}"
       - name: Actual platform fonts, layout and screenshots
         run: node tests/windows-rendering-test.mjs "${{ matrix.executable }}"
         env:

@@ -173,7 +173,7 @@ try {
 	// Saving a different key from Wiki cannot replace the opener's provider.
 	await switched.locator(".wiki-assistant .chip-model:visible").click();
 	await switched.getByRole("button", { name: "管理模型", exact: true }).click();
-	const form = switched.locator(".omp-provider-form");
+	const form = switched.locator(".pi-provider-form");
 	await form.locator("[name=provider]").fill("fixture");
 	await form.locator("[name=url]").fill(provider.baseUrl + "/different");
 	await form.locator("[name=modelId]").fill("from-wiki");

@@ -1,22 +1,19 @@
 import { openTool } from "./lib/chat-actions.mjs";
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
-import { historyFixture } from "./lib/omp-history-fixture.mjs";
-/** 35a: real browser + isolated Git repository, deterministic OMP transcript. */
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
+import { historyFixture } from "./lib/pi-history-fixture.mjs";
+/** 35a: real browser + isolated Git repository, deterministic Pi transcript. */
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { scrubHostEnv, testEnv } from "./lib/test-env.mjs";
+import { scrubHostEnv } from "./lib/test-env.mjs";
 import { contrastRatios } from "./lib/contrast.mjs";
 scrubHostEnv();
-const port = 8999;
-assert.equal(await portUp(port), false, `Port ${port} busy`);
 const root = mkdtempSync(join(tmpdir(), 'pi-changes-'));
 const cwd = join(root, 'workspace'); mkdirSync(cwd);
 const git = (...args) => execFileSync('git', args, { cwd, stdio: 'pipe' });
@@ -37,9 +34,8 @@ const messages = [
 let server, browser, snapshot, socket, upstreamSocket, forceNotRepo = false, regenerated;
 try {
 	const fixture = historyFixture(root, "changes-ui", [{ cwd, messages: [{ role: "user", content: messages[0].content, timestamp: Date.now() }] }]);
-	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_CWD:cwd,...fixture},stdio:['ignore','pipe','pipe']});
-	let log=''; server.stdout.on('data', data=>log+=data); server.stderr.on('data',data=>log+=data);
-	for(let n=0;n<100&&!await portUp(port);n++) await sleep(100); assert(await portUp(port),log);
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...fixture } });
+	const { port } = server;
 	browser=await chromium.launch({executablePath:CHROME_PATH});
 	const page=await browser.newPage({viewport:{width:1440,height:1000}}); page.setDefaultTimeout(10000);
 	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "changes-ui"));
@@ -49,17 +45,17 @@ try {
 		socket = route; const upstream=route.connectToServer(); upstreamSocket = upstream; route.onMessage(wire=>{ const message = JSON.parse(String(wire)); if (message.type === 'edit_message') { regenerated = message; return; } upstream.send(wire); });
 		upstream.onMessage(wire=>{
 			const msg=JSON.parse(String(wire));
-			if (msg.type === 'snapshot' && msg.state.omp?.ready) ready.resolve();
+			if (msg.type === 'snapshot' && msg.state.runtime?.ready) ready.resolve();
 			if (msg.type === 'snapshot' && msg.state.errorMessage) ready.reject(Error(msg.state.errorMessage));
-			if(msg.type==='snapshot') Object.assign(msg.state,{messages,isStreaming:false,omp: projectedOmp(msg.state, { todos: [{ phase: 'Update', text: 'Edit', status: 'completed' }] })});
+			if(msg.type==='snapshot') Object.assign(msg.state,{messages,isStreaming:false,...projectedPi(msg.state, { todos: [{ phase: 'Update', text: 'Edit', status: 'completed' }] })});
 			if (msg.type === 'snapshot') snapshot = structuredClone(msg);
 			if (forceNotRepo && msg.type === 'scm_data' && msg.kind === 'status') Object.assign(msg, { notRepo: true, files: [], branches: [] });
 
 			if(msg.type!=='snapshot_delta') route.send(JSON.stringify(msg));
 		});
 	});
-	await page.goto(`http://localhost:${port}`);
-	await Promise.race([ready.promise, new Promise((_, reject) => setTimeout(() => reject(Error('OMP history unavailable')), 30000).unref())]);
+	await page.goto(`http://127.0.0.1:${port}`);
+	await Promise.race([ready.promise, new Promise((_, reject) => setTimeout(() => reject(Error('Pi history unavailable')), 30000).unref())]);
 	await page.locator('.change-summary').waitFor();
 	assert.equal(await page.locator('.change-summary').count(), 1);
 	const summary = page.locator('.change-summary-toggle');
@@ -308,6 +304,6 @@ try {
 	assert.deepEqual(errors,[]); console.log('35a changes panel browser checks passed');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
 }

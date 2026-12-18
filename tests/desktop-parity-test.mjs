@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
-import { writeProfile } from "./lib/omp-profile.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
+import { writeProfile } from "./lib/pi-profile.mjs";
 import { openPanelShortcut, openRuntimeSettings, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
 const layouts = [

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { waitForChatScroll } from "./lib/chat-scroll.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 // Keep the same turn alive across tool_result → idle gap → next thought.
 // A burst followed immediately by message_end must not flash the whole reply.

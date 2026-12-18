@@ -1,8 +1,23 @@
 # Glossary
 
+## 官方 Pi（Pi）
+
+提供模型、凭据、原生工具、扩展和对话树的 Agent 内核。pi-harness 是承载它的工作台。Pi TUI 指工作台随包提供的官方命令行界面。
+_Avoid_ 全局 Pi 依赖、独立下载内核
+
+## 运行实例（runtime）
+
+某个对话当前的一次运行。重新加载或交接后，原对话的内容可以保留，实例身份和临时授权会更新。
+_Avoid_ 对话 ID、永久授权
+
+## 受限助手（restricted assistant）
+
+Wiki、SSH 或 Playground 中专用于该入口的助手。可以使用普通对话的模型连接，各自保存历史并限制工具。
+_Avoid_ 子代理、共享对话
+
 ## Wiki 对话（Wiki conversation）
 
-绑定一篇工作区 Markdown 的问 pi 对话，拥有独立于普通聊天的历史。切换文档时进入目标文档自己的对话；可以在当前文档基础上追加一个 Workspace 项目／知识库进行分析，切换文档清空该追加选择。
+绑定一篇工作区 Markdown 的“问 pi-harness”对话，拥有独立于普通聊天的历史。切换文档时进入目标文档自己的对话；可以在当前文档基础上追加一个 Workspace 项目／知识库进行分析，切换文档清空该追加选择。
 _Avoid_: 临时 Wiki 会话、一次性会话
 
 ## 文档引用（document reference）
@@ -11,7 +26,7 @@ _Avoid_: 临时 Wiki 会话、一次性会话
 
 ## Wiki mode
 
-在独立顶层窗口中阅读和编辑工作区文档、并通过 Wiki 对话向 pi 提问的工作模式。主窗口保持普通对话，退出 Wiki mode 即关闭文档窗口。
+在独立顶层窗口中阅读和编辑工作区文档、并通过 Wiki 对话向 pi-harness 提问的工作模式。主窗口保持普通对话，退出 Wiki mode 即关闭文档窗口。
 
 ## 发送回执（prompt receipt）
 
@@ -55,12 +70,12 @@ _Avoid_: 块（块在代码里特指挂载用的 wrapper）、节点
 
 ## 单文件文档弹窗（single-document dialog）
 
-普通对话中打开一篇 Markdown 的编辑弹窗；其中的 Agent Chat 属于主聊天，通过引用当前文档进行讨论和修改。正文与 Wiki 共用 `DocumentReading` 阅读画布，但不含对话归属信息（大纲、反链、属性表、“问 pi”）。
+普通对话中打开一篇 Markdown 的编辑弹窗；其中的 Agent Chat 属于主聊天，通过引用当前文档进行讨论和修改。正文与 Wiki 共用 `DocumentReading` 阅读画布，但不含对话归属信息（大纲、反链、属性表、“问 pi-harness”）。
 _Avoid_: 独立文档会话、知识库窗口
 
 ## 模型配置来源（Model configuration source）
 
-用户已有模型连接信息的来源，例如 Pi、Claude Code、Codex 或 OpenCode 的配置。同一个模型连接可以同时具有多个配置来源。
+官方 Pi 中提供模型定义与身份信息的配置，例如内置服务商、用户的 `models.json` 和已登录账号。
 _Avoid_: 模型服务商（配置来源不一定提供模型服务）
 
 ## 模型连接（Model connection）
@@ -68,10 +83,10 @@ _Avoid_: 模型服务商（配置来源不一定提供模型服务）
 通过特定接口和认证身份使用某个模型的配置，包含影响请求行为的协议、地址与能力声明。同名模型不一定是同一个模型连接。
 _Avoid_: 模型名称（名称不足以区分连接）
 
-## 本地独立配置（Local independent configuration）
+## 执行模型（execution model）
 
-由 pi-harness 用户单独维护、不再跟随原配置来源更新的模型连接配置。
-_Avoid_: 同步副本（独立配置不再参与来源同步）
+批准计划时选定的模型与思考档位。服务商标识和模型 ID 共同确定要调用的模型。
+_Avoid_ 模型角色、执行预设
 
 ## Codemode 执行记录（Codemode execution record）
 

@@ -63,7 +63,7 @@ describe("applyMessageDelta", () => {
 		expect(ui.streamingMessage?.content).toEqual([preview(5), edit]);
 	});
 
-	it("addresses sibling calls by content position before OMP repairs provisional IDs", () => {
+	it("addresses sibling calls by content position before Pi repairs provisional IDs", () => {
 		const first = { type: "toolCall", name: "bash", id: "shared", argumentsText: '{"command":"echo one"}' } as const;
 		const second = { ...first, argumentsText: '{"command":"echo two"}' };
 		const updated = { ...second, id: "shared_dup1" };

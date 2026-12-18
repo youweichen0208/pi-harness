@@ -1,7 +1,7 @@
-// The OMP settings page lists native tools and profile information.
-// Local MCP execution and recovery are exercised by omp-mcp-recovery-test.
+// The Pi settings page lists native tools and profile information.
+// Local MCP execution and recovery are exercised by pi-mcp-recovery-test.
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await withSnapshotBrowser([["darwin", 950, "zh"], ["darwin", 950, "en"]], async ({ page, snapshot, lang, sent }) => {
 	const zh = lang === "zh";
@@ -11,7 +11,7 @@ await withSnapshotBrowser([["darwin", 950, "zh"], ["darwin", 950, "en"]], async 
 	const modal = page.locator(".settings-modal");
 	await modal.locator(".settings-tab").first().click();
 	assert.deepEqual(await modal.locator(".settings-tab").allTextContents(),
-		["Oh My Pi", zh ? "系统提示词" : "System prompt", zh ? "外观" : "Appearance"]);
+		["Pi", zh ? "系统提示词" : "System prompt", zh ? "外观" : "Appearance"]);
 	assert.deepEqual(await modal.locator("li code").allTextContents(), ["read", "fixture_mcp_lookup"]);
 	assert.equal(await modal.getByRole("tab", { name: zh ? "生图" : "Images" }).count(), 0);
 	await modal.locator(".settings-tab").last().press("Enter");
@@ -21,4 +21,4 @@ await withSnapshotBrowser([["darwin", 950, "zh"], ["darwin", 950, "en"]], async 
 	await modal.waitFor({ state: "hidden" });
 	assert(!sent.some(m => m.type === "prompt"));
 });
-console.log("PASS Chinese and English OMP settings, MCP inventory and desktop keyboard navigation");
+console.log("PASS Chinese and English Pi settings, MCP inventory and desktop keyboard navigation");

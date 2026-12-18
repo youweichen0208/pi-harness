@@ -1,7 +1,7 @@
 // Measure text readiness separately from native session binding and the link index.
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
 
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -57,8 +57,8 @@ try {
 	const editable = n => page.waitForFunction(n => document.querySelector('.wiki-document-heading h1')?.textContent === "Document " + n &&
 		document.querySelector('.wiki-prose [contenteditable=true]')?.getClientRects().length, n);
 	const sessionReady = async () => {
-		for (let i = 0; i < 1200 && !lastSnapshot?.omp?.ready; i++) await wait(25);
-		assert(lastSnapshot?.wiki && lastSnapshot.omp.ready && lastSnapshot.sessionId, "bound Wiki OMP session");
+		for (let i = 0; i < 1200 && !lastSnapshot?.runtime?.ready; i++) await wait(25);
+		assert(lastSnapshot?.wiki && lastSnapshot.runtime.ready && lastSnapshot.sessionId, "bound Wiki Pi session");
 		return lastSnapshot.conversationId;
 	};
 	const delayContent = n => {
@@ -179,7 +179,7 @@ try {
 	await wait(300);
 	assert.equal(await page.locator(".wiki-document-heading h1").innerText(), "Other workspace");
 	assert.deepEqual(errors, []);
-	console.log("PASS 500-file Wiki navigation, delayed indexing, per-document OMP drafts, retry, conflicts and late responses");
+	console.log("PASS 500-file Wiki navigation, delayed indexing, per-document Pi drafts, retry, conflicts and late responses");
 } catch (error) {
 	console.error("requests", created.slice(-6), "UI", (await page?.locator("body").innerText())?.slice(-450), "errors", errors.slice(-2));
 	throw error;

@@ -39,7 +39,7 @@ export async function openRuntimeSettings(page) {
 	await page.locator(".topbar-more .chip").click();
 	await page.locator(".dd-menu").getByRole("button", { name: /^(所有设置|All settings)$/ }).click();
 	const modal = page.locator(".settings-modal");
-	await modal.getByRole("button", { name: "Oh My Pi", exact: true }).click();
+	await modal.getByRole("button", { name: "Pi", exact: true }).click();
 	return modal;
 }
 
@@ -65,7 +65,7 @@ export async function openPanelShortcut(page, panel) {
 export async function openSessionControls(page) {
 	await openPanelShortcut(page, "session");
 	const dialog = page.locator(".activity-dialog:visible");
-	await dialog.locator('[data-control="session"][aria-pressed="true"]').waitFor();
+	await dialog.locator('[data-section="session"]:visible').waitFor();
 	return dialog;
 }
 

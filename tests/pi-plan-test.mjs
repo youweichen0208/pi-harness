@@ -12,8 +12,8 @@ const tools = ["ask", "find", "grep", "ls", "read", "submit_plan"];
 const mode = { kind: "mode", mode: "plan", action: "enter" };
 async function act(wire, action, extra, success = true) {
 	const requestId = randomUUID();
-	const result = await wire.request({ type: "omp_interaction", requestId, conversationId: wire.id,
-		generation: wire.state.plan?.generation, action, ...extra }, e => e.type === "omp_interaction_result" && e.requestId === requestId);
+	const result = await wire.request({ type: "pi_interaction", requestId, conversationId: wire.id,
+		generation: wire.state.plan?.generation, action, ...extra }, e => e.type === "pi_interaction_result" && e.requestId === requestId);
 	assert.equal(result.ok, success, result.error ?? JSON.stringify(action));
 	return result;
 }

@@ -1,29 +1,23 @@
-// Zero-token navigation latency and race regressions with a real OMP session.
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+// Zero-token navigation latency and race regressions with a real Pi session.
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
-const port = 8998;
-assert.equal(await portUp(port), false, 'isolated port must be free');
 const base = mkdtempSync(join(tmpdir(), 'wiki-large-')), cwd = join(base, 'work');
 mkdirSync(cwd);
 
 const text = '# Large document\n\n' + Array.from({ length: 200 }, (_, i) => `## Section ${i}\n\n\`\`\`typescript\n${'const value = "data"; // sample\n'.repeat(112)}\`\`\`\n\nSome **formatted** text and [a link](https://example.com).\n\n`).join('').replace(/```typescript([\s\S]*?)```/, '~~~typescript$1~~~');
 writeFileSync(join(cwd, 'large.md'), text);
 console.log(JSON.stringify({ bytes: Buffer.byteLength(text), lines: text.split('\n').length }));
-const server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, 'data')) }, stdio: ['ignore', 'pipe', 'pipe'] });
-let log = '', browser, page;
-server.stdout.on('data', data => log += data); server.stderr.on('data', data => log += data);
+const server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, ...wikiFixtureEnv(join(base, 'data')) } });
+const { port } = server;
+let browser, page;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 try {
- for (let i = 0; i < 100 && !await portUp(port); i++) await wait(100);
  browser = await chromium.launch({ executablePath: CHROME_PATH });
  page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
  page.setDefaultTimeout(20000);
@@ -120,4 +114,4 @@ try {
  assert(await hasReturnColor(), 'redo restores live syntax ranges');
  console.log('PASS large document opening, lazy syntax colors, last-block scrolling/editing, autosave and source preservation');
 
-} catch (error) { console.error((await page?.locator('body').innerText())?.slice(-450), log.slice(-400)); throw error; } finally { await browser?.close(); await stopFixtureServer(server); rmSync(base, { recursive: true, force: true, maxRetries: 10 }); }
+} catch (error) { console.error((await page?.locator('body').innerText())?.slice(-450), server.logs.slice(-400)); throw error; } finally { await browser?.close(); await server?.stop(); rmSync(base, { recursive: true, force: true, maxRetries: 10 }); }

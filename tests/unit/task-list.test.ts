@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { initialActivity } from "../../server/pi/chat.js";
-import type { OmpTodo, UiMessage, UiState } from "../../server/protocol.js";
+import type { PiTodo, UiMessage, UiState } from "../../server/protocol.js";
 import { startsTaskList } from "../../web/src/task-list.js";
 
-const step = (text: string, status = "pending"): OmpTodo => ({ phase: "Plan", text, status });
+const step = (text: string, status = "pending"): PiTodo => ({ phase: "Plan", text, status });
 const plan = [step("Inspect", "in_progress"), step("Verify")];
-const result = (todos: OmpTodo[]): UiMessage => ({ id: "todo", role: "toolResult", toolName: "todo", content: [], todos });
-function snapshot(todos: OmpTodo[], { ready = true, streaming = true, pending = false, messages = [] as UiMessage[] } = {}) {
+const result = (todos: PiTodo[]): UiMessage => ({ id: "todo", role: "toolResult", toolName: "todo", content: [], todos });
+function snapshot(todos: PiTodo[], { ready = true, streaming = true, pending = false, messages = [] as UiMessage[] } = {}) {
 	return {
 		conversationId: "chat", sessionId: "session", isStreaming: streaming, messages,
 		runtime: { ready, version: "fixture", profile: "chat" }, activity: { ...initialActivity(), todos, pending },

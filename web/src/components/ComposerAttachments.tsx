@@ -19,11 +19,11 @@ export function ComposerAttachments({ attachments, autoFile, dismiss, remove }: 
 		{attachments.map((a) => (
 			<span
 				key={a.key ?? `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}`}
-				className={`attach-chip${a.marker ? " pasted" : ""} ${a.imageData ? "image" : a.fileData || a.audioRef || a.uploadPath ? "file" : a.mode}`}
+				className={`attach-chip${a.marker ? " pasted" : ""} ${a.imageData ? "image" : a.fileData || a.uploadPath ? "file" : a.mode}`}
 				title={
 					a.imageData
 						? t("attachImage", { name: a.name })
-						: a.fileData || a.audioRef || a.uploadPath
+						: a.fileData || a.uploadPath
 							? t("attachFile", { name: a.name })
 							: a.isDir
 								? t("folderRef", { path: a.path })
@@ -39,7 +39,7 @@ export function ComposerAttachments({ attachments, autoFile, dismiss, remove }: 
 				}
 			>
 				{a.imageData ? <img className="attach-thumbnail" width={32} height={32} alt="" decoding="async" src={`data:${a.mimeType || "image/png"};base64,${a.imageData}`} />
-					: a.fileData || a.audioRef || a.uploadPath
+					: a.fileData || a.uploadPath
 						? <UiIcon name="file" />
 						: a.isDir
 							? <UiIcon name="folder" />

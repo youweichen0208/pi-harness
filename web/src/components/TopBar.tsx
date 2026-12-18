@@ -1,4 +1,3 @@
-import { preview as available } from "../preview";
 import { BrandWordmark } from "./BrandWordmark";
 import { openSessionTree } from "../tree-events";
 
@@ -210,7 +209,7 @@ export function TopBar({
 			{entry.id === "review" && gitCount}
 		</button>
 	);
-	const openOmpTui = () => { if (available.tui && chat.state) send({ type: "omp_tui", conversationId: chat.state.conversationId, action: "open" }); };
+	const openPiTui = () => { if (chat.state) send({ type: "pi_tui", conversationId: chat.state.conversationId, action: "open" }); };
 	const settingsMenu = (
 		<div className="topbar-more">
 			<Dropdown
@@ -239,7 +238,7 @@ export function TopBar({
 					<FiCpu aria-hidden="true" /><span className="workspace-menu-label" data-action="models">{t("modelSetup")}</span>
 				</DropdownItem>}
 				<div className="dd-header workspace-menu-section">{t("quickActions")}</div>
-				{chat.state?.runtime?.ready && !chat.state.wiki && <DropdownItem disabled={!available.tui} title={available.tui ? "Pi TUI" : t("previewDisabled")} onClick={() => { setSettingsOpen(false); openOmpTui(); }}><FiTerminal aria-hidden="true" /><span className="workspace-menu-label">Pi TUI</span></DropdownItem>}
+				{chat.state?.runtime?.ready && !chat.state.wiki && <DropdownItem title="Pi TUI" onClick={() => { setSettingsOpen(false); openPiTui(); }}><FiTerminal aria-hidden="true" /><span className="workspace-menu-label">Pi TUI</span></DropdownItem>}
 				{session?.activity && !session.wiki && <DropdownItem onClick={() => { setSettingsOpen(false); openActivity(session.conversationId, "session"); }}>
 					<FiSliders aria-hidden="true" /><span className="workspace-menu-label" data-action="session">{t("activitySession")}</span>
 				</DropdownItem>}
@@ -350,9 +349,9 @@ export function TopBar({
 				</div>
 				{/* Legacy desktop controls are hidden in the unified workspace. */}
 				<div className="topbar-desktop">
-					{chat.state?.runtime?.ready && !chat.state.wiki && <button type="button" className="chip" disabled={!available.tui} onClick={openOmpTui} title={available.tui ? "Pi TUI" : t("previewDisabled")}><FiTerminal /><span>Pi TUI</span></button>}
+					{chat.state?.runtime?.ready && !chat.state.wiki && <button type="button" className="chip" onClick={openPiTui} title="Pi TUI"><FiTerminal /><span>Pi TUI</span></button>}
 					<ModelPicker
-						state={chat.state ? { conversationId: chat.state.conversationId, runSettings: chat.state.runSettings, thinkingStatus: chat.state.thinkingStatus, model: chat.state.model, routedModel: chat.state.routedModel } : null}
+						state={chat.state ? { conversationId: chat.state.conversationId, runSettings: chat.state.runSettings, thinkingStatus: chat.state.thinkingStatus, model: chat.state.model } : null}
 						models={chat.models}
 						accounts={chat.accounts} modelsLoading={chat.modelsLoading}
 						send={send}

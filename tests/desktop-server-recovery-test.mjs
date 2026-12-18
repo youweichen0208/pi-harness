@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {_electron as electron} from 'playwright-core';
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
 const root=mkdtempSync(join(tmpdir(),'pi-desktop-recovery-'));

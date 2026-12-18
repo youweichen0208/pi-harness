@@ -1,4 +1,4 @@
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Current-document sync uses real filesystem versions, independently of the cached index.
 import assert from 'node:assert/strict';

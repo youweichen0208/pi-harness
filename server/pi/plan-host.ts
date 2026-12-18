@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ClientMessage, OmpInteractiveState, PlanModel } from "../protocol.js";
+import type { ClientMessage, PiInteractiveState, PlanModel } from "../protocol.js";
 import type { ChatIdentity } from "./catalog.js";
 import type { HostIdentity, HostOperation } from "./identity.js";
 import type { ManagedSession } from "./managed-session.js";
@@ -21,7 +21,7 @@ export class PlanHost {
 
 	get busy() { return this.changing; }
 
-	view(plan?: OmpInteractiveState) {
+	view(plan?: PiInteractiveState) {
 		const { state, models } = this.chat;
 		if (plan?.review) {
 			const choices: PlanModel[] = models.map(m => ({ provider: m.provider, modelId: m.id, name: m.name, levels: [...m.thinking] }));
@@ -72,7 +72,7 @@ export class PlanHost {
 		}],
 	]);
 
-	async interact(message: Extract<ClientMessage, { type: "omp_interaction" }>) {
+	async interact(message: Extract<ClientMessage, { type: "pi_interaction" }>) {
 		const { action, generation } = message;
 		const { chat } = this;
 		if (this.changing || chat.identity.wiki || chat.state.runtime?.conflict || chat.state.runtime?.tui || !action) throw Error("Plan is unavailable");

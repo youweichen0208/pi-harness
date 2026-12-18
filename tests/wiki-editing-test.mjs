@@ -1,5 +1,5 @@
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 import { wikiToolbar } from "./lib/wiki-toolbar.mjs";
 // Wiki editing 22a: real filesystem writes, delayed acknowledgements and conflicts.

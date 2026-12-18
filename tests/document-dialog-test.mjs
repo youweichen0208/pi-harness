@@ -1,19 +1,15 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 // Single-document dialog and the knowledge library share one reading canvas:
 // DocumentReading supplies the header, meta chips, rich/source switch and body,
 // while the dialog passes no `ask` and reopens itself on internal links.
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 9315;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'document-dialog-'));
 const doc = '# 单文件文档\n\n正文段落，应该可以直接编辑。\n\n```js\nconst answer = 42;\n```\n\n见 [target](./target.md) 一节。\n';
 const target = '# 目标文档\n\n<!-- toc -->\n- [小节](#小节)\n<!-- /toc -->\n\n## 小节\n\n被双链打开的文件。\n';
@@ -24,8 +20,8 @@ writeFileSync(join(base, 'guide.markdown'), guide);
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 }, reducedMotion: 'reduce' });
 	page.setDefaultTimeout(15000);
@@ -189,6 +185,6 @@ try {
 	console.log('PASS single-document dialog: Wiki header, editing, link navigation, title save, outline, focus, chat drafts and mobile overlays');
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit', r)); }
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

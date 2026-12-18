@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
-import { shells, withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { shells, withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await withSnapshotBrowser(shells.slice(0, 3), async ({ page, lang, snapshot, base, emit }) => {
 	const messages = [

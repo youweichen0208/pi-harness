@@ -3,7 +3,7 @@
  *
  * Every browser tab is a new clientId and the server used to keep its session
  * (runtime, timers, watchers) until shutdown. Per-client state that matters is
- * persisted (client-state.json + the OMP session files), so a client with no
+ * persisted (the SQLite index and Pi session files), so a client with no
  * socket and nothing running can be disposed and recreated on reconnect.
  */
 export interface ClientIdleFacts {

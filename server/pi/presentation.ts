@@ -1,5 +1,6 @@
 import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
 import type { UiContentBlock, UiMessage } from "../protocol.js";
+import { parseDelegateNotification } from "../delegate-notification.js";
 import { parseUserAttachments, visibleUserPrompt } from "../user-attachments.js";
 import { projectToolResult } from "./tool-presentation.js";
 
@@ -193,6 +194,11 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 		// Parse the complete native body, never its bounded UI preview.
 		const raw = (typeof value.content === "string" ? value.content : Array.isArray(value.content)
 			? value.content.flatMap(part => isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []).join("\n") : "");
+		if (parseDelegateNotification(raw)) {
+			// ACP extensions send a user message to Pi. Only change its rendering.
+			out.role = "custom";
+			out.customType = "acp-delegate";
+		}
 		const parsed = parseUserAttachments(raw);
 		const question = visibleUserPrompt(parsed.text);
 		if (question !== raw) out.questionText = question;

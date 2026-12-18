@@ -28,7 +28,7 @@ export interface EditWriteChange {
 	errorText: string;
 	output: string;
 	empty: boolean;
-	/** Replacement text preview from the tool arguments when OMP supplied
+	/** Replacement text preview from the tool arguments when Pi supplied
 	 * no diff — covers done calls without details.diff and live calls whose
 	 * arguments already streamed completely (issue #66). */
 	fromArguments?: boolean;
@@ -127,7 +127,7 @@ function excluded(details?: UiToolDetails) {
 		details?.proposal === "pending" || details?.proposal === "discarded";
 }
 
-/** OMP may return one result for a patch that succeeded only on some paths.
+/** Pi may return one result for a patch that succeeded only on some paths.
  * Honor the enclosing result before projecting the individual files. */
 export function perFileResults(result: UiMessage): UiMessage[] {
 	const details = result.details as UiToolDetails | undefined;

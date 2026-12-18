@@ -23,7 +23,7 @@ class AssistantCredentials implements CredentialStore {
 	}
 }
 
-export async function assistantServices(boot: AssistantBoot, agentDir: string, host: HostCall) {
+export async function assistantServices(boot: AssistantBoot, agentDir: string, host: HostCall, cwd = process.cwd()) {
 	const { model, instructions } = boot;
 	const { provider, id, name, baseUrl, api, reasoning, input, cost, contextWindow, maxTokens } = model;
 	const credentials = new AssistantCredentials(provider, host);
@@ -44,7 +44,7 @@ export async function assistantServices(boot: AssistantBoot, agentDir: string, h
 		} },
 	});
 	return createAgentSessionServices({
-		cwd: process.cwd(), agentDir, modelRuntime, settingsManager: SettingsManager.inMemory({
+		cwd, agentDir, modelRuntime, settingsManager: SettingsManager.inMemory({
 			defaultProvider: provider, defaultModel: id, retry: { enabled: true, maxRetries: 2, baseDelayMs: 500 }, cacheWarming: "off",
 		}),
 		resourceLoaderOptions: {

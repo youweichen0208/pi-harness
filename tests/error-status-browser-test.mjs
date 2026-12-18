@@ -1,4 +1,4 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 // User-facing directory recovery and accepted-elsewhere draft status, no model calls.
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -37,8 +37,8 @@ try {
 	await page.goto(`http://127.0.0.1:${harness.port}`);
 	const input = page.locator(".inputbar textarea");
 	await page.locator(".composer-action.send").waitFor();
-	for (let n = 0; n < 500 && !state?.omp?.ready; n++) await page.waitForTimeout(50);
-	assert(state?.omp?.ready, `OMP bound ${state?.errorMessage ?? JSON.stringify(state?.omp?.needsModel)}`);
+	for (let n = 0; n < 500 && !state?.runtime?.ready; n++) await page.waitForTimeout(50);
+	assert(state?.runtime?.ready, `Pi bound ${state?.errorMessage ?? JSON.stringify(state?.runtime?.needsModel)}`);
 	const original = state.conversationId;
 	upstream.send(JSON.stringify({ type: "set_cwd", path: join(root, "missing"), source: "ui" }));
 	const toast = page.locator(".notice").filter({ hasText: "工作目录不存在，无法切换" });

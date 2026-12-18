@@ -38,7 +38,7 @@ function AssignmentLinks({ row, conversationId, resultId, streaming, compact, on
 	</>;
 }
 
-// One row per assignment, even when OMP also publishes a background job.
+// One row per assignment, even when Pi also publishes a background job.
 export function TaskShortcuts({ rows, disclosureId, ...links }: TaskLinks & { rows: Assignment[]; disclosureId: string }) {
 	return <ExecutionLinks id={"assignments:" + disclosureId}>
 		{rows.map(row => <div key={row.title} className="tool-task-shortcut">

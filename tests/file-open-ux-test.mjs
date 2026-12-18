@@ -1,18 +1,14 @@
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 /** File-open workflow: explicit references, compact header, source/diff and external edits. */
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 8992;
 const cwd = mkdtempSync(join(tmpdir(), "file-open-ux-"));
 const path = join(cwd, "note.txt");
 writeFileSync(path, "# Heading\n\nAlpha `beta`.\n");
@@ -24,15 +20,11 @@ writeFileSync(join(cwd, "code.ts"), "export const value = 2;\nexport const extra
 let server;
 let browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, ...profileEnv(join(cwd, "data")) }, stdio: ["ignore", "pipe", "pipe"] });
-	let serverOutput = "";
-	server.stderr.on("data", (chunk) => { serverOutput += chunk; });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	assert(await portUp(port), serverOutput);
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(cwd, "data")) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1500, height: 950 } });
-	await page.goto(`http://localhost:${port}`);
+	await page.goto(`http://127.0.0.1:${port}`);
 	page.setDefaultTimeout(12000);
 	await page.locator(".workspace-files-toggle").click();
 	await page.locator(".file-name", { hasText: "note.txt" }).click();
@@ -127,6 +119,6 @@ try {
 	console.log("PASS file-open UX: header, references, source, diff markers, code theme, wrap, external change banner");
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(cwd, { recursive: true, force: true, maxRetries: 10 });
 }

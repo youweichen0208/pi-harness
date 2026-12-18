@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { historyFixture } from "./lib/omp-history-fixture.mjs";
+import { historyFixture } from "./lib/pi-history-fixture.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
-const root = mkdtempSync(join(tmpdir(), "omp-panel-"));
+const root = mkdtempSync(join(tmpdir(), "pi-panel-"));
 let browser, harness;
 try {
 	const cwd = join(root, "project"), owner = "panel-fixture";
@@ -42,7 +42,7 @@ try {
 		const parent = row.closest(".projects-scroll");
 		return row.getBoundingClientRect().bottom <= parent.getBoundingClientRect().bottom + 1;
 	}));
-	console.log("PASS 48 OMP sessions scroll below the fixed workspace switcher");
+	console.log("PASS 48 Pi sessions scroll below the fixed workspace switcher");
 } finally {
 	await browser?.close();
 	await harness?.stop();

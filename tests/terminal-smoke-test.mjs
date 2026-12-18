@@ -2,51 +2,19 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /* Smoke test: boots the real (compiled) server and exercises the terminal +
  * commands protocol over WebSocket (no browser needed).
  * Run:  npm run build:server && node terminal-smoke-test.mjs */
-import { spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import WebSocket from "ws";
-import { scrubHostEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { profileEnv } from "./lib/pi-profile.mjs";
 import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe.mjs";
 
-scrubHostEnv();
-
-const PORT = 20000 + Math.floor(Math.random() * 10000);
 const workdir = mkdtempSync(join(tmpdir(), "piweb-term-"));
 const workspaceId = realpathSync.native(workdir);
 installPtyProbe(workdir);
 const dataDir = mkdtempSync(join(tmpdir(), "piweb-term-data-"));
 const agentDir = join(dataDir, "omp");
-process.env.PORT = String(PORT);
-process.env.PI_WEB_CWD = workdir;
-Object.assign(process.env, profileEnv(dataDir, { settings: { tools: { commands: false } } }));
-
-
-// realpathSync: fnm multishell shim 路径可能失效；fileURLToPath: URL.pathname 在 Windows 下非法
-const NODE = realpathSync(process.execPath);
-const REPO = fileURLToPath(new globalThis.URL("../", import.meta.url));
-
-const server = spawn(
-	NODE,
-	[join(REPO, "dist", "server", "index.js")],
-	{
-		cwd: REPO,
-		stdio: ["ignore", "pipe", "pipe"],
-		detached: true, // own process group so we can kill the whole tree
-	},
-);
-server.on("error", (e) => console.error("[srv spawn error]", e));
-server.on("exit", (code) => console.error(`[srv exited early: ${code}]`));
-server.stdout.on("data", (d) => process.stdout.write(`[srv] ${d}`));
-let serverStderr = "";
-server.stderr.on("data", (d) => {
-	serverStderr += d.toString();
-	process.stdout.write(`[srv!] ${d}`);
-});
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(predicate, timeoutMs = 8000) {
 	const deadline = Date.now() + timeoutMs;
@@ -67,19 +35,6 @@ const check = (name, cond) => {
 	}
 };
 
-async function waitServer() {
-	for (let i = 0; i < 120; i++) {
-		try {
-			const r = await fetch(`http://localhost:${PORT}/api/health`);
-			if (r.ok && (await r.json()).pid === server.pid) return;
-		} catch {
-			/* not up yet */
-		}
-		await sleep(250);
-	}
-	throw new Error("server did not start");
-}
-
 const outputs = new Map(); // terminalId -> accumulated text
 const exits = new Map(); // terminalId -> exitCode
 let commandsReply = null;
@@ -90,11 +45,10 @@ const notices = []; // notice texts from the server
 const probeRan = (id, marker) => (outputs.get(id) ?? "").includes(probeOutput(marker));
 const isLive = id => terminalList?.terminals.some(item => item.id === id && item.running);
 
-async function main() {
-	await waitServer();
+async function main(PORT, server) {
 	console.log("server up");
 
-	const ws = new WebSocket(`ws://localhost:${PORT}/ws`);
+	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
 	const open = new Promise((res, rej) => {
 		ws.on("open", res);
 		ws.on("error", rej);
@@ -443,44 +397,20 @@ async function main() {
 	send({ type: "list_commands" });
 	check("server answers a fresh request after bogus messages", await waitFor(() =>
 		commandsReply?.commands?.length === 2 && commandsReply.commands[0].name === "dev"));
-	check("ConPTY cleanup has no uncaught AttachConsole error", !serverStderr.includes("AttachConsole failed"));
+	check("ConPTY cleanup has no uncaught AttachConsole error", !server.logs.includes("AttachConsole failed"));
 
 	ws.close();
-	await sleep(300);
 	console.log(`\n${passed} checks passed`);
-	process.exit(process.exitCode ?? 0);
 }
 
-process.on("unhandledRejection", (err) => {
-	console.error("UNHANDLED REJECTION:", err);
-	process.exitCode = 1;
-});
-
-main().catch((err) => {
-	console.error("TEST ERROR:", err);
-	process.exitCode = 1;
-	process.exit(1);
-});
-
-// Ensure the spawned server dies even on early crashes.
-process.on("exit", () => {
-	try {
-		const running = server.pid && server.exitCode === null && server.signalCode === null;
-		if (running && process.platform === "win32") {
-			// A lingering server holds ssh2's native cpu-features binding open and
-			// makes Electron's subsequent rebuild fail to unlink cpufeatures.node.
-			// taskkill waits for the complete child tree before this test returns.
-			spawnSync("taskkill", ["/PID", String(server.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 10000 });
-		} else if (running) {
-			process.kill(-server.pid, "SIGKILL");
-		}
-	} catch {
-		/* already gone */
-	}
-	try {
-		rmSync(workdir, { recursive: true, force: true });
-		rmSync(dataDir, { recursive: true, force: true });
-	} catch {
-		/* best effort */
-	}
-});
+let server;
+try {
+	server = await startIsolatedHarness({
+		env: { PI_WEB_CWD: workdir, ...profileEnv(dataDir) },
+		onOutput: data => process.stdout.write("[srv] " + data),
+	});
+	await main(server.port, server);
+} finally {
+	await server?.stop();
+	for (const path of [workdir, dataDir]) rmSync(path, { recursive: true, force: true, maxRetries: 10 });
+}

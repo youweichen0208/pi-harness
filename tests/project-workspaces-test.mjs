@@ -2,27 +2,18 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { rmSync, mkdtempSync, mkdirSync, readFileSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
 import WebSocket from "ws";
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const base = realpathSync(mkdtempSync(join(tmpdir(), "pi-workspace-groups-")));
 const projects = ["project-a", "project-b"].map((name) => join(base, name));
 for (const path of projects) mkdirSync(path);
-const probe = createServer();
-await new Promise((r) => probe.listen(0, "127.0.0.1", r));
-const port = probe.address().port;
-await new Promise((r) => probe.close(r));
-assert(port >= 8900);
-const env = { ...testEnv(), PORT: String(port), PI_WEB_CWD: projects[0], ...profileEnv(join(base, "data")), PI_WEB_TOKEN: "" };
-const server = spawn(process.execPath, ["dist/server/index.js"], { env, stdio: ["ignore", "pipe", "pipe"] });
-let logs = "";
-server.stdout.on("data", (data) => { logs += data; });
-server.stderr.on("data", (data) => { logs += data; });
+const env = { PI_WEB_CWD: projects[0], ...profileEnv(join(base, "data")), PI_WEB_TOKEN: "" };
+const server = await startIsolatedHarness({ env });
+const { port } = server;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sockets = [];
 let browser;
@@ -53,18 +44,13 @@ async function client(id) {
 	const send = (message) => socket.send(JSON.stringify(message));
 	const wait = async (test) => {
 		for (let i = 0; i < 500; i++) { const message = messages.find(test); if (message) return message; await sleep(20); }
-		throw new Error(`Message timeout: ${messages.slice(-5).map((m) => m.type)}\n${logs.slice(-2000)}`);
+		throw new Error(`Message timeout: ${messages.slice(-5).map((m) => m.type)}\n${server.logs.slice(-2000)}`);
 	};
 	send({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId: id }); await wait((m) => m.type === "snapshot");
 	send({ type: "list_project_workspaces" }); await wait((m) => m.type === "project_workspaces");
 	return { send, wait, messages };
 }
 try {
-	for (let i = 0; i < 150; i++) {
-		try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch {}
-		if (i === 149 || server.exitCode !== null) throw new Error(logs);
-		await sleep(100);
-	}
 	if (process.argv.includes("--browser")) {
 		const { chromium } = await import("playwright-core");
 		const { CHROME_PATH } = await import("./lib/chrome.mjs");
@@ -338,8 +324,6 @@ try {
 } finally {
 	await browser?.close();
 	for (const socket of sockets) socket.close();
-	server.kill("SIGTERM");
-	await Promise.race([new Promise((r) => server.once("exit", r)), sleep(5000)]);
-	if (server.exitCode === null) { server.kill("SIGKILL"); await new Promise((r) => server.once("exit", r)); }
+	await server.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 8 });
 }

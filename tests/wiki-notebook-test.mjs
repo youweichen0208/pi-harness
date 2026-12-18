@@ -1,21 +1,16 @@
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
 import { statSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { spawn, execFileSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { testEnv } from "./lib/test-env.mjs";
-import { portUp } from "./lib/port-utils.mjs";
 
-const dir = mkdtempSync(join(tmpdir(), "wiki-notebook-")),
-	port = 19483;
+const dir = mkdtempSync(join(tmpdir(), "wiki-notebook-"));
 const python = process.env.PI_WEB_PYTHON;
 const env = {
-	...testEnv(),
-	PORT: String(port),
 	PI_WEB_CWD: dir,
 	...wikiFixtureEnv(join(dir, "data")),
 	...(python ? { PI_WEB_PYTHON: python } : {}),
@@ -48,9 +43,8 @@ writeFileSync(join(dir, "deletion.ipynb"), JSON.stringify({ nbformat:4, nbformat
 writeFileSync(join(dir, "list.md"), readFileSync(new URL("./fixtures/python-list-example.md", import.meta.url)));
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ["dist/server/index.js"], { env, stdio: "ignore" });
-	for (let i = 0; i < 100 && !(await portUp(port)); i++) await new Promise((r) => setTimeout(r, 100));
+	server = await startIsolatedHarness({ env });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage();
 	const sent = [];
@@ -394,8 +388,8 @@ try {
 		await pidOutput.waitFor();
 		const kernelPid = Number(/kernel-pid=(\d+)/.exec(await pidOutput.textContent())?.[1]);
 		assert(kernelPid > 0);
-		const exited = new Promise(resolve => server.once("exit", resolve));
-		server.kill("SIGTERM");
+		const exited = new Promise(resolve => server.child.once("exit", resolve));
+		server.child.kill("SIGTERM");
 		assert.equal(await exited, 0);
 		for (let i = 0; i < 50; i++) {
 			try { process.kill(kernelPid, 0); } catch (error) { assert.equal(error.code, "ESRCH"); break; }
@@ -409,6 +403,6 @@ try {
 	);
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(dir, { recursive: true, force: true });
 }

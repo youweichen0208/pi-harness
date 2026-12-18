@@ -1,35 +1,34 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
 /** Classic v1.3.1 layout with the current document workbench. */
 import assert from 'node:assert/strict';
-import { spawn, execFileSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
-const port = 9286, root = mkdtempSync(join(tmpdir(), 'pi-classic-'));
+const root = mkdtempSync(join(tmpdir(), 'pi-classic-'));
 const cwd = join(root, 'classic-workspace'); mkdirSync(cwd);
 execFileSync('git', ['init', '-q'], { cwd });
 writeFileSync(join(cwd, 'README.md'), '# Classic workspace\n\n用于阅读、编辑和分析的工作区。\n\n## A calmer workspace\n\nClassic body text and 中文正文。\n\n```js\nconst workspace = "classic";\n```\n');
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') }, stdio: 'ignore' });
-	for (let i = 0; i < 150 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
-	assert(await portUp(port));
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: cwd, ...profileEnv(join(root, 'data'), { models: { providers: {} } }) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(12000);
 	const errors = [], external = [];
-	let socket, baseState;
+	let socket, baseState, projected = false;
 	await page.routeWebSocket('**/ws', route => {
 		socket = route; const upstream = route.connectToServer();
 		route.onMessage(wire => upstream.send(wire));
 		upstream.onMessage(wire => { const message = JSON.parse(wire.toString()); if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
-				message.state.omp = projectedOmp(message.state);
+				if (projected) return;
+				Object.assign(message.state, projectedPi(message.state));
 				if (message.type === 'snapshot') baseState = message.state;
 			}
 			route.send(JSON.stringify(message)); });
@@ -94,7 +93,9 @@ try {
 		{id:'home-bash-result',role:'toolResult',toolCallId:'home-bash-call',toolName:'bash',content:[{type:'text',text:cwd}]},
 		{id:'home-answer',role:'assistant',content:[{type:'text',text:'The workspace is ready for review.'}]},
 	];
-	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,isStreaming:false,streamingMessage:null,messages:processMessages,omp: projectedOmp(baseState, { todos: [
+	// Hold the task fixture stable across refreshes triggered by the drawer.
+	projected = true;
+	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,isStreaming:false,streamingMessage:null,messages:processMessages,...projectedPi(baseState, { todos: [
 		{ phase: 'Review', text: 'Read the project', status: 'completed' }, { phase: 'Review', text: 'Review the workspace', status: 'completed' },
 	] })}}));
 	await page.getByText('The workspace is ready for review.',{exact:true}).waitFor();
@@ -103,7 +104,7 @@ try {
 	assert.equal(await page.locator('.execution-progress').innerText(), '2/2 steps');
 	await page.screenshot({path:'tests/scratch/classic-conversation.png'});
 	await openTaskPanel(page, 'zh');
-	await page.locator('.activity-panel .omp-todo-list li[data-step=completed]').filter({ hasText: 'Review the workspace' }).waitFor();
+	await page.locator('.activity-panel .pi-todo-list li[data-step=completed]').filter({ hasText: 'Review the workspace' }).waitFor();
 	assert(await page.locator('.right-files-pane [role=tree]').isHidden(), 'Tasks replaces Files');
 	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.tree-root').waitFor();
@@ -115,6 +116,6 @@ try {
 	console.log('PASS classic UI: tokens, optional panels, footer, flat transcript, same-chat Wiki, settings, dark and mobile');
 } finally {
 	await browser?.close();
-	if (server) { server.kill('SIGTERM'); if (server.exitCode === null) await new Promise(r => server.once('exit',r)); }
+	await server?.stop();
 	rmSync(root,{recursive:true,force:true});
 }

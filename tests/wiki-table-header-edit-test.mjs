@@ -1,22 +1,17 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 // A header cell is the table's first row of text: clicking it takes the caret and
 // typing edits the column name. Column selection keeps its own affordance — the
 // 6px band along the header's top edge — plus the structure menu. Previously the
 // single click selected the column and only a double-click could rename, so a
 // click on a column name looked dead (ADR 0007, eleventh item).
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 9394;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-header-edit-'));
 
 writeFileSync(join(base, 'note.md'), '# Header\n\n| 列1 | 列2 | 列3 |\n| --- | --- | --- |\n| a | b | c |\n');
@@ -24,8 +19,8 @@ writeFileSync(join(base, 'note.md'), '# Header\n\n| 列1 | 列2 | 列3 |\n| --- 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
@@ -88,6 +83,6 @@ try {
 	console.log('PASS header editing: a header press takes the caret and edits the name, the top band still selects the column, the header keeps its own visual level');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

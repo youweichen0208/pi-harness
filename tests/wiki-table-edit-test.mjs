@@ -1,21 +1,16 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 // Table structure editing: add/remove rows and columns must reach the saved
 // Markdown. The regression this guards is real — the entry points were deleted
 // once and no test noticed.
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
 import { openKnowledge } from './lib/open-knowledge.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 9365;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-wiki-table-edit-'));
 
 // Hand-written table: two columns and one data row, so every assertion is unambiguous.
@@ -31,8 +26,8 @@ const rowsIn = markdown => markdown.split('\n').filter(line => /^\s*\|/.test(lin
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(15000);
@@ -178,6 +173,6 @@ try {
 	console.log('PASS table structure editing: add/remove column and row reach Markdown, gutter never serialized, limit is visible');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

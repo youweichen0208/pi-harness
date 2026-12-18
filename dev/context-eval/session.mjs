@@ -3,9 +3,8 @@ import { request as httpsRequest } from "node:https";
 import { mkdtemp, mkdir, writeFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
-import { randomUUID } from "node:crypto";
-import { ensureOmp } from "#omp-runtime";
-import { openOmpSession } from "../../dist/server/omp/session.js";
+import { createAgentSessionFromServices, createAgentSessionRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
+import { assistantServices, assertRestricted } from "../../dist/server/pi/assistant-runtime.js";
 import { createKnowledgeSourceReader } from "../../dist/server/knowledge-source-reader.js";
 import { readEvidence, readSnapshotBytes } from "./corpus.mjs";
 
@@ -26,10 +25,10 @@ function localUrl(value, label) {
 }
 
 function selectedModelUrl(model) {
-	if (model.fromOmp !== true) return localUrl(model.baseUrl, "Model URL");
+	if (model.fromPi !== true) return localUrl(model.baseUrl, "Model URL");
 	const url = new URL(model.baseUrl);
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash || url.search) {
-		throw new Error("The selected OMP model URL must use HTTP(S) without embedded credentials, query, or fragment");
+		throw new Error("The selected Pi model URL must use HTTP(S) without embedded credentials, query, or fragment");
 	}
 	return url;
 }
@@ -102,7 +101,7 @@ async function createRelay(modelUrl, selectedModel, protocol, mcpUrl, apiKey, si
 				}
 			} catch { outgoing.destroy(); return; }
 			modelBody = Buffer.concat(chunks);
-			// OMP probes custom providers during discovery. Only the measured question
+			// Only the measured question
 			// and its tool follow-ups are permitted to reach the selected endpoint.
 			const marker = JSON.stringify("Question: " + question.prompt).slice(1, -1);
 			if (!modelBody.includes(marker)) { outgoing.writeHead(400).end("Outside evaluation question"); return; }
@@ -224,12 +223,12 @@ function questionPrompt(question, corpus, pdfMappings) {
 	].filter(Boolean).join("\n\n");
 }
 
-/** A late OMP log write can race removal of the temporary home. Cleanup must
+/** Attempts all releases even after a failed SDK disposal. Cleanup must
  * still close the relay and preserve the original timeout or model error. */
 export async function closeQuestion({ session, relay, directory }, failure) {
 	const errors = [];
 	for (const release of [
-		() => session?.transport.close(),
+		() => session?.dispose(),
 		() => relay?.close(),
 		() => directory && rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
 	]) {
@@ -241,7 +240,7 @@ export async function closeQuestion({ session, relay, directory }, failure) {
 	failure.cleanupError = cleanupError;
 }
 
-/** Isolated, read-only OMP run. Memory is sampled runner RSS, never the model/context service RSS. */
+/** Isolated, read-only Pi run. Memory is sampled runner RSS, never the model/context service RSS. */
 export async function runQuestion(config, { arm, question, corpus, signal }) {
 	if (!["baseline", "openviking"].includes(arm)) throw new Error("Unknown evaluation arm");
 	const modelUrl = selectedModelUrl(config.model), protocol = modelProtocol(config.model.api);
@@ -293,9 +292,6 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 			}
 		}
 		relay = await createRelay(modelUrl, config.model, protocol, mcpUrl, config.openviking?.apiKey, controller.signal, question);
-		const modelConfig = { providers: { context_eval: { api: protocol.api, baseUrl: `${relay.baseUrl}/model`, apiKey: "local-evaluation", models: [{ id: config.model.id, name: config.model.id, input: ["text"], reasoning: config.model.reasoning, contextWindow: config.model.contextWindow ?? 32768, maxTokens: config.model.maxTokens ?? 4096, ...(config.model.compat ? { compat: config.model.compat } : {}) }] } } };
-		await writeFile(join(agentDir, "models.yml"), JSON.stringify(modelConfig));
-		await writeFile(join(agentDir, "config.yml"), "retry:\n  enabled: false\n");
 		const reader = await createKnowledgeSourceReader(cwd);
 		const registered = reader.tools.map(t => ({ ...t, call: (args, id) => reader.call(t.name, id, args, controller.signal) }));
 		if (mcpUrl) {
@@ -303,42 +299,59 @@ export async function runQuestion(config, { arm, question, corpus, signal }) {
 			catch { throw Error("MCP connection failed"); }
 		}
 		availableTools = registered.map(t => t.name);
-		const sessionId = randomUUID(), sessionDir = join(directory, "sessions");
-		await mkdir(sessionDir);
-		const executable = await ensureOmp(process.env.HARNESS_TEST_OMP_CACHE || process.env.PI_WEB_OMP_CACHE_DIR || join(tmpdir(), "pi-harness-test-omp"));
-		let finish, fail, sent = false;
-		const done = new Promise((ok, reject) => { finish = ok; fail = reject; });
-		done.catch(() => {});
-		controller.signal.addEventListener("abort", () => fail(controller.signal.reason), { once: true });
-		session = await openOmpSession({ conversationId: sessionId, executable, cwd,
-			args: ["--mode","rpc-ui","--model","context_eval/" + config.model.id,"--session-dir",sessionDir,"--no-title","--no-tools","--no-extensions","--no-skills","--no-rules","--no-context-files","--system-prompt","Answer read-only evidence questions."],
-			env: { HOME: directory, USERPROFILE: directory, PI_CODING_AGENT_DIR: agentDir, PATH: process.env.PATH, ...(process.env.SystemRoot ? {SystemRoot:process.env.SystemRoot} : {}) },
-			onExit: fail, onEvent({ frame }, reply) {
-				if (frame.type === "message_end" && frame.message?.role === "assistant") messages.push(frame.message);
-				if (frame.type === "session_settled" && sent) finish();
-				if (frame.type !== "host_tool_call") return;
-				const item = { id: frame.toolCallId, name: frame.toolName, argsBytes: byteSize(frame.arguments), resultBytes: 0, isError: false };
+		const model = {
+			provider: "context_eval", id: config.model.id, name: config.model.id, api: protocol.api,
+			baseUrl: relay.baseUrl + "/model", input: ["text"], reasoning: config.model.reasoning ?? false,
+			contextWindow: config.model.contextWindow ?? 32768, maxTokens: config.model.maxTokens ?? 4096,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, compat: config.model.compat,
+		};
+		// The relay owns any configured credential. Pi has a temporary model
+		// with only loopback access and no profile or user resource discovery.
+		const boot = { model, instructions: "Answer read-only evidence questions." };
+		const customTools = registered.map(({ name, label, description, parameters, call }) => ({
+			name, label, description, parameters,
+			async execute(id, args) {
+				const item = { id, name, argsBytes: byteSize(args), resultBytes: 0, isError: false };
 				toolCalls.push(item);
-				void (async () => {
-					try {
-						const t = registered.find(t => t.name === frame.toolName);
-						if (!t) throw Error("Tool outside evaluation scope");
-						const result = await t.call(frame.arguments, frame.toolCallId);
-						item.resultBytes = byteSize(result.content); item.isError = !!result.isError; if (item.isError) item.blocked = true;
-						if (!controller.signal.aborted) reply({ type: "host_tool_result", id: frame.id, result });
-					} catch {
-						item.isError = item.blocked = true;
-						if (!controller.signal.aborted) reply({ type: "host_tool_result", id: frame.id, isError: true, result: { content: [{ type: "text", text: "Evaluation tool rejected the request" }] } });
-					}
-				})().catch(fail);
-			}
-		}, { sessionDir, resume: false, schemes: [], tools: registered.map(({name, label, description, parameters}) => ({name,label,description,parameters,loadMode:"essential"})) });
+				try {
+					const result = await call(args, id);
+					if (result.isError) throw Error("Evaluation tool rejected");
+					item.resultBytes = byteSize(result.content);
+					return result;
+				} catch {
+					item.isError = item.blocked = true;
+					throw Error("Evaluation tool rejected");
+				}
+			},
+		}));
+		session = await createAgentSessionRuntime(async ({ sessionManager, sessionStartEvent }) => {
+			const services = await assistantServices(boot, agentDir, async () => ({ apiKey: "local-evaluation" }), cwd);
+			const created = await createAgentSessionFromServices({
+				services, sessionManager, sessionStartEvent, model: services.modelRuntime.getModel(model.provider, model.id),
+				thinkingLevel: config.model.thinkingLevel, tools: availableTools, customTools,
+			});
+			return { ...created, services, diagnostics: services.diagnostics };
+		}, { cwd, agentDir, sessionManager: SessionManager.inMemory(cwd) });
+		const bind = async current => {
+			await current.bindExtensions({ mode: "rpc" });
+			assertRestricted(current, customTools, boot);
+			current.setAutoRetryEnabled(false);
+			current.setAutoCompactionEnabled(false);
+			current.subscribe(event => {
+				if (event.type === "message_end" && event.message.role === "assistant") messages.push(event.message);
+			});
+		};
+		session.setRebindSession(bind);
+		await bind(session.session);
+		const cancel = () => { void session.session.abort(); };
 		controller.signal.throwIfAborted();
-		if (config.model.thinkingLevel) await session.transport.request("set_thinking_level", {level: config.model.thinkingLevel});
-		await session.transport.request("set_auto_retry", {enabled:false});
-		sent = true;
-		await session.transport.request("prompt", { message: questionPrompt(question, corpus, pdfMappings) });
-		await done;
+		controller.signal.addEventListener("abort", cancel, { once: true });
+		try {
+			await session.session.prompt(questionPrompt(question, corpus, pdfMappings), { expandPromptTemplates: false });
+		} finally {
+			controller.signal.removeEventListener("abort", cancel);
+			controller.signal.throwIfAborted();
+		}
 		const last = messages.at(-1);
 		if (!last || ["error","aborted"].includes(last.stopReason)) throw Error("Selected model failed");
 		const result = resultSnapshot(), answer = result.answer;

@@ -62,7 +62,7 @@ export function applyMessageDelta<S extends MessageDeltaUiState>(
 	if (call) {
 		const previous = ui.streamingMessage?.id === msg.messageId ? ui.streamingMessage : undefined;
 		const content = [...previous?.content ?? []];
-		// A provider may reuse a provisional ID for two blocks. OMP
+		// A provider may reuse a provisional ID for two blocks. Pi
 		// disambiguates them at dispatch. Until then the mapped slot wins.
 		const index = ame.contentIndex ?? content.findIndex(block => block.type === "toolCall" && "id" in block && block.id === call.id);
 		if (content[index]?.type === "toolCall") content[index] = call;

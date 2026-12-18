@@ -107,7 +107,7 @@ export function observeWorkbench({ check = () => {}, timeout = 30000, observe = 
 			await wait(() => state.cwd === reply.cwd && state.runtime?.ready, "workspace binding");
 			return reply.cwd;
 		},
-		action(action, extra = {}) { wire.send({ type: "omp_activity", conversationId: wire.id, action, ...extra }); },
+		action(action, extra = {}) { wire.send({ type: "pi_activity", conversationId: wire.id, action, ...extra }); },
 		async submit(text, extra = {}) {
 			const { cwd, conversationId, sessionId } = state;
 			const request = { type: "prompt", requestId: randomUUID(), text, target: { cwd, conversationId, sessionId }, ...extra };

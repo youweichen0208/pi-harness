@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { ProjectWorkspaceStore } from "../dist/server/project-workspaces.js";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { observeWorkbench, textOf } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { observeWorkbench, textOf } from "./lib/pi-workbench.mjs";
 
 const clientId = page => page.evaluate(() => sessionStorage.getItem("pi-web-client-id"));
 const active = (page, path) => page.locator(".project-item.active[title=" + JSON.stringify(path) + "]").waitFor();
@@ -50,12 +50,12 @@ await offlineCase("tab-isolation", async c => {
 		await first.wait(() => first.state.isStreaming && c.requests.length === 1, "held first turn");
 		await b.locator(".project-item[title=" + JSON.stringify(other) + "]").click();
 		await active(b, other);
-		await second.wait(() => second.state.cwd === other && second.state.omp?.ready, "second project binding");
+		await second.wait(() => second.state.cwd === other && second.state.runtime?.ready, "second project binding");
 		const input = b.locator(".inputbar textarea");
 		await input.fill("Second question");
 		await input.press("Enter");
 		await second.wait(() => second.messages.some(m => m.role === "assistant" && textOf(m) === "Second reply") &&
-			!second.state.isStreaming && second.activity.events.some(e => e.name === "session_settled"), "second turn settled");
+			!second.state.isStreaming && second.activity.events.some(e => e.name === "agent_settled"), "second turn settled");
 		assert.equal(first.id, original);
 		assert.equal(first.state.cwd, c.cwd);
 		assert(first.state.isStreaming);

@@ -1,6 +1,6 @@
 import { testEnv } from "./lib/test-env.mjs";
 // Real packaged macOS applications; only a local fixture model and isolated data.
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { createServer } from "node:http";
 import { listenIsolated } from "./lib/isolated-server.mjs";
 import { configureKnowledge } from "./lib/open-knowledge.mjs";
@@ -37,7 +37,7 @@ try {
 		models: [{ id: "unused", reasoning: false, input: ["text"], contextWindow: 32000, maxTokens: 4096 }],
 	} } };
 	const env = testEnv({ PI_WEB_CWD: cwd, PI_WEB_PKG_ROOT: join(bundle, "Contents/Resources/app"),
-		PI_WEB_OMP_CACHE_DIR: join(base, "cache"), ...profileEnv(join(base, "data"), { entries: ["chat", "wiki"], models }) });
+		...profileEnv(join(base, "data"), { entries: ["chat", "wiki"], models }) });
 	host = await electron.launch({ executablePath: join(bundle, "Contents/MacOS/pi"), args: [`--user-data-dir=${join(base, "host-browser")}`], env });
 	hostProcess = host.process();
 	const main = await pageFor(host, "127.0.0.1");

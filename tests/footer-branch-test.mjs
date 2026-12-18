@@ -1,31 +1,21 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
-import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createServer } from "node:net";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 const base = mkdtempSync(join(tmpdir(), "pi-footer-"));
 const repo = join(base, "repo"), plain = join(base, "plain");
 mkdirSync(repo); mkdirSync(plain);
 const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "pipe" });
 git("init", "-b", "main");
-const probe = createServer();
-await new Promise((r) => probe.listen(0, "127.0.0.1", r));
-const port = probe.address().port;
-await new Promise((r) => probe.close(r));
-assert(port >= 8900);
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: repo, PI_WEB_DATA_DIR: join(base, "data"), PI_WEB_OMP_HOME: join(base, "agent") }, stdio: ["ignore", "pipe", "pipe"] });
-let logs = ""; server.stdout.on("data", (d) => { logs += d; }); server.stderr.on("data", (d) => { logs += d; });
+const server = await startIsolatedHarness({ env: { ...profileEnv(join(base, "data"), { models: { providers: {} } }), PI_WEB_CWD: repo } });
+const { port } = server;
 let browser;
 try {
-	for (let n=0;n<100;n++) {
-		try { if ((await fetch(`http://127.0.0.1:${port}/api/health`)).ok) break; } catch {}
-		if (n===99) throw new Error(logs);
-		await new Promise((r) => setTimeout(r,100));
-	}
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 	await page.goto(`http://127.0.0.1:${port}`);
@@ -49,6 +39,6 @@ try {
 	console.log("PASS footer: unborn branch, external checkout auto-refresh, detached HEAD, non-repo, cost removed");
 } finally {
 	await browser?.close();
-	server.kill("SIGTERM");
-	await new Promise((r) => { if (server.exitCode !== null) r(); else server.once("exit",r); });
+	await server.stop();
+	rmSync(base, { recursive: true, force: true });
 }

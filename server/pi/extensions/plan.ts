@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { OmpInteraction, OmpInteractiveState } from "../../protocol.js";
+import type { PiInteraction, PiInteractiveState } from "../../protocol.js";
 import { Questions, type Question } from "./questions.js";
 import {
 	canPlan, fromPlanBranch, initialPlan, isPlanning, planEntry, planTools, planView,
@@ -55,7 +55,7 @@ export class PlanExtension {
 	get reviewing() { return this.state.mode === "review"; }
 	get asking() { return !!this.questions; }
 
-	view(): OmpInteractiveState | undefined {
+	view(): PiInteractiveState | undefined {
 		const plan = planView(this.state, this.generation);
 		if (!this.questions) return plan;
 		return { generation: this.generation, phase: "ready", modes: plan?.modes ?? {}, panel: this.questions.panel() };
@@ -120,7 +120,7 @@ export class PlanExtension {
 		return prompt;
 	}
 
-	answer(action: Extract<OmpInteraction, { kind: "control" }>) {
+	answer(action: Extract<PiInteraction, { kind: "control" }>) {
 		if (!this.questions) throw Error("Question has expired");
 		this.questions.act(action.revision, action.id, action.value);
 	}

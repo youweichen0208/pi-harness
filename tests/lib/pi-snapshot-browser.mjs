@@ -10,6 +10,13 @@ import { startIsolatedHarness } from "./isolated-server.mjs";
 import { profileEnv } from "./pi-profile.mjs";
 import { testEnv } from "./test-env.mjs";
 
+export function projectedPi(state, activity = {}) {
+	return {
+		runtime: { ...state.runtime, ready: true, needsModel: false },
+		activity: { ...initialActivity(), ...activity },
+	};
+}
+
 export const shells = [["web", 1400, "zh", "warm"], ["darwin", 900, "zh", "graphite"], ["win32", 900, "en", "warm"], ["web", 390, "en", "warm"]];
 
 export async function withSnapshotBrowser(layouts, run, setup) {
@@ -35,7 +42,7 @@ export async function withSnapshotBrowser(layouts, run, setup) {
 			const pin = message => { projected.add(message.type); emit(message); };
 			const snapshot = (changes = {}, activity = {}) => emit({ type: "snapshot", state: {
 				...base, messages: [], streamingMessage: null, isStreaming: false,
-				activity: { ...initialActivity(), ...activity }, ...changes, rev: ++revision,
+				...projectedPi(base, activity), ...changes, rev: ++revision,
 			} });
 			await page.routeWebSocket("**/ws", route => {
 				socket = route;
@@ -44,7 +51,7 @@ export async function withSnapshotBrowser(layouts, run, setup) {
 					const msg = JSON.parse(String(raw));
 					sent.push(msg);
 					if (responses.has(msg.type)) { responses.get(msg.type)(msg, emit); return; }
-					if (!["prompt", "abort", "recall_queue", "omp_activity", "dialog_response"].includes(msg.type)) upstream.send(raw);
+					if (!["prompt", "abort", "clear_queue", "pi_activity", "dialog_response"].includes(msg.type)) upstream.send(raw);
 				});
 				upstream.onMessage(raw => {
 					const msg = JSON.parse(String(raw));

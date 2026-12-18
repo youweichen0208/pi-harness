@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { call } from "./lib/omp-case-utils.mjs";
-import { resultFor } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { call } from "./lib/pi-case-utils.mjs";
+import { resultFor } from "./lib/pi-workbench.mjs";
 
 // A grill-with-docs round: options plus ➡️ recommendations, docs written in the same turn.
 const ROUND = `先写 ADR，再问这一轮：

@@ -1,16 +1,15 @@
 /** A settled provider failure with `content: []` must stay visible, not vanish. */
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "pi-provider-error-"));
-const agent = join(root, ".omp", "agent");
-mkdirSync(agent, { recursive: true });
 // A real 429 upstream keeps the failure shape honest: no content blocks, only
 // stopReason "error" plus the provider text.
 const lastPrompt = [];
@@ -23,10 +22,9 @@ const upstreamMock = createServer(async (req, res) => {
 		error: { message: "AccountQuotaExceeded: You have exhausted your 5-hour quota. Please try again after 2025-11-30T14:04:51Z.", type: "quota_exceeded" },
 	}));
 });
-await new Promise(resolve => upstreamMock.listen(0, "127.0.0.1", resolve));
+await listenIsolated(upstreamMock);
 const upstreamUrl = `http://127.0.0.1:${upstreamMock.address().port}/v1`;
-writeFileSync(join(agent, "models.yml"), JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: upstreamUrl, apiKey: "unused", models: [{ id: "fixture", name: "Fixture", input: ["text"], contextWindow: 32000, maxTokens: 1024 }] } } }));
-writeFileSync(join(agent, "config.yml"), "retry:\n  enabled: false\n");
+const models = { providers: { fixture: { api: "openai-completions", baseUrl: upstreamUrl, apiKey: "unused", models: [{ id: "fixture", name: "Fixture", input: ["text"], contextWindow: 32000, maxTokens: 1024 }] } } };
 
 const question = { id: "u-quota", role: "user", content: [{ type: "text", text: "可以帮我全部提交到 github 吗" }], timestamp: 1 };
 // Each failed native retry can produce an assistant message with
@@ -41,7 +39,7 @@ const quotaError = index => ({
 });
 let harness, browser;
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: root } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, ...profileEnv(join(root, "data"), { models }) } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	page.setDefaultTimeout(15000);
@@ -74,11 +72,11 @@ try {
 	await page.goto(`http://127.0.0.1:${harness.port}`);
 	const input = page.locator(".inputbar textarea");
 	await input.waitFor();
-	for (let i = 0; i < 2000 && !live?.omp?.ready; i++) await new Promise(resolve => setTimeout(resolve, 20));
-	assert(live?.omp?.ready, "OMP became ready");
+	for (let i = 0; i < 2000 && !live?.runtime?.ready; i++) await new Promise(resolve => setTimeout(resolve, 20));
+	assert(live?.runtime?.ready, "Pi became ready");
 	mkdirSync("tests/scratch", { recursive: true });
 
-	// Ask through OMP and keep the local provider's 429 reason visible.
+	// Ask through Pi and keep the local provider's 429 reason visible.
 	await input.fill("可以帮我全部提交到 github 吗");
 	await input.press("Enter");
 	const failure = page.locator(".msg-provider-error");
@@ -127,6 +125,6 @@ try {
 } finally {
 	await browser?.close(); await harness?.stop();
 	await new Promise(resolve => upstreamMock.close(resolve));
-	// Windows can briefly keep OMP's extracted native module locked after exit.
+	// Windows can briefly keep Pi's extracted native module locked after exit.
 	rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 }

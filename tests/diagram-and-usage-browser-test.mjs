@@ -1,7 +1,7 @@
 // Preserve syntax highlighting, diagram styles and compatibility rendering
 // for existing usage records. Provider metadata round trips in model-config-preservation.
 import assert from 'node:assert/strict';
-import { withSnapshotBrowser } from './lib/omp-snapshot-browser.mjs';
+import { withSnapshotBrowser } from './lib/pi-snapshot-browser.mjs';
 
 const snippets = { dart: 'void main() { print("hello"); }', nix: '{ pkgs ? import <nixpkgs> {} }: pkgs.mkShell { name = "hello"; }', groovy: 'def greet = "hello"', gradle: 'plugins { id "java" }', javascript: 'const greeting = "hello";' };
 const markdown = Object.entries(snippets).map(([language, code]) => `\n\`\`\`${language}\n${code}\n\`\`\`\n`).join('\n') + '\n```mermaid\npie title Cache\n "Read" : 70\n "Write" : 30\n```\n\n```mermaid\nflowchart LR\n A[Start] --> B[Done]\n classDef finished font-weight:bold,stroke-width:3px\n class B finished\n click B unsafeFixture\n```';
@@ -35,18 +35,21 @@ await withSnapshotBrowser([['web', 1440, 'zh']], async ({ page, snapshot, base }
 		await page.setViewportSize({ width: 375, height: 900 });
 		await page.locator('.input-tools .dropdown:has(.chip-model) > button:visible').first().click();
 		await page.locator('.model-run-settings > summary').click();
-		const warming = page.locator('.model-cache-warming select[aria-label="缓存预热 · 本次会话"]');
+		const warming = page.locator('.model-cache-warming select[aria-label="缓存预热 · Pi 配置"]');
 		await warming.waitFor();
 		assert.equal(await warming.inputValue(), 'off');
 		const menuStyle = await page.locator('.dd-menu-model').evaluate(el => ({ opacity: getComputedStyle(el).opacity, color: getComputedStyle(el).color }));
 		assert.equal(menuStyle.opacity, '1');
 		await page.keyboard.press('Escape');
-		await page.locator('.usage-trigger:visible').click();
-		await page.getByText('本会话预热费用', { exact: true }).waitFor();
-		assert.match(await page.locator('.usage-warming').innerText(), /0\.0140/);
-		const usageBox = await page.locator('.usage-popover').boundingBox();
-		assert(usageBox && usageBox.x >= 0 && usageBox.x + usageBox.width <= 375 && usageBox.y >= 0, 'usage detail remains within viewport');
-		await page.keyboard.press('Escape');
+		for (const width of [320, 375, 390, 480]) {
+			await page.setViewportSize({ width, height: 900 });
+			await page.locator('.usage-trigger:visible').click();
+			await page.getByText('本会话预热费用', { exact: true }).waitFor();
+			assert.match(await page.locator('.usage-warming').innerText(), /0\.0140/);
+			const usageBox = await page.locator('.usage-popover').boundingBox();
+			assert(usageBox && usageBox.x >= 0 && usageBox.x + usageBox.width <= width && usageBox.y >= 0, 'usage detail remains within viewport at ' + width);
+			await page.keyboard.press('Escape');
+		}
 	}
 });
 console.log('PASS highlighted languages, Mermaid styles, narrow cache and usage views');

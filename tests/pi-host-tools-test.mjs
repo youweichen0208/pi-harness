@@ -24,7 +24,7 @@ await offlineCase("desktop host generation, Qwen 4 Web images and cancellation",
 	await second.ready();
 	assert(!second.state.runtime.permissions);
 	const permission = (key, enabled, version = wire.state.runtime.permissions.version) => ({
-		type: "omp_permission", conversationId: wire.id, key, enabled, version,
+		type: "pi_permission", conversationId: wire.id, key, enabled, version,
 	});
 	const refused = async (target, request) => {
 		const notice = await target.request(request, m => m.type === "notice" && m.level === "error");

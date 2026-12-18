@@ -11,6 +11,8 @@ import { parse } from "yaml";
 // Restrict this to discontinued wire operations. Protocol tests may deliberately
 // send malformed inputs, old history records, or provider-specific event types.
 const retired = new Set([
+	"recall_queue", "pi_goal", "pi_stream_settings", "pi_prediction", "pi_prediction_result", "pi_audio", "pi_audio_event",
+	"pi_btw_history", "pi_session_preview", "pi_session_preview_result", "pi_activity_open",
 	"set_handoff", "load_handoff_history", "recover_handoff_input", "trace_get", "trace_result", "trace_chain_export",
 	"list_models_config", "models_config", "save_model_config", "sync_model_sources", "fetch_models", "refresh_provider_models",
 	"list_providers", "providers_status", "clone_provider", "set_provider_api_key", "clear_provider_api_key", "provider_auth",
@@ -21,15 +23,32 @@ const retired = new Set([
 const isFile = path => statSync(path, { throwIfNoEntry: false })?.isFile() === true;
 const read = path => readFileSync(path, "utf8");
 
-function* sources(dir) {
+function* sources(dir, pattern = /\.[cm]?[jt]sx?$/) {
 	for (const e of readdirSync(dir, { withFileTypes: true })) {
 		const path = join(dir, e.name);
-		if (e.isDirectory() && !["scratch", "node_modules"].includes(e.name)) yield* sources(path);
-		else if (e.isFile() && /\.[cm]?[jt]sx?$/.test(e.name)) yield path;
+		if (e.isDirectory() && !["scratch", "node_modules"].includes(e.name)) yield* sources(path, pattern);
+		else if (e.isFile() && pattern.test(e.name)) yield path;
 	}
 }
 
+function retiredKernel(specifier) {
+	const path = specifier.replaceAll("\\", "/").split("?")[0];
+	return path === "#omp-runtime" || /(?:^|\/)(?:@oh-my-pi|server\/omp)(?:\/|$)/i.test(path)
+		|| /(?:^|\/)(?:ensure-omp|omp-[\w.-]+|remove-omp-fixture|bundle-omp)\.[\w.]+$/i.test(path)
+		|| /(?:^|\/)omp\/[\w-]+\.[cm]?[jt]s$/i.test(path);
+}
+
+function moduleSpecifier(node) {
+	const parent = node.parent;
+	return (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node
+		|| ts.isCallExpression(parent) && parent.arguments[0] === node &&
+			["import", "require", "require.resolve", "import.meta.resolve"].includes(parent.expression.getText())
+		|| ts.isLiteralTypeNode(parent) && ts.isImportTypeNode(parent.parent)
+		|| ts.isNewExpression(parent) && parent.expression.getText() === "URL" && parent.arguments?.[0] === node;
+}
+
 function validModule(root, file, specifier, commonJS) {
+	if (retiredKernel(specifier)) return false;
 	// This also rejects private files reached via a relative node_modules path.
 	const name = specifier.replaceAll("\\", "/");
 	if (/(?:^|\/)@mariozechner\/pi(?:-|$)/.test(name)
@@ -56,6 +75,19 @@ function validModule(root, file, specifier, commonJS) {
 
 export function checkTestIntegrity(root) {
 	const errors = [];
+	function checkRuntime(file, body) {
+		const retired = /(?:\bPI_(?:WEB_)?OMP[_A-Z]*\b|#omp-runtime|@oh-my-pi\/|bundleOmp\b|(?:bundle-omp|ensure-omp)\.mjs|omp-runtime\.lock\.json|\b(?:test:omp-|check:omp-))/i;
+		if (retired.test(body)) errors.push(file + ": retired runtime dependency");
+	}
+	for (const file of ["package.json", "Dockerfile", "docker-compose.yml", "electron-builder.yml"]) {
+		if (isFile(join(root, file))) checkRuntime(file, read(join(root, file)));
+	}
+	for (const dir of ["build", "deploy", "tests"]) {
+		const path = join(root, dir);
+		if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) continue;
+		const pattern = dir === "tests" ? /\.(?:ps1|sh|cmd|bat)$/i : /\.(?:[cm]?js|ps1|sh|xml|plist|service|conf)$/i;
+		for (const target of sources(path, pattern)) checkRuntime(relative(root, target).split(sep).join("/"), read(target));
+	}
 	const scripts = JSON.parse(read(join(root, "package.json"))).scripts;
 	function invokes(command, pattern, visited = new Set()) {
 		if (pattern.test(command)) return true;
@@ -69,7 +101,7 @@ export function checkTestIntegrity(root) {
 		return false;
 	}
 	function requireOffline(source, command, where) {
-		if (invokes(command, /--claude-settings|--omp-model\b|\btest:omp-live\b|omp-live-workbench-test\.mjs/)) {
+		if (invokes(command, /--claude-settings|--live-model\b|\btest:pi-live\b|pi-live-workbench-test\.mjs/)) {
 			errors.push(source + ": live model invocation in " + where);
 		}
 		if (invokes(command, /--microphone\b/)) errors.push(source + ": physical microphone in " + where);
@@ -84,17 +116,37 @@ export function checkTestIntegrity(root) {
 		}
 	}
 	for (const [name, command] of Object.entries(scripts)) commands("package.json#" + name, command);
-	for (const name of ["test", "test:unit", "test:smoke", "test:pi-contract", "test:pi-browser", "test:omp-advanced", "test:omp-stability", "test:omp-workbench", "test:omp-binary",
-		"test:omp-native", "test:omp-audio", "test:omp-conditional"]) {
+	for (const name of ["test", "test:unit", "test:smoke", "test:pi-contract", "test:pi-browser", "test:context-eval", "test:pi-desktop"]) {
 		if (Object.hasOwn(scripts, name)) requireOffline("package.json#" + name, "npm run " + name, "offline defaults");
 	}
 	const workflows = join(root, ".github/workflows");
 	for (const name of readdirSync(workflows).filter(n => /\.ya?ml$/.test(n))) {
-		const workflow = parse(read(join(workflows, name)));
+		const body = read(join(workflows, name));
+		checkRuntime(name, body);
+		const workflow = parse(body);
 		for (const job of Object.values(workflow.jobs)) for (const step of job.steps ?? []) {
 			if (!step.run) continue;
 			commands(name, step.run);
 			requireOffline(name, step.run, "CI");
+		}
+	}
+
+	// Check the source tree too. Stale dist files and a package alias can
+	// otherwise mask an accidental return to the retired kernel.
+	for (const dir of ["server", "web/src", "electron", "dev", "scripts", "build", "bin", "runtime"]) {
+		const path = join(root, dir);
+		if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) continue;
+		for (const target of sources(path)) {
+			const body = read(target);
+			if (!/(?:\bomp\b|@oh-my-pi)/i.test(body)) continue;
+			const source = ts.createSourceFile(target, body, ts.ScriptTarget.Latest, true);
+			function inspect(node) {
+				if (ts.isStringLiteralLike(node) && moduleSpecifier(node) && retiredKernel(node.text)) {
+					errors.push(relative(root, target).split(sep).join("/") + ": retired kernel import " + node.text);
+				}
+				ts.forEachChild(node, inspect);
+			}
+			inspect(source);
 		}
 	}
 
@@ -130,10 +182,10 @@ export function checkTestIntegrity(root) {
 				&& node.parent.properties.some(property => property.name?.text === "conversationId")) {
 				error(node, node.initializer.text + " must use workspaceId instead of conversationId");
 			}
-			if (ts.isPropertyAssignment(node) && ["piConfigured", "taskProgress"].includes(node.name.text)) {
+			if (ts.isPropertyAssignment(node) && ["piConfigured", "taskProgress", "omp"].includes(node.name.text)) {
 				error(node, "retired snapshot field " + node.name.text);
 			}
-			if (ts.isPropertyAccessExpression(node) && ["piConfigured", "taskProgress"].includes(node.name.text)) {
+			if (ts.isPropertyAccessExpression(node) && ["piConfigured", "taskProgress", "omp"].includes(node.name.text)) {
 				error(node, "retired snapshot field " + node.name.text);
 			}
 			if (ts.isCallExpression(node) && /(?:^|\.)(?:writeFileSync|writeFile)$/.test(node.expression.getText(source))) {
@@ -156,11 +208,10 @@ export function checkTestIntegrity(root) {
 				if (/(?:^|[\s,>+~(])(?:\.(?:view-switch|global-new-chat|dd-update|workspace-group-manager|workspace-group-actions|workspace-outside|wiki-chat-toggle|fp-modal|fp-save-state|thinking-segments|tree-hidden-toggle|project-chevron|fp-rich-toolbar)\b|\.scratch-head\s+\.primary\b|(?:button)?\.plugin-tab\b|\.setup-modal\s+\.modal-close\b)/.test(node.text)) {
 					error(node, "retired selector " + node.text.slice(0, 120));
 				}
-				const imported = (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent)) && parent.moduleSpecifier === node
-					|| ts.isCallExpression(parent) && parent.arguments[0] === node && ["import", "require"].includes(parent.expression.getText(source));
+				const imported = moduleSpecifier(node) && (!ts.isNewExpression(parent) || retiredKernel(node.text));
 				if (imported && !validModule(root, path, node.text, ts.isCallExpression(parent) && parent.expression.getText(source) === "require")) error(node, "unresolved or retired import " + node.text);
 				const dispatch = ts.isCaseClause(parent) ? parent.parent.parent.expression : undefined;
-				if (retired.has(node.text) && (
+				if ((retired.has(node.text) || node.text.startsWith("omp_")) && (
 					ts.isPropertyAssignment(parent) && parent.name.text === "type" ||
 					dispatch && ts.isPropertyAccessExpression(dispatch) && dispatch.name.text === "type" ||
 					ts.isBinaryExpression(parent) && [parent.left, parent.right].some(op => ts.isPropertyAccessExpression(op) && op.name.text === "type")

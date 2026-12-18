@@ -1,4 +1,3 @@
-import { preview as available } from "../preview";
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ActivitySection, ActivityTarget } from "../activity-links";
 import { stepStatus } from "../activity-labels";
@@ -9,7 +8,7 @@ import { FiCheck, FiChevronDown, FiChevronRight, FiCornerUpRight, FiMinus, FiTra
 import { ActivityGroup, activityPreview, activitySections, type ActivityGroups } from "./ActivityGroup";
 import { WorkStatus } from "./WorkspaceOverview";
 import { elapsedLabel } from "../bash-presentation";
-import { OmpActivityThreads } from "./OmpActivityThreads";
+import { PiActivityThreads } from "./PiActivityThreads";
 import type { ClientMessage, UiState } from "../types";
 import { useT } from "../i18n";
 
@@ -110,7 +109,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 		}
 	}, [destination]);
 	useEffect(() => {
-		if ((available.tasks || available.agents) && active && connected && target && !target.revealOnly) send({ type: "omp_activity", action: "refresh", conversationId: id });
+		if (active && connected && target && !target.revealOnly) send({ type: "pi_activity", action: "refresh", conversationId: id });
 	}, [active, connected, id, send, target]);
 	const dismiss = useCallback(() => {
 		close();
@@ -147,15 +146,10 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 		});
 		return () => cancelAnimationFrame(frame);
 	}, [target, active, id, !!a, jump, setOpen]);
-	if (!available.tasks && !available.agents) return <section className="activity-panel" aria-label={t("workspaceTasks")}>
-		<header>{title ?? t("workspaceTasks")}</header>
-		<p className="panel-empty">{t("workspaceTasks")} · {t("previewDisabled")}</p>
-		<p className="panel-empty">{t("activityAgents")} · {t("previewDisabled")}</p>
-	</section>;
 	if (!a) return <EmptyTaskPanel title={title} />;
-	const status = !connected ? "toolLiveDisconnected" : state.runtime?.bashRunning ? "ompBashBusy" : a.compacting ? "ompCompacting"
-		: a.retrying ? "ompRetrying" : a.advisorWaiting?.length ? "ompAdvisorWaiting" : a.warming ? "ompWarming"
-		: a.pending ? "ompPending" : state.isStreaming ? "ompRunning" : "ompSettled";
+	const status = !connected ? "toolLiveDisconnected" : state.runtime?.bashRunning ? "piBashBusy" : a.compacting ? "piCompacting"
+		: a.retrying ? "piRetrying"
+		: a.pending ? "piPending" : state.isStreaming ? "piRunning" : "piSettled";
 	function showResult(messageId: string) {
 		onShowChat();
 		close();
@@ -169,14 +163,14 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 		}
 		window.dispatchEvent(new CustomEvent("pi:jump-message", { detail: { messageId } }));
 	}
-	// The socket can be connected before OMP can accept edits. Keep the draft
+	// The socket can be connected before Pi can accept edits. Keep the draft
 	// editable during startup, but don't clear it by submitting too early.
 	const todoBlocker = !connected ? t("toolLiveDisconnected")
-		: state.runtime?.tui ? t("ompReturnWeb")
+		: state.runtime?.tui ? t("piReturnWeb")
 		: state.plan ? t("slashLimit_normal")
-		: !state.runtime?.ready ? t(state.runtime?.needsModel ? "ompSetupTitle" : "loadingSession") : undefined;
-	const saveTodos = (next: TodoItem[]) => !todoBlocker && send({ type: "omp_set_todos", conversationId: id, phases: toPhases(next) });
-	// OMP uses "Tasks" for an ungrouped list. Preserve it in writes and in
+		: !state.runtime?.ready ? t(state.runtime?.needsModel ? "piSetupTitle" : "loadingSession") : undefined;
+	const saveTodos = (next: TodoItem[]) => !todoBlocker && send({ type: "pi_set_todos", conversationId: id, phases: toPhases(next) });
+	// Pi uses "Tasks" for an ungrouped list. Preserve it in writes and in
 	// mixed lists, but don't repeat the section heading for a single default phase.
 	const completed = a.todos.filter(item => item.status === "completed").length;
 	const showPhases = a.todos.some(item => item.phase && item.phase !== "Tasks");
@@ -191,7 +185,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 	}}>
 		<header>
 			{title}
-			<span role="status" aria-label={t(status)} title={t(status)} data-state={!connected ? "offline" : status === "ompSettled" ? "idle" : "busy"} />
+			<span role="status" aria-label={t(status)} title={t(status)} data-state={!connected ? "offline" : status === "piSettled" ? "idle" : "busy"} />
 			{!docked && <label className="activity-jump" title={t("activitySection")}>
 				<select aria-label={t("activitySection")} value="" onChange={event => jump(event.target.value as ActivitySection)}>
 					<option value="" disabled>{t("activityJump")}</option>
@@ -200,14 +194,12 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 				<FiChevronDown aria-hidden="true" />
 			</label>}
 		</header>
-		<div className="omp-activity" ref={panel}>
-			{!available.tasks ? <ActivityGroup name="todos" groups={groups} count={0}>
-				<p className="omp-note">{t("previewDisabled")}</p>
-			</ActivityGroup> : <ActivityGroup name="todos" groups={groups} count={a.todos.length} meta={!!a.todos.length && <>
+		<div className="pi-activity" ref={panel}>
+			<ActivityGroup name="todos" groups={groups} count={a.todos.length} meta={!!a.todos.length && <>
 				<span>{completed}/{a.todos.length}</span>
 				<progress className={completed === a.todos.length ? "complete" : undefined} aria-hidden="true" value={completed} max={a.todos.length} />
 			</>}>
-				{!!a.todos.length && <ul className="omp-todo-list">{todoIndexes.map(i => {
+				{!!a.todos.length && <ul className="pi-todo-list">{todoIndexes.map(i => {
 					const task = a.todos[i];
 					return <li key={JSON.stringify([task.phase, task.text, i])} data-step={task.status}>
 						{showPhases && task.phase && (i === todoIndexes[0] || task.phase !== a.todos[i - 1]?.phase) && <h4>{task.phase}</h4>}
@@ -230,17 +222,17 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 							<button type="button" className="icon-btn todo-remove" disabled={!!todoBlocker} title={todoBlocker} onClick={() => {
 								if (saveTodos(a.todos.filter((_, idx) => idx !== i))) jump("todos");
 							}}>
-								<FiTrash2 aria-hidden="true" />{t("ompTodoRemove")}
+								<FiTrash2 aria-hidden="true" />{t("piTodoRemove")}
 							</button>
 						</details>
 					</li>;
 				})}</ul>}
-				{!addingTodo && <div className="omp-note todo-actions">
+				{!addingTodo && <div className="pi-note todo-actions">
 					{!a.todos.length && <span>{t("taskPanelEmpty")}</span>}
-					<button type="button" className="activity-new-task" ref={addButton} aria-label={t("ompTodoAdd")}
+					<button type="button" className="activity-new-task" ref={addButton} aria-label={t("piTodoAdd")}
 						aria-controls={todoFormId} onClick={() => { setOpen("todos", true); setAddingTodo(true); }}>{t("taskAddInline")}</button>
 				</div>}
-				<form className="omp-inline-form" id={todoFormId} hidden={!addingTodo} onKeyDown={event => {
+				<form className="pi-inline-form" id={todoFormId} hidden={!addingTodo} onKeyDown={event => {
 					if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
 					event.preventDefault();
 					event.stopPropagation();
@@ -256,19 +248,19 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 						jump("todos");
 					}
 				}}>
-					<input ref={todoInput} aria-label={t("ompTodoAdd")} placeholder={t("ompTodoAdd")} maxLength={2000} value={todoText} onChange={e => setTodoText(e.target.value)} />
-					<input aria-label={t("ompTodoPhase")} placeholder={t("ompTodoPhase")} maxLength={240} value={todoPhase} onChange={e => setTodoPhase(e.target.value)} />
+					<input ref={todoInput} aria-label={t("piTodoAdd")} placeholder={t("piTodoAdd")} maxLength={2000} value={todoText} onChange={e => setTodoText(e.target.value)} />
+					<input aria-label={t("piTodoPhase")} placeholder={t("piTodoPhase")} maxLength={240} value={todoPhase} onChange={e => setTodoPhase(e.target.value)} />
 					<div className="todo-form-actions">
-						<button className="btn" type="submit" disabled={!!todoBlocker || !todoText.trim()}>{t("ompTodoAddBtn")}</button>
+						<button className="btn" type="submit" disabled={!!todoBlocker || !todoText.trim()}>{t("piTodoAddBtn")}</button>
 						<button type="button" className="icon-btn" aria-label={t("close")} onClick={hideTodoForm}><FiX /></button>
 					</div>
-					{todoBlocker && <p className="omp-note" aria-live="polite">{todoBlocker}</p>}
+					{todoBlocker && <p className="pi-note" aria-live="polite">{todoBlocker}</p>}
 				</form>
-			</ActivityGroup>}
-			<OmpActivityThreads id={id} a={a} connected={connected} send={send} groups={groups}
+			</ActivityGroup>
+			<PiActivityThreads id={id} a={a} connected={connected} send={send} groups={groups}
 				focus={active ? target : undefined} historyAgents={history.agents} streaming={state.isStreaming} />
 			<ActivityGroup name="jobs" groups={groups} count={history.jobs.length} meta={history.jobs.length || undefined}>
-				{!history.jobs.length && <p className="omp-note">{t(a.pending ? "ompPending" : "ompActivityEmpty")}</p>}
+				{!history.jobs.length && <p className="pi-note">{t(a.pending ? "piPending" : "piActivityEmpty")}</p>}
 				{activityPreview(history.jobs, full.jobs, job => job.status === "running").map(job => {
 					const title = jobTitle(job);
 					const status = t(jobLabels[job.status]);

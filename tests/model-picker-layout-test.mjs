@@ -1,4 +1,4 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -31,11 +31,11 @@ try {
 		const pending = new Map();
 		ws.on("framesent", ({ payload }) => {
 			const m = JSON.parse(String(payload));
-			if (m.type === "omp_model_picker") { queries.push(m.query); pending.set(m.requestId, m.query); }
+			if (m.type === "pi_model_picker") { queries.push(m.query); pending.set(m.requestId, m.query); }
 		});
 		ws.on("framereceived", ({ payload }) => {
 			const m = JSON.parse(String(payload));
-			if (m.type === "omp_model_picker_result") matches.set(pending.get(m.requestId), m.rows);
+			if (m.type === "pi_model_picker_result") matches.set(pending.get(m.requestId), m.rows);
 		});
 	});
 	await page.goto("http://127.0.0.1:" + harness.port);
@@ -66,8 +66,9 @@ try {
 		await search.fill(query);
 		for (let i = 0; i < 100 && !matches.has(query); i++) await new Promise(r => setTimeout(r, 50));
 		const rows = matches.get(query);
-		assert(rows?.length, "Expected native picker results for " + query + " in " + JSON.stringify(queries.slice(-5)));
-		const expected = rows.map(row => (row.role ? "@" + row.role + " · " : "") + row.name);
+		if (query === "@") assert.deepEqual(rows, [], "removed model roles are not suggested");
+		else assert(rows?.length, "Expected Pi picker results for " + query + " in " + JSON.stringify(queries.slice(-5)));
+		const expected = rows.map(row => row.name);
 		await page.waitForFunction(expected => JSON.stringify([...document.querySelectorAll(".dd-menu-model .dd-model-name")].map(e => e.textContent)) === JSON.stringify(expected), expected, { timeout: 5000 });
 		if (query === "mock-11") assert.equal(rows[0].id, "mock-11");
 	}
@@ -77,10 +78,10 @@ try {
 	await switches.locator("summary").click();
 	const retry = switches.locator('select[aria-label*="重试"], select[aria-label*="retry"]');
 	const warming = switches.locator('select[aria-label*="预热"], select[aria-label*="warming"]');
-	assert.equal(await retry.inputValue(), "");
-	assert.equal(await warming.inputValue(), "");
-	await retry.selectOption("off");
-	await page.waitForFunction(() => document.querySelector('.model-run-settings select[aria-label*="重试"], .model-run-settings select[aria-label*="retry"]')?.value === "off");
+	assert.equal(await retry.inputValue(), "off");
+	assert.equal(await warming.inputValue(), "off");
+	await retry.selectOption("on");
+	await page.waitForFunction(() => document.querySelector('.model-run-settings select[aria-label*="重试"], .model-run-settings select[aria-label*="retry"]')?.value === "on");
 	await switches.locator("summary").click();
 	await page.screenshot({ path: "/tmp/model-menu-desktop.png" });
 	await page.setViewportSize({ width: 390, height: 844 });

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 const base = mkdtempSync(join(tmpdir(), "sidebar-menu-"));
 const cwd = join(base, "workspace");
 mkdirSync(cwd);

@@ -18,7 +18,7 @@ try {
 	writeFileSync(join(repo, 'Search-Example.txt'), 'search fixture');
 	mkdirSync(join(repo, 'nested')); writeFileSync(join(repo, 'nested', 'other.txt'), 'other fixture');
 	git('remote', 'add', 'origin', join(root, 'remote.git')); git('push', '-u', 'origin', 'main');
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: repo, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: repo, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	for (const lang of ['zh', 'en']) {
 		const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } }); page.setDefaultTimeout(15000);
@@ -30,7 +30,7 @@ try {
 			route.onMessage(raw => { const msg = JSON.parse(String(raw)); if (msg.type === 'prompt') throw Error('No model calls'); if (msg.type === 'run_command') terminalCommands.push(msg); upstream.send(raw); });
 			upstream.onMessage(raw => {
 				const msg = JSON.parse(String(raw));
-				if ((msg.type === 'snapshot' || msg.type === 'snapshot_delta') && msg.state?.omp) msg.state.omp = { ...msg.state.omp, needsModel: false };
+				if ((msg.type === 'snapshot' || msg.type === 'snapshot_delta') && msg.state?.runtime) msg.state.runtime = { ...msg.state.runtime, needsModel: false };
 				route.send(JSON.stringify(msg));
 				if (msg.type === 'scm_data' && msg.kind === 'status' && msg.reqId > 0) route.send(JSON.stringify({ ...msg, reqId: -999 }));
 			});

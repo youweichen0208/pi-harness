@@ -1,3 +1,4 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 // Floating surfaces inside the document modal must live IN the modal.
 // `.wiki-document-dialog` is a native <dialog showModal()> element: its
 // ::backdrop paints in the browser's top layer. A portal target of
@@ -5,20 +6,14 @@
 // backdrop and never receives pointer events — the table structure menu was
 // the only wiki overlay hard-coded to body, which read as "the menu opens
 // behind everything".
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 9385;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-float-layer-'));
 
 writeFileSync(join(base, 'note.md'), '# Layer\n\n| Name | Note |\n| --- | --- |\n| a | 1 |\n');
@@ -44,8 +39,8 @@ const surface = (page, selector) => page.evaluate((sel) => {
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
@@ -84,6 +79,6 @@ try {
 	console.log('PASS floating layer: the table menu portals into the modal <dialog> and receives clicks there');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }

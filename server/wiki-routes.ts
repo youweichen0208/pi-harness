@@ -89,7 +89,7 @@ export function installWikiRoutes(app: Express, service: () => { get(id: string)
 					if (service().quiesceInfo().quiesced || cs.running) throw new Error("Wait for the current request to finish");
 					if (typeof text !== "string" || !text.trim() || text.length > 100000 || typeof requestId !== "string" || conversationId !== cs.conversationId) throw new Error("Invalid Wiki request");
 					const ok = await cs.prompt({ type: "prompt", text, requestId, target: { cwd, conversationId, sessionId: conversationId } });
-					if (!ok) throw Error("OMP rejected the request");
+					if (!ok) throw Error("Pi rejected the request");
 					result = { accepted: true }; break;
 				}
 				default: throw new Error("Unknown Wiki action");

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { textOf } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { textOf } from "./lib/pi-workbench.mjs";
 
 await offlineCase("supplement", async c => {
 	const gate = Promise.withResolvers();
@@ -20,7 +20,7 @@ await offlineCase("supplement", async c => {
 		assert.equal(wire.sent.find(m => m.type === "prompt" && m.text === extra)?.queue, true);
 		assert.equal(c.requests.length, 1);
 	} finally { gate.resolve("First answer"); }
-	await wire.wait(() => !wire.state.isStreaming && wire.activity.events.some(e => e.name === "session_settled") &&
+	await wire.wait(() => !wire.state.isStreaming && wire.activity.events.some(e => e.name === "agent_settled") &&
 		textOf(wire.messages.at(-1)) === "Second answer", "automatic follow-up completion");
 	assert.deepEqual(wire.messages.filter(m => m.role === "user" || m.role === "assistant").map(textOf),
 		[question, "First answer", extra, "Second answer"]);

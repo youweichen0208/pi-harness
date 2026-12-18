@@ -1,31 +1,10 @@
 # pi-harness
 
-## 3.0.0-alpha.1 · Web 和 Node CLI 预览版
+[English](#english) · [架构决策](docs/adr/001-product.md) · [许可协议](LICENSE)
 
-此版本使用官方 Pi SDK 1.10.0。安装本地预览包后，在项目目录用 Node.js 22.19.0 或更高版本启动。
+pi-harness 是官方 Pi 的 Web 与 Electron 工作台。你可以在同一窗口规划和执行任务、检查文件改动、运行项目终端、连接 SSH 节点，或在独立的 Wiki 对话中整理文档。普通对话与官方 Pi CLI 共用模型配置和对话格式。
 
-```sh
-npm install --prefix ./preview ./youweichen-pi-harness-3.0.0-alpha.1.tgz
-./preview/node_modules/.bin/pi-harness --cwd . --no-browser
-```
-
-浏览器打开 `http://127.0.0.1:8787`。首次使用可在 **设置 → 模型配置** 添加模型。已有的 Pi 配置默认在 `~/.pi/agent`，项目对话使用 Pi 的 JSONL 目录。工作台在 `~/.pi-web/pi` 保存索引、发送回执和独占锁。环境变量 `PI_CODING_AGENT_DIR` 和 `PI_WEB_DATA_DIR` 可以分别指定这两个目录。
-
-- 已开放普通对话、流式工具结果、附件、模型设置、对话树、导出、文件、终端、Wiki 文档、SSH 终端和 Playground 执行。首次打开项目会新建对话，之后恢复上次选择。中断时请检查草稿并手动重发。
-- 预览版暂未开放规划、子代理、任务、Wiki / SSH / Playground 助手、宿主自动操作和内置 TUI。桌面安装包将在后续阶段单独验证。
-- 与 2.x 的页面协议不兼容。服务切换后请刷新页面。旧版 OMP 数据保留在原处。要回退，请先停止预览服务，再使用 2.13.2 安装包。旧版无法看到 Pi 新建的对话。
-
-## Web and CLI preview
-
-Run the local package with Node 22.19.0 or newer. Pi SDK 1.10.0 uses the official Pi profile and session directories. Refresh browser tabs after upgrading or rolling back. The preview supports ordinary chat, file editing, terminals, Wiki documents, SSH terminals and Playground execution. Planning, subagents, tasks, restricted assistants, host automation and the TUI are pending. Stop the preview and reopen 2.13.2 to access earlier OMP data.
-
----
-
-## 2.x 历史使用说明
-
-以下运行时、模型设置、桌面和部署步骤仅适用于旧版。The remaining reference describes version 2.x.
-
-pi-harness 是 Oh My Pi（OMP）的 Web 和 Electron 工作台。在同一窗口里与模型对话、查看和编辑文件、运行终端、浏览 Git 改动、操作 SSH 节点和维护 Wiki。普通聊天、Wiki、节点助手和 Playground 助手共享仓库锁定的 OMP 版本，各自使用独立会话。
+从 2.x 升级前请先看[旧数据与回退](#旧数据与回退)。本分支固定使用 Pi SDK 1.10.0，安装时包含内置 Pi TUI，首次启动无需另装全局 Pi。
 
 ## 从源码运行
 
@@ -38,18 +17,18 @@ npm run build
 npm start
 ```
 
-打开 `http://127.0.0.1:8787`。开发模式使用 `npm run dev`。从已安装的 npm 包启动可运行 `pi-harness --cwd /path/to/project --port 8787`。仓库中的迁移随下一次应用发布进入 npm 和桌面安装包。
+打开 `http://127.0.0.1:8787`。开发模式使用 `npm run dev`，桌面版使用 `npm run start:electron`。如果已经安装 npm 包，可在任意项目运行 `pi-harness --cwd /path/to/project --port 8787`。加 `--no-browser` 可只启动服务。
 
 ## 第一次对话
 
-1. 打开 **设置 → 模型配置**，选择协议，填写服务商、Base URL、API 密钥和模型 ID。保存一次即可在对话、Wiki、SSH 和 Playground 中使用。普通聊天默认使用 `~/.omp/agent`，也支持已有的 OMP 配置。
-2. 在侧栏新建 Workspace，点 **添加项目文件夹** 打开第一个项目。之后点工作区名称，从下拉菜单添加更多项目。输入框支持附件、编辑器草稿、追加消息及停止。模型、思考档位、工具和可用命令取自当前 OMP 会话。
+1. 打开 **设置 → 模型配置**，选择协议并填写服务商、Base URL、API 密钥和模型 ID。已有 Pi 配置会由工作台直接读取。需要账号授权时可在普通对话输入 `/login`，按提示登录支持的服务商。
+2. 在侧栏新建 Workspace，点 **添加项目文件夹** 打开第一个项目。之后点工作区名称，从下拉菜单添加更多项目。输入框支持附件、编辑器草稿、追加消息及停止。模型、思考档位、工具和可用命令取自当前 Pi 对话。
 3. 右栏默认收起。点顶栏的 **插件**、**Skills**、**终端**、**任务** 或 **文件**，右栏就会切换到对应工具。再点一次即可收起。窄屏下可以从 **更多** 打开工具。
    - 在 **插件** 列表中打开界面插件，点左上角的返回箭头回到列表。点底部的 **重新加载插件** 刷新列表。
    - 在 **Skills** 中按名称或说明搜索技能。选中后，技能命令会插入聊天草稿，原有正文保留，确认后再发送。
    - **终端** 使用左侧选中的项目。点标签栏的 **+** 新建终端，双击标签或按 F2 重命名。收起右栏或切换工具时，命令继续运行。点标签上的 **×** 关闭该终端。
-4. Agent 开始执行并列出新任务清单时，右栏会自动展开 **任务**。正在终端中输入时，任务清单不会打断操作。手动收起后，同一清单的进度更新不会重复打开面板。**任务清单**下方是**子代理**和**后台任务**。点子代理名称可展开详情，点右侧图标在主对话旁打开独立标签，查看记录、发送指引或停止执行。关闭标签不会停止子代理。后台任务按名称、状态和耗时排列，展开后可返回对应的对话记录。点任务标题旁的网格图标，可切换到含**产物**的精简视图。点精简视图右上角的清单图标可返回完整列表。当前目标和旁问可从 **设置 → 会话操作** 查看。在顶栏点 **Review** 查看代码改动。用 `/tree` 查看会话树，`/fork` 派生会话。有已保存的对话时，可在空闲后打开 **OMP TUI**，退出后继续同一段 Web 对话。
-5. 首次启动 CLI 时会按平台下载并校验官方 OMP。Electron 安装包和 Docker 镜像内置目标平台运行时。Web 服务默认监听回环地址。
+4. 列出新任务时，右栏会自动展开 **任务**。正在终端输入时，任务清单不会打断操作。手动收起后，同一清单的进度更新不会重复打开面板。点击子代理可查看记录、发送指引或停止执行。关闭详情标签不影响子代理运行。后台任务的输出与项目终端分开保存。
+5. 刷新或断线后，工作台先按原请求 ID 查询发送回执。结果未知时保留草稿。先核对对话，再决定是否重发。新建空对话时，Pi 可能要等到发送第一条消息才创建历史文件。
 
 ### 添加兼容 Anthropic 或 OpenAI 的模型
 
@@ -59,13 +38,43 @@ npm start
 
 同一服务商的多个模型可共用一个 API 密钥和 Base URL。在 **模型 ID** 旁点 **添加模型** 或按 Enter 新增一行，也可以直接粘贴多个 ID，用换行、英文逗号或中文逗号分隔。保存时自动去重，保留已有模型及其参数。移除输入行只会修改本次填写的列表。
 
-同一服务商标识仅绑定一个协议和地址。切换协议、服务商或地址后，密钥输入框会清空。给已有服务商添加模型时，留空即可沿用原密钥。如果其他入口已有不同的连接配置，请换一个服务商标识。保存后，已有对话仍使用原来的模型。要切换模型，选中需要的模型，再点 **在当前对话使用**。
+同一服务商标识仅绑定一个协议和地址。切换协议、服务商或地址后，密钥输入框会清空。给已有服务商添加模型时，留空即可沿用原密钥。如果同一服务商标识已绑定不同的连接配置，请换一个服务商标识。保存后，已有对话仍使用原来的模型。要切换模型，选中需要的模型，再点 **在当前对话使用**。
 
 要检查连通性，点已保存模型或正在填写的模型 ID 旁的 **测试**。每次点击会向这个模型发一条简短请求，可能产生少量费用。成功时显示耗时，失败时提示原因，15 秒后超时。测试不会写入对话或保存配置，保存也不会自动发出测试请求。使用账号登录、命令或环境变量获取凭据的模型，需填写 API 密钥才能测试。
 
-对话、Wiki、SSH 和 Playground 共用本次配置的 API 模型，各自保留对话记录和工具权限。Playground 的 **AI 助手** 也会列出 Chat 的 `models.yml` 中直接填写密钥的兼容模型。新对话优先使用已有的 Playground 专用配置，否则沿用 Chat 当前模型。手动切换只影响当前 Playground 对话。
+### 对话、Wiki、SSH 与 Playground 如何使用模型
 
-保存后，Playground 和已连接的 SSH 助手会在空闲时刷新模型列表，并保留草稿。已有 SSH 对话继续使用原来的模型。
+各入口可以选择同一个 Pi 模型连接。普通对话使用 Pi 的 `models.json` 与登录信息。Wiki、SSH 和 Playground 各有独立的历史、配置目录和可用工具。调用时由宿主提供选定模型需要的凭据。OAuth 刷新令牌留在主配置中。授权失效时请在普通对话重新登录。
+
+未配置模型仍可查看文件、编辑文档和使用项目终端。切换对话时，终端跟随项目。删除对话不会自动终止先前启动的项目终端。
+
+## 先规划，再执行
+
+在输入框的模式菜单选 **Plan**，或发送 `/plan 任务描述`。规划时允许读取和查找文件、提问、提交计划。写文件、运行命令和调用外部工具要等到规划结束。多步提问卡可逐步作答。用 `/plan-review` 再次打开当前待审计划。
+
+检查计划正文，按需批注或编辑。确认使用的模型和思考档位后，选择一种执行方式。
+
+| 选择 | 执行时使用的内容 |
+| --- | --- |
+| 仅使用计划 | 新对话从获批计划开始。原规划对话折叠显示，可展开查看 |
+| 压缩上下文 | 先压缩原对话，再按计划继续 |
+| 保留上下文 | 在当前对话中继续使用已有上下文 |
+
+同一修订只能批准一次。进程中断后先检查对话与项目中的文件。工作台会恢复已写盘的记录，不会自动再次执行计划。
+
+## 常用命令与 Pi TUI
+
+输入 `/` 查看当前对话可用的命令、技能与模板。常用入口如下。
+
+| 操作 | 命令 |
+| --- | --- |
+| 新建、恢复或浏览对话分支 | `/new`、`/resume`、`/tree`、`/fork` |
+| 打开设置、模型配置或登录 | `/settings`、`/setup`、`/login`、`/logout` |
+| 查看改动、刷新扩展或导出 | `/git`、`/reload`、`/export` |
+
+主对话空闲时点顶栏 **Pi TUI**。先处理待答问题和审批，等待正在执行的子代理与后台任务结束。内置终端使用随包的官方 CLI，和 Web 交替接管同一份对话。退出后工作台会重新读取记录。SSH 关联、浏览器访问和桌面授权需要在当前运行实例中重新确认。
+
+如果另一个 Pi CLI 修改了对话，空闲时会自动重载。生成期间发现冲突后，先检查外部改动，再选择重载或另存分支。
 
 ### 输入框季节效果
 
@@ -75,9 +84,9 @@ npm start
 
 从源码启动桌面版时，先运行 `npm run build`，再运行 `npm run start:electron`。在普通对话顶栏点 **Web**，打开网页或切换到已有标签页。点 **问此页** 可以在聊天框里起草问题。使用支持图片的模型时，点相机还能把当前可见区域附到草稿。两种操作都要等你发送。
 
-可以让助手列出标签页、读取当前页、看图表、滚动或填写表单。聊天记录里会显示 `Listing tabs`、`Reading page`、`Viewing page` 等英文动作。遇到需要确认的操作，检查 Web 面板提示的网站和目标，再选择确认或取消。
+可以让助手列出标签页、读取当前页、看图表、滚动或填写表单。聊天记录会显示工具动作。遇到需要确认的操作，检查 Web 面板提示的网站和目标，再选择确认或取消。
 
-**Web** 控制范围是 pi-harness 桌面应用内的浏览器。外部 Chrome、Safari 和其他网页客户端的标签页不会自动共享。默认只在当前会话的面板可见时授权。即使启用了后台浏览，截图、输入和需要确认的操作也要求面板可见。
+**Web** 控制范围是 pi-harness 桌面应用内的浏览器。外部 Chrome、Safari 和其他网页客户端的标签页不会自动共享。默认只在当前对话的面板可见时授权。即使启用了后台浏览，截图、输入和需要确认的操作也要求面板可见。
 
 ### 在聊天旁审阅、提交和创建 PR
 
@@ -99,84 +108,58 @@ npm start
 
 在 Markdown 窗口和 Wiki 中，点工具栏右侧的 **−** 或 **+** 可以缩小或放大文档，每次调整 10 个百分点，范围为 50% 到 200%。点中间的百分比可恢复到 100%。两处共用本机记住的阅读比例，文档内容和字号设置保持不变。
 
-### 知识库助手使用哪个模型
-
-知识库助手优先使用 Wiki 配置中的模型。如果 Wiki 尚未配置过模型，从聊天页打开知识库时，助手会尝试沿用当前选择的聊天模型。切换聊天模型后，重新打开知识库即可跟随。文档对话历史和工具权限始终独立。
-
-支持沿用 Chat 的 `models.yml` 中直接指定 API 密钥的兼容模型。如果聊天模型仅支持账号登录或命令获取凭据，可在「问 pi-harness」中打开「配置模型」，添加具备 API 密钥的模型。没有可用模型时仍能阅读和编辑文档。
-
 ### 在知识库里查找和恢复文档
 
 - 按 `⌘K` 或 `Ctrl+K` 搜索文件名和正文。按回车跳到命中位置，按 `⌘Enter` 或 `Ctrl+Enter` 把片段加入提问草稿。确认后再发送。文档超过 512 KiB 时，可在「问 pi-harness」中选择要发送的行。
 - 点击标题旁的铅笔可修改文档标题，文件路径保持不变。保存时遇到外部修改，可先比较版本、复制草稿，再决定保留哪个版本。
 - 误删文件或文件夹后，打开 **最近改动**，点 **恢复**。如原路径已被占用，选 **恢复为副本**。每个库最多保留 100 条记录，备份总量上限为 128 MiB。超出保留范围的记录会被清理。
 
-## 在聊天页规划和执行
-
-1. 从输入框下方的 **Normal** 菜单选择 **Plan**，或直接发送 `/plan 为导出功能补充回归测试`。单独发送 `/plan` 也能切换模式。计划由当前项目的 OMP 生成。
-2. 在对话中回答 OMP 的问题，查看计划卡片。可以编辑正文、选中文字添加批注，或写下反馈点 **要求修改**。关闭审阅后，在 Plan 模式中用 `/plan-review` 重新打开最近的计划。
-3. 按需选择执行模型和上下文，点 **批准并执行**。默认的 **仅使用计划** 会让 OMP 新建执行上下文，聊天页仍保留同一对话和之前的规划记录。也可以选择压缩或保留上下文。工具需要另行授权时，聊天页会单独询问。
-4. 刷新页面会恢复当前状态。服务重启后可重新打开已落盘的计划，未确认的审批不会重发。执行结束且没有其他模式或后台任务时，聊天会回到 Normal。也可以取消审阅并退出 Plan。
-
-### Precise、思考档位和模型预设
-
-- 从 **Normal** 选择 **Precise**，或发送 `/precise <任务>` 让 OMP 检查遗漏并继续执行。单独发送 `/precise` 可以开启或退出。先退出 Plan、Vibe 或结束当前 Goal（含暂停中的目标）。
-- 模型支持时，思考菜单和 `/effort ` 补全会显示 **持续（Persistent）**。使用 `/effort persistent` 可显式选择。自动档不会主动选择持续模式。
-- 用 `/modelpreset save 工作` 保存当前角色和思考配置。同名保存会覆盖已有预设。打开模型菜单里的 **模型预设**，或发送 `/modelpreset`，搜索后按 Enter 切换，Esc 取消。切换同时更新当前会话和新会话的默认预设。用 `/modelpreset clear` 恢复配置中的角色模型，`/modelpreset list` 列出名称，`/modelpreset delete 工作` 删除预设。
-
-### 音频消息
-
-在普通聊天中可以播放、下载和重新附加 OMP 历史和工具结果中的音频。上传或重新发送时，工作台把音频作为文件引用交给 OMP。当前 RPC 的 `prompt` 直接接受文字和图片，音频能否被读取取决于 OMP 工具与当前模型。单个音频文件上限为 20 MiB，上传文件默认保留 14 天。浏览器无法解码时可以下载。撤回队列中的音频会随草稿一起恢复。
-
-### 命令与补全
-
-输入 `/pl` 会优先显示 `/plan` 和 `/plan-review`。在 `/plugins `、`/goal ` 等命令后输入空格或冒号可选二级命令。用 ↑↓ 选择，Tab 补全，Esc 关闭。Enter 在命令完整时发送，在部分匹配时补全。用 `/help` 查看当前目录，扩展、技能和提示模板仍由当前会话提供。
-
-锁定版普通聊天的内置目录共 95 个主命令、10 个别名，30 组命令提供 162 个二级选项。下表列出 RPC 命令目录之外的 44 个主命令及 5 个别名。部分入口需要对应的原生设置、账号、设备或终端，菜单会标出已知限制。
-
-| 用途 | 命令 | 在工作台中的行为 |
-| --- | --- | --- |
-| 模式与任务 | `/plan`、`/plan-review`、`/precise`、`/vibe`、`/goal`、`/guided-goal`、`/loop`、`/pause`、`/queue`、`/schedule`、`/tan`、`/omfg`、`/cleanse` | 使用原生模式、问答、调度和任务。退出交互进程可能结束正在共享的会话或定时任务 |
-| 管理与协作 | `/agents`、`/extensions`（`/status`）、`/skills`、`/secrets`、`/debug`、`/collab`、`/join`、`/leave` | 显示 OMP 的面板或状态。共享或加入前需确认。密钥录入及部分诊断只在私密终端中操作 |
-| 对话与历史 | `/new`、`/resume`、`/delete`、`/clear`、`/tree`、`/branch`（`/rewind`）、`/fork`、`/btw`、`/hub`（`/subagents`） | 使用项目内会话、会话树、旁问和子代理面板。分屏派生需要终端复用器 |
-| 工作台 | `/copy`、`/open`、`/local`、`/git`、`/settings`、`/hotkeys`、`/setup`（`/providers`）、`/login`、`/logout`、`/live` | 复制回答、代码、命令或链接，预览会话文件，打开 Review、设置、账号或语音入口。`/local` 仅预览当前会话 512 KiB 以内的文本 |
-| 仅限终端 | `/record`、`/exit`、`/restart`、`/quit`（`/q`） | 只显示使用限制，不会结束 Web 服务或把命令发给模型 |
-
-普通聊天按需在 RPC 和原生交互进程之间交接会话，始终保留单一写入者。工作台通过 OMP 扩展和结构化界面事件显示计划、问题和工具请求。交接后需重新建立 SSH 关联和桌面授权。Wiki、SSH 与 Playground 助手保持各自的工具范围。
-
 ## 工作台
 
 | 入口 | 可以做什么 |
 | --- | --- |
-| 普通聊天 | 使用 OMP 原生命令、技能、扩展、MCP 和工具，观察流式回答和工具执行 |
+| 普通聊天 | 使用 Pi 原生命令、技能、扩展、MCP 和工具，观察流式回答和工具执行 |
 | Wiki | 编辑本地文档、使用双链和文档历史，在文档独立会话中调用已授权的 Wiki 工具 |
 | SSH | 通过已保存的节点使用终端、SFTP 和受限节点助手，敏感命令由宿主确认 |
 | Playground | 运行 Python 脚本及用例，在隔离的助手会话中生成代码修改建议 |
 | 项目工具 | 文件树与预览、工作区终端、Review（Git 改动、提交和 GitHub PR）、独立小记和 Harness 界面插件 |
 
-浏览器标签页通过 WebSocket 连接本机服务。普通会话以当前操作系统用户的权限工作。受限助手由服务端分配工作目录、配置目录和工具。旧 Pi 的配置、密钥与聊天文件保存在原位置。OMP 会话索引与新历史位于 Harness 数据目录下的 `omp/`。
+普通对话以当前系统用户的权限运行。只在可信项目中启用第三方扩展。同一进程中的子代理有独立工具清单，不能提供操作系统级的磁盘隔离。Wiki、SSH 与 Playground 助手在独立进程中运行，工具请求还要经过宿主校验。
+
+## 旧数据与回退
+
+| 位置 | 内容 |
+| --- | --- |
+| `~/.pi/agent` | 官方 Pi 模型配置、登录信息与默认项目对话目录。可用 `PI_CODING_AGENT_DIR` 指定 |
+| `~/.pi-web`、`~/.pi-web-desktop` | Web 与桌面版各自的工作台数据。可用 `PI_WEB_DATA_DIR` 指定 |
+| `<数据目录>/pi/` | 3.x 工作台索引、发送回执、审批意图、受限助手历史、子代理与后台输出 |
+| `~/.omp`、`<数据目录>/omp/` | 2.x 数据。3.x 仅检查目录是否存在，不导入、重写或删除其中的文件 |
+
+升级前先停止旧服务并备份工作台数据和模型目录。切换版本后刷新已打开的浏览器页面。v93 与 v94 使用不同协议，旧页面无法操作新服务。若页面提示版本不符，先保留未发送的文字，再点刷新。
+
+要查看旧对话，先退出 3.x 并停止后台服务，再使用原 2.13.2 安装包和原来的数据目录。2.x 看不到新建的 Pi 对话。返回 3.x 时再次停止旧服务，使用相同的 Pi 配置和工作台数据路径即可。不要把新配置路径指向旧目录。
 
 ## 部署与验证
 
+服务默认监听回环地址。可用 `pi-harness server install` 安装本机后台服务，`pi-harness server status` 查看状态。容器部署可在仓库运行 `docker compose up -d --build`。在 [Compose 文件](docker-compose.yml) 中挂载要操作的项目到 `/workspace`，保留 `/data` 卷。容器内的 Pi 配置与工作台数据分别位于 `/data/pi/agent` 和 `/data/pi-harness`。需要配置主机名和访问令牌时，使用 `PI_WEB_ALLOW_HOSTS`、`PI_WEB_TOKEN`。不要公开未受保护的终端或文件接口。
+
+开发验收使用临时目录和本地模型夹具。浏览器用例需要 Chromium，Linux 上的 Electron 用例需要图形会话或 Xvfb。安装依赖前先校验锁文件。
+
 ```sh
-docker compose up -d
-pi-harness server install
-pi-harness server status
+npm run check:lockfile
+npm run check:protocol
+npm run check:testenv
+npm run check:test-integrity
+npm run typecheck
+npm test
+npm run build
+npm run test:pi-contract
+npm run test:smoke
+node tests/prompt-receipts-test.mjs
+node tests/terminal-workspace-scope-test.mjs
+npm run test:pi-browser
+git diff --check
 ```
-
-开发检查先运行 `npm run check:lockfile`、`npm run check:protocol`、`npm run check:testenv`、`npm run check:test-integrity`，再运行 `npm run typecheck`、`npm test`、`npm run build` 和 `npm run test:smoke`。独立二进制验收使用 `npm run test:omp-binary -- /absolute/path/to/omp`。构建后运行 `npm run test:omp-interactive`，用锁定版二进制、临时配置、本地模型夹具和 Chromium 验证计划审批、Precise、Persistent、预设切换、音频恢复、命令补全与断线恢复。
-
-`npm run check:omp-capabilities -- /path/to/rpc-wire.schema.json` 用锁定版本的 Schema 核对 [OMP RPC 校验表](tests/fixtures/omp-capabilities.md)。`npm run test:omp-advanced -- --suite=advanced --browser` 用本地模型夹具驱动发行物和浏览器。使用真实模型需单独授权。`npm run test:omp-stability` 离线验证双模型切换、断线恢复、并发、压缩、图片和长输入。`npm run test:omp-native` 离线验证自动压缩、模型回退、检查点与上下文切换、技能管理、结构化子代理交付、SSH 进度、隔离登录、补全和合成音频。
-
-构建后运行 `npm run test:omp-ui-stress`，用模拟会话在 Chromium 中检查长问卷、子代理、后台任务、长输出、重复调用、Thinking 和 Diagnosing。此命令不调用付费模型。
-
-用 `npm run test:omp-web-live -- --omp-model=provider/id` 显式选择支持图片的 OMP 模型，可在有图形界面的电脑上实测 Web。脚本会启动隔离的 Electron 窗口和本地样例页，验证随机画布数字、截图草稿、填写表单和按图点击，并只确认样例页中的两次操作。每次最多发出 24 个模型请求。默认测试不会调用此脚本。
-
-用 `npm run test:omp-live -- --omp-model=provider/id --scenario=plan-ui,goal-ui --max-requests=32` 在临时项目里实测聊天页。用例会自动打开浏览器，重载并修改模拟计划，在窄屏上批准一次，然后在独立项目里创建任务和目标，核对模型读到的随机文件内容。可以单独指定一个场景。以上两条命令都消耗真实模型额度，可用 `PI_UI_EVIDENCE_DIR` 指定独立目录保存测试截图。
-
-用 `npm run test:omp-live -- --omp-model=provider/id --scenario=subagents-ui --max-requests=32` 实测四个并发子代理。每个子代理读取不同的临时样本，测试会核对聊天行和后台任务，逐一展开子代理的记录，再检查窄屏布局。
-
-用 `npm run test:omp-live -- --omp-model=provider/id --scenario=diagnostics-ui,background-ui --max-requests=20` 实测故障恢复和长命令。前一项在临时项目里触发预期失败，在中文界面检查 `Thinking` 和 `Diagnosing`，再核对修复后的磁盘内容和 Review 差异。后一项等待原生 OMP 将命令转入后台，检查任务跳转和结果送达。长命令会运行一分钟以上。
 
 ### 本机比对与桌面原生验收
 
@@ -184,42 +167,40 @@ pi-harness server status
 
 在 macOS 和 Windows 各运行一次 `node tests/windows-rendering-test.mjs`，也可在命令后指定打包好的应用可执行文件。将两端的输出目录放到同一父目录，再运行 `node scripts/compare-desktop-rendering.mjs <父目录>`。现有的 [Verify desktop rendering](.github/workflows/verify-rendering.yml) 会用两端的安装包目录检查实际字体、换行和控件尺寸，Windows 覆盖 100%、125% 和 150%。
 
-运行 `node tests/model-settings-browser-test.mjs` 验证保存、切换和助手配置隔离。运行 `node tests/model-protocol-browser-test.mjs` 用锁定的 OMP 和本机模拟服务验证三个接口的鉴权、流式回复和页面呈现。两项测试均使用临时配置。
+用 `node tests/model-settings-browser-test.mjs` 验证保存、切换和助手配置隔离。用 `node tests/model-protocol-browser-test.mjs` 验证三个接口的鉴权、流式回复和页面呈现。Windows 必须单独运行 `node tests/terminal-smoke-test.mjs` 与 `node tests/restart-handoff-test.mjs`。在实际安装包中验证终端读写失败时停止发布。
 
 ## English
 
-pi-harness is a web and desktop workbench for Oh My Pi. It connects the official OMP executable to a React application over RPC v2. OMP runs the agent, tools, models and native session tree. The workbench manages workspace ownership, file editing, terminals, Git, notes, Wiki and SSH access.
+pi-harness brings official Pi 1.10.0 to the browser and Electron. It combines a project terminal, files, Git review, SSH, Wiki, Playground and an embedded Pi TUI. Web and desktop share the interface. The CLI ships with the SDK.
 
-Choose **Normal → Plan** in the composer or send `/plan <task>`. Read the plan, select text to comment, edit the draft, request changes and approve execution in chat. Use `/plan-review` to reopen a saved draft while in Plan mode. Starting fresh gives OMP a new execution context and keeps the planning history in the same chat. Tool approvals remain separate. Enter a space after a command such as `/plugins` to see its subcommands.
+### Start and choose a model
 
-Use **Normal → Precise** or `/precise <task>` for OMP’s completion checks. When the current model offers Persistent, choose it in the effort menu or send `/effort persistent`. Save a preset with `/modelpreset save <name>`, then use **Model presets** or `/modelpreset` to search and switch. Switching also updates the default for new sessions. Use `/modelpreset clear` to restore the configured role models.
+Build with Node.js 22.19.0 or later using the [source instructions](#从源码运行). Open `http://127.0.0.1:8787` or run `npm run start:electron` after building. An installed CLI accepts `pi-harness --cwd /path/to/project --port 8787`.
 
-Audio in user messages and tool results can be played, downloaded and reattached. OMP receives audio uploads as file references (20 MiB per file). Reading the file depends on the tools and model in the session.
+Open **Settings → Model setup** and choose Anthropic Messages, OpenAI Chat Completions or OpenAI Responses. Check the model ID, request URL and provider before saving. Use `/login` for providers that support account sign-in. Chat, Wiki, SSH and Playground can use the same model connection. Each restricted assistant has its own history and tool permissions. Only the main Pi profile manages OAuth refresh tokens.
 
-Run `npm run test:omp-interactive` after building to exercise the locked binary and Chromium against an isolated local model fixture. The suite covers plan review, feedback, approval, context choices, tool consent, reconnects and command completion.
-
-Run `npm run test:omp-ui-stress` for synthetic chat stress tests. To opt into paid calls, run `npm run test:omp-live -- --omp-model=provider/id --scenario=plan-ui,goal-ui --max-requests=32` or `npm run test:omp-web-live -- --omp-model=provider/id`. The latter needs Electron and a vision model, approves two actions on a local sample page and allows up to 24 requests. Set `PI_UI_EVIDENCE_DIR` to an empty directory to keep screenshots.
-
-Use `npm run test:omp-live -- --omp-model=provider/id --scenario=subagents-ui --max-requests=32` to run four concurrent agents on independent samples, verify their job links and individual transcripts, and check the mobile layout.
-
-Run `npm run test:omp-live -- --omp-model=provider/id --scenario=diagnostics-ui,background-ui --max-requests=20` to check recovery and background work. The first case expects a failed check in a temporary project, observes Thinking and Diagnosing, then verifies the fix on disk and in Review. The second waits over a minute for OMP to move a command to the background and checks navigation to its result.
-
-Build from this checkout with Node.js 22.19+ using the commands above and open `http://127.0.0.1:8787`. In **Settings → Model setup**, select an API. Saving once makes the configured models available in Chat, Wiki, SSH and Playground. The workbench supports Anthropic Messages, OpenAI Chat Completions and OpenAI Responses. Choose a custom endpoint or a preset, verify the model ID and request URL, then enter your key. The ordinary chat profile defaults to `~/.omp/agent`. Each assistant keeps its own history and tool permissions. The CLI downloads a verified target-specific binary on first use. Desktop and Docker builds include it for offline startup. Existing Pi transcripts and credentials stay in their original directories.
-
-Search **Models** by provider or model name. Select a configured model to load its settings without displaying the saved key. To share a Base URL and API key across models, click **Add model**, press Enter for another row or paste IDs separated by commas or line breaks. Saving adds each distinct ID once and preserves existing models and their settings. Leave the key blank to reuse the provider’s current key. If another profile has different connection settings, choose a different provider ID. To switch an existing chat, select a saved model and click **Use in this chat**.
+Search **Models** by provider or model name. Select a configured model to load its settings without displaying the saved key. To share a Base URL and API key across models, click **Add model**, press Enter for another row or paste IDs separated by commas or line breaks. Saving adds each distinct ID once and preserves existing models and their settings. Leave the key blank to reuse the provider’s current key. If that provider ID already uses another endpoint or API, choose a different provider ID. To switch an existing chat, select a saved model and click **Use in this chat**.
 
 Click **Test** next to a saved or unsaved model ID to send one short request. This may incur a small charge. The result shows latency or an error, with a 15-second timeout. Testing leaves the conversation and saved configuration untouched. Saving never triggers a test. For login, environment or command-based credentials, enter a direct API key to test.
 
-Playground also lists compatible API models with literal keys in Chat’s `models.yml`. A new conversation starts with the current Chat model unless a dedicated Playground profile takes precedence. Switching models in Playground affects only that conversation. Playground and connected SSH assistants refresh their lists when idle and keep unsent drafts and existing selections.
+### Plans and tasks
+
+Choose **Plan** or type `/plan` followed by a task. Pi can inspect files and ask questions while you review the proposed steps. Choose the execution model and decide whether to start with only the approved plan, compact the existing conversation, or keep the current context. Starting with the plan creates a separate conversation with the planning history folded underneath. Approvals and interrupted requests are never automatically replayed.
+
+Use **Tasks** to inspect subagents and background commands. Project terminals keep running when you switch chats. To continue in **Pi TUI**, finish pending questions, approvals and running tasks first. The web interface rereads the transcript on return. Reconnect any SSH node and review desktop permissions for the new runtime.
 
 In **Settings → All settings → Appearance**, you can let the composer follow the local season, keep the artwork still or turn it off. Automatic mode respects the system preference for reduced motion.
-
-Wiki prefers models in its own profile. If it has none, Wiki can use the model selected in the Chat window that opens it when the model has a direct API key in Chat’s `models.yml`. Reopen Wiki after switching Chat models. For login-only or command-based credentials, add a model with an API key in Model setup. Reading and editing documents never requires a model.
 
 In Wiki, press `Cmd+K` or `Ctrl+K` to search filenames and text. Press Enter to jump to a match, or `Cmd+Enter` / `Ctrl+Enter` to add a snippet to your question draft. For documents over 512 KiB, select a range of lines to send. If a file changes on disk while you edit, compare versions or copy your draft before choosing which version to keep.
 
 To recover a deleted file or folder, open **Recent changes** and select **Restore**. Choose **Restore a copy** if the original path is taken. Each library keeps up to 100 records within a 128 MiB backup budget. Older records are removed as the library reaches these limits.
 
-Run `npm run test:omp-stability` with the local model fixtures to check switching, reconnection, concurrent tasks, compaction, images and long inputs. Run `npm run test:omp-native` for automatic compaction, fallback, checkpoints, context changes, managed skills, structured subagent results, SSH progress, isolated sign-in, completion and synthetic audio.
+### Upgrading from 2.x
 
-[Official OMP repository](https://github.com/can1357/oh-my-pi) · [Runtime lock](runtime/omp-runtime.lock.json) · [License](LICENSE)
+Stop the running service and back up your profiles before switching. The browser protocol changes from v93 to v94. Keep any unsent text and refresh open tabs. Pi reads `~/.pi/agent` by default. Web and desktop use `~/.pi-web` and `~/.pi-web-desktop` respectively. Set `PI_CODING_AGENT_DIR` and `PI_WEB_DATA_DIR` to choose other locations. Workbench records for 3.x live under `<dataDir>/pi/`.
+
+The app checks only whether `~/.omp` or `<dataDir>/omp/` exists. To read your original conversations, stop 3.x and reopen 2.13.2 with its original data directory. Keep the new Pi profile separate. Reopen 3.x with the same Pi and workbench paths to resume your new conversations.
+
+Only load trusted third-party extensions. Ordinary Pi sessions run with your system account's permissions. Keep the default loopback binding unless you have configured appropriate access controls.
+
+[Architecture decisions](docs/adr/001-product.md) · [License](LICENSE)

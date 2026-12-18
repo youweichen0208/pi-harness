@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { call } from "./lib/omp-case-utils.mjs";
-import { resultFor, textOf } from "./lib/omp-workbench.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { call } from "./lib/pi-case-utils.mjs";
+import { resultFor, textOf } from "./lib/pi-workbench.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await offlineCase("output-limit", async c => {
 	const path = "note.txt";
@@ -12,7 +12,7 @@ await offlineCase("output-limit", async c => {
 	c.reply = (_, n) => n === 1 ? call("read", { path }) : { text: "Partial report preserved.", stopReason: "max_tokens" };
 	const wire = await c.start();
 	await wire.submit("Read note and report.");
-	await wire.wait(() => !wire.state.isStreaming && wire.activity.events.some(e => e.name === "session_settled"), "output limit settlement");
+	await wire.wait(() => !wire.state.isStreaming && wire.activity.events.some(e => e.name === "agent_settled"), "output limit settlement");
 	resultFor(wire.messages, "read", { contains: "result-retained" });
 	const last = wire.messages.at(-1);
 	assert.equal(last.stopReason, "length");
@@ -50,16 +50,13 @@ await withSnapshotBrowser([["web", 1360, "zh"], ["web", 390, "en"]], async ({ pa
 	await activity.waitFor();
 	assert.equal(await input.inputValue(), "Keep my draft");
 	assert(!sent.some(m => m.type === "prompt"));
-	await activity.getByRole("button", { name: lang === "zh" ? "继续执行" : "Resume run", exact: true }).click();
+	await activity.getByRole("button", { name: lang === "zh" ? "压缩上下文" : "Compact context", exact: true }).click();
+	assert.equal(sent.filter(m => m.type === "pi_activity" && m.action === "compact").length, 1);
 	await page.keyboard.press("Escape");
 	await activity.waitFor({ state: "hidden" });
 	assert.equal(await input.inputValue(), "Keep my draft");
-	const prompts = sent.filter(m => m.type === "prompt");
-	assert.equal(prompts.length, 1);
-	assert.equal(prompts[0].operation, "resume");
-	assert.equal(prompts[0].text, "");
 	show("finished", [{ type: "text", text: "Finished" }], "stop");
 	await limited.waitFor({ state: "detached" });
-	assert.equal(sent.filter(m => m.type === "prompt").length, 1);
+	assert.equal(sent.filter(m => m.type === "prompt").length, 0);
 });
-console.log("PASS length status, thinking-only and empty replies, explicit native resume and untouched draft");
+console.log("PASS length status, thinking-only and empty replies, manual compaction and untouched draft");

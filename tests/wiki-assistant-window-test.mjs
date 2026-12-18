@@ -97,7 +97,7 @@ async function verifyWindow() {
 	const bounds = await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL() === "about:blank"); return { ...w.getBounds(), fullscreen: w.isFullScreen() }; });
 	assert(!bounds.fullscreen && bounds.width < 700, `assistant must open as a compact window: ${JSON.stringify(bounds)}`);
 	if (process.argv.includes("--window-only")) {
-		console.log("PASS Electron first-launch Wiki document and detached OMP assistant title");
+		console.log("PASS Electron first-launch Wiki document and detached Pi assistant title");
 		return;
 	}
 	await floating.locator(".inputbar textarea").fill("Keep this draft across windows");

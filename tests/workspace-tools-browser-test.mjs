@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
 const layouts = [["web", 1440, "zh"], ["darwin", 1100, "en", "graphite"], ["win32", 1000, "zh"], ["web", 390, "zh"], ["web", 320, "en"]];

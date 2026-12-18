@@ -5,7 +5,7 @@ import { elapsedLabel } from "../bash-presentation";
 import { executionText, useT } from "../i18n";
 import { taskPreview } from "../task-presentation";
 import { durationText, toolAction } from "../tool-presentation";
-import type { ClientMessage, OmpAgent, UiState } from "../types";
+import type { ClientMessage, PiAgent, UiState } from "../types";
 import type { SubagentTabs } from "../use-subagents";
 import { useSubagentTranscript } from "../use-subagent-transcript";
 import { AgentTimeline, runningAgent } from "./ActivityAgent";
@@ -23,7 +23,7 @@ interface PanelProps {
 	onClose: (id: string) => void;
 }
 
-function AgentConversation({ agent, state, visible, connected, send }: Pick<PanelProps, "state" | "visible" | "connected" | "send"> & { agent: OmpAgent }) {
+function AgentConversation({ agent, state, visible, connected, send }: Pick<PanelProps, "state" | "visible" | "connected" | "send"> & { agent: PiAgent }) {
 	const t = useT();
 	const { id, durationMs } = agent;
 	const activity = state.activity;
@@ -49,7 +49,7 @@ function AgentConversation({ agent, state, visible, connected, send }: Pick<Pane
 	}, [page, visible, failed, last?.at]);
 	const submit = () => {
 		if (!steerable || !connected || !draft.trim()) return;
-		if (send({ type: "omp_activity", action: "steer", conversationId: state.conversationId, id, text: draft.trim() })) setDraft("");
+		if (send({ type: "pi_activity", action: "steer", conversationId: state.conversationId, id, text: draft.trim() })) setDraft("");
 	};
 	const duration = durationMs !== undefined && (durationMs < 1000 ? durationText(durationMs) : elapsedLabel(durationMs / 1000));
 	const preview = last?.name === "message_update" && last.detail;
@@ -84,12 +84,12 @@ function AgentConversation({ agent, state, visible, connected, send }: Pick<Pane
 				onClick={() => {
 					if (feed.current) beforePage.current = { height: feed.current.scrollHeight, first: page.messages[0]?.id };
 					load(page.before);
-				}}>{t("ompEarlierMessages")}</button>}
+				}}>{t("piEarlierMessages")}</button>}
 			{page && <SubagentTranscript messages={page.messages} running={running} instruction={instruction} />}
 			{!connected ? <p className="subagent-notice">{t("toolLiveDisconnected")}</p>
 				: failed ? <p className="subagent-notice" role="alert">{t("agentTabFailed")} <button type="button" onClick={() => load()}>{t("retry")}</button></p>
 				: !page ? <p className="subagent-notice" role="status">{t("loading")}</p>
-				: !page.messages.length && !running && <p className="subagent-notice">{t(page.unavailable ? "activityTranscriptMissing" : "ompActivityEmpty")}</p>}
+				: !page.messages.length && !running && <p className="subagent-notice">{t(page.unavailable ? "activityTranscriptMissing" : "piActivityEmpty")}</p>}
 			{running && connected && (preview
 				? <p className="subagent-preview" dir="auto">{preview}</p>
 				: <p className="subagent-notice">{ongoingTool ? toolAction(ongoingTool.replace(/^_/, ""), undefined, true, false) : executionText("agentWaiting")}</p>)}
@@ -103,10 +103,10 @@ function AgentConversation({ agent, state, visible, connected, send }: Pick<Pane
 					}
 				}} />
 			<button type="button" className="icon-btn" title={t("agentStop", { name: agent.title ?? id })} aria-label={t("agentStop", { name: agent.title ?? id })}
-				disabled={!connected} onClick={() => send({ type: "omp_activity", action: "cancel", conversationId: state.conversationId, id })}>
+				disabled={!connected} onClick={() => send({ type: "pi_activity", action: "cancel", conversationId: state.conversationId, id })}>
 				<LuSquare aria-hidden="true" />
 			</button>
-			<button type="submit" className="activity-send" disabled={!connected || !draft.trim()} title={t("ompSteer")} aria-label={t("ompSteer")}>
+			<button type="submit" className="activity-send" disabled={!connected || !draft.trim()} title={t("piSteer")} aria-label={t("piSteer")}>
 				<LuArrowUp aria-hidden="true" />
 			</button>
 		</form>}

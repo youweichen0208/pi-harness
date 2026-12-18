@@ -24,9 +24,6 @@ module.exports = async function afterPack(context) {
 	const packagedRoot = context.electronPlatformName === "darwin"
 		? path.join(context.appOutDir, `${product}.app`, "Contents/Resources/app")
 		: path.join(context.appOutDir, "resources/app");
-	const { bundleOmp } = await import("./bundle-omp.mjs");
-	const arch = require("builder-util").Arch[context.arch];
-	await bundleOmp(packagedRoot, context.electronPlatformName, arch);
 	require("./bundle-python.cjs")(path.dirname(packagedRoot), context.electronPlatformName, context.arch);
 	if (context.electronPlatformName !== "darwin") return;
 

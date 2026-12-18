@@ -1,3 +1,5 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 // PI_WEB_TOKEN optional auth — protocol smoke test (zero token).
 //
 // When PI_WEB_TOKEN is set on the server:
@@ -10,40 +12,21 @@
 //
 // Usage: npm run build && node tests/token-auth-test.mjs [port]
 import WebSocket from "ws";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn } from "node:child_process";
-import { realpathSync } from "node:fs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const PORT = Number(process.argv[2] || 8975);
+const requested = process.argv[2] && Number(process.argv[2]);
 const TOKEN = "s3cret-token-xyz";
 const base = mkdtempSync(join(tmpdir(), "pi-web-tokenauth-"));
 const workdir = join(base, "work");
 const dataDir = join(base, "data");
-const agentDir = join(base, "agent");
 mkdirSync(workdir, { recursive: true });
-mkdirSync(dataDir, { recursive: true });
-mkdirSync(agentDir, { recursive: true });
-
-const NODE = realpathSync(process.execPath);
-const server = spawn(NODE, ["dist/server/index.js"], {
-	env: {
-		...testEnv(),
-		PORT: String(PORT),
-		PI_WEB_DATA_DIR: dataDir,
-		PI_WEB_CWD: workdir,
-		PI_WEB_OMP_HOME: agentDir,
-		PI_WEB_TOKEN: TOKEN,
-	},
-	stdio: ["ignore", "pipe", "pipe"],
-	windowsHide: true,
+const server = await startIsolatedHarness({
+	env: { PI_WEB_CWD: workdir, PI_WEB_TOKEN: TOKEN, ...profileEnv(dataDir) },
+	...(requested !== undefined && { nextPort: () => requested, attempts: 1 }),
 });
-server.stdout.on("data", () => {});
-server.stderr.on("data", () => {});
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const PORT = server.port;
 let passed = 0;
 let failed = 0;
 function check(name, cond, extra = "") {
@@ -57,18 +40,6 @@ function check(name, cond, extra = "") {
 }
 const url = (p) => `http://127.0.0.1:${PORT}${p}`;
 
-async function waitReady() {
-	for (let i = 0; i < 60; i++) {
-		try {
-			const res = await fetch(url("/api/health"));
-			if (res.ok) return;
-		} catch {
-			/* not up yet */
-		}
-		await sleep(300);
-	}
-	throw new Error("server did not become ready");
-}
 
 /** WS connect that resolves only when the socket opens; rejects otherwise. */
 function wsTry(path) {
@@ -91,7 +62,6 @@ function wsTry(path) {
 }
 
 try {
-	await waitReady();
 
 	// 1. health is open even with token auth enabled
 	const h = await fetch(url("/api/health"));
@@ -134,7 +104,7 @@ try {
 	failed++;
 	console.error("test crashed:", err);
 } finally {
-	if (server.pid) process.kill(server.pid, "SIGTERM");
-	await sleep(500);
+	await server.stop();
+	rmSync(base, { recursive: true, force: true });
 	process.exit(failed === 0 ? 0 : 1);
 }

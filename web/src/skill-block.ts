@@ -1,4 +1,4 @@
-/** OMP projects a skill invocation to the draft its author submitted. */
+/** Pi projects a skill invocation to the draft its author submitted. */
 export function leadingSkill(text: string): { name: string; args: string } | undefined {
 	const match = /^\s*\/skill:([^\s]+)(?:\s+([\s\S]*))?$/.exec(text);
 	if (match) return { name: match[1], args: match[2]?.trim() ?? "" };

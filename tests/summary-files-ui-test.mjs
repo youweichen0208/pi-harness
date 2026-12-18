@@ -1,7 +1,7 @@
 // Compatibility with saved projections that contain summaryFiles. The current
-// OMP wire does not guarantee summary file lists. Exercise lazy tree_content.
+// Pi wire does not guarantee summary file lists. Exercise lazy tree_content.
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot, respond }) => {
 	const readPaths = ["src/notes.ts", "server/serialize.ts"];

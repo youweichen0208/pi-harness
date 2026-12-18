@@ -11,17 +11,14 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
  *
  * 运行：先 npm run build:server，再 node tests/plugin-test.mjs
  */
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
-const PORT = 8978;
-const BASE = `http://127.0.0.1:${PORT}`;
 
-const serverPath = realpathSync(process.execPath);
 let proc = null;
 let ws = null;
 const dataDir = mkdtempSync(join(tmpdir(), "pi-web-plugin-test-"));
@@ -70,7 +67,7 @@ function fail(msg) {
 /** 连接 WS 并等第一条 plugins 消息。 */
 function connect(clientId = "plugin-test") {
 	return new Promise((resolve, reject) => {
-		const sock = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+		const sock = new WebSocket(`ws://127.0.0.1:${proc.port}/ws`);
 		const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
 		sock.on("open", () => {
 			sock.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId }));
@@ -109,40 +106,8 @@ function waitFor(sock, pred, label, timeoutMs = 8000) {
 }
 
 try {
-	// 端口占用检查
-	const { execFileSync } = await import("node:child_process");
-	try {
-		execFileSync("lsof", ["-ti", `:${PORT}`, "-sTCP:LISTEN"], { stdio: "pipe" });
-		console.error(`✗ port ${PORT} busy — abort`);
-		process.exit(1);
-	} catch {
-		/* free */
-	}
-
-	proc = spawn(serverPath, [join(import.meta.dirname, "..", "dist", "server", "index.js")], {
-		env: {
-			...testEnv(),
-			PORT: String(PORT),
-			PI_WEB_DATA_DIR: dataDir,
-			PI_WEB_CWD: import.meta.dirname,
-		},
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	proc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
-
-	// 等 HTTP 就绪
-	await new Promise((resolve, reject) => {
-		const t0 = Date.now();
-		const probe = async () => {
-			try {
-				const r = await fetch(`${BASE}/api/health`);
-				if (r.ok) return resolve();
-			} catch {}
-			if (Date.now() - t0 > 20_000) return reject(new Error("server not ready"));
-			setTimeout(probe, 300);
-		};
-		void probe();
-	});
+	proc = await startIsolatedHarness({ env: { ...profileEnv(dataDir), PI_WEB_TOKEN: "", PI_WEB_CWD: dataDir } });
+	const BASE = "http://127.0.0.1:" + proc.port;
 
 	// -- 1. attach → plugins 清单 ------------------------------------------
 	let sock = await connect();
@@ -257,9 +222,6 @@ try {
 	process.exitCode = 1;
 } finally {
 	ws?.close();
-	if (proc && proc.exitCode === null && proc.signalCode === null) {
-		const stopped = new Promise(resolve => proc.once("exit", resolve));
-		proc.kill("SIGTERM"); await stopped;
-	}
-	rmSync(dataDir, { recursive: true, force: true });
+	await proc?.stop();
+	rmSync(dataDir, { recursive: true, force: true, maxRetries: 10 });
 }

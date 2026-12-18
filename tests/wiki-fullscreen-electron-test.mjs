@@ -20,6 +20,13 @@ try {
 		win.webContents.closeDevTools();
 		win.show();
 		win.focus();
+		// In macOS Spaces the native enter event can precede the window's
+		// show event. Leaving in that gap cancels the next transition.
+		let hidden = false;
+		globalThis.earlyExits = 0;
+		win.on("hide", () => { hidden = true; });
+		win.on("show", () => { hidden = false; });
+		win.on("leave-html-full-screen", () => { if (hidden) globalThis.earlyExits++; });
 	});
 	await page.locator('.workspace-files-toggle').click();
 	await page.locator('[data-tree-node="README.md"]').click();
@@ -75,6 +82,9 @@ try {
 		await page.waitForFunction(() => !document.fullscreenElement);
 		assert(await leaving, "native fullscreen exit timed out");
 		assert.equal(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isFullScreen()), false);
+		if (process.platform === "darwin") {
+			assert.equal(await app.evaluate(() => globalThis.earlyExits), 0, "document exited before its fullscreen Space was visible");
+		}
 	}
 	await page.locator('.wiki-document-dialog').waitFor({ state: 'detached' });
 	console.log('PASS Electron document fullscreen keeps the dialog visible and leaves even mid-animation');

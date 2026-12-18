@@ -22,7 +22,7 @@ import { createAppUpdater } from "./app-updater.mjs";
  *     打包后指向 process.resourcesPath（electron-builder extraResources）。
  *   - PI_WEB_DATA_DIR：桌面版单独用 <home>/.pi-web-desktop，与命令行版
  *     的 <home>/.pi-web 分开，避免两边同时跑互相抢 client-state.json /
- *     terminals 等运行时状态。OMP 会话和索引保存在各自数据目录中。
+ *     terminals 等运行时状态。Pi 会话和索引保存在各自数据目录中。
  */
 
 import { installEmbeddedBrowser } from "./embedded-browser.mjs";
@@ -322,9 +322,41 @@ function wireAppWindow(win, { hideOnClose }) {
 	const publishWindowState = () => {
 		if (!win.isDestroyed()) win.webContents.send("pi-window-state", windowState(win));
 	};
-	// An already fullscreen window has no transition to wait for.
-	win.on("enter-html-full-screen", () => { fullscreenSettling.set(win, !win.isFullScreen()); });
-	for (const event of ["enter-full-screen", "leave-full-screen"]) win.on(event, () => { fullscreenSettling.set(win, false); });
+	// AppKit reports entry before the new Space has finished appearing.
+	// During that gap isVisible() stays true. An immediate HTML exit can
+	// interrupt the transition and make AppKit drop the next request.
+	let spaceHidden = false;
+	let entered = false;
+	let settleTimer;
+	const settle = () => {
+		clearTimeout(settleTimer);
+		if (!entered || spaceHidden || !fullscreenSettling.get(win)) return;
+		if (process.platform !== "darwin") {
+			fullscreenSettling.set(win, false);
+			return;
+		}
+		// Even on a 120 Hz display two paints can precede AppKit's completion.
+		// Require a short quiet period after both the native enter and reveal.
+		settleTimer = setTimeout(() => {
+			fullscreenSettling.set(win, false);
+			publishWindowState();
+		}, 100);
+	};
+	win.on("enter-html-full-screen", () => {
+		clearTimeout(settleTimer);
+		entered = win.isFullScreen();
+		fullscreenSettling.set(win, !entered);
+	});
+	if (process.platform === "darwin") {
+		win.on("hide", () => { spaceHidden = true; clearTimeout(settleTimer); });
+		win.on("show", () => { spaceHidden = false; settle(); });
+	}
+	win.on("enter-full-screen", () => { entered = true; settle(); });
+	win.on("leave-full-screen", () => {
+		clearTimeout(settleTimer);
+		entered = false;
+		fullscreenSettling.set(win, false);
+	});
 	for (const event of ["maximize", "unmaximize", "enter-full-screen", "leave-full-screen", "enter-html-full-screen", "leave-html-full-screen", "restore", "show", "hide"]) {
 		win.on(event, publishWindowState);
 	}
@@ -349,7 +381,7 @@ function wireAppWindow(win, { hideOnClose }) {
 				width: 375, height: 820, minWidth: 360, minHeight: 420,
 				// Do not inherit the Wiki opener's fullscreen Space on macOS.
 				fullscreen: false, fullscreenable: false,
-				frame: false, title: "OMP", autoHideMenuBar: true,
+				frame: false, title: "pi-harness", autoHideMenuBar: true,
 				webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true, backgroundThrottling: false },
 			} };
 		}
@@ -417,6 +449,7 @@ function wireAppWindow(win, { hideOnClose }) {
 		if (guard?.pending?.resolve) guard.pending.resolve(false);
 		if (guard?.pending) clearTimeout(guard.pending.timer);
 		closeGuards.delete(win);
+		clearTimeout(settleTimer);
 		fullscreenSettling.delete(win);
 		if (win === mainWindow) mainWindow = null;
 		if (win === wikiWindow) wikiWindow = null;

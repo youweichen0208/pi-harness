@@ -1,6 +1,6 @@
 /** Model-free regression for empty reasoning rows and DSML suffixes in the real renderer. */
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { expandWork } from "./lib/chat-actions.mjs";
 
 const previousReminder = '你上一条回复里的工具调用是以普通文本输出的，没有被执行。请通过工具调用（不要写成文本）重新发起它，然后继续完成任务。';
@@ -39,7 +39,7 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot, base, 
 	streaming = null;
 	messages = [...messages, { ...text('unexecuted', `让我写扩展。</think>\n${instruction}`), model: 'DeepSeek V4 Pro' }, { ...text('normal-user', previousReminder, 'user'), timestamp: Date.now() }, text('empty-system', '  ', 'system')];
 	streaming = text('retry-live', ''); send();
-	// A real user may write the exact text an older SDK once injected. OMP
+	// A real user may write the exact text an older SDK once injected. Pi
 	// owns the role. Do not hide this question or claim an automated retry.
 	await page.locator('.msg[data-msg-id="normal-user"]').waitFor();
 	await page.locator('.waiting-indicator').waitFor();

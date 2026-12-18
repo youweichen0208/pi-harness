@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("settings-browser", async c => {
 	const wire = await c.start();
@@ -8,9 +8,9 @@ await offlineCase("settings-browser", async c => {
 	await page.locator(".dd-menu").getByRole("button", { name: "All settings" }).click();
 	const dialog = page.locator(".settings-modal");
 	const tabs = dialog.locator(".settings-tab");
-	assert.deepEqual(await tabs.allTextContents(), ["Oh My Pi", "System prompt", "Appearance"]);
+	assert.deepEqual(await tabs.allTextContents(), ["Pi", "System prompt", "Appearance"]);
 	await tabs.first().click();
-	assert.equal(await dialog.locator("dd code").first().textContent(), wire.state.omp.profile);
+	assert.equal(await dialog.locator("dd code").first().textContent(), wire.state.runtime.profile);
 	assert.deepEqual(await dialog.locator("li code").allTextContents(), wire.state.tools);
 	for (const width of [1440, 390]) {
 		await page.setViewportSize({ width, height: 880 });
@@ -25,7 +25,9 @@ await offlineCase("settings-browser", async c => {
 	}
 	await dialog.getByRole("button", { name: "System prompt", exact: true }).click();
 	await wire.wait(() => wire.events.some(e => e.type === "settings_state" && e.settings.effectiveSystemPrompt), "runtime prompt");
-	const prompt = wire.events.findLast(e => e.type === "settings_state").settings.effectiveSystemPrompt;
+	const settings = wire.events.findLast(e => e.type === "settings_state").settings;
+	assert.equal(settings.runtimeId, wire.state.runtime.runtimeId);
+	const prompt = settings.effectiveSystemPrompt;
 	assert.equal(await dialog.locator("pre").textContent(), prompt);
 	assert.equal(await dialog.locator("textarea, [contenteditable=true]").count(), 0);
 	await page.keyboard.press("Escape");

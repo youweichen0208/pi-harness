@@ -1,27 +1,21 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { composerMenu } from "./lib/chat-actions.mjs";
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** Focused browser regression for the compact composer toolbar. */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 8996;
 const root = mkdtempSync(join(tmpdir(), 'pi-composer-toolbar-'));
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') }, stdio: ['ignore', 'pipe', 'pipe'] });
-	let stderr = ''; server.stderr.on('data', (chunk) => { stderr += chunk; });
-	for (let i = 0; i < 80 && !await portUp(port); i++) await sleep(200);
-	assert(await portUp(port), stderr);
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: root, ...profileEnv(join(root, 'data'), { models: { providers: {} } }) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
 	page.setDefaultTimeout(7000);
@@ -41,7 +35,7 @@ try {
 	await page.addStyleTag({ content: '.notices { display: none !important; }' });
 	for (let i = 0; i < 50 && !state; i++) await sleep(100);
 	assert(state, 'initial snapshot');
-	state = { ...state, rev: state.rev + 1, tree: state.tree ? { ...state.tree, verifying: false } : undefined, isStreaming: true, omp: { ...projectedOmp(state), webRtcAudio: false, desktopAudio: false }, stats: { ...state.stats, tokens: { input: 6, cacheRead: 94, cacheWrite: 0, output: 10 } }, model: { id: 'glm-5.3', name: 'GLM 5.3 (Volc)', provider: 'volc' }, thinkingLevel: 'high', availableThinkingLevels: ['minimal', 'medium', 'high'] };
+	state = { ...state, rev: state.rev + 1, tree: state.tree ? { ...state.tree, verifying: false } : undefined, isStreaming: true, ...projectedPi(state), stats: { ...state.stats, tokens: { input: 6, cacheRead: 94, cacheWrite: 0, output: 10 } }, model: { id: 'glm-5.3', name: 'GLM 5.3 (Volc)', provider: 'volc' }, thinkingLevel: 'high', availableThinkingLevels: ['minimal', 'medium', 'high'] };
 	socket.send(JSON.stringify({ type: 'snapshot', state }));
 	await page.locator('.input-tools .chip-model', { hasText: 'GLM 5.3' }).waitFor();
 	assert.equal(await page.locator('.thinking-control, .delivery-control').count(), 0);
@@ -49,7 +43,7 @@ try {
 	await page.locator('.input-tools-left > .dropdown .chip').click();
 	assert.equal(await page.locator('.dd-thinking-levels, .dd-menu-thinking').count(), 0);
 	assert.equal(sent.some((msg) => msg.type === 'set_thinking'), false);
-	assert.equal(await page.locator('.model-run-settings').count(), 0, 'OMP exposes no legacy SDK run switches');
+	assert.equal(await page.locator('.model-run-settings').count(), 0, 'run settings wait for a native state');
 	await page.keyboard.press('Escape');
 	const update = change => {
 		state = { ...state, ...change, rev: state.rev + 1 };
@@ -57,22 +51,17 @@ try {
 	};
 	update({ isStreaming: false, thinkingStatus: { mode: 'level', level: 'high' } });
 	const effort = page.locator('.composer-effort-trigger');
-	const voice = page.locator('.composer-mic');
 	const add = page.locator('.composer-tools-trigger');
 	const picker = page.locator('.input-tools .chip-model');
 	const usage = page.locator('.usage-trigger');
 	const send = page.locator('.composer-action.send');
 	await effort.filter({ hasText: '高' }).waitFor();
 	assert.equal(await page.locator(".chat-composer").getAttribute("data-input-mode"), "chat");
-	assert(await voice.isDisabled(), "A shell without audio cannot start dictation");
-	update({ omp: { ...state.omp, desktopAudio: true } });
-	await page.locator(".composer-mic:enabled").waitFor();
-	assert.equal(await voice.getAttribute("aria-pressed"), "false");
 	await add.click();
 	await page.getByRole("button", { name: "长文", exact: true }).waitFor();
 	await page.keyboard.press("Escape");
 	assert(await add.evaluate(el => el === document.activeElement));
-	const boxes = await Promise.all([add, picker, effort, usage, voice, send].map(control => control.boundingBox()));
+	const boxes = await Promise.all([add, picker, effort, usage, send].map(control => control.boundingBox()));
 	for (let i = 1; i < boxes.length; i++) {
 		const a = boxes[i - 1], b = boxes[i];
 		assert(a.x + a.width <= b.x && Math.abs(a.y + a.height / 2 - b.y - b.height / 2) < 2, 'aligned toolbar order');
@@ -87,15 +76,16 @@ try {
 	await page.keyboard.press('Enter');
 	await page.locator('.composer-effort-menu').waitFor({ state: 'detached' });
 	assert.deepEqual(sent.filter(m => m.type === 'set_thinking'), [{ type: 'set_thinking', conversationId: state.conversationId, level: 'medium' }]);
-	assert.equal(await effort.locator('.thinking-level-label').innerText(), '高', 'wait for OMP confirmation');
+	assert.equal(await effort.locator('.thinking-level-label').innerText(), '高', 'wait for Pi confirmation');
 	assert(await effort.evaluate(el => document.activeElement === el));
 	update({ thinkingStatus: { mode: 'level', level: 'medium' }, thinkingLevel: 'medium' });
 	await effort.filter({ hasText: '中' }).waitFor();
-	update({ thinkingStatus: { mode: 'single', level: 'high' }, availableThinkingLevels: ['high'], thinkingLevel: 'high' });
+	update({ thinkingStatus: { mode: 'level', level: 'high' }, availableThinkingLevels: ['high'], thinkingLevel: 'high' });
 	await page.locator('.composer-effort-static').waitFor();
 	assert.equal(await effort.count(), 0, 'single native option stays read-only');
-	update({ isStreaming: true, thinkingStatus: { mode: 'auto', level: 'medium' }, availableThinkingLevels: ['auto', 'medium', 'high'], thinkingLevel: 'auto' });
-	await effort.filter({ hasText: '自动' }).waitFor();
+	assert.equal(await page.locator('.composer-effort-static .thinking-level-label').innerText(), '高');
+	update({ isStreaming: true, thinkingStatus: { mode: 'level', level: 'medium' }, availableThinkingLevels: ['off', 'medium', 'high'], thinkingLevel: 'medium' });
+	await effort.filter({ hasText: '中' }).waitFor();
 	await page.locator('.inputbox textarea').fill('顺便修改文件名');
 	await page.locator('.composer-action.stop:enabled').waitFor();
 	assert(await send.isEnabled(), 'Allow steering while the stop control remains available');
@@ -126,7 +116,7 @@ try {
 	await page.locator('.usage-trigger').click();
 	for (const width of [768, 590, 512, 390, 320]) {
 		await page.setViewportSize({ width, height: 900 });
-		assert(await picker.isVisible() && await add.isVisible() && await voice.isVisible() && await effort.isVisible());
+		assert(await picker.isVisible() && await add.isVisible() && await effort.isVisible());
 		const size = await page.locator('.input-tools').evaluate((element) => ({ width: element.clientWidth, content: element.scrollWidth }));
 		assert(size.content <= size.width + 1, `composer toolbar must fit ${width}px: ${JSON.stringify(size)}`);
 	}
@@ -147,20 +137,27 @@ try {
 		}
 		await send.click({ trial: true });
 		await usage.click();
-		await page.locator('.usage-popover').waitFor();
+		const popover = page.locator('.usage-popover');
+		await popover.waitFor();
+		await popover.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+		const box = await popover.boundingBox();
+		assert(box.x >= 0 && box.x + box.width <= width && box.y >= 0 && box.y + box.height <= height, "usage details must fit at " + width + "px");
 		await page.keyboard.press('Escape');
 		await page.mouse.move(0, 0);
 		await page.locator('.usage-popover').waitFor({ state: 'hidden' });
 		await picker.click();
-		const modelMenu = await page.locator('.dd-menu-model').boundingBox();
-		assert(modelMenu.y >= 0 && modelMenu.y + modelMenu.height <= height, 'model menu fits above draft controls');
+		const dropdown = page.locator('.dd-menu-model');
+		await dropdown.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+		const modelMenu = await dropdown.boundingBox();
+		if (process.env.PI_UI_EVIDENCE_DIR) await page.screenshot({ path: join(process.env.PI_UI_EVIDENCE_DIR, 'menu-' + width + '.png') });
+		assert(modelMenu.x >= 0 && modelMenu.x + modelMenu.width <= width && modelMenu.y >= 0 && modelMenu.y + modelMenu.height <= height, 'model menu fits above draft controls');
 		await page.keyboard.press('Escape');
 	}
 	assert.equal(sent.filter(m => m.type === 'set_thinking').length, 1);
-	assert(!sent.some(m => ['prompt', 'omp_audio', 'omp_prediction', 'set_model'].includes(m.type)));
+	assert(!sent.some(m => ['prompt', 'set_model'].includes(m.type)));
 	console.log('composer toolbar UI passed');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(root, { recursive: true, force: true });
 }

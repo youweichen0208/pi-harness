@@ -1,6 +1,6 @@
 /** Wiki panel layout and Windows titlebar regression (#35).
  * Run after npm run build. Uses an isolated server/data directory. */
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,8 +36,16 @@ try {
 	const model = panel.locator(".input-tools-left .chip-model");
 	await model.filter({ hasText: "wiki-a" }).waitFor({ timeout: 30000 });
 	await model.click();
+	await panel.locator(".dd-menu-model .dd-item").first().waitFor();
+	assert.equal(await panel.locator(".model-run-settings").count(), 0, "the restricted Wiki picker must not offer unsupported global settings");
 	await panel.locator(".dd-menu-model .dd-item").filter({ hasText: "wiki-b" }).first().click();
 	await model.filter({ hasText: "wiki-b" }).waitFor();
+	await model.click();
+	await panel.locator(".dd-menu-model .dd-item").first().waitFor();
+	assert.equal(await panel.locator(".model-run-settings").count(), 0, "model switch preserves restricted settings");
+	await page.keyboard.press("Escape");
+	await panel.locator(".dd-menu-model").waitFor({ state: "detached" });
+	assert(await panel.isVisible(), "Escape closes the picker and keeps the Wiki panel open");
 	const close = async () => {
 		await panel.locator(".wiki-assistant-header button").last().click();
 		await panel.waitFor({ state: "hidden" });

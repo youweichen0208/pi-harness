@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expandWork } from "./lib/chat-actions.mjs";
 import { openTaskPanel, leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { openSessionControls } from "./lib/workbench-navigation.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 const user = { id: "start", role: "user", content: [{ type: "text", text: "Check the workbench and verify the release checklist." }] };
 function pair(id, name, args, output, extra = {}) {
@@ -65,8 +65,8 @@ await withSnapshotBrowser(layouts, async ({ page, base, width, lang, snapshot, e
 	snapshot({ messages: [user, ...failure], isStreaming: true });
 	await waiting.getByText("Diagnosing", { exact: true }).waitFor();
 	await evidence("diagnostics");
-	const errors = Array.from({ length: 24 }, (_, i) => pair("repeat" + i, "goal", { op: "complete" },
-		"Goal is already complete", { isError: true })).flat();
+	const errors = Array.from({ length: 24 }, (_, i) => pair("repeat" + i, "edit", { path: "missing", edits: [] },
+		"Cannot edit a missing file", { isError: true })).flat();
 	snapshot({ messages: [user, ...errors], isStreaming: true });
 	const earlier = page.locator(".execution-summary").filter({ hasText: "19 failed" });
 	await earlier.waitFor();
@@ -77,12 +77,12 @@ await withSnapshotBrowser(layouts, async ({ page, base, width, lang, snapshot, e
 	assert.equal(await page.locator(".execution-tool").count(), 24);
 	const alternating = Array.from({ length: 10 }, (_, i) => [
 		...pair("todo" + i, "todo", { op: "done" }, "Done"),
-		...pair("goal" + i, "goal", { op: "complete" }, "Status: complete"),
+		...pair("status" + i, "task_status", { id: "server" }, "Status: complete"),
 	]).flat();
 	snapshot({ messages: [user, ...alternating], isStreaming: true });
-	const stop = page.locator(".waiting-repeat").getByRole("button", { name: "Stop", exact: true });
+	const stop = page.locator(".composer-action.stop:visible");
 	await stop.waitFor();
-	await evidence("goal-loop");
+	await evidence("alternating-tools");
 	respond("abort", () => snapshot({ messages: [user, ...alternating], isStreaming: false }));
 	await stop.click();
 	await stop.waitFor({ state: "detached" });
@@ -106,7 +106,7 @@ await withSnapshotBrowser(layouts, async ({ page, base, width, lang, snapshot, e
 	// This live list opens above the conversation on narrow screens.
 	if (width <= 900) {
 		await page.locator(".drawer-tasks.open .fluid-drawer-close").click();
-		await page.locator(".omp-activity").waitFor({ state: "hidden" });
+		await page.locator(".pi-activity").waitFor({ state: "hidden" });
 	}
 	const links = row("batch").locator(".tool-task-shortcut");
 	await links.first().waitFor();
@@ -150,25 +150,25 @@ await withSnapshotBrowser(layouts, async ({ page, base, width, lang, snapshot, e
 	assert.equal(await list.count(), 60);
 	await list.first().locator("summary").click();
 	await evidence("jobs");
-	await panel.locator(".omp-todo-list li").first().waitFor();
-	assert.equal(await panel.locator(".omp-todo-list li").count(), 4);
-	assert.equal(await panel.locator(".omp-todo-list li[data-step=in_progress]").count(), 1);
+	await panel.locator(".pi-todo-list li").first().waitFor();
+	assert.equal(await panel.locator(".pi-todo-list li").count(), 4);
+	assert.equal(await panel.locator(".pi-todo-list li[data-step=in_progress]").count(), 1);
 	await panel.locator('[data-section="todos"] .activity-all').click();
-	assert.equal(await panel.locator(".omp-todo-list li").count(), 120);
+	assert.equal(await panel.locator(".pi-todo-list li").count(), 120);
 	await evidence("todos");
 	await leaveTaskPanel(page);
 
-	const objective = "Verify every example and include a reproducible log.\n".repeat(75);
-	snapshot({ messages: [user] }, { goal: { status: "paused", objective, tokensUsed: 980000, tokenBudget: 1000000 } });
+	const events = Array.from({ length: 128 }, (_, index) => ({ at: Date.now() + index, name: "tool_execution_end" }));
+	snapshot({ messages: [user] }, { events });
 	const controls = await openSessionControls(page);
-	await controls.locator('[data-control="goal"]').click();
-	await controls.locator("progress[value='980000']").waitFor();
+	await controls.locator("details").last().locator("summary").click();
+	await controls.locator(".activity-events li").nth(127).waitFor();
 	assert(await controls.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
-	await evidence("goal");
+	await evidence("session-events");
 	await page.keyboard.press("Escape");
 
-	respond("omp_activity", (message, reply) => {
-		if (message.action === "transcript") reply({ type: "omp_subagent_transcript", subagentId: message.id,
+	respond("pi_activity", (message, reply) => {
+		if (message.action === "transcript") reply({ type: "pi_subagent_transcript", subagentId: message.id,
 			conversationId: message.conversationId, requestId: message.requestId, messages: [
 				...pair("child-tabs", "embedded_browser", { action: "tabs" }, "One tab"),
 				...pair("child-read", "embedded_browser", { action: "read", purpose: "Observe. ".repeat(300) }, "Ready"),

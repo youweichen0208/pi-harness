@@ -1,21 +1,17 @@
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 import { wikiInsert } from "./lib/wiki-toolbar.mjs";
-/** Locked OMP, isolated workspace and local model: Wiki mode contracts (ADR-0003 独立窗口). */
+/** Locked Pi, isolated workspace and local model: Wiki mode contracts (ADR-0003 独立窗口). */
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
+import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9270;
-assert.equal(await portUp(port), false, "isolated port must be free");
-assert.equal(await portUp(port + 1), false);
 const base = realpathSync(mkdtempSync(join(tmpdir(), "doc-evidence-")));
 const cwd = join(base, "workspace"), home = join(base, "home"), data = join(base, "data");
 mkdirSync(join(cwd, "knowledge/evidence/source"), { recursive: true });
@@ -42,23 +38,15 @@ const mock = createServer(async (req, res) => {
 	for (const [delta, finish_reason] of [[{role: "assistant", content: Array.from({length: 50}, (_, i) => `Reply paragraph ${i}.\n\n`).join("")}, null], [{}, "stop"]]) res.write(`data: ${JSON.stringify({id: "local", object: "chat.completion.chunk", choices: [{index: 0, delta, finish_reason}]})}\n\n`);
 	res.end("data: [DONE]\n\n");
 });
-await new Promise(r => mock.listen(port + 1, "127.0.0.1", r));
-const modelsYml = JSON.stringify({ providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${port + 1}`, apiKey: "unused", models: [{ id: "unused", name: "Unused local model", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } });
-for (const dir of [join(home, ".omp", "agent"), join(data, "omp", "profiles", "wiki", ".omp", "agent")]) {
-	mkdirSync(dir, { recursive: true });
-	writeFileSync(join(dir, "models.yml"), modelsYml);
-}
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: "", PI_WEB_HOST: "127.0.0.1", PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: data, PI_WEB_OMP_HOME: home }, stdio: ["ignore", "pipe", "pipe"] });
-let log = "", browser;
+const mockPort = await listenIsolated(mock);
+const models = { providers: { fixture: { api: "openai-completions", baseUrl: `http://127.0.0.1:${mockPort}`, apiKey: "unused", models: [{ id: "unused", name: "Unused local model", input: ["text"], contextWindow: 32000, maxTokens: 4096 }] } } };
+let server, browser;
 const errors = [];
-server.stdout.on("data", data => { log += data; }); server.stderr.on("data", data => { log += data; });
 try {
-	for (let i = 0; i < 150 && !await portUp(port); i++) {
-		assert.equal(server.exitCode, null, log);
-		await new Promise(resolve => setTimeout(resolve, 100));
-	}
+	server = await startIsolatedHarness({ env: testEnv({ ...profileEnv(data, { models, home }), PI_WEB_CWD: cwd }) });
+	const { port } = server;
 	const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
-	assert.equal(health.pid, server.pid);
+	assert.equal(health.pid, server.child.pid);
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(15000);
@@ -73,7 +61,7 @@ try {
 		states.set(target, state);
 		target.on("pageerror", error => errors.push(error.message));
 		target.on("websocket", ws => {
-			ws.on("framereceived", ({payload}) => { const message = JSON.parse(String(payload)); if (message.type === "snapshot" || message.type === "snapshot_delta") { state.conversation = `${clientOf(target)}:${message.state.conversationId}`; state.lastState = { id: message.state.conversationId, ready: message.state.omp?.ready, model: message.state.model?.id, err: message.state.errorMessage, isStreaming: message.state.isStreaming }; } });
+			ws.on("framereceived", ({payload}) => { const message = JSON.parse(String(payload)); if (message.type === "snapshot" || message.type === "snapshot_delta") { state.conversation = `${clientOf(target)}:${message.state.conversationId}`; state.lastState = { id: message.state.conversationId, ready: message.state.runtime?.ready, model: message.state.model?.id, err: message.state.errorMessage, isStreaming: message.state.isStreaming }; } });
 			ws.on("framesent", ({payload}) => { const message = JSON.parse(String(payload)); if (message.type === "switch_conversation") state.navigation.push(message); if (message.type === "prompt") state.prompts.push(message); });
 		});
 		return state;
@@ -334,8 +322,12 @@ try {
 	const wikiConversation = wiki.state.conversation;
 	assert.notEqual(wikiConversation, original);
 
+	// The prompt frame precedes admission and the coordinator is still
+	// flushing the document. Wait until this window observes the running turn.
+	for (let i = 0; i < 200 && !wiki.state.lastState?.isStreaming; i++) await wiki.page.waitForTimeout(25);
+	assert.equal(wiki.state.lastState?.isStreaming, true);
 	// Switching documents while the Wiki conversation runs asks before
-	// interrupting; the interrupted conversation is deleted (Q8/Q13).
+	// interrupting. Its saved history is preserved.
 	await wiki.editor.locator("a", {hasText: "Other"}).click();
 	await wiki.page.locator(".wiki-confirm", {hasText: "对话任务仍在运行"}).waitFor();
 	await wiki.page.getByRole("button", {name: "取消", exact: true}).click();
@@ -473,11 +465,11 @@ try {
 	await close();
 	assert.deepEqual(errors, []);
 	console.log("PASS wiki mode: detached window, persistent Wiki conversations, main-window isolation, interrupt confirm, window reuse, refresh restore, save/conflict/quote, explorer and mobile");
-} catch (error) { console.error("pageerrors:", errors); console.error(log.slice(-6000)); throw error; }
+} catch (error) { console.error("pageerrors:", errors); console.error(server?.logs.slice(-6000)); throw error; }
 finally {
 	releaseReply();
 	await browser?.close();
 	await new Promise(r => mock.close(r));
-	if (server.exitCode === null && server.signalCode === null) { const stopped = once(server, "exit"); server.kill(); await stopped; }
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

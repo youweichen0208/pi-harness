@@ -12,6 +12,6 @@ export async function leaveTaskPanel(page) {
 	const docked = await page.locator(".workspace-overview").isVisible();
 	await page.keyboard.press("Escape");
 	await page.locator('.workspace-tasks-toggle[aria-expanded="false"]').waitFor();
-	await page.locator(".omp-activity").waitFor({ state: "hidden" });
+	await page.locator(".pi-activity").waitFor({ state: "hidden" });
 	if (docked) await page.locator(".workspace-tasks-toggle:focus").waitFor();
 }

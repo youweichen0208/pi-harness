@@ -106,7 +106,7 @@ function ToolRow({ block, view, source, disclosureId, disclosureSlot, conversati
 		: browser ? browserTarget(args.url) : subject;
 	const path = first?.path || (read && !skill ? target.path : "");
 	const changed = first && links?.files.find(file => file.toolIds?.includes(block.id) && file.path === first.path);
-	// OMP reads directories too. Normalizing "." or the workspace root can
+	// Pi reads directories too. Normalizing "." or the workspace root can
 	// leave an empty relative path. These rows open the listing, not an editor.
 	const relative = first?.path ?? (path ? outputPath(path, cwd) : "");
 	const folder = read && !first && !target.external && (!relative || path === cwd || /[/\\]$|(?:^|[/\\])\.{1,2}$/.test(path));

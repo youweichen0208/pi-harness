@@ -1,6 +1,6 @@
 /** Use the production transcript to compare previews with native results. */
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openTool } from "./lib/chat-actions.mjs";
 
 const lines = Array.from({ length: 30 }, (_, i) => "const value" + i + ' = "hello";');

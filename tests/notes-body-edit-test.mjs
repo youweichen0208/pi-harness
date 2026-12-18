@@ -1,24 +1,20 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createServer } from 'node:net';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 const root = mkdtempSync(join(tmpdir(),'rich-notes-'));
-const probe = createServer(); await new Promise(r => probe.listen(0,'127.0.0.1',r)); const port = probe.address().port; await new Promise(r => probe.close(r)); assert(port >= 8900);
-const base = `http://127.0.0.1:${port}`, token = 'rich-notes-test';
-let server, browser, log = '';
+const token = 'rich-notes-test';
+let server, browser, base;
 const sleep = ms => new Promise(r => setTimeout(r,ms));
 const api = (path, method = 'GET', body) => fetch(`${base}${path}?token=${token}`,{method,headers:{'Content-Type':'application/json'},body:body === undefined ? undefined : JSON.stringify(body)});
 async function until(fn) { for(let i=0;i<100;i++) { if(await fn()) return; await sleep(100); } throw Error('Condition timeout'); }
 try {
-	server = spawn(process.execPath,['dist/server/index.js'],{env:{...testEnv(),PORT:String(port),PI_WEB_TOKEN:token,PI_WEB_CWD:root,...profileEnv(join(root,'data'))},stdio:['ignore','pipe','pipe']});
-	server.stdout.on('data',d=>log+=d); server.stderr.on('data',d=>log+=d);
-	await until(async()=>{ try{return (await fetch(`${base}/api/health`)).ok;}catch{return false;} });
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: token, PI_WEB_CWD: root, ...profileEnv(join(root, "data")) } });
+	base = "http://127.0.0.1:" + server.port;
 	let note = (await (await api('/api/notes','POST',{title:'Shared editor',body:'Hello mixed 中文\n\n- First\n- Second\n\n> [!TIP]\n> Green\n\n> [!WARNING]\n> Yellow\n',pinned:false})).json()).note;
 	const read = async()=> (await (await api(`/api/notes/${note.id}`)).json()).note;
 	browser=await chromium.launch({executablePath:CHROME_PATH,headless:true});
@@ -49,5 +45,8 @@ try {
 	await until(async()=> (await (await api('/api/notes')).json()).notes.some(n => n.body.includes('New blank note')));
 	assert.deepEqual(errors, []);
 	console.log('PASS direct Notes body editing, blank-area editing, empty notes and reload');
-} catch(error) {console.error(log.slice(-1000));throw error;}
-finally {await browser?.close();if(server?.exitCode===null){server.kill('SIGTERM');await Promise.race([new Promise(r=>server.once('exit',r)),sleep(5000)]);if(server.exitCode===null)server.kill('SIGKILL');}rmSync(root,{recursive:true,force:true});}
+} finally {
+	await browser?.close();
+	await server?.stop();
+	rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+}

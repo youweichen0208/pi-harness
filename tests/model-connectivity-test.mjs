@@ -43,7 +43,7 @@ try {
 	const save = entry => writeProfile(profile, { providers: { fixture: entry } });
 	save(settings);
 	const original = readFileSync(file, "utf8");
-	const req = { type: "omp_test_model", requestId: randomUUID(), conversationId: randomUUID(), provider: "fixture", modelId: "chat" };
+	const req = { type: "pi_test_model", requestId: randomUUID(), conversationId: randomUUID(), provider: "fixture", modelId: "chat" };
 	const probe = (partial = {}, signal) => testPiModel(profile, { ...req, ...partial }, signal);
 	assert.deepEqual(configuredProviders(profile), [{ provider: "fixture", api, baseUrl, modelIds: ["chat"] }]);
 	for (const [response, status] of [["ok", "ok"], [401,"auth"], [403,"auth"], [404,"missing"], [429,"limited"], [500,"http"],

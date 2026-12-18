@@ -1,5 +1,5 @@
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
-import { seedHistory } from "./lib/omp-history-fixture.mjs";
+import { seedHistory } from "./lib/pi-history-fixture.mjs";
 /* Browser smoke test: boots the compiled server, opens the built UI in headless
  * Chromium, and exercises the terminal view end-to-end.
  * Run:  npm run build && node terminal-browser-test.mjs */
@@ -45,12 +45,12 @@ async function main() {
 	let readyId;
 	page.on("websocket", socket => socket.on("framereceived", ({ payload }) => {
 		const event = JSON.parse(String(payload));
-		if (event.type === "snapshot" || event.type === "snapshot_delta") readyId = event.state.omp?.ready ? event.state.conversationId : undefined;
+		if (event.type === "snapshot" || event.type === "snapshot_delta") readyId = event.state.runtime?.ready ? event.state.conversationId : undefined;
 	}));
 	async function waitForSession(matches) {
 		const deadline = Date.now() + 25000;
 		while (!readyId || !matches(readyId)) {
-			if (Date.now() > deadline) throw Error("Expected OMP session was not bound");
+			if (Date.now() > deadline) throw Error("Expected Pi session was not bound");
 			await delay(50);
 		}
 		return readyId;

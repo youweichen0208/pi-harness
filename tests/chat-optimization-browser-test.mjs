@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { expandWork, openTool } from "./lib/chat-actions.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
 
@@ -38,7 +38,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 1440, "en"]], async ({ p
 	assert.equal(await live.locator(".execution-verb").innerText(), "Running");
 	assert.equal(await commands.evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
 	await openTaskPanel(page, lang);
-	const tasks = page.locator(".activity-panel:visible .omp-todo-list li");
+	const tasks = page.locator(".activity-panel:visible .pi-todo-list li");
 	await tasks.nth(2).waitFor();
 	assert.equal(await tasks.count(), 3);
 	assert.match(await tasks.nth(1).innerText(), /Check 1/);

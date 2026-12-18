@@ -1,4 +1,3 @@
-import { preview as available } from "../preview";
 import { isWikiDocumentPath } from "../wiki-document";
 import { WikiReadingLayout, useWikiAssistantFocus, useWikiLayout } from "../wiki-reading-outline";
 import { BrandWordmark } from "./BrandWordmark";
@@ -94,7 +93,7 @@ export function WikiWindowShell({ documentPath, boundPath, contextReady, onBackT
 			<span className="wiki-window-mark" aria-hidden="true"><FiBookOpen /></span>
 			<div id="wiki-modal-toolbar">{loading && <span className="wiki-breadcrumb">{documentName}</span>}</div>
 			{showOutline && outline.toggle}
-			<button className="wiki-agent-toggle wiki-ask-toggle" aria-label={t("wikiAskPi")} title={available.wiki ? t("wikiAskPi") : t("previewDisabled")} aria-expanded={chatOpen} disabled={!available.wiki || loading || assistantDisabled} onClick={() => { closeDrawer(); onChatOpen(!chatOpen); }}><FiMessageSquare /></button>
+			<button className="wiki-agent-toggle wiki-ask-toggle" aria-label={t("wikiAskPi")} title={t("wikiAskPi")} aria-expanded={chatOpen} disabled={loading || assistantDisabled} onClick={() => { closeDrawer(); onChatOpen(!chatOpen); }}><FiMessageSquare /></button>
 			{!desktopAPI && <button className="wiki-window-close" aria-label={t("wikiExitMode")} title={t("wikiExitMode")} onClick={onClose}><FiX /></button>}
 			<DesktopWindowControls />
 		</header>
@@ -108,7 +107,7 @@ export function WikiWindowShell({ documentPath, boundPath, contextReady, onBackT
 					if (!actionsDisabled) onChatAction?.("chat-new");
 					return;
 				}
-				if (event.key === "Escape" && !event.defaultPrevented && !sheet && !panel.current?.querySelector('[role="listbox"], [role="menu"], .dropdown-menu')) { event.stopPropagation(); closeChat(); }
+				if (event.key === "Escape" && !event.defaultPrevented && !sheet && !panel.current?.querySelector('[role="listbox"], [role="menu"], .dd-menu, .usage-popover')) { event.stopPropagation(); closeChat(); }
 			}} style={float && geometry ? { left: geometry.x, top: geometry.y, width: geometry.width, height: geometry.height } : undefined}>
 				{docked && <WikiResizeHandle side="chat" width={chatWidth} onResize={onChatResize} />}
 				<header className="wiki-assistant-header" onPointerDown={event => start(event)} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish}>

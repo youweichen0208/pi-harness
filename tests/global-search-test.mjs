@@ -1,21 +1,14 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 /**
  * 全局搜索（search_files / search_files_result）协议冒烟。
- * 零 token：自起编译后的 server（隔离端口 8962 + 临时 data-dir），
+ * 零 token：自起编译后的 server（自动分配隔离端口 + 临时 data-dir），
  * 发 search_files 断言 reqId 回显与文件名匹配结果；空 query 返回空列表。
  */
-import { portUp } from "./lib/port-utils.mjs";
-import { fileURLToPath } from "node:url";
-import { spawn } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
-import { testEnv } from "./lib/test-env.mjs";
-
-const REPO_ROOT = fileURLToPath(new globalThis.URL("../", import.meta.url));
-const PORT = 8962;
-const URL = `ws://localhost:${PORT}/ws`;
 
 let failures = 0;
 function check(name, ok, extra = "") {
@@ -24,7 +17,8 @@ function check(name, ok, extra = "") {
 }
 
 // 临时工作区：带嵌套目录 + node_modules（应被忽略）
-const workDir = join(mkdtempSync(join(tmpdir(), "pi-web-gs-test-")), "proj");
+const base = mkdtempSync(join(tmpdir(), "pi-web-gs-test-"));
+const workDir = join(base, "proj");
 mkdirSync(join(workDir, "src"), { recursive: true });
 mkdirSync(join(workDir, "node_modules", "somepkg"), { recursive: true });
 writeFileSync(join(workDir, "README.md"), "hi");
@@ -32,34 +26,11 @@ writeFileSync(join(workDir, "src", "alpha-util.ts"), "export {};");
 writeFileSync(join(workDir, "src", "beta.txt"), "x");
 writeFileSync(join(workDir, "node_modules", "somepkg", "util.js"), "y");
 
-const dataDir = mkdtempSync(join(tmpdir(), "pi-web-gs-data-"));
-let server = null;
-
-async function startServer() {
-	server = spawn("node", ["dist/server/index.js"], {
-		cwd: REPO_ROOT,
-		env: {
-			...testEnv(),
-			PORT: String(PORT),
-			PI_WEB_DATA_DIR: dataDir,
-			PI_WEB_CWD: workDir,
-		},
-		stdio: "ignore",
-	});
-	for (let i = 0; i < 40; i++) {
-		await sleep(250);
-		try {
-			if (await portUp(PORT)) return;
-		} catch {
-			// not up yet
-		}
-	}
-	throw new Error("server did not start");
-}
+let server;
 
 function connect() {
 	return new Promise((resolve, reject) => {
-		const ws = new WebSocket(URL);
+		const ws = new WebSocket("ws://127.0.0.1:" + server.port + "/ws");
 		const inbox = [];
 		const waiters = [];
 		const api = {
@@ -110,8 +81,7 @@ function connect() {
 }
 
 async function run() {
-	await startServer();
-	await sleep(300);
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: workDir, ...profileEnv(join(base, "data")) } });
 	const c = await connect();
 
 	// 1) 文件搜索命中 + reqId 回显
@@ -172,7 +142,7 @@ try {
 	console.error("FATAL:", err?.message ?? err);
 	failures++;
 } finally {
-	if (server?.pid) process.kill(server.pid, "SIGTERM");
-	await sleep(500);
+	await server?.stop();
+	rmSync(base, { recursive: true, force: true });
 }
 process.exit(failures === 0 ? 0 : 1);

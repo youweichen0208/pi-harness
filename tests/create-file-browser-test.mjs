@@ -1,42 +1,25 @@
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** Zero-token regression for workspace and Wiki file creation (#34/#43).
  * Run after npm run build. Uses an isolated server/data directory. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 31000 + Math.floor(Math.random() * 10000);
-const probe = createServer();
-await new Promise((resolve, reject) => { probe.once("error", reject); probe.listen(port, "127.0.0.1", resolve); });
-await new Promise((resolve) => probe.close(resolve));
 const data = mkdtempSync(join(tmpdir(), "pi-create-file-"));
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), ...wikiFixtureEnv(data), PI_WEB_CWD: data }, stdio: ["ignore", "pipe", "pipe"] });
-let logs = "", browser;
-server.stdout.on("data", (chunk) => { logs += chunk; });
-server.stderr.on("data", (chunk) => { logs += chunk; });
+const server = await startIsolatedHarness({ env: { ...wikiFixtureEnv(data), PI_WEB_CWD: data } });
+const { port } = server;
+let browser;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 mkdirSync(join(data, "docs"));
 mkdirSync(join(data, "vanishing"));
 writeFileSync(join(data, "existing.txt"), "keep me");
 try {
-	let ready = false;
-	for (let i = 0; i < 100; i++) {
-		if (server.exitCode !== null) throw new Error(logs);
-		try {
-			const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
-			assert.equal(health.pid, server.pid); ready = true; break;
-		} catch { await sleep(100); }
-	}
-	assert(ready, logs);
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 	const errors = [];
@@ -53,7 +36,7 @@ try {
 		});
 		upstream.onMessage(wire => {
 			const message = JSON.parse(wire.toString());
-			if (message.type === "snapshot" || message.type === "snapshot_delta") message.state.omp = projectedOmp(message.state);
+			if (message.type === "snapshot" || message.type === "snapshot_delta") Object.assign(message.state, projectedPi(message.state));
 			route.send(JSON.stringify(message));
 		});
 	});
@@ -105,6 +88,6 @@ try {
 
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server.stop();
 	rmSync(data, { recursive: true, force: true, maxRetries: 10 });
 }

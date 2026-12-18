@@ -1,11 +1,11 @@
-import type { OmpTodo, UiState } from "../../server/protocol.js";
+import type { PiTodo, UiState } from "../../server/protocol.js";
 
-const unfinished = (task: OmpTodo) => task.status === "pending" || task.status === "in_progress";
+const unfinished = (task: PiTodo) => task.status === "pending" || task.status === "in_progress";
 
 /** Compare committed snapshots, never the text being streamed into a plan. */
 export function startsTaskList(previous: UiState, current: UiState): boolean {
 	if (previous.conversationId !== current.conversationId || previous.sessionId !== current.sessionId) return false;
-	// OMP restores history (including todo results) before it signals readiness.
+	// Pi restores history (including todo results) before it signals readiness.
 	if (!previous.runtime?.ready || !current.runtime?.ready) return false;
 	const before = previous.activity?.todos;
 	const after = current.activity?.todos;

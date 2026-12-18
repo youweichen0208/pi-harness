@@ -4,11 +4,11 @@ import { processIsAlive } from "../process-alive.js";
 import { systemProcesses, type ProcessControl, type ProcessIdentity } from "./job-process.js";
 import { isJobId } from "./extensions/task-state.js";
 import type { HostIdentity, HostOperation } from "./identity.js";
-import type { OmpJob } from "../protocol.js";
+import type { PiJob } from "../protocol.js";
 
 type Row = ProcessIdentity & {
 	jobId: string; workerRuntimeId: string; hostPid: number;
-	clientId: string; sessionId: string; status: OmpJob["status"];
+	clientId: string; sessionId: string; status: PiJob["status"];
 };
 type End = Exclude<Row["status"], "running">;
 

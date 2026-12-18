@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { projectedOmp, withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi, withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { contrastRatios } from "./lib/contrast.mjs";
 import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
@@ -81,7 +81,7 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	assert(await groups.isVisible());
 	assert.equal(await taskCard.getAttribute("data-view"), "overview");
 	assert(await taskCard.locator(".activity-panel").isHidden());
-	assert(sent.filter(m => m.type === "omp_activity").every(m => m.action === "refresh"), "explicit visits only refresh");
+	assert(sent.filter(m => m.type === "pi_activity").every(m => m.action === "refresh"), "explicit visits only refresh");
 	// The compact card has no extra title, overflow trigger, or duplicate navigation.
 	assert.equal(await groups.locator(".workspace-pane-title, .overview-task-actions, .overview-shortcuts").count(), 0);
 	assert.deepEqual(await groups.locator(":scope > *").evaluateAll(nodes => nodes.map(node => node.dataset.group)),
@@ -98,18 +98,17 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	assert.equal(await page.locator(".workspace-splitter").isVisible(), false);
 	assert.equal(sent.some(m => m.type === "terminal_create"), false);
 
-	// Only the OMP-local namespace is projected. The workspace document is
-	// checked and opened through the actual temporary workspace.
-	await writeFile(join(base.cwd, "release-notes.md"), "# Highlights\n\nProject document\n");
-	const local = ["PLAN.md", "walkthrough.md", "guide.md", "notes.txt", "reference.md"];
-	const preview = (msg, reply) => reply({
-		type: "omp_session_preview_result", conversationId: msg.conversationId, requestId: msg.requestId,
-		...(msg.name ? { name: msg.name, text: "Session document" } : { files: local }),
-	});
-	respond("omp_session_preview", preview);
+	const docs = ["walkthrough.md", "guide.md", "notes.txt", "reference.md", "intro.md"];
+	for (const path of [...docs, "release-notes.md"]) {
+		await writeFile(join(base.cwd, path), "# Highlights\n\n" + (path === "release-notes.md" ? "Project document" : path));
+	}
 	const jobs = Array.from({ length: 7 }, (_, n) => ({ id: "build-" + n, label: "Compile " + n, type: "bash", status: "completed" }));
 	const agents = ["Build", "Review"].map(id => ({ id, name: "scout", status: "completed", task: "Check the release." }));
+	const edits = docs.map((path, n) => ({ type: "toolCall", name: "write", id: "file-" + n, argumentsText: JSON.stringify({ path, content: "# " + path + "\n" }) }));
 	const messages = [
+		{ role: "user", id: "u0", content: [{ type: "text", text: "Create documents" }] },
+		{ role: "assistant", id: "docs", content: edits },
+		...edits.map(tool => ({ role: "toolResult", toolName: tool.name, id: "result-" + tool.id, toolCallId: tool.id, content: [] })),
 		{ role: "user", id: "u1", content: [{ type: "text", text: "Draft notes" }] },
 		{ role: "assistant", id: "a1", content: [{ type: "toolCall", name: "edit", id: "e1", argumentsText: '{"path":"release-notes.md"}' }] },
 		{ role: "toolResult", id: "result", toolCallId: "e1", toolName: "edit", content: [], details: { diff: "-1 old\n+1 Highlights\n+2 Project document" }, jobs },
@@ -118,7 +117,7 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	let rev = base.rev + 1;
 	const show = (state, interactive) => emit({ type: "snapshot", state: {
 		...base, rev: ++rev, sessionFile: "fixture.jsonl", messages, isStreaming: false,
-		omp: { ...projectedOmp(base, { agents }), interactive }, ...state,
+		...projectedPi(base, { agents }), plan: interactive, ...state,
 	} });
 	show();
 	await group("artifacts").locator(".overview-count", { hasText: "6" }).waitFor();
@@ -239,7 +238,7 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	];
 	// Keep late startup catalogs from overriding the controlled Skills list.
 	pin({ type: "slash_commands", commands: [] });
-	show({ omp: { ...projectedOmp(base, { agents }), ready: false } });
+	show({ ...projectedPi(base, { agents }), runtime: { ...base.runtime, ready: false } });
 	await input.fill("Keep my draft\nand line breaks");
 	await skills.click();
 	await picker.locator('[role="status"]').waitFor();
@@ -286,9 +285,9 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	await group("artifacts").locator(".overview-all").click();
 	assert.equal(await artifacts.count(), 6);
 	await artifacts.filter({ hasText: "Walkthrough" }).click();
-	await page.locator(".omp-command-dialog pre", { hasText: "Session document" }).waitFor();
-	assert.equal(sent.some(m => m.type === "read_file" && m.path === "walkthrough.md"), false);
+	await page.locator(".wiki-document-dialog[open] .fp-rich-document", { hasText: "walkthrough.md" }).waitFor();
 	await page.keyboard.press("Escape");
+	await page.locator(".wiki-document-dialog[open]").waitFor({ state: "detached" });
 	await artifacts.filter({ hasText: "Release Notes" }).click();
 	await page.locator(".wiki-document-dialog[open] .fp-rich-document", { hasText: "Project document" }).waitFor();
 	await page.keyboard.press("Escape");
@@ -297,14 +296,14 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	// The visible plan is the review target and must not appear twice.
 	show({}, { generation: "test", phase: "ready", modes: { plan: "active" }, review: {
 		id: "plan-1", revision: 1, title: "Implement picker", text: "## Details\nUse a picker.",
-		editable: true, commentable: true, tiers: [], comments: [], options: [{ id: "execute", label: "Execute", disabled: false }],
+		editable: true, commentable: true, comments: [], options: [{ id: "execute", label: "Execute", disabled: false }],
 	} });
 	await artifacts.filter({ hasText: "Implement picker" }).click();
-	await page.locator(".omp-plan-body:focus").waitFor();
-	assert.equal(await artifacts.count(), 6);
-	assert.equal(sent.some(m => m.type === "omp_interaction" || m.type === "prompt"), false);
+	await page.locator(".pi-plan-body:focus").waitFor();
+	assert.equal(await artifacts.count(), 7);
+	assert.equal(sent.some(m => m.type === "pi_interaction" || m.type === "prompt"), false);
 	show();
-	await page.locator(".omp-plan-card").waitFor({ state: "detached" });
+	await page.locator(".pi-plan-card").waitFor({ state: "detached" });
 
 	await page.setViewportSize({ width: 960, height: 420 });
 	await card.waitFor();
@@ -321,7 +320,7 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	const directory = await page.locator(".workspace-directory").boundingBox();
 	assert(directory.height >= 60 && (await taskCard.boundingBox()).x > directory.x + directory.width,
 		"the project list remains usable in a short desktop window");
-	assert((await taskCard.locator(".omp-activity").boundingBox()).height > 50);
+	assert((await taskCard.locator(".pi-activity").boundingBox()).height > 50);
 	const fits = el => el.scrollWidth <= el.clientWidth + 1;
 	assert(await taskCard.locator(".activity-panel > header").evaluate(fits), "task toolbar fits");
 	await showFiles();
@@ -355,11 +354,10 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	await showOverview();
 	// Let the workspace lookup finish before replacing both response handlers.
 	await group("artifacts").locator(".overview-count", { hasText: "6" }).waitFor();
-	// Check a batch larger than the wire limit and race a delayed local
-	// listing against a different active native session.
+	// Verify batching, then race a delayed response against a session switch.
 	const requests = [];
-	respond("omp_session_preview", msg => requests.push(msg));
 	respond("check_conversation_files", (msg, reply) => {
+		requests.push(msg);
 		assert(msg.paths.length <= 64);
 		reply({ type: "conversation_files_checked", reqId: msg.reqId, cwd: msg.cwd, paths: msg.paths });
 	});
@@ -368,17 +366,20 @@ await withSnapshotBrowser([["web", 1440, "en"], ["darwin", 1280, "zh", "graphite
 	show({ sessionId: "many", messages: [messages[0], { id: "writes", role: "assistant", content: calls },
 		...calls.map(call => ({ id: "result-" + call.id, role: "toolResult", toolCallId: call.id, content: [] }))] });
 	await group("artifacts").locator(".overview-count", { hasText: "65" }).waitFor();
-	const stale = requests.at(-1);
-	assert(stale);
+	assert.deepEqual(requests.map(r => r.paths.length), [64, 1]);
+	const delayed = Promise.withResolvers();
+	respond("check_conversation_files", msg => delayed.resolve(msg));
+	show({ sessionId: "slow" });
+	const stale = await delayed.promise;
 	show({ sessionId: "next", messages: [], sessionFile: undefined });
 	await group("artifacts").locator(".overview-count", { hasText: "0" }).waitFor();
-	preview(stale, emit);
+	emit({ type: "conversation_files_checked", reqId: stale.reqId, cwd: stale.cwd, paths: stale.paths });
 	await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-	assert.equal(await artifacts.count(), 0, "stale session previews must not repopulate the overview");
-	respond("omp_session_preview", preview);
-	show({ sessionId: "resumed", isStreaming: true, messages: [] });
-	await group("artifacts").locator(".overview-count", { hasText: "5" }).waitFor();
-	await artifacts.filter({ hasText: lang === "en" ? "Implementation Plan" : "执行计划" }).waitFor();
+	assert.equal(await artifacts.count(), 0, "late results from a previous session must not repopulate the overview");
+	respond("check_conversation_files", (msg, reply) => reply({ type: "conversation_files_checked", reqId: msg.reqId, cwd: msg.cwd, paths: msg.paths }));
+	show({ sessionId: "resumed", isStreaming: true });
+	await group("artifacts").locator(".overview-count", { hasText: "6" }).waitFor();
+	await artifacts.filter({ hasText: "Release Notes" }).waitFor();
 	const created = Promise.withResolvers();
 	respond("terminal_create", msg => created.resolve(msg));
 	await openWorkbenchView(page, "terminal");

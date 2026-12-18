@@ -2,9 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessage, ServerMessage } from "./types";
 import { randomUuid } from "./uuid";
 
-type Page = Extract<ServerMessage, { type: "omp_subagent_transcript" }>;
+type Page = Extract<ServerMessage, { type: "pi_subagent_transcript" }>;
 
-// OMP pages backwards using absolute positions. A refreshed tail may overlap
+// Pi pages backwards using absolute positions. A refreshed tail may overlap
 // loaded history, or skip it entirely if a busy agent advanced by a full page.
 function mergePage(previous: Page | undefined, page: Page, earlier: boolean): Page {
 	if (!previous || previous.unavailable) return page;
@@ -17,7 +17,7 @@ function mergePage(previous: Page | undefined, page: Page, earlier: boolean): Pa
 }
 
 // Mounted once per child, keyed by conversation, session and launch. Only the
-// selected, visible tab reads from OMP. A delayed reply can't replace a newer page.
+// selected, visible tab reads from Pi. A delayed reply can't replace a newer page.
 export function useSubagentTranscript(conversationId: string, id: string, enabled: boolean, running: boolean,
 	send: (message: ClientMessage) => boolean) {
 	const [page, setPage] = useState<Page>();
@@ -35,7 +35,7 @@ export function useSubagentTranscript(conversationId: string, id: string, enable
 		const fail = () => { clear(); setBusy(false); setFailed(true); };
 		pending.current = { requestId, timer: window.setTimeout(fail, 15000), earlier: before !== undefined };
 		setBusy(true);
-		if (!send({ type: "omp_activity", action: "transcript", conversationId, id, requestId, before })) fail();
+		if (!send({ type: "pi_activity", action: "transcript", conversationId, id, requestId, before })) fail();
 	}, [enabled, conversationId, id, send, clear]);
 
 	useEffect(() => {
@@ -52,18 +52,18 @@ export function useSubagentTranscript(conversationId: string, id: string, enable
 			setPage(previous => mergePage(previous, result, request.earlier));
 		};
 		const read = () => load();
-		window.addEventListener("omp_subagent_transcript", receive);
+		window.addEventListener("pi_subagent_transcript", receive);
 		document.addEventListener("visibilitychange", read);
 		const initial = window.setTimeout(read, 0);
 		return () => {
 			window.clearTimeout(initial);
 			clear();
-			window.removeEventListener("omp_subagent_transcript", receive);
+			window.removeEventListener("pi_subagent_transcript", receive);
 			document.removeEventListener("visibilitychange", read);
 		};
 	}, [enabled, conversationId, id, running, load, clear]);
 
-	// Event previews are not the transcript. OMP can also turn them off.
+	// Event previews are not the transcript. Pi can also turn them off.
 	// Keep only one bounded read in flight and fetch the final page on settlement.
 	useEffect(() => {
 		if (!enabled || !running || failed || busy) return;

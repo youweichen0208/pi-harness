@@ -15,9 +15,9 @@ const agent = join(base, 'agent'), marker = join(base, 'local-extension-loaded')
 let app;
 try {
 	const env = workspaceFixture(join(base, "data"), [cwd], {
-		home: agent, entries: ["chat", "wiki"], settings: { disabledExtensions: ["extension-module:disabled"] },
+		home: agent, settings: { extensions: ["-extensions/disabled.ts"] },
 	});
-	const extensions = join(agent, ".omp", "agent", "extensions");
+	const extensions = join(env.PI_CODING_AGENT_DIR, "extensions");
 	mkdirSync(extensions);
 	for (const [name, path] of [["local", marker], ["disabled", disabledMarker]]) {
 		writeFileSync(join(extensions, name + ".ts"), `import { writeFileSync } from "node:fs";
@@ -32,7 +32,7 @@ try {
 	assert.equal(await page.evaluate(async () => { try { await window.electronAPI.appUpdate('arbitrary'); return false; } catch { return true; } }), true);
 	await page.locator('.project-item.active').waitFor();
 	for (let n = 0; n < 120 && !existsSync(marker); n++) await sleep(100);
-	assert(existsSync(marker), 'Desktop discovers user-local OMP extensions');
+	assert(existsSync(marker), 'Desktop discovers user-local Pi extensions');
 	assert(!existsSync(disabledMarker), 'native extension disable rules remain authoritative');
 	await app.evaluate(({ BrowserWindow, shell }) => { BrowserWindow.getAllWindows()[0].setSize(1440, 950); shell.openPath = async path => { globalThis.wikiOpened = path; return ''; }; });
 	assert.equal(await page.getByRole('tab', { name: 'Wiki 模式', exact: true }).count(), 0);

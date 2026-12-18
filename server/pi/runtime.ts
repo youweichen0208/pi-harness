@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
 	createAgentSessionRuntime, createAgentSessionServices, createAgentSessionFromServices,
 	createMcpExtension, SessionManager, ModelRuntime, type AgentSession, type AgentSessionRuntime,
@@ -14,7 +14,7 @@ import { PlanExtension } from "./extensions/plan.js";
 import { executionPrompt } from "./extensions/plan-state.js";
 import { ExtensionUI } from "./extension-ui.js";
 import { SessionEvents } from "./events.js";
-import { describeError, type PiEvent, type Selection, type WorkerAction, type WorkerBoot } from "./ipc.js";
+import { describeError, type PiEvent, type ReloadResult, type Selection, type WorkerAction, type WorkerBoot } from "./ipc.js";
 import { fingerprint, guardedSession, piPath, readSession, sameFingerprint, saveBranch, watchSession } from "./session-file.js";
 
 export type HostCall = (name: string, args: unknown) => Promise<unknown>;
@@ -362,9 +362,19 @@ export class SessionRuntime {
 					break;
 				case "export":
 					return action.format === "html" ? s.exportToHtml(action.outputPath) : s.exportToJsonl(action.outputPath);
-				case "reload":
+				case "reload": {
 					await s.reload();
-					return this.events.snapshot(true, true);
+					const loader = s.resourceLoader, result = loader.getExtensions();
+					return {
+						state: this.events.snapshot(true, true),
+						resources: {
+							extensions: result.extensions.map(e => basename(e.path)),
+							skills: loader.getSkills().skills.map(skill => skill.name),
+							prompts: loader.getPrompts().prompts.map(prompt => prompt.name),
+						},
+						errors: result.errors.slice(0, 32).map(e => ({ path: basename(e.path), message: describeError(e.error) })),
+					} satisfies ReloadResult;
+				}
 				default: throw Error("Unsupported Pi worker request");
 			}
 		});

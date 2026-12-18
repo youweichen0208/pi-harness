@@ -1,4 +1,4 @@
-// Real Electron shell with a temporary Git workspace and a local-only OMP profile.
+// Real Electron shell with a temporary Git workspace and a local-only Pi profile.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";

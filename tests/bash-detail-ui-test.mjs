@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { captureClipboard, jumpToTool, openTool } from "./lib/chat-actions.mjs";
 
 const question = { id: "user", role: "user", content: [{ type: "text", text: "Run the script" }] };

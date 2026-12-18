@@ -3,11 +3,11 @@ import { join } from "node:path";
 import { applyEdits, modify, parse, type ParseError } from "jsonc-parser";
 import lockfile from "proper-lockfile";
 import { writeFileAtomic } from "../private-file.js";
-import type { ClientMessage, OmpConfiguredProvider } from "../protocol.js";
+import type { ClientMessage, PiConfiguredProvider } from "../protocol.js";
 import { isRecord } from "./presentation.js";
 import { piPath } from "./session-file.js";
 
-type Request = Extract<ClientMessage, { type: "omp_configure_model" }>;
+type Request = Extract<ClientMessage, { type: "pi_configure_model" }>;
 const conflict = "Choose a new provider name for a different endpoint or API";
 const keyRequired = "Enter an API key for a new provider";
 
@@ -65,8 +65,8 @@ export function readPiProvider(profile: string, provider: string) {
 	return providerEntry(readProfile(profile), provider);
 }
 
-export function configuredProviders(profile: string): OmpConfiguredProvider[] {
-	const catalog: OmpConfiguredProvider[] = [];
+export function configuredProviders(profile: string): PiConfiguredProvider[] {
+	const catalog: PiConfiguredProvider[] = [];
 	for (const [provider, entry] of Object.entries(readProfile(profile).providers)) {
 		if (!validProviderId(provider) || !isRecord(entry)) continue;
 		const { baseUrl, api, models, apiKey } = entry;

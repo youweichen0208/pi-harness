@@ -1,4 +1,4 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /**
  * 运行期画面稳定：停在底部跟随流式输出时，视口只能平稳往下走——不能回退，
  * 消息流也不能「变矮」（内容被收起成占位）或单帧暴涨。
@@ -24,7 +24,7 @@ for (let i = 0; i < 40; i++) {
 
 let harness, browser;
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	const errors = [];
@@ -37,7 +37,7 @@ try {
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
-				message.state = { ...message.state, omp: projectedOmp(message.state), messages, isStreaming: true, streamingMessage: { id: 'live', role: 'assistant', timestamp: at + 999999, content: [{ type: 'text', text: live }] } };
+				message.state = { ...message.state, ...projectedPi(message.state), messages, isStreaming: true, streamingMessage: { id: 'live', role: 'assistant', timestamp: at + 999999, content: [{ type: 'text', text: live }] } };
 				baseline = message.state;
 			}
 			route.send(JSON.stringify(message));

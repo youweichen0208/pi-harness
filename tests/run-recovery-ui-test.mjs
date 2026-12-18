@@ -1,12 +1,12 @@
-// Only OMP may retry a provider request. Test one successful retry and cancel
+// Only Pi may retry a provider request. Test one successful retry and cancel
 // the next from the activity panel during native backoff.
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 import { openSessionControls } from "./lib/workbench-navigation.mjs";
-import { textOf } from "./lib/omp-workbench.mjs";
+import { textOf } from "./lib/pi-workbench.mjs";
 
 await offlineCase("retry", async c => {
-	// A stream that fails before any visible text is safe for OMP to retry.
+	// A stream that fails before any visible text is safe for Pi to retry.
 	const failure = { text: "", streamError: true };
 	c.reply = (_, n) => [failure, "after retry", failure, "fresh reply"][n - 1];
 	const wire = await c.start({ settings: { retry: { enabled: true, maxRetries: 1, baseDelayMs: 4500, modelFallback: false } } });
@@ -21,7 +21,7 @@ await offlineCase("retry", async c => {
 	assert.equal(c.requests.length, 2);
 	assert.equal(wire.messages.filter(m => m.role === "user").length, 1);
 	assert(!wire.state.errorMessage);
-	c.evidence.push("in-stream 529 error, one OMP retry, no duplicate user message");
+	c.evidence.push("in-stream 529 error, one Pi retry, no duplicate user message");
 	await c.browser.submit("Cancel during recovery");
 	await retrying(2);
 	const activity = await openSessionControls(page);
@@ -32,6 +32,6 @@ await offlineCase("retry", async c => {
 	assert.equal(await wire.turn("New instruction", { browser: c.browser }), "fresh reply");
 	assert.equal(c.requests.length, 4);
 	assert.equal(wire.sent.filter(m => m.type === "prompt").length, 3);
-	assert.equal(wire.sent.filter(m => m.type === "omp_activity" && m.action === "abort_retry").length, 1);
+	assert.equal(wire.sent.filter(m => m.type === "pi_activity" && m.action === "abort_retry").length, 1);
 	c.evidence.push("cancelled scheduled retry via browser, next turn ran once");
 }, { browser: true });

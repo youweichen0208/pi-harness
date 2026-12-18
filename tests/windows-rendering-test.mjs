@@ -1,20 +1,20 @@
 /** Native Electron rendering at 100%, plus 125% and 150% on Windows. */
 import assert from 'node:assert/strict';
-import { fixtureDataDir, writeProfile } from "./lib/omp-profile.mjs";
+import { fixtureDataDir, writeProfile } from "./lib/pi-profile.mjs";
 import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
-import { cachedOmp, removeOmpFixture } from './lib/remove-omp-fixture.mjs';
+import { rm } from 'node:fs/promises';
 import { testEnv } from './lib/test-env.mjs';
 import { _electron as electron } from 'playwright-core';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-const base = mkdtempSync(join(tmpdir(), 'pi-rendering-')), cwd = join(base, 'project'), ompHome = join(base, 'omp-home');
+const base = mkdtempSync(join(tmpdir(), 'pi-rendering-')), cwd = join(base, 'project'), agentDir = join(base, 'agent');
 const output = resolve(process.env.PI_RENDER_OUTPUT || 'tests/scratch/rendering');
 mkdirSync(cwd); mkdirSync(output, { recursive: true });
 for (const name of ['.ruff_cache', 'raw', 'scripts', 'skills', ...Array.from({ length: 40 }, (_, i) => `source-${String(i).padStart(2, '0')}`)]) mkdirSync(join(cwd, name));
 writeFileSync(join(cwd, 'README.md'), '# 本质：渲染验收\n\n同一份离线测试资料。\n');
-writeProfile(ompHome, { providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:1', apiKey: 'unused', models: [{ id: 'render-test', name: 'Render Test', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } });
+writeProfile(agentDir, { providers: { fixture: { api: 'openai-completions', baseUrl: 'http://127.0.0.1:1', apiKey: 'unused', models: [{ id: 'render-test', name: 'Render Test', input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } });
 const mixed = 'Render 中文 ✅';
 const timestamp = 1791547200000;
 const transcript = [
@@ -26,7 +26,7 @@ const transcript = [
 let app;
 try {
 	for (const scale of process.platform === 'win32' ? [1, 1.25, 1.5] : [1]) {
-		app = await electron.launch({ ...(process.argv[2] ? { executablePath: resolve(process.argv[2]) } : {}), args: [...(process.argv[2] ? [] : ['.']), `--force-device-scale-factor=${scale}`, `--user-data-dir=${join(base, `profile-${scale}`)}`], env: { ...testEnv(), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: fixtureDataDir(join(base, `data-${scale}`)), PI_WEB_OMP_HOME: ompHome } });
+		app = await electron.launch({ ...(process.argv[2] ? { executablePath: resolve(process.argv[2]) } : {}), args: [...(process.argv[2] ? [] : ['.']), `--force-device-scale-factor=${scale}`, `--user-data-dir=${join(base, `profile-${scale}`)}`], env: { ...testEnv(), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: fixtureDataDir(join(base, `data-${scale}`)), PI_CODING_AGENT_DIR: agentDir } });
 		let page;
 		for (let i = 0; i < 200; i++) { page = app.windows().find(p => p.url().startsWith('http://127.0.0.1:')); if (page) break; await sleep(100); }
 		assert(page, 'local app window starts'); page.setDefaultTimeout(15000);
@@ -45,12 +45,12 @@ try {
 			});
 			upstream.onMessage(wire => {
 				const message = JSON.parse(wire.toString());
-				// Use the same sample rows on both platforms even if OMP publishes
+				// Use the same sample rows on both platforms even if Pi publishes
 				// its runtime catalog during the measurements.
 				if (message.type === 'plugins' || message.type === 'slash_commands') return;
 				if (message.type === 'snapshot' || message.type === 'snapshot_delta') {
 					workspaceId = message.state.workspaceId;
-					if (message.state.omp) message.state.omp = { ...message.state.omp, needsModel: false };
+					if (message.state.runtime) message.state.runtime = { ...message.state.runtime, needsModel: false };
 					message.state.messages = conversation ? transcript : [];
 					message.state.isStreaming = false;
 					message.state.streamingMessage = null;
@@ -164,7 +164,7 @@ try {
 		assert.equal(new Set(fonts.filter(font => /ui-sc-/.test(font.url)).map(font => font.url)).size, 3);
 		assert(fonts.some(font => /jetbrains-mono/.test(font.url) && font.status === 200));
 		conversation = true; await page.reload(); await page.locator('.msg-text', { hasText: '职责分离' }).waitFor().catch(async error => { await page.screenshot({ path: join(output, `${prefix}-failure.png`) }); writeFileSync(join(output, `${prefix}-failure.txt`), await page.locator('body').innerText()); throw error; }); await page.evaluate(() => document.fonts.ready);
-		// OMP can publish another snapshot during startup. Select the painted
+		// Pi can publish another snapshot during startup. Select the painted
 		// nodes and read all text styles in one task so React cannot detach
 		// the measured <pre> between handle lookup and getComputedStyle.
 		const codeSelectors = ['.msg-text p code', '.msg-text pre', '.msg-text pre code'];
@@ -389,7 +389,7 @@ try {
 		await sampleControl('modelSetup', '.setup-modal', true);
 		await sampleControl('modelProtocol', '.model-protocols label', true);
 		await sampleControl('modelUrl', '.model-fields input[name=url]', true);
-		await measureFonts('modelSetup', '#omp-setup-title', [proseFamilies]);
+		await measureFonts('modelSetup', '#pi-setup-title', [proseFamilies]);
 		await page.screenshot({ path: join(output, `${prefix}-models.png`), animations: 'disabled' });
 		await page.keyboard.press('Escape');
 		await page.locator('.setup-modal').waitFor({ state: 'hidden' });
@@ -489,5 +489,5 @@ try {
 } finally {
 	await app?.close().catch(() => {});
 	// The server can still flush its profile after the Electron window closes.
-	await removeOmpFixture(base, [ompHome], cachedOmp(testEnv().PI_WEB_OMP_CACHE_DIR));
+	await rm(base, { recursive: true, force: true, maxRetries: 10 });
 }

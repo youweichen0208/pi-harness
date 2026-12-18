@@ -1,16 +1,16 @@
-import type { OmpAgent, OmpJob, UiMessage } from "../../server/protocol.js";
+import type { PiAgent, PiJob, UiMessage } from "../../server/protocol.js";
 
-interface HistoryJob extends OmpJob {
+interface HistoryJob extends PiJob {
 	source: string;
 	delivery?: string;
 	report?: string;
 }
 
-export function jobTitle(job: OmpJob) {
+export function jobTitle(job: PiJob) {
 	return job.type === "task" ? job.agentId || job.id : job.label || job.id;
 }
 
-function childOutcome(status: string): OmpJob["status"] | undefined {
+function childOutcome(status: string): PiJob["status"] | undefined {
 	switch (status) {
 		case "completed": case "complete": return "completed";
 		case "failed": case "error": return "failed";
@@ -19,35 +19,19 @@ function childOutcome(status: string): OmpJob["status"] | undefined {
 	}
 }
 
-// Older snapshots omit the structured wait jobs. Accept only OMP's
-// single-result header with the same ID in both places, never the output.
-function legacyWait(message: UiMessage): OmpJob[] | undefined {
-	const block = message.content[0];
-	if (message.isError || block?.type !== "text" || typeof block.text !== "string") return;
-	const header = block.text.slice(0, 1024).split("\n", 7);
-	if (header[0] !== "## Completed (1)" || header[1] !== "" || !header[3]?.startsWith("Label: ")
-		|| !header[4]?.startsWith("Delivery: ") || header[5] !== "```") return;
-	const id = /^### (\S+) \[task\] — completed$/.exec(header[2])?.[1];
-	const tag = header[6];
-	if (!id || !tag?.startsWith('<task-result id="' + id + '" ') || !tag.endsWith(">") || !tag.includes(' status="completed"')) return;
-	const duration = / duration="(?:(\d+)h)?(?:(\d+)m)?(\d+)s"/.exec(tag);
-	const seconds = duration && (Number(duration[1] ?? 0) * 3600 + Number(duration[2] ?? 0) * 60 + Number(duration[3]));
-	return [{ id, type: "task", status: "completed", ...(seconds !== null && Number.isSafeInteger(seconds * 1000) && { durationMs: seconds * 1000 }) }];
-}
-
 /** Native job IDs are local to a runtime. Each launch owns its subsequent
  * delivery, even when a restored session allocates the same ID again. */
-export function activityHistory(messages: readonly UiMessage[], streaming = true, roster: readonly OmpAgent[] = [], background: readonly OmpJob[] = []) {
+export function activityHistory(messages: readonly UiMessage[], streaming = true, roster: readonly PiAgent[] = [], background: readonly PiJob[] = []) {
 	const latest = new Map<string, HistoryJob>();
 	const byResult = new Map<string, HistoryJob[]>();
 	const jobs: HistoryJob[] = [];
-	const agents = new Map<string, OmpAgent>();
+	const agents = new Map<string, PiAgent>();
 	const agentOwners = new Map<string, string>();
 	const current = messages.findLastIndex(m => m.role === "user");
 	const launches = new Map<string, number>();
 	for (const message of messages) {
-		const report = message.role === "toolResult" && ["wait", "task_status", "task_output", "task_wait", "task_cancel"].includes(message.toolName ?? "");
-		const entries = message.jobs ?? (report ? legacyWait(message) : undefined);
+		const report = message.role === "toolResult" && ["task_status", "task_output", "task_wait", "task_cancel"].includes(message.toolName ?? "");
+		const entries = message.jobs;
 		if (!entries?.length) continue;
 		const delivery = message.customType === "async-result";
 		const batch: HistoryJob[] = [];
@@ -115,7 +99,7 @@ export function activityHistory(messages: readonly UiMessage[], streaming = true
 	return { byResult, agentOwners, jobs: jobs.reverse(), agents: [...agents.values()].reverse() };
 }
 
-export function agentSnapshots(agents: OmpAgent[], jobs: OmpJob[] | undefined, streaming: boolean) {
+export function agentSnapshots(agents: PiAgent[], jobs: PiJob[] | undefined, streaming: boolean) {
 	return agents.map(agent => {
 		const job = jobs?.find(j => j.type === "task" && (j.agentId ?? j.id) === agent.id);
 		if (job) return { ...agent, status: jobState(job, streaming), durationMs: job.durationMs ?? agent.durationMs };
@@ -125,7 +109,7 @@ export function agentSnapshots(agents: OmpAgent[], jobs: OmpJob[] | undefined, s
 }
 
 /** Native agent objects retain their identity for live-only controls. */
-export function visibleAgents(roster: OmpAgent[], saved: OmpAgent[], streaming: boolean) {
+export function visibleAgents(roster: PiAgent[], saved: PiAgent[], streaming: boolean) {
 	const agents = streaming ? roster : agentSnapshots(roster, undefined, false);
 	const visible = new Map(agents.map(agent => [agent.id, agent]));
 	for (const agent of saved) {
@@ -139,7 +123,7 @@ export function jobKey(source: string, id: string) {
 	return source + ":" + id;
 }
 
-export function jobState(job: OmpJob, streaming: boolean) {
+export function jobState(job: PiJob, streaming: boolean) {
 	return job.status === "running" && !streaming && !(job.type === "bash_task" && job.outputUrl) ? "interrupted" : job.status;
 }
 

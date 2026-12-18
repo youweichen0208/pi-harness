@@ -8,17 +8,14 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
  *
  * 运行：先 npm run build:server，再 node tests/plugin-settings-test.mjs
  */
-import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
-const PORT = 8983;
-const BASE = `http://127.0.0.1:${PORT}`;
 
-const serverPath = realpathSync(process.execPath);
 let proc = null;
 const dataDir = mkdtempSync(join(tmpdir(), "pi-web-settings-plugin-"));
 
@@ -53,7 +50,7 @@ function fail(msg) {
 
 function connect(clientId) {
 	return new Promise((resolve2, reject) => {
-		const sock = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+		const sock = new WebSocket(`ws://127.0.0.1:${proc.port}/ws`);
 		const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
 		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId })));
 		sock.on("message", (raw) => {
@@ -93,23 +90,7 @@ async function pluginsAfter(sock) {
 }
 
 try {
-	proc = spawn(serverPath, [join(import.meta.dirname, "..", "dist", "server", "index.js")], {
-		env: { ...testEnv(), PORT: String(PORT), PI_WEB_DATA_DIR: dataDir, PI_WEB_CWD: import.meta.dirname },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	proc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
-
-	await new Promise((resolve2, reject) => {
-		const t0 = Date.now();
-		const ping = async () => {
-			try {
-				if ((await fetch(`${BASE}/api/health`)).ok) return resolve2();
-			} catch {}
-			if (Date.now() - t0 > 20_000) return reject(new Error("server not ready"));
-			setTimeout(ping, 300);
-		};
-		void ping();
-	});
+	proc = await startIsolatedHarness({ env: { ...profileEnv(dataDir), PI_WEB_TOKEN: "", PI_WEB_CWD: dataDir } });
 
 	const sock = await connect("settings-test");
 	sock.on("message", (raw) => {
@@ -158,12 +139,7 @@ try {
 } catch (err) {
 	fail(err?.stack ?? String(err));
 } finally {
-	if (proc?.pid) {
-		try {
-			process.kill(proc.pid, "SIGTERM");
-		} catch {}
-	}
-	await new Promise((r) => setTimeout(r, 600));
-	rmSync(dataDir, { recursive: true, force: true });
+	await proc?.stop();
+	rmSync(dataDir, { recursive: true, force: true, maxRetries: 10 });
 }
 if (!process.exitCode) console.log("\nall ok");

@@ -21,7 +21,7 @@ type EditAttKind = "image" | "upload" | "file" | "path";
 function editAttKind(att: PromptAttachment): EditAttKind {
 	if (att.imageData) return "image";
 	if (att.uploadPath) return "upload";
-	if (att.audioRef || att.fileData) return "file";
+	if (att.fileData) return "file";
 	return "path";
 }
 
@@ -30,7 +30,7 @@ function editAttLabel(att: PromptAttachment, t: Translate): string {
 	if (att.editorSnapshot) return `${att.path} · ${t(att.editorSnapshot.dirty ? "currentFileDraft" : "currentFileLabel")}`;
 	if (att.imageData) return t("attachImage", { name: att.name ?? "image" });
 	if (att.uploadPath) return t("attachFile", { name: att.name ?? att.uploadPath });
-	if (att.audioRef || att.fileData) return t("attachFile", { name: att.name ?? "file" });
+	if (att.fileData) return t("attachFile", { name: att.name ?? "file" });
 	const base = att.path.split("/").pop() ?? att.path;
 	if (att.mode === "lines" && att.lines)
 		return t("attachLines", {
@@ -161,7 +161,7 @@ export function UserMessage({ message, onEdit, questionAttachments, qnIndex, qnA
 		setEditAttachments(questionAttachments ?? []);
 		setEditing(true);
 	};
-	const canSubmitEdit = !!draft.trim() || editAttachments.some(a => a.audioRef);
+	const canSubmitEdit = !!draft.trim();
 	const submitEdit = (newSession?: boolean) => {
 		const text = draft.trim();
 		if (!canSubmitEdit) return;
@@ -302,7 +302,7 @@ export function UserMessage({ message, onEdit, questionAttachments, qnIndex, qnA
 					<div ref={userContentRef} className={"user-message-content" + (foldableUser && !userExpanded ? " collapsed" : "")}>
 						{answerSummary ? <AnswerSummary summary={answerSummary} /> : message.questionText !== undefined ?
 							<Markdown text={preserveUserTree(message.questionText)} fileLinks /> : null}
-						{message.content.map((block, i) => (answerSummary || message.questionText !== undefined) && block.type !== "image" && block.type !== "audio" ? null :
+						{message.content.map((block, i) => (answerSummary || message.questionText !== undefined) && block.type !== "image" ? null :
 							<MessageBody key={i} block={block} user source={message.id} />)}
 					</div>
 					{message.userAttachments?.map((a, i) => <details className="user-attachment-card" key={i} open={reveal || undefined}><summary>{a.path}</summary><pre>{a.preview}</pre></details>)}

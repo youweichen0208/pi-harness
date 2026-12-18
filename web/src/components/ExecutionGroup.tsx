@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
-import type { OmpAgent, OmpTodo, ToolStatus, UiMessage } from "../types";
+import type { PiAgent, PiTodo, ToolStatus, UiMessage } from "../types";
 import { executionText } from "../i18n";
 import type { LiveToolOutput } from "../live-tool-output";
 import { agentSnapshots, visibleAgents } from "../activity-history";
@@ -19,9 +19,9 @@ export interface ExecutionProps {
 	toolStatuses: ReadonlyMap<string, ToolStatus>;
 	liveOutputs: ReadonlyMap<string, LiveToolOutput>;
 	callOccurrences?: ReadonlyMap<string, number>;
-	agents?: OmpAgent[];
+	agents?: PiAgent[];
 	agentOwners?: ReadonlyMap<string, string>;
-	todos?: OmpTodo[];
+	todos?: PiTodo[];
 	currentTurn?: boolean;
 	turnId?: string;
 	latestWork?: string;
@@ -48,7 +48,7 @@ function evidence(action: Action, props: ExecutionProps): ToolView | undefined {
 	const output = latest ? props.liveOutputs.get(block.id) : undefined;
 	const live = props.agents?.filter(agent => {
 		if (agent.parentToolCallId !== block.id) return false;
-		// OMP keeps completed agents in its roster. A saved child ID pins
+		// Pi keeps completed agents in its roster. A saved child ID pins
 		// that agent to the launch result even if the parent ID repeats.
 		const owner = props.agentOwners?.get(agent.id);
 		return owner ? owner === result?.id : latest;

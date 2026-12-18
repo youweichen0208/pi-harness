@@ -2,7 +2,7 @@ import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation
 /** Real browser + isolated backend, zero model tokens. */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { rmSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

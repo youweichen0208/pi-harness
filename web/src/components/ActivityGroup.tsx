@@ -4,7 +4,7 @@ import type { ActivitySection } from "../activity-links";
 import { useT } from "../i18n";
 
 export const activitySections = {
-	todos: { title: "ompTodos", icon: FiCheckSquare },
+	todos: { title: "piTodos", icon: FiCheckSquare },
 	agents: { title: "activityAgents", icon: FiUsers },
 	jobs: { title: "overviewJobs", icon: FiLayers },
 } as const;
@@ -44,7 +44,7 @@ export function ActivityGroup({ name, groups, count, meta, children }: GroupProp
 	const t = useT(), id = useId();
 	const { title, icon: Icon } = activitySections[name];
 	const open = groups.expanded[name] !== false;
-	return <section className="omp-activity-section" data-section={name} tabIndex={-1} aria-labelledby={id}>
+	return <section className="pi-activity-section" data-section={name} tabIndex={-1} aria-labelledby={id}>
 		<h3>
 			<button type="button" aria-expanded={open} aria-controls={id + "-body"} onClick={() => groups.setOpen(name, !open)}>
 				<Icon aria-hidden="true" />

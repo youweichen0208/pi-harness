@@ -51,7 +51,7 @@ it("a matching refresh restores the runtime, while a changed URL document cannot
 		expect(f.enter).toHaveBeenCalledTimes(doc === "two.md" ? 1 : 0);
 	}
 });
-it("enters Wiki without overriding OMP from an old window URL", () => {
+it("enters Wiki without overriding Pi from an old window URL", () => {
 	const f = fixture(false, "/main"); f.target.model = "p/new"; f.target.thinking = "high";
 	f.session.connect(); f.session.observe(f.current);
 	expect(f.send).not.toHaveBeenCalled();
@@ -74,7 +74,7 @@ it("existing windows use coordinated switching and commit configuration only aft
 	expect(await f.session.folderOpened("/other")).toBe(true);
 });
 
-it("leaves model selection to the new workspace and the restored OMP session", () => {
+it("leaves model selection to the new workspace and the restored Pi session", () => {
 	const f = fixture(false, "/library"); f.target.thinking = "high";
 	f.session.connect(); f.session.observe(f.current);
 	expect(f.send).toHaveBeenCalledExactlyOnceWith({ type: "set_cwd", path: "/library", source: "ui" });

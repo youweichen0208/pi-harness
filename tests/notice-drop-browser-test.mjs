@@ -1,37 +1,21 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** Zero-token regression for duplicate notices (#44) and file drop overlays (#38).
  * Run after npm run build. Uses an isolated server/data directory. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 31000 + Math.floor(Math.random() * 10000);
-const probe = createServer();
-await new Promise((resolve, reject) => { probe.once("error", reject); probe.listen(port, "127.0.0.1", resolve); });
-await new Promise((resolve) => probe.close(resolve));
 const data = mkdtempSync(join(tmpdir(), "pi-notice-drop-"));
-const server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_DATA_DIR: data, PI_WEB_CWD: data, PI_WEB_OMP_HOME: join(data, "agent") }, stdio: ["ignore", "pipe", "pipe"] });
-let logs = "", browser;
-server.stdout.on("data", (chunk) => { logs += chunk; });
-server.stderr.on("data", (chunk) => { logs += chunk; });
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const server = await startIsolatedHarness({ env: { ...profileEnv(data), PI_WEB_CWD: data } });
+const { port } = server;
+let browser;
 // Replays incoming notices and native file drag events against the real UI.
 try {
-	let ready = false;
-	for (let i = 0; i < 100; i++) {
-		if (server.exitCode !== null) throw new Error(logs);
-		try {
-			const health = await (await fetch(`http://127.0.0.1:${port}/api/health`)).json();
-			assert.equal(health.pid, server.pid); ready = true; break;
-		} catch { await sleep(100); }
-	}
-	assert(ready, logs);
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 	const errors = [];
@@ -43,19 +27,20 @@ try {
 		route.onMessage(message => upstream.send(message));
 		upstream.onMessage(wire => {
 			const message = JSON.parse(wire.toString());
-			if (message.type === "snapshot" || message.type === "snapshot_delta") message.state.omp = projectedOmp(message.state);
+			if (message.type === "snapshot" || message.type === "snapshot_delta") Object.assign(message.state, projectedPi(message.state));
 			route.send(JSON.stringify(message));
 		});
 	});
 	await page.goto(`http://127.0.0.1:${port}`);
-	await page.locator(".inputbar textarea").waitFor();
+	await page.locator(".inputbar textarea:enabled").waitFor();
+	await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
 	for (let i = 0; i < 4; i++) socket.send(JSON.stringify({ type: "notice", level: "error", text: "目录不可读：ENOENT: repeated-directory" }));
 	await page.waitForFunction(() => document.querySelector(".notice-count")?.textContent === "×4");
 	assert.equal(await page.locator(".notice").count(), 1);
 	await page.locator(".notice-close").click();
 	assert.equal(await page.locator(".notice").count(), 0);
 	console.log("PASS: identical notices collapse and dismiss together");
-	const warning = "OMP MCP stdio fixture failed to start";
+	const warning = "Pi MCP stdio fixture failed to start";
 	socket.send(JSON.stringify({ type: "notice", level: "warning", text: warning }));
 	await page.locator(".notice").getByText(warning, { exact: true }).waitFor();
 	await page.locator(".notice-close").click();
@@ -83,7 +68,6 @@ try {
 	console.log("PASS: child upload clears all drag overlays");
 } finally {
 	await browser?.close();
-	server.kill("SIGTERM");
-	await new Promise(resolve => { if (server.exitCode !== null) resolve(); else server.once("exit", resolve); });
+	await server.stop();
 	rmSync(data, { recursive: true, force: true });
 }

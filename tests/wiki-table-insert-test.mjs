@@ -1,6 +1,6 @@
 import { disposeElectronFixture, electronWindow } from "./lib/electron-window.mjs";
 import { testEnv } from "./lib/test-env.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Actual Electron /table insertion: document sizing must survive .msg-text ancestry.
 import { _electron as electron } from 'playwright-core';

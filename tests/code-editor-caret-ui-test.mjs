@@ -1,16 +1,13 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 /** A pointer on a painted code line must place the native textarea caret on that line. */
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { setTimeout as sleep } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 8995;
 const cwd = mkdtempSync(join(tmpdir(), "code-editor-caret-"));
 const lines = [
 	"<!doctype html>", "<html>", "<head>", "<meta charset=\"utf-8\">", "<title>Test</title>",
@@ -21,10 +18,8 @@ const lines = [
 writeFileSync(join(cwd, "caret.html"), lines.join("\n"));
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ["dist/server/index.js"], { env: { ...testEnv(), PORT: String(port), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(cwd, "data"), PI_WEB_OMP_HOME: join(cwd, "agent") }, stdio: "ignore" });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
-	assert(await portUp(port));
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(cwd, "data"), { models: { providers: {} } }) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
 	await page.goto(`http://localhost:${port}`);
@@ -48,5 +43,5 @@ try {
 	console.log("PASS code editor: painted line 10 and textarea caret stay aligned after zoom");
 } finally {
 	await browser?.close();
-	server?.kill("SIGTERM");
+	await server?.stop();
 }

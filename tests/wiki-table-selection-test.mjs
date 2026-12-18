@@ -1,26 +1,21 @@
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // #99: selection toolbar heading levels must look different and retain their semantics.
 import { selectTableFrame } from "./lib/table-frame.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9348;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'wiki-heading-toolbar-'));
 writeFileSync(join(base, 'note.md'), '# Table selection\n\nBefore table\n\n| File | Purpose |\n| --- | --- |\n| [`architecture.md`](architecture.md) | Architecture purpose |\n| [`TASKS.md`](TASKS.md) | Task purpose |\n| `examples/*.json` | Final purpose |\n\nAfter table\n\n```sql\nSELECT * FROM accounts;\nSELECT * FROM scratch_accounts;\n```\n');
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
@@ -103,7 +98,6 @@ try {
 	console.log('PASS linked table drag, scoped select-all, whole document select-all, toolbar and copy');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
-	if (server && server.exitCode === null) await new Promise(resolve => server.once('exit', resolve));
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

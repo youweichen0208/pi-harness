@@ -11,25 +11,18 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
  *
  * 运行：先 npm run build:server，再 node tests/vscode-editor-plugin-test.mjs
  */
-import { once } from "node:events";
-import { portUp } from "./lib/port-utils.mjs";
-import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import WebSocket from "ws";
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { profileEnv } from "./lib/pi-profile.mjs";
 
-const PORT = 8967;
-const BASE = `http://127.0.0.1:${PORT}`;
 
-const serverPath = realpathSync(process.execPath);
 const repoRoot = join(import.meta.dirname, "..");
 let proc = null;
 const dataDir = mkdtempSync(join(tmpdir(), "pi-web-vsc-plugin-"));
 const workspace = join(dataDir, "workspace");
-if (await portUp(PORT)) throw new Error(`Port ${PORT} occupied; refusing to touch its owner`);
 
 function fail(msg) {
 	console.error(`✗ ${msg}`);
@@ -55,7 +48,7 @@ writeFileSync(join(workspace, "node_modules", "noise-pkg", "index.js"), "// nois
 /** 连接 WS 并等 ready。 */
 function connect(clientId = "vsc-test") {
 	return new Promise((resolve, reject) => {
-		const sock = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
+		const sock = new WebSocket(`ws://127.0.0.1:${proc.port}/ws`);
 		const timer = setTimeout(() => reject(new Error("connect timeout")), 15_000);
 		sock.on("open", () => sock.send(JSON.stringify({ type: "hello", protocolVersion: PROTOCOL_VERSION, clientId })));
 		sock.on("message", (raw) => {
@@ -90,32 +83,8 @@ function rpc(sock, payload) {
 }
 
 try {
-	proc = spawn(serverPath, [join(repoRoot, "dist", "server", "index.js")], {
-		env: {
-			...testEnv(),
-			PORT: String(PORT),
-			...profileEnv(dataDir),
-			PI_WEB_TOKEN: "",
-			PI_WEB_HOST: "127.0.0.1",
-			PI_WEB_CWD: workspace,
-		},
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	proc.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
-
-	// 等 HTTP 就绪
-	await new Promise((resolve, reject) => {
-		const t0 = Date.now();
-		const probe = async () => {
-			try {
-				const r = await fetch(`${BASE}/api/health`);
-				if (r.ok) return resolve();
-			} catch {}
-			if (Date.now() - t0 > 20_000) return reject(new Error("server not ready"));
-			setTimeout(probe, 300);
-		};
-		void probe();
-	});
+	proc = await startIsolatedHarness({ env: { ...profileEnv(dataDir), PI_WEB_TOKEN: "", PI_WEB_CWD: workspace } });
+	const BASE = "http://127.0.0.1:" + proc.port;
 
 	let sock = await connect();
 
@@ -248,11 +217,7 @@ try {
 	fail(err.message);
 	console.error(err);
 } finally {
-	if (proc?.pid && proc.exitCode === null && proc.signalCode === null) {
-		const exit = once(proc, 'exit'); proc.kill('SIGTERM');
-		const force = setTimeout(() => proc.kill('SIGKILL'), 5000);
-		await exit; clearTimeout(force);
-	}
-	rmSync(dataDir, { recursive: true, force: true });
+	await proc?.stop();
+	rmSync(dataDir, { recursive: true, force: true, maxRetries: 10 });
 }
 process.exit(process.exitCode ?? 0);

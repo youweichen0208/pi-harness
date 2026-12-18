@@ -71,7 +71,7 @@ try {
 		assert.deepEqual(await page.evaluate(() => window.windowActions), Array(3).fill(platform === "win32" ? ["close", "minimize", "toggle-maximize"] : ["minimize", "toggle-maximize", "close"]).flat());
 		await page.close();
 	}
-	// #114: while OMP is starting, never render ordinary chat.
+	// #114: while Pi is starting, never render ordinary chat.
 	{
 		const page = await browser.newPage();
 		const helloGate = Promise.withResolvers();

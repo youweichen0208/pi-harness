@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { contrastRatios } from "./lib/contrast.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 const user = { id: "user", role: "user", content: [{ type: "text", text: "Update the domain model" }] };
 const answer = { id: "answer", role: "assistant", content: [{ type: "text", text: "Migration is valid. Now the domain model change." }] };

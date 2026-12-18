@@ -1,6 +1,6 @@
 // Fresh browser storage should default to Chinese and persist an explicit choice.
 import assert from "node:assert/strict";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("i18n", async c => {
 	await c.start({ lang: "" });

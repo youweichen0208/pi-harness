@@ -1,5 +1,5 @@
 // #116/#117: detached Wiki chat defaults, live outline, heading caret and table boundaries.
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';

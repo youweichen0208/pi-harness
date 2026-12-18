@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"], ["darwin", 1100, "en"], ["win32", 1280, "zh"], ["web", 390, "en"]], async ({
@@ -38,7 +38,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["darwin", 1100, "en"], ["win32"
 	assert(await page.locator(".right-files-pane").isHidden());
 	assert(await input.evaluate(node => node === document.activeElement), "a live plan never takes input focus");
 	assert.equal(await input.inputValue(), "Keep this prompt");
-	assert(!sent.some(msg => msg.type === "omp_activity"), "revealing a plan does not cause a second refresh");
+	assert(!sent.some(msg => msg.type === "pi_activity"), "revealing a plan does not cause a second refresh");
 	await activity.locator('[data-section=todos] h3 button').click();
 	await dismiss();
 	snapshot({ isStreaming: true }, { todos: [todo(list[0].text, "completed"), todo(list[1].text, "in_progress")] });
@@ -58,7 +58,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["darwin", 1100, "en"], ["win32"
 	assert(await terminal.evaluate(node => node === document.activeElement), "terminal keeps its keyboard focus");
 	assert(await page.locator(".terminal-view").isVisible() && await activity.isHidden());
 	snapshot({}, { todos: [] });
-	await activity.locator(".omp-todo-list").waitFor({ state: "detached" });
+	await activity.locator(".pi-todo-list").waitFor({ state: "detached" });
 	await page.locator(".inputbar textarea.chat-prompt-field").focus();
 	snapshot({ isStreaming: true }, { todos: [todo("New plan from chat")] });
 	await activity.getByText("New plan from chat", { exact: true }).waitFor();
@@ -80,7 +80,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["darwin", 1100, "en"], ["win32"
 	// A new plan must not cover an unfinished file creation form.
 	const session = { sessionId: base.sessionId + "-other" };
 	snapshot(session, { todos: [] });
-	await activity.locator(".omp-todo-list").waitFor({ state: "detached" });
+	await activity.locator(".pi-todo-list").waitFor({ state: "detached" });
 	await files.click();
 	await page.locator(".panel-right").getByRole("button", { name: /^(新建文件|New file)$/ }).click();
 	const filename = page.locator(".create-file-form input");
@@ -92,6 +92,6 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["darwin", 1100, "en"], ["win32"
 	assert.equal(await files.getAttribute("aria-expanded"), "true");
 	assert.equal(await filename.inputValue(), "unfinished.md");
 	assert(await filename.evaluate(node => node === document.activeElement));
-	assert(!sent.some(msg => msg.type === "prompt" || msg.type === "omp_set_todos"));
+	assert(!sent.some(msg => msg.type === "prompt" || msg.type === "pi_set_todos"));
 });
 console.log("PASS live checklists reveal once, preserve typing and respect manual dismissal and session boundaries");

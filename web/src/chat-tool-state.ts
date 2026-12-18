@@ -1,11 +1,11 @@
-import type { OmpAgent, OmpJob, UiMessage, UiToolDetails, ServerMessage } from "../../server/protocol.js";
+import type { PiAgent, PiJob, UiMessage, UiToolDetails, ServerMessage } from "../../server/protocol.js";
 
 export interface ToolView {
 	result?: UiMessage;
 	nestedCalls?: UiMessage["nestedCalls"];
 	status?: Partial<Extract<ServerMessage, { type: "tool_status" }>> & { startReceivedAt?: number };
-	jobs?: OmpJob[];
-	agents?: OmpAgent[];
+	jobs?: PiJob[];
+	agents?: PiAgent[];
 	streaming: boolean;
 	generating?: boolean;
 	retried?: boolean;

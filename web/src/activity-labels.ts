@@ -9,8 +9,6 @@ export function activityStatus(t: Translate, status: string) {
 		case "aborted": case "cancelled": case "dropped": return t("toolCancelledLabel");
 		case "interrupted": return t("toolInterruptedLabel");
 		case "active": return t("taskStepCurrent");
-		case "paused": return t("goalPaused");
-		case "budget-limited": return t("goalBudgetLimited");
 		default: return status;
 	}
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { expandWork } from "./lib/chat-actions.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, snapshot }) => {

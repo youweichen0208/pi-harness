@@ -1,4 +1,4 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import { captureClipboard } from "./lib/chat-actions.mjs";
 /** Real message rendering, no model calls: actions stay aligned with the reply and retain their size during feedback. */
 import assert from 'node:assert/strict';
@@ -21,14 +21,14 @@ const messages = [
 ];
 let harness, browser;
 try {
-	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_WEB_OMP_HOME: join(root, 'agent') } });
+	harness = await startIsolatedHarness({ env: { PI_WEB_CWD: root, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') } });
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
 	await page.routeWebSocket('**/ws', route => {
 		const upstream = route.connectToServer(); route.onMessage(wire => upstream.send(wire));
 		upstream.onMessage(wire => {
 			const message = JSON.parse(String(wire));
-			if (message.type === 'snapshot') Object.assign(message.state, { omp: projectedOmp(message.state), messages, isStreaming: false, streamingMessage: null });
+			if (message.type === 'snapshot') Object.assign(message.state, { ...projectedPi(message.state), messages, isStreaming: false, streamingMessage: null });
 			if (message.type !== 'snapshot_delta') route.send(JSON.stringify(message));
 		});
 	});

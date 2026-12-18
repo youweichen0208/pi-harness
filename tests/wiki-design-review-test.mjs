@@ -1,5 +1,5 @@
 // Markdown editor design review: production layout, isolated files and no model calls.
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';

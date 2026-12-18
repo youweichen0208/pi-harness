@@ -190,6 +190,9 @@ try {
 	await checkWindow("README.md", second);
 	assert(readFileSync(join(cwd, "README.md"), "utf8").includes("Saved before changing folders."));
 	await main.locator('.workspace-files-toggle').click();
+	// The panel mounts before the server returns the directory listing.
+	await main.locator('[data-tree-node="other.md"]').waitFor();
+	assert.equal(await main.locator('[data-tree-node=""]').getAttribute("title"), cwd);
 	assert.equal(await main.locator('[data-tree-node="other.md"]').count(), 1, "main project is unchanged");
 	await wiki.reload(); await editor.getByText("Other folder content.", { exact: true }).waitFor();
 	navigations.length = 0; // The explicit reload above is intentional.
@@ -225,6 +228,6 @@ try {
 	await disposeElectronFixture(app);
 	mock.closeAllConnections();
 	await new Promise(resolve => mock.close(resolve));
-	// The last OMP session write can race cleanup of the isolated data directory.
+	// The last Pi session write can race cleanup of the isolated data directory.
 	rmSync(base, { recursive: true, force: true, maxRetries: 10 });
 }

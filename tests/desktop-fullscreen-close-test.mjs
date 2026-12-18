@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { testEnv } from './lib/test-env.mjs';
 if (process.platform !== 'darwin') { console.log('SKIP macOS native fullscreen'); process.exit(0); }
 const base = mkdtempSync(join(tmpdir(), 'pi-fullscreen-close-'));

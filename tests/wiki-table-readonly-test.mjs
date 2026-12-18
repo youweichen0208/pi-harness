@@ -1,24 +1,19 @@
+import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";
 // Read-only table interaction: while the wiki conversation streams (or the
 // document otherwise loads read-only), the editor must not pretend to offer
 // structural gestures it will refuse — no column/row highlight is painted and
 // the right-click menu stays closed, while the whole-table frame gesture
 // remains available for copying.
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
 import { openKnowledge } from './lib/open-knowledge.mjs';
-import { testEnv } from './lib/test-env.mjs';
 
-const port = 9383, mockPort = 9384;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'pi-wiki-table-readonly-'));
 
 writeFileSync(join(base, 'note.md'), '# Read only\n\n| Name | Note |\n| --- | --- |\n| a | 1 |\n');
@@ -45,14 +40,14 @@ const mock = http.createServer((req, res) => {
 		});
 	});
 });
-await new Promise(resolve => mock.listen(mockPort, "127.0.0.1", resolve));
+const mockPort = await listenIsolated(mock);
 
 const fixtureModels = { providers: { fixture: { api: 'openai-completions', baseUrl: `http://127.0.0.1:${mockPort}/v1`, apiKey: 'unused', models: [{ id: 'unused', name: 'Unused', reasoning: false, input: ['text'], contextWindow: 32000, maxTokens: 4096 }] } } };
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...profileEnv(join(base, 'data'), { entries: ["chat", "wiki"], models: fixtureModels }) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await sleep(100);
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...profileEnv(join(base, 'data'), { models: fixtureModels }) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(20000);
@@ -123,7 +118,7 @@ try {
 } finally {
 	gate.resolve();
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	mock.closeAllConnections();
 	mock.close();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });

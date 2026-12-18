@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { OmpPanel, QuestionForm } from "../../protocol.js";
+import type { PiPanel, QuestionForm } from "../../protocol.js";
 
 export type Question = { question: string; context?: string; options?: string[]; multi?: boolean };
 type Answer = QuestionForm["questions"][number];
@@ -39,8 +39,8 @@ export class Questions {
 		this.complete = true;
 		this.finish("The user cancelled these questions.");
 	}
-	panel(): OmpPanel {
-		return { title: "Ask", text: "", revision: this.revision, controls: [], form: { ...this.form, draftNote: this.draftNote } };
+	panel(): PiPanel {
+		return { revision: this.revision, form: { ...this.form, draftNote: this.draftNote } };
 	}
 
 	act(revision: number, id: string, value?: string) {

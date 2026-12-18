@@ -89,10 +89,10 @@ jobs:
       - name: Build web + server
         run: npm run build
 
-      - name: Verify OMP workbench and host capabilities
+      - name: Verify Pi workbench and host capabilities
         run: |
           node tests/terminal-smoke-test.mjs
-          node tests/omp-workbench-test.mjs
+          node tests/pi-workbench-test.mjs
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -100,13 +100,12 @@ jobs:
       - name: Build Electron (macOS)
         run: npx electron-builder build --mac --arm64 --publish never
 
-      - name: Verify packaged workbench and OMP
+      - name: Verify packaged workbench and Pi
         run: |
           app="release/mac-arm64/pi.app"
           root="$app/Contents/Resources/app"
           executable="$app/Contents/MacOS/pi"
           node tests/packaged-server-start-test.mjs "$executable" "$root"
-          node tests/omp-packaged-test.mjs "$root" "$executable"
           codesign --verify --deep --strict "$app"
 
 
@@ -190,9 +189,9 @@ jobs:
       - name: Terminal smoke test (plain Node)
         run: node tests/terminal-smoke-test.mjs
 
-      - name: Verify OMP workbench and host capabilities
+      - name: Verify Pi workbench and host capabilities
         run: |
-          node tests/omp-workbench-test.mjs
+          node tests/pi-workbench-test.mjs
 
       - name: Install browser for toolbar regression
         run: npx playwright-core install chromium
@@ -211,8 +210,6 @@ jobs:
         run: |
           node tests/packaged-server-start-test.mjs release/win-unpacked/pi.exe release/win-unpacked/resources/app
           if ($LASTEXITCODE -ne 0) { throw "Packaged server cannot start" }
-          node tests/omp-packaged-test.mjs release/win-unpacked/resources/app release/win-unpacked/pi.exe
-          if ($LASTEXITCODE -ne 0) { throw "Packaged OMP failed" }
           $portable = Get-ChildItem release/*win-x64.exe | Select-Object -First 1
           ./tests/portable-relaunch-test.ps1 -PortableExe $portable.FullName
 
@@ -297,10 +294,10 @@ jobs:
       - name: Build web + server
         run: npm run build
 
-      - name: Verify OMP workbench and host capabilities
+      - name: Verify Pi workbench and host capabilities
         run: |
           node tests/terminal-smoke-test.mjs
-          node tests/omp-workbench-test.mjs
+          node tests/pi-workbench-test.mjs
 
       - uses: astral-sh/setup-uv@v7
         with:
@@ -308,12 +305,11 @@ jobs:
       - name: Build Electron (Linux)
         run: npx electron-builder build --linux --x64 --publish never
 
-      - name: Verify packaged workbench and OMP
+      - name: Verify packaged workbench and Pi
         run: |
           root="$PWD/release/linux-unpacked/resources/app"
           executable="$PWD/release/linux-unpacked/pi-harness"
           node tests/packaged-server-start-test.mjs "$executable" "$root"
-          node tests/omp-packaged-test.mjs "$root" "$executable"
 
 
       - name: Verify deb installation and previous-version data

@@ -4,27 +4,21 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
  * agent's bash tool), where `env` would put it into model context.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
-const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 8972;
 const TOKEN = 'tok-' + randomUUID();
 const root = mkdtempSync(join(tmpdir(), 'pi-envleak-'));
 const cwd = join(root, 'ws'); mkdirSync(cwd);
-const server = spawn(process.execPath, [join(REPO, 'dist', 'server', 'index.js')], {
-	env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent'), PI_WEB_TOKEN: TOKEN, SHELL: process.env.SHELL || '/bin/sh' },
-	stdio: 'ignore', windowsHide: true,
-});
+const server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, "data")), PI_WEB_TOKEN: TOKEN, SHELL: process.env.SHELL || '/bin/sh' } });
+const { port: PORT } = server;
 try {
-	for (let i = 0; i < 100; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/api/health`)).ok) break; } catch {} await sleep(100); }
 	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws?token=${TOKEN}`);
 	let output = '';
 	await new Promise(resolve => ws.on('open', resolve));
@@ -48,7 +42,6 @@ try {
 	assert.match(withToken.headers.get('set-cookie') ?? '', /pi_web_token=/, 'an authenticated request still gets the cookie');
 	console.log('PASS PI_WEB_TOKEN is not inherited by terminals, and only authenticated requests get the token cookie');
 } finally {
-	server.kill();
-	await sleep(300);
+	await server.stop();
 	rmSync(root, { recursive: true, force: true });
 }

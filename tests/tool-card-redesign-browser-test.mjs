@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { readFileSync } from "node:fs";
 import { captureClipboard, expandWork, openTool } from "./lib/chat-actions.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 const output = JSON.stringify({
 	workspace: { id: "fixture", name: "pi-harness" },
@@ -212,9 +212,9 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]],
 	assert.equal(await card.locator(".tool-launch pre:visible").textContent(), launch);
 	await card.locator(".execution-controls > .copy-btn").click();
 	assert.equal(await clipboard(), launch);
-	respond("omp_activity", (message, reply) => {
+	respond("pi_activity", (message, reply) => {
 		if (message.action === "transcript") reply({
-			type: "omp_subagent_transcript", conversationId: message.conversationId, subagentId: message.id, requestId: message.requestId,
+			type: "pi_subagent_transcript", conversationId: message.conversationId, subagentId: message.id, requestId: message.requestId,
 			messages: [{ role: "assistant", id: "reply-1", content: [{ type: "text", text: "Child response" }] }],
 		});
 	});
@@ -223,7 +223,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]],
 	await childPanel.waitFor();
 	await childPanel.getByText("Child response", { exact: true }).waitFor();
 	assert.equal(await page.locator(".subagent-dock [role=tab][aria-selected=true]").textContent(), "ServerScout");
-	assert.deepEqual(sent.filter(m => m.type === "omp_activity" && m.action === "transcript").map(m => m.id), ["ServerScout"]);
+	assert.deepEqual(sent.filter(m => m.type === "pi_activity" && m.action === "transcript").map(m => m.id), ["ServerScout"]);
 	await page.locator(".subagent-close, .drawer-right.open .fluid-drawer-close").click();
 	await childPanel.waitFor({ state: "detached" });
 	await first.locator(".execution-job").click();

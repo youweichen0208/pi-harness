@@ -1,4 +1,4 @@
-// Real search index, file editor and OMP model list. No external model requests.
+// Real search index, file editor and Pi model list. No external model requests.
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -53,7 +53,7 @@ try {
 	await input.fill("unused");
 	await fixture.waitFor();
 	assert.deepEqual(errors, []);
-	console.log("PASS Ctrl+K file match, editor content, Escape and OMP model filtering");
+	console.log("PASS Ctrl+K file match, editor content, Escape and Pi model filtering");
 } finally {
 	await browser?.close();
 	await server?.stop();

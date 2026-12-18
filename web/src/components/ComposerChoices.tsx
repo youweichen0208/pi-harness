@@ -1,28 +1,21 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { slashMatches, type SlashMatch } from "../slash-completion";
 import { useI18n } from "../i18n";
-import { randomUuid } from "../uuid";
-import type { ClientMessage, OmpModelPickerRow, ServerMessage, SlashCommandInfo } from "../types";
+import type { SlashCommandInfo } from "../types";
 
 interface Options {
 	conversationId: string;
 	active: boolean;
-	roles: boolean;
 	slashCommands: SlashCommandInfo[];
 	input: RefObject<HTMLTextAreaElement>;
 	text: string;
 	insertDraft: (value: string, start: number, end: number) => void;
 	onNotice: (level: "warning", text: string) => void;
-	send: (message: ClientMessage) => boolean;
 }
 const sources = {
 	builtin: "slashBuiltin", extension: "slashExtension", prompt: "slashPrompt", skill: "slashSkill", plugin: "slashPlugin",
 } as const;
-type Choice = { role: OmpModelPickerRow } | SlashMatch;
-
-/** Both pickers leave focus and selection in the draft until the user
- * accepts an item. Role rows always come from this conversation's OMP. */
-export function useComposerChoices({ conversationId, active, roles, text, insertDraft, send, input, slashCommands, onNotice }: Options) {
+export function useComposerChoices({ conversationId, active, text, insertDraft, input, slashCommands, onNotice }: Options) {
 	const { locale, t } = useI18n();
 	const [cursor, setCursor] = useState(0);
 	const menuId = useId();
@@ -30,69 +23,34 @@ export function useComposerChoices({ conversationId, active, roles, text, insert
 	const [dismissed, setDismissed] = useState<string>();
 	const [index, setIndex] = useState(0);
 	const [help, setHelp] = useState(false);
-	const [matches, setMatches] = useState<{ id: string; query: string; rows: OmpModelPickerRow[]; failed?: boolean }>();
 	const slash = active && text.startsWith("/") ? text : undefined;
-	const role = active && roles && /(?:^|\s)(@[\w.-]*)$/.exec(text.slice(0, cursor))?.[1];
-	const query = role || slash || "";
+	const query = slash || "";
 	const enabled = !!query && dismissed !== text && !help;
-	const current = matches?.id === conversationId && matches.query === role ? matches : undefined;
-	const loading = enabled && !!role && !current;
 	useEffect(() => { setIndex(0); setDismissed(undefined); }, [text, conversationId]);
 	useEffect(() => { setHelp(false); }, [conversationId]);
-	useEffect(() => {
-		if (!enabled || !role) { setMatches(undefined); return; }
-		const requestId = randomUuid();
-		const fail = () => setMatches({ id: conversationId, query: role, rows: [], failed: true });
-		const timeout = window.setTimeout(fail, 10000);
-		const receive = (event: Event) => {
-			const result = (event as CustomEvent<Extract<ServerMessage, { type: "omp_model_picker_result" }>>).detail;
-			if (result.requestId === requestId && result.conversationId === conversationId) {
-				window.clearTimeout(timeout);
-				setMatches({ id: conversationId, query: role, rows: result.rows.filter(item => !!item.role), failed: !!result.error });
-			}
-		};
-		const timer = window.setTimeout(() => {
-			if (!send({ type: "omp_model_picker", conversationId, requestId, query: role, limit: 32 })) fail();
-		}, 90);
-		window.addEventListener("omp_model_picker_result", receive);
-		return () => {
-			window.clearTimeout(timer);
-			window.clearTimeout(timeout);
-			window.removeEventListener("omp_model_picker_result", receive);
-		};
-	}, [role, enabled, conversationId, send]);
-	const items = useMemo<Choice[]>(() => {
+	const items = useMemo<SlashMatch[]>(() => {
 		if (!enabled) return [];
-		if (role) return current?.rows.map(row => ({ role: row })) ?? [];
 		return slashMatches(slashCommands, text, cursor);
-	}, [enabled, role, text, cursor, slashCommands, current]);
+	}, [enabled, text, cursor, slashCommands]);
 	const selected = index < items.length ? index : 0;
 	useEffect(() => {
 		menu.current?.querySelector(".slash-item.active")?.scrollIntoView({ block: "nearest" });
 	}, [selected, items]);
 	const close = () => { setHelp(false); setDismissed(text); };
-	function accept(choice: Choice) {
-		if ("command" in choice) {
-			if (choice.command.unavailable) {
-				onNotice("warning", t(`slashLimit_${choice.command.unavailable}`));
-				return;
-			}
-			insertDraft(choice.value, choice.start, choice.end);
-			setCursor(choice.start + choice.value.length);
-		} else if (role) {
-			const row = choice.role;
-			if (!send({ type: "set_model", conversationId, modelId: row.provider + "/" + row.id, role: row.role, thinkingLevel: row.thinkingLevel })) return;
-			insertDraft("", cursor - role.length, cursor);
+	function accept(choice: SlashMatch) {
+		if (choice.command.unavailable) {
+			onNotice("warning", t(`slashLimit_${choice.command.unavailable}`));
+			return;
 		}
+		insertDraft(choice.value, choice.start, choice.end);
+		setCursor(choice.start + choice.value.length);
 		close();
 	}
 	function navigate(event: KeyboardEvent<HTMLTextAreaElement>) {
-		// Enter belongs to the picker even during the native lookup. In
-		// particular, a quick keystroke must never dispatch a partial draft.
-		if (event.key === "Escape" && (help || enabled && !!role) || loading && event.key === "Enter") {
+		if (event.key === "Escape" && help) {
 			event.preventDefault();
 			event.stopPropagation();
-			if (event.key === "Escape") close();
+			close();
 			return true;
 		}
 		if (!items.length || help) return false;
@@ -102,7 +60,7 @@ export function useComposerChoices({ conversationId, active, roles, text, insert
 				break;
 			case "Enter": {
 				const item = items[selected];
-				if ("command" in item && item.exact) return false;
+				if (item.exact) return false;
 				accept(item);
 				break;
 			}
@@ -123,26 +81,22 @@ export function useComposerChoices({ conversationId, active, roles, text, insert
 		</span>
 	</>;
 	const list = !help && !!items.length;
-	const roleStatus = enabled && !!role && !list;
-	const panel = (help || list || roleStatus) && <div className="composer-choices" onKeyDown={e => {
+	const panel = (help || list) && <div className="composer-choices" onKeyDown={e => {
 		if (e.key === "Escape") { e.preventDefault(); close(); input.current?.focus(); }
 	}}>
-		<header><span>{t(help ? "slashCommands" : roleStatus ? "composerRoles" : "slashMenuHint")}</span><button type="button" onClick={() => { close(); input.current?.focus(); }} aria-label={t("close")}>Esc</button></header>
+		<header><span>{t(help ? "slashCommands" : "slashMenuHint")}</span><button type="button" onClick={() => { close(); input.current?.focus(); }} aria-label={t("close")}>Esc</button></header>
 		{help ? <div className="slash-help-body">
 			{!slashCommands.length && <p>{t("slashLoading")}</p>}
 			{slashCommands.map(c => <div key={c.name} className="slash-help-row">{describe(c)}
 				{!!c.subcommands?.length && <span className="slash-sub-list">{c.subcommands.map(s => s.name).join(" · ")}</span>}
 			</div>)}
-		</div> : roleStatus ? <p className="slash-help-row" role="status">{t(loading ? "loading" : current?.failed ? "composerRoleFailed" : "composerRoleEmpty")}</p> :
-		<div className="slash-menu" id={menuId} role="listbox" ref={menu} aria-label={t(role ? "composerRoles" : "slashCommands")}>
+		</div> :
+		<div className="slash-menu" id={menuId} role="listbox" ref={menu} aria-label={t("slashCommands")}>
 			{items.map((choice, i) => <button key={i} type="button" id={menuId + "-" + i} role="option" aria-selected={i === selected}
-				aria-disabled={"command" in choice && !!choice.command.unavailable || undefined}
+				aria-disabled={!!choice.command.unavailable || undefined}
 				className={"slash-item" + (i === selected ? " active" : "")} onMouseEnter={() => setIndex(i)}
 				onMouseDown={e => e.preventDefault()} onClick={() => accept(choice)}>
-				{"command" in choice ? describe(choice.command) : <>
-					<span className="slash-name">@{choice.role.role}</span>
-					<span className="slash-desc">{choice.role.name} · {choice.role.provider}</span>
-				</>}
+				{describe(choice.command)}
 			</button>)}
 		</div>}
 	</div>;

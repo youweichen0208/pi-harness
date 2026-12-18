@@ -448,12 +448,12 @@ export class WikiService {
 		if (notebookPath(path)) readNotebook(text);
 		const mode = statSync(abs).mode;
 		const replace = (value: Buffer) => {
-			const temporary = join(dirname(abs), ".omp-wiki-" + randomUUID());
+			const temporary = join(dirname(abs), ".pi-wiki-" + randomUUID());
 			try { writeFileSync(temporary, value, { flag: "wx", mode }); renameSync(temporary, abs); }
 			finally { rmSync(temporary, { force: true }); }
 		};
 		replace(next);
-		try { this.record(cwd, { files: new Map([[path, data]]), skipped: [] }, { files: new Map([[path, next]]), skipped: [] }, agent ? "omp" : "user", path, agent); }
+		try { this.record(cwd, { files: new Map([[path, data]]), skipped: [] }, { files: new Map([[path, next]]), skipped: [] }, agent ? "pi" : "user", path, agent); }
 		catch (error) { if (readFileSync(abs).equals(next)) replace(data); this.invalidate(cwd); throw error; }
 	}
 	/** Inspect the same portable Markdown target both before approval and at commit. */

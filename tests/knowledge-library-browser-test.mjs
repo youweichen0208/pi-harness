@@ -1,5 +1,5 @@
 /** Main-chat document dialogs and configured knowledge-library windows, zero external tokens. */
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { listenIsolated, startIsolatedHarness } from "./lib/isolated-server.mjs";

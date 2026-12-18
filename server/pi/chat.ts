@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { getAgentDir, SessionManager, VERSION } from "@earendil-works/pi-coding-agent";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { projectRootKey } from "../terminal-registry.js";
-import type { ClientMessage, ModelAccount, OmpActivity, ServerMessage, SlashCommandInfo, UiMessage, UiState } from "../protocol.js";
+import type { ClientMessage, ModelAccount, PiActivity, ServerMessage, SlashCommandInfo, UiMessage, UiState } from "../protocol.js";
 import type { ChatIdentity } from "./catalog.js";
 import { assistantPaths } from "./assistant.js";
 import { ChatHost } from "./remote.js";
@@ -16,7 +16,7 @@ import type { JobRegistry } from "./job-registry.js";
 import { childHistory, savedAgents } from "./extensions/agent-history.js";
 import { PlanHost, type PlanBindings } from "./plan-host.js";
 import { RequestRejected } from "./connection.js";
-import { describeError, type PiEvent, type WorkerAction, type WorkerState } from "./ipc.js";
+import { describeError, type PiEvent, type ReloadResult, type WorkerAction, type WorkerState } from "./ipc.js";
 import { ManagedSession } from "./managed-session.js";
 import { loadModels } from "./models.js";
 import { acquireSessionOwnership } from "./ownership.js";
@@ -26,7 +26,7 @@ import { messageText } from "./session-preview.js";
 import { readTree } from "./tree.js";
 
 type Emit = (message: ServerMessage) => void;
-export const initialActivity = (): OmpActivity => ({ events: [], todos: [], agents: [], questions: [], pending: false, compacting: false, retrying: false });
+export const initialActivity = (): PiActivity => ({ events: [], todos: [], agents: [], pending: false, compacting: false, retrying: false });
 
 const builtins: SlashCommandInfo[] = ["tree", "fork", "compact", "export", "reload", "queue"].map(name => ({
 	name, source: "builtin", route: "workbench",
@@ -359,10 +359,14 @@ export class PiChat {
 		const conversationId = this.identity.id;
 		switch (event.type) {
 			case "ui": this.ui(event.frame); break;
+			case "compaction_start":
+			case "compaction_end":
+			case "auto_retry_start":
+			case "auto_retry_end":
 			case "agent_settled": {
-				this.wiki?.revokeSource();
+				if (event.type === "agent_settled") this.wiki?.revokeSource();
 				const events = this.state.activity!.events;
-				events.push({ name: "agent_settled", at: Math.max(Date.now(), (events.at(-1)?.at ?? 0) + 1) });
+				events.push({ name: event.type, at: Math.max(Date.now(), (events.at(-1)?.at ?? 0) + 1) });
 				if (events.length > 128) events.shift();
 				break;
 			}
@@ -454,6 +458,21 @@ export class PiChat {
 		return { before: start || undefined, messages: messages.slice(start, end) };
 	}
 
+	async reloadResources(requestId: string) {
+		const started = Date.now();
+		const status = { type: "reload_status", conversationId: this.identity.id, requestId, timestamp: started } as const;
+		this.emit({ ...status, phase: "running" });
+		try {
+			const { state, resources, errors } = await this.request<ReloadResult>({ kind: "reload" });
+			this.sync(state);
+			this.emit({ ...status, phase: "done", resources, errors, durationMs: Date.now() - started,
+				extensions: resources.extensions.length, skills: resources.skills.length, prompts: resources.prompts.length });
+		} catch (error) {
+			this.emit({ ...status, phase: "done", errors: [{ path: "/reload", message: describeError(error) }], durationMs: Date.now() - started });
+			throw error;
+		}
+	}
+
 	async refresh() {
 		if (this.worker) this.sync(await this.request<WorkerState>({ kind: "state" }));
 		else await this.view();
@@ -493,7 +512,7 @@ export class PiChat {
 		} finally { lock.release(); }
 	}
 
-	async tui(message: Extract<ClientMessage, { type: "omp_tui" }>) {
+	async tui(message: Extract<ClientMessage, { type: "pi_tui" }>) {
 		const { action, cols = 100, rows = 28, data, conversationId, generation } = message;
 		const info = this.state.runtime!;
 		if (!this.selected || this.wiki || conversationId !== this.identity.id || !info.ready) throw Error("Pi TUI unavailable");
@@ -505,7 +524,7 @@ export class PiChat {
 			if (action === "input" && typeof data === "string" && data.length <= 65_536) terminal.input(data);
 			else if (action === "resize") terminal.resize(cols, rows);
 			else if (action === "close") terminal.stop();
-			else if (action === "replay") this.emit({ type: "omp_tui_output", conversationId, data: terminal.buffer, reset: true });
+			else if (action === "replay") this.emit({ type: "pi_tui_output", conversationId, data: terminal.buffer, reset: true });
 			else throw Error("Invalid Pi TUI request");
 			return;
 		}
@@ -529,7 +548,7 @@ export class PiChat {
 		try {
 			const { state, failure } = await session.handoff({
 				cols, rows,
-				output: data => this.emit({ type: "omp_tui_output", conversationId, data }),
+				output: data => this.emit({ type: "pi_tui_output", conversationId, data }),
 				connected: phase => {
 					if (this.closed) return;
 					if (phase === "opening") {

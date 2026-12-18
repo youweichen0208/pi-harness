@@ -1,6 +1,6 @@
 /** Stream the v87 deltas, then replace them with each native checkpoint. */
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openTool } from "./lib/chat-actions.mjs";
 
 const lines = n => Array.from({ length: n }, (_, i) => "const v" + i + " = " + i + ";").join("\n");

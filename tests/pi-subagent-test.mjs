@@ -10,8 +10,8 @@ const childDir = (c, parent) => join(c.data, "pi", "subagents", parent);
 const records = file => readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
 const transcript = (wire, id, before) => {
 	const requestId = randomUUID();
-	return wire.request({ type: "omp_activity", action: "transcript", id, conversationId: wire.id, before, requestId },
-		m => m.type === "omp_subagent_transcript" && m.requestId === requestId);
+	return wire.request({ type: "pi_activity", action: "transcript", id, conversationId: wire.id, before, requestId },
+		m => m.type === "pi_subagent_transcript" && m.requestId === requestId);
 };
 
 await offlineCase("four simultaneous children, isolated histories, exact tools and bounded summaries", async c => {

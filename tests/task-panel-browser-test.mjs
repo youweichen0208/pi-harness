@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { leaveTaskPanel, openTaskPanel } from "./lib/open-task-panel.mjs";
-import { projectedOmp, shells, withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi, shells, withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { openSessionControls, openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
 await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, base, emit }) => {
@@ -9,7 +9,7 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	const toggle = name => group(name).locator("h3 > button");
 	const jump = panel.locator("header select");
 	assert.equal(await page.locator(".activity-panel").isVisible(), false, "tasks start closed");
-	assert.equal(sent.filter(m => m.type === "omp_activity").length, 0, "the passive dock never requests a refresh");
+	assert.equal(sent.filter(m => m.type === "pi_activity").length, 0, "the passive dock never requests a refresh");
 	await openWorkbenchView(page, "trace");
 	const docked = await page.locator(".workspace-overview").isVisible();
 	await panel.locator('[data-section="todos"]:focus').waitFor();
@@ -32,22 +32,22 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	assert.equal(idle, yellow, "idle uses the theme's yellow indicator");
 	assert.equal(await toggle("todos").getAttribute("aria-expanded"), "true");
 	if (docked) {
-		// The first task may be drafted while the OMP session is still starting.
-		emit({ type: "snapshot", state: { ...base, omp: { ...projectedOmp(base), ready: false } } });
-		respond("omp_set_todos", msg => snapshot({}, { todos: msg.phases.flatMap(phase =>
+		// The first task may be drafted while the Pi session is still starting.
+		emit({ type: "snapshot", state: { ...base, ...projectedPi(base), runtime: { ...base.runtime, ready: false } } });
+		respond("pi_set_todos", msg => snapshot({}, { todos: msg.phases.flatMap(phase =>
 			phase.tasks.map(task => ({ phase: phase.name, text: task.content, status: task.status }))) }));
 		const addTask = group("todos").locator(".activity-new-task");
 		await addTask.press("Enter");
-		const form = panel.locator(".omp-inline-form");
+		const form = panel.locator(".pi-inline-form");
 		const input = form.locator("input").first();
-		await form.locator(".omp-note").waitFor();
+		await form.locator(".pi-note").waitFor();
 		assert(await input.evaluate(el => el === document.activeElement), "the add action focuses the new task");
 		await input.press("Escape");
 		assert(await addTask.evaluate(el => el === document.activeElement), "dismissal restores the inline action");
 		await addTask.press("Enter");
 		await input.fill("First task");
 		await input.press("Enter");
-		assert.equal(sent.filter(m => m.type === "omp_set_todos").length, 0);
+		assert.equal(sent.filter(m => m.type === "pi_set_todos").length, 0);
 		assert.equal(await input.inputValue(), "First task");
 		snapshot();
 		await form.locator("button[type=submit]:enabled").waitFor();
@@ -58,7 +58,7 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 		assert(await group("todos").evaluate(el => el === document.activeElement), "the first save keeps focus within the todo list");
 		await panel.locator(".todo-details summary").press("Enter");
 		await panel.locator(".todo-remove").press("Enter");
-		await group("todos").locator(".activity-body > .omp-note").waitFor();
+		await group("todos").locator(".activity-body > .pi-note").waitFor();
 		assert(await group("todos").evaluate(el => el === document.activeElement));
 	}
 	assert.deepEqual(await panel.locator("[data-section]").evaluateAll(nodes => nodes.map(n => n.dataset.section)), ["todos", "agents", "jobs"]);
@@ -80,28 +80,22 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 		await jump.selectOption("jobs");
 		await panel.locator('[data-section="jobs"]:focus').waitFor();
 		assert.equal(await jump.inputValue(), "", "the drawer can jump to the same group again");
-		assert(await panel.locator(".omp-activity").evaluate(el => el.scrollHeight <= el.clientHeight + 1), "idle controls fit in the drawer");
+		assert(await panel.locator(".pi-activity").evaluate(el => el.scrollHeight <= el.clientHeight + 1), "idle controls fit in the drawer");
 	}
 	assert.equal(await toggle("jobs").getAttribute("aria-expanded"), "true");
 	await leaveTaskPanel(page);
 
 	const dialog = await openSessionControls(page);
-	const tab = name => dialog.locator('[data-control="' + name + '"]');
-	const side = dialog.locator('[data-section="questions"]');
-	const handoff = dialog.locator('[data-section="session"] details').filter({ has: page.locator("input[maxlength='4000']") });
-	await handoff.locator("summary").click();
-	await handoff.locator("input").fill("Keep this handoff");
-	await tab("questions").click();
-	const draft = side.locator("textarea");
-	await draft.fill("Only for the side question");
-	const inject = side.getByRole("checkbox");
-	await inject.check();
-	await tab("goal").click();
-	assert(await draft.isHidden());
-	assert(await dialog.locator('[data-section="goal"]').isVisible());
-	await tab("session").click();
-	assert.equal(await handoff.locator("input").inputValue(), "Keep this handoff");
-	assert.equal(sent.filter(m => m.type === "prompt" || m.type === "omp_activity" && m.action !== "refresh").length, 0);
+	const command = dialog.locator('[data-section="session"] details').filter({ has: page.locator("textarea") });
+	await command.locator("summary").click();
+	const draft = command.locator("textarea");
+	await draft.fill("echo unsent");
+	const share = command.getByRole("checkbox");
+	assert(!await share.isChecked(), "manual commands default to exclusion from model context");
+	await share.check();
+	await dialog.locator("details").last().locator("summary").click();
+	assert.equal(await draft.inputValue(), "echo unsent");
+	assert.equal(sent.filter(m => m.type === "prompt" || m.type === "pi_activity" && m.action !== "refresh").length, 0);
 	await page.keyboard.press("Escape");
 	await dialog.waitFor({ state: "hidden" });
 
@@ -129,10 +123,10 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	const waiting = lang === "zh" ? "正在等待后台任务" : "Waiting for background work";
 	await panel.getByRole("status", { name: waiting, exact: true }).waitFor();
 	assert.equal(await statusColor("busy"), green, "background work keeps the light green");
-	assert.deepEqual(await panel.locator(".omp-todo-list li").evaluateAll(rows => rows.map(el => ({
+	assert.deepEqual(await panel.locator(".pi-todo-list li").evaluateAll(rows => rows.map(el => ({
 		text: el.querySelector("span").innerText, status: el.dataset.step,
 	}))), todos.map(({ text, status }) => ({ text, status })));
-	assert.equal(await panel.locator(".omp-todo-list h4").innerText(), "Review");
+	assert.equal(await panel.locator(".pi-todo-list h4").innerText(), "Review");
 	assert.equal(await panel.locator('[data-step="in_progress"] .step-check').getAttribute("title"), lang === "zh" ? "进行中" : "In progress");
 	const child = panel.locator(".activity-child[data-agent-id=agent-1]").filter({ hasText: agent.name });
 	const rowButton = child.locator(".agent-toggle");
@@ -146,7 +140,7 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	await steer.click();
 	const instruction = child.locator("textarea");
 	await child.locator("textarea:focus").waitFor();
-	assert.equal(await instruction.inputValue(), "", "steering must not inherit a side question");
+	assert.equal(await instruction.inputValue(), "", "steering must not inherit a session command");
 	assert.equal(await child.locator("input[type=checkbox]").count(), 0);
 	await instruction.fill("Only for this agent");
 	const cancel = child.locator("form .activity-recipient button");
@@ -171,9 +165,8 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	assert(await child.isVisible());
 	await leaveTaskPanel(page);
 	await openSessionControls(page);
-	await tab("questions").click();
-	assert.equal(await draft.inputValue(), "Only for the side question");
-	assert(await inject.isChecked());
+	assert.equal(await draft.inputValue(), "echo unsent");
+	assert(await share.isChecked());
 	await page.keyboard.press("Escape");
 	await dialog.waitFor({ state: "hidden" });
 	snapshot({ messages });
@@ -226,7 +219,7 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 
 	// Long descriptions must not squeeze a short name into a column of letters
 	// or push the status and chevron onto separate lines on narrow screens.
-	const task = "# Target " + "server/index.ts、server/protocol.ts、server/omp/transport.ts ".repeat(8);
+	const task = "# Target " + "server/index.ts、server/protocol.ts、server/pi/managed-session.ts ".repeat(8);
 	const scouts = ["scout-0", "reviewer-".repeat(12)].map(id => ({
 		...agent, name: "scout", id, parentToolCallId: "T1", task,
 	}));
@@ -278,16 +271,16 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	await secondRow.locator(".agent-events > summary").click();
 	await secondRow.locator(".agent-toggle").click();
 	assert.equal(await agentRows.locator(".agent-inspector:visible").count(), 0);
-	assert(!sent.some(m => m.type === "omp_activity" && m.action !== "refresh"), "browsing an assignment never commands the agent");
+	assert(!sent.some(m => m.type === "pi_activity" && m.action !== "refresh"), "browsing an assignment never commands the agent");
 
 	// Two open agents return their transcripts in reverse order. Paging one must
 	// neither replace the other nor expand a long copy of the original task.
 	const requests = [];
 	const answer = text => ({ id: text, role: "assistant", content: [{ type: "text", text }] });
-	respond("omp_activity", (msg, emit) => {
+	respond("pi_activity", (msg, emit) => {
 		if (msg.action !== "transcript") return;
 		const reply = (request, messages, before) => emit({
-			type: "omp_subagent_transcript", conversationId: request.conversationId,
+			type: "pi_subagent_transcript", conversationId: request.conversationId,
 			subagentId: request.id, requestId: request.requestId, messages, before,
 		});
 		if (msg.before !== undefined) {
@@ -316,10 +309,10 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	await firstRow.getByText("Earlier reply", { exact: true }).waitFor();
 	assert.deepEqual(await firstRow.locator(".agent-transcript .msg-assistant .md > p").allTextContents(), ["Earlier reply", "Server checked"]);
 	assert.deepEqual(await secondRow.locator(".agent-transcript .msg-assistant .md > p").allTextContents(), ["Tests checked"]);
-	assert.deepEqual(sent.filter(m => m.type === "omp_activity" && m.action === "transcript").map(m => [m.id, m.before]),
+	assert.deepEqual(sent.filter(m => m.type === "pi_activity" && m.action === "transcript").map(m => [m.id, m.before]),
 		[["ServerScout", undefined], ["TestQualityScout", undefined], ["ServerScout", 12]]);
 
-	// OMP sends the most recently updated agent first on each progress event.
+	// Pi sends the most recently updated agent first on each progress event.
 	const changed = assignments.map((agent, i) => i ? agent : { ...agent, status: "completed", durationMs: 21000 });
 	snapshot({ messages, isStreaming: true }, { agents: changed.reverse(), agentEvents: events });
 	await group("agents").locator('article[data-status="completed"] .agent-time').waitFor();
@@ -354,8 +347,8 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	}
 	const reports = launches.map((job, i) => ({ ...job, status: i === 0 ? "failed" : "completed", durationMs: 90000 + i * 1000 }));
 	snapshot({ messages: [...batch,
-		{ id: "poll", role: "assistant", content: [{ type: "toolCall", id: "W1", name: "wait", argumentsText: "{}" }] },
-		{ id: "polled", role: "toolResult", toolName: "wait", toolCallId: "W1", jobs: reports, content: [{ type: "text", text: "Wait report" }] },
+		{ id: "poll", role: "assistant", content: [{ type: "toolCall", id: "W1", name: "task_wait", argumentsText: "{}" }] },
+		{ id: "polled", role: "toolResult", toolName: "task_wait", toolCallId: "W1", jobs: reports, content: [{ type: "text", text: "Wait report" }] },
 	] });
 	const failed = group("jobs").locator('.activity-job[data-job-id="ServerScout"][data-status="failed"]');
 	await failed.locator("summary").press("Enter");
@@ -365,4 +358,4 @@ await withSnapshotBrowser(shells, async ({ page, lang, snapshot, sent, respond, 
 	await page.locator('[data-tool-call-id="W1"].change-card-flash').waitFor();
 	assert.equal(await page.locator('[data-tool-call-id="W1"] .execution-job').count(), 0);
 });
-console.log("PASS OMP task panel, pending state, task transitions and Activity on web, desktop shells and narrow screens");
+console.log("PASS Pi task panel, pending state, task transitions and Activity on web, desktop shells and narrow screens");

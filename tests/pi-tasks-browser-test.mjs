@@ -20,11 +20,11 @@ for (const [lang, width, theme] of [["en", 1450, "warm"], ["zh", 390, "graphite"
 		await openTaskPanel(page, lang);
 		const panel = page.locator(".activity-panel:visible");
 		await panel.locator(".activity-new-task").click();
-		const form = panel.locator(".omp-inline-form:visible");
+		const form = panel.locator(".pi-inline-form:visible");
 		await form.locator("input").first().fill(title);
 		await form.locator("input").last().fill(lang === "zh" ? "测试" : "Test");
 		await form.locator('button[type="submit"]').click();
-		const item = panel.locator(".omp-todo-list li").filter({ hasText: title });
+		const item = panel.locator(".pi-todo-list li").filter({ hasText: title });
 		await item.locator(".step-check").click();
 		await panel.locator('li[data-step="in_progress"] .step-check').click();
 		await panel.locator('li[data-step="completed"]').waitFor();

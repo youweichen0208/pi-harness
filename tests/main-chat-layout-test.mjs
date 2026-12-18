@@ -1,7 +1,7 @@
 import { openWorkbenchView, workspaceFixture } from "./lib/workbench-navigation.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
@@ -37,7 +37,7 @@ try {
 				const message = JSON.parse(String(wire));
 				// Subsequent revisions belong to this test's transcript and task panel.
 				if (message.type === 'snapshot_delta' || (message.type === 'snapshot' && snapshot)) return;
-				if (message.type === 'snapshot') Object.assign(message.state, { omp: projectedOmp(message.state), messages: [
+				if (message.type === 'snapshot') Object.assign(message.state, { ...projectedPi(message.state), messages: [
 					{ id: 'user', role: 'user', timestamp: Date.now(), content: [{ type: 'text', text: '检查主聊天页的导航与阅读体验' }] },
 					{ id: 'answer', role: 'assistant', timestamp: Date.now(), content: [{ type: 'text', text: '正文保留清晰的层级。\n\n第二段展示中文、English 和 `inline code`，链接为 **http://localhost:5173**。\n\n- 导航入口按窗口宽度收纳\n- 文件预览和草稿保持可用\n\n```js\nconst message = "Hello";\n```' }] },
 				] });
@@ -178,14 +178,14 @@ try {
 		assert.equal(Math.round((await page.locator('.drawer-right').boundingBox()).width), 340);
 		assert.equal(await page.locator('.panel-right .tree-search').evaluate(el => el.getBoundingClientRect().height), 32);
 		await openTaskPanel(page, 'zh');
-		snapshot.state.omp = projectedOmp(snapshot.state, { todos: [{ phase: '检查布局', text: '验证任务进度', status: 'in_progress' }] });
+		Object.assign(snapshot.state, projectedPi(snapshot.state, { todos: [{ phase: '检查布局', text: '验证任务进度', status: 'in_progress' }] }));
 		snapshot.state.rev += 1;
 		socket.send(JSON.stringify(snapshot));
-		await page.locator('.activity-panel .omp-todo-list li[data-step=in_progress]').filter({ hasText: '验证任务进度' }).waitFor();
-		snapshot.state.omp.activity.todos[0].status = 'completed';
+		await page.locator('.activity-panel .pi-todo-list li[data-step=in_progress]').filter({ hasText: '验证任务进度' }).waitFor();
+		snapshot.state.activity.todos[0].status = 'completed';
 		snapshot.state.rev += 1;
 		socket.send(JSON.stringify(snapshot));
-		await page.locator('.activity-panel .omp-todo-list li[data-step=completed]').filter({ hasText: '验证任务进度' }).waitFor();
+		await page.locator('.activity-panel .pi-todo-list li[data-step=completed]').filter({ hasText: '验证任务进度' }).waitFor();
 		assert(await page.locator('.right-files-pane [role=tree]').isHidden(), 'Tasks replaces Files');
 		await page.locator('.workspace-files-toggle').click();
 		const file = page.locator('.file-item.file', { hasText: 'example.txt' });

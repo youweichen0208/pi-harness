@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { openTool } from "./lib/chat-actions.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 const bash = (id, command) => ({ type: "toolCall", id, name: "bash", argumentsText: JSON.stringify({ command }) });
 const result = (call, extra = {}) => ({

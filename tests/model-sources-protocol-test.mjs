@@ -44,7 +44,7 @@ try {
 	await wire.wait(() => wire.state?.runtime?.ready || wire.state?.runtime?.needsModel, "profile startup");
 	assert.equal(wire.state.runtime.profile, named);
 	await wire.ready(model);
-	const save = () => wire.send({ type: "omp_configure_model", profile: "chat", conversationId: wire.id,
+	const save = () => wire.send({ type: "pi_configure_model", profile: "chat", conversationId: wire.id,
 		provider: "fixture", modelId: model, baseUrl, api, apiKey: second });
 	turn = wire.turn("hold this turn");
 	turn.catch(() => {}); // Always observed below or during cleanup.
@@ -71,7 +71,7 @@ try {
 	// the session leaf or change the user's explicit native default.
 	const added = "alternate-model";
 	const offset = wire.events.length;
-	wire.send({ type: "omp_configure_model", profile: "chat", conversationId: wire.id,
+	wire.send({ type: "pi_configure_model", profile: "chat", conversationId: wire.id,
 		provider: "fixture", modelId: added, baseUrl, api, apiKey: second });
 	await wire.wait(() => wire.events.slice(offset).some(m => m.type === "models" && m.models.some(v => v.id === "fixture/" + added))
 		&& wire.state.runtime.ready, "added model available");

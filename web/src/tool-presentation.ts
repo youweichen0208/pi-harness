@@ -10,7 +10,7 @@ export function emptyToolResult(result?: UiMessage) {
 	return !text || /^(?:No matching tools found|No matches found|No files found matching pattern)\.?$/i.test(text);
 }
 
-// OMP includes file headings, context and omission markers in grep output.
+// Pi includes file headings, context and omission markers in grep output.
 // Only old records without metadata need the file:line:content fallback.
 export function grepSummary(result?: UiMessage) {
 	if (!result || result.isError) return;
@@ -34,7 +34,7 @@ function positive(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : undefined;
 }
 
-/** OMP uses inline selectors. Keep a URI intact (a port is not a line)
+/** Pi uses inline selectors. Keep a URI intact (a port is not a line)
  * and recognize older offset/limit records in the same place. */
 export function readTarget(args: Record<string, unknown>) {
 	const raw = field(args.path, args.file_path);
@@ -116,7 +116,6 @@ const actions: Record<string, Verbs> = {
 	read_url: ["Read page", "Reading page", "Read page"],
 	ask: ["Ask", "Asking", "Asked"],
 	propose: ["Propose plan", "Proposing plan", "Proposed plan"],
-	goal: ["Update goal", "Updating goal", "Updated goal"],
 	compress: ["Compress context", "Compressing context", "Compressed context"],
 	wait: ["Wait", "Waiting", "Waited"],
 	cancel: ["Cancel", "Cancelling", "Cancelled"],

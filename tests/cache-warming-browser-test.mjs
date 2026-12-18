@@ -7,10 +7,8 @@ import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
+import { listenIsolated } from "./lib/isolated-server.mjs";
 
-const port = 9294;
-assert.equal(await portUp(port), false);
 const temp = mkdtempSync(join(tmpdir(), "pi-warming-browser-"));
 let browser;
 const bundle = await build({ stdin: { contents: `
@@ -35,7 +33,7 @@ const server = createServer((req, res) => {
 	else if (req.url === "/styles.css") { res.setHeader("content-type", "text/css"); res.end(readFileSync(resolve("web/src/styles.css"))); }
 	else { res.setHeader("content-type", "text/html"); res.end('<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/styles.css"></head><body><div id="root"></div><script type="module" src="/bundle.js"></script></body></html>'); }
 });
-await new Promise(resolve => server.listen(port, "127.0.0.1", resolve));
+const port = await listenIsolated(server);
 try {
 	browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 	const page = await browser.newPage({ viewport: { width: 900, height: 800 } });
@@ -53,10 +51,10 @@ try {
 	await page.keyboard.press("Escape"); await page.clock.fastForward(5100); assert.equal(await polls(), 2);
 	await page.locator(".chip-model").click();
 	await page.locator(".model-run-settings > summary").click();
-	await page.getByLabel("缓存预热 · 本次会话", { exact: true }).waitFor();
-	assert.match(await page.getByLabel("缓存预热 · 本次会话", { exact: true }).locator("..").innerText(), /缓存预热/);
-	await page.getByLabel("缓存预热 · 本次会话", { exact: true }).selectOption("idle");
-	assert.equal(await page.getByLabel("缓存预热 · 本次会话", { exact: true }).inputValue(), "idle");
+	await page.getByLabel("缓存预热 · Pi 配置", { exact: true }).waitFor();
+	assert.match(await page.getByLabel("缓存预热 · Pi 配置", { exact: true }).locator("..").innerText(), /缓存预热/);
+	await page.getByLabel("缓存预热 · Pi 配置", { exact: true }).selectOption("idle");
+	assert.equal(await page.getByLabel("缓存预热 · Pi 配置", { exact: true }).inputValue(), "idle");
 	assert.match(await page.locator(".model-cache-hint").innerText(), /额外费用/);
 	assert.deepEqual(await page.evaluate(() => window.sent.findLast(item => item.type === "set_cache_warming")), { type: "set_cache_warming", conversationId: "normal", mode: "idle" });
 	await page.keyboard.press("Escape");
@@ -77,7 +75,7 @@ try {
 	await page.reload(); await page.setViewportSize({ width: 375, height: 800 });
 	await page.locator(".chip-model").click();
 	await page.locator(".model-run-settings > summary").click();
-	const control = page.getByLabel("Cache warming · session", { exact: true }); await control.waitFor();
+	const control = page.getByLabel("Cache warming · Pi profile", { exact: true }); await control.waitFor();
 	const box = await control.boundingBox(); assert(box && box.x >= 0 && box.x + box.width <= 375);
 	await page.clock.runFor(250);
 	mkdirSync("tests/scratch", { recursive: true });

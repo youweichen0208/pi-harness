@@ -26,7 +26,7 @@ export const ChildMessage = memo(function ChildMessage({ message }: { message: U
 		if (b.type === "serverTool" && typeof b.preview === "string") return <pre key={i}>{b.preview}</pre>;
 		return null;
 	});
-	return <div className="omp-subagent-msg">
+	return <div className="pi-subagent-msg">
 		{fold ? <details className="agent-context"><summary>{label}</summary>{body}</details> : <><strong>{label}</strong>{body}</>}
 		{message.errorMessage && <p role="alert">{message.errorMessage}</p>}
 	</div>;

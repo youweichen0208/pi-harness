@@ -16,7 +16,7 @@ try {
 	let messages = [user, { id: "tools", role: "assistant", content: [read] },
 		{ id: "result", role: "toolResult", toolName: "read", toolCallId: read.id, content: [{ type: "text", text: "example" }] }];
 	let showLive = false;
-	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, ...(base?.omp ? { omp: { ...base.omp, needsModel: false } } : {}), isStreaming: streaming, messages, streamingMessage: streaming && showLive ? live : null } }));
+	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, ...(base?.runtime ? { runtime: { ...base.runtime, needsModel: false } } : {}), isStreaming: streaming, messages, streamingMessage: streaming && showLive ? live : null } }));
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		socket = route;
 		const upstream = route.connectToServer();

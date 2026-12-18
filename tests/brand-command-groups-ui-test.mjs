@@ -1,14 +1,14 @@
 import { openPanelShortcut } from "./lib/workbench-navigation.mjs";
 /** Design 14: real app with a deterministic, model-free command transcript. */
 import assert from 'node:assert/strict';
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import { captureClipboard, expandWork, jumpToTool, openTool } from "./lib/chat-actions.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
 const root = mkdtempSync(join(tmpdir(), 'pi-design14-'));
@@ -35,7 +35,7 @@ try {
 		let seeded = false;
 		route.onMessage(wire => {
 			const message = JSON.parse(String(wire));
-			if (['prompt', 'abort', 'recall_queue'].includes(message.type)) {
+			if (['prompt', 'abort', 'clear_queue'].includes(message.type)) {
 				submitted.push(message);
 				if (message.type === 'prompt') route.send(JSON.stringify({ type: 'prompt_result', requestId: message.requestId, conversationId: snapshot.state.conversationId, ok: true }));
 				return;
@@ -49,7 +49,7 @@ try {
 				// describe the empty chat, not the transcript and tasks advanced below.
 				if (seeded) return;
 				seeded = true;
-				Object.assign(message.state, { messages, omp: projectedOmp(message.state), isStreaming: forceRunning });
+				Object.assign(message.state, { messages, ...projectedPi(message.state), isStreaming: forceRunning });
 				if (forceRunning) message.state.queue = { steering: ["skill:server-ops"], followUp: ["pending message"] };
 				snapshot = structuredClone(message);
 			}
@@ -139,7 +139,7 @@ try {
 	])];
 	snapshot.state.streamingMessage = null;
 	snapshot.state.isStreaming = true;
-	snapshot.state.omp.activity.todos = [{ phase: "检查", text: "检查文档", status: "in_progress" }];
+	snapshot.state.activity.todos = [{ phase: "检查", text: "检查文档", status: "in_progress" }];
 	snapshot.state.stats = { ...snapshot.state.stats, tokens: { input: 6, cacheRead: 94, cacheWrite: 0, output: 10 }, contextUsage: { tokens: 600, contextWindow: 10000, percent: 6 } };
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
 	await panel.locator('[data-step=in_progress]').filter({ hasText: "检查文档" }).waitFor();
@@ -178,7 +178,7 @@ try {
 	}
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	snapshot.state.isStreaming = false;
-	snapshot.state.omp.activity.todos[0].status = "completed";
+	snapshot.state.activity.todos[0].status = "completed";
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
 	await panel.locator("[data-step=completed]").filter({ hasText: "检查文档" }).waitFor();
 	assert.equal(await page.locator('.execution-summary').innerText(), 'Ran commands', "no invented duration");
@@ -187,7 +187,7 @@ try {
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
 	await panel.locator("[data-step=completed]").filter({ hasText: "检查文档" }).waitFor();
 
-	// The queue contains the authored OMP draft.
+	// The queue contains the authored Pi draft.
 	snapshot.state.queue = { steering: ['/skill:digitalocean-server-ops'], followUp: ['普通待发问题'] };
 	snapshot.state.isStreaming = true;
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
@@ -199,11 +199,11 @@ try {
 	for (const width of [1440, 900, 390]) {
 		await page.setViewportSize({ width, height: 900 });
 		await page.waitForTimeout(350);
-		const recall = page.locator('.recall-queue:visible');
-		assert.equal(await recall.count(), 1);
-		const recallBox = await recall.boundingBox();
-		assert(recallBox.x >= 0 && recallBox.x + recallBox.width <= width && recallBox.y + recallBox.height <= 900, `recall outside viewport at ${width}`);
-		assert(await recall.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), `recall label clipped at ${width}`);
+		const clearQueue = page.locator('.clear-queue:visible');
+		assert.equal(await clearQueue.count(), 1);
+		const clearBox = await clearQueue.boundingBox();
+		assert(clearBox.x >= 0 && clearBox.x + clearBox.width <= width && clearBox.y + clearBox.height <= 900, `clearQueue outside viewport at ${width}`);
+		assert(await clearQueue.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1), `clearQueue label clipped at ${width}`);
 		assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 		assert(await page.locator('.input-tools .composer-action.stop').isVisible());
 	}
@@ -234,8 +234,13 @@ try {
 	snapshot.state.queue = { steering: [], followUp: ['one pending message'] };
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
 	await page.locator('.queue-single').waitFor();
-	await input.press('ArrowUp'); await page.waitForTimeout(100);
-	assert.equal(submitted.at(-1).type, 'recall_queue');
+	const beforeUp = submitted.length;
+	await input.press('ArrowUp');
+	assert.equal(submitted.length, beforeUp, "history navigation leaves the native queue alone");
+	await page.locator('.clear-queue').click();
+	await page.waitForFunction(() => document.querySelector('.queue-single'));
+	assert.equal(submitted.at(-1).type, 'clear_queue');
+	assert.equal(submitted.at(-1).conversationId, snapshot.state.conversationId);
 	await input.fill('line one'); await input.press('Shift+Enter');
 	assert.equal(await input.inputValue(), 'line one');
 	await input.press('Control+Enter');

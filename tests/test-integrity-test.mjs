@@ -6,7 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { checkTestIntegrity } from "../scripts/check-test-integrity.mjs";
 import { testEnv } from "./lib/test-env.mjs";
-import lock from "../runtime/omp-runtime.lock.json" with { type: "json" };
+import manifest from "../package.json" with { type: "json" };
 
 function fixture(t, entries) {
 	const root = mkdtempSync(join(tmpdir(), "harness-integrity-"));
@@ -37,7 +37,7 @@ function reviewFixture(t) {
 	return { cwd, archive, output, run };
 }
 
-test("package measurement reads the locked OMP version and preserves the archived review", { skip: process.platform === "win32" }, t => {
+test("package measurement reads the locked Pi version and preserves the archived review", { skip: process.platform === "win32" }, t => {
 	const { cwd, archive, output, run } = reviewFixture(t);
 	writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "offline-measurement", version: "1.0.0", files: ["index.js"] }));
 	writeFileSync(join(cwd, "index.js"), "export {};");
@@ -45,7 +45,7 @@ test("package measurement reads the locked OMP version and preserves the archive
 	assert.equal(result.status, 0, result.stderr);
 	assert.equal(readFileSync(join(archive, "package-size.json"), "utf8"), "historical record");
 	const report = JSON.parse(readFileSync(join(output, "package-size.json"), "utf8"));
-	assert.equal(report.ompVersion, lock.version);
+	assert.equal(report.piVersion, manifest.dependencies["@earendil-works/pi-coding-agent"]);
 	assert(!Object.hasOwn(report, "sdk"));
 	assert.equal(report.npm.fileCount, 2);
 });
@@ -58,7 +58,7 @@ test("cleanup cannot pass without PID samples or overwrite historical measuremen
 	assert(!existsSync(join(output, "cleanup-audit.json")));
 	assert.equal(readFileSync(join(archive, "cleanup-audit.json"), "utf8"), "historical record");
 	if (process.platform === "win32") return;
-	const dir = join(archive, "omp/round-1");
+	const dir = join(archive, "pi/round-1");
 	mkdirSync(dir, { recursive: true });
 	const sample = join(dir, "samples.jsonl");
 	for (const invalid of [{ time: 1, pid: "1" }, { pid: process.pid }]) {
@@ -92,12 +92,12 @@ test("resolves server output to its source before build, even with stale dist fi
 
 test("reports missing npm, smoke and CI entries and rejects live smoke defaults", t => {
 	const result = fixture(t, {
-		"tests/run-smoke.mjs": 'const ALL = ["missing-smoke", "omp-live-workbench-test"]',
-		"tests/omp-live-workbench-test.mjs": "",
+		"tests/run-smoke.mjs": 'const ALL = ["missing-smoke", "pi-live-workbench-test"]',
+		"tests/pi-live-workbench-test.mjs": "",
 		"package.json": '{"scripts":{"test:foo":"node --import tsx tests/no-package.mjs"}}',
 		".github/workflows/job.yml": "jobs:\n  ci:\n    steps:\n      - run: node tests/gone.mjs\n      - run: npm run test:missing",
 	});
-	for (const name of ["missing-smoke", "omp-live-workbench-test", "no-package", "gone.mjs", "test:missing"]) assert(result.includes(name), result);
+	for (const name of ["missing-smoke", "pi-live-workbench-test", "no-package", "gone.mjs", "test:missing"]) assert(result.includes(name), result);
 });
 
 test("checks actual interface usage without matching comments, historical content or malformed inputs", t => {
@@ -157,9 +157,9 @@ test("flags removed REST and DOM contracts, obsolete snapshot fields and SDK set
 
 test("rejects direct and aliased live invocations in CI", t => {
 	const result = fixture(t, {
-		"package.json": '{"scripts":{"test:manual":"npm run test:omp-live","test:omp-live":"node tests/omp-live-workbench-test.mjs"}}',
-		"tests/omp-live-workbench-test.mjs": "",
-		".github/workflows/job.yml": "jobs:\n  ci:\n    steps:\n      - run: npm run test:manual\n      - run: node tests/omp-live-workbench-test.mjs\n      - run: node tests/example-test.mjs --omp-model=default",
+		"package.json": '{"scripts":{"test:manual":"npm run test:pi-live","test:pi-live":"node tests/pi-live-workbench-test.mjs"}}',
+		"tests/pi-live-workbench-test.mjs": "",
+		".github/workflows/job.yml": "jobs:\n  ci:\n    steps:\n      - run: npm run test:manual\n      - run: node tests/pi-live-workbench-test.mjs\n      - run: node tests/example-test.mjs --live-model=default",
 	});
 	assert.equal(result.match(/live model invocation in CI/g)?.length, 3);
 });
@@ -169,36 +169,36 @@ test("checks the default offline scripts and their pre/post hooks outside CI too
 		"package.json": JSON.stringify({ scripts: {
 			"test": "npm run unit",
 			unit: "node tests/example-test.mjs",
-			postunit: "npm run test:omp-live",
+			postunit: "npm run test:pi-live",
 			"test:smoke": "npm run start-check",
-			"test:omp-stability": "node tests/example-test.mjs --omp-model=default",
+			"test:context-eval": "node tests/example-test.mjs --live-model=default",
 			"start-check": "node tests/example-test.mjs --claude-settings",
-			"test:omp-live": "node tests/omp-live-workbench-test.mjs",
+			"test:pi-live": "node tests/pi-live-workbench-test.mjs",
 		} }),
-		"tests/omp-live-workbench-test.mjs": "",
+		"tests/pi-live-workbench-test.mjs": "",
 		".github/workflows/job.yml": "jobs:\n  ci:\n    steps:\n      - run: npm run check:missing",
 	});
 	assert.match(result, /package\.json#test: .*live/);
 	assert.match(result, /package\.json#test:smoke: .*live/);
-	assert.match(result, /package\.json#test:omp-stability: .*live/);
+	assert.match(result, /package\.json#test:context-eval: .*live/);
 	assert.match(result, /missing npm script check:missing/);
 });
 
 test("keeps physical microphone access out of CI and offline scripts including nested hooks", t => {
 	const scripts = {
-		"test:omp-native": "npm run test:omp-audio",
-		"test:omp-audio": "node tests/example-test.mjs",
+		"test:pi-contract": "npm run test:pi-browser",
+		"test:pi-browser": "node tests/example-test.mjs",
 		"test:manual": "node tests/example-test.mjs --desktop --microphone",
 	};
 	const setup = entries => ({
 		"package.json": JSON.stringify({ scripts: entries }),
-		".github/workflows/job.yml": "jobs:\n  ci:\n    steps:\n      - run: npm run test:omp-native",
+		".github/workflows/job.yml": "jobs:\n  ci:\n    steps:\n      - run: npm run test:pi-contract",
 	});
 	assert.equal(fixture(t, setup(scripts)), "");
-	const result = fixture(t, setup({ ...scripts, "posttest:omp-audio": "npm run test:manual" }));
+	const result = fixture(t, setup({ ...scripts, "posttest:pi-browser": "npm run test:manual" }));
 	assert.match(result, /job.yml: .*microphone/);
-	assert.match(result, /package.json#test:omp-audio: .*microphone/);
-	assert.match(result, /package.json#test:omp-native: .*microphone/);
+	assert.match(result, /package.json#test:pi-browser: .*microphone/);
+	assert.match(result, /package.json#test:pi-contract: .*microphone/);
 });
 
 test("checks retired operations in switch dispatch and interpolated HTTP paths", t => {
@@ -252,4 +252,50 @@ test("only the isolated profile writer can update Pi models.json", t => {
 	assert.match(fixture(t, {
 		"tests/lib/pi-profile.mjs": 'writeFileSync(join(homedir(), ".pi", "agent", "models.json"), "{}");',
 	}), /models\.json/);
+});
+
+test("rejects retired kernel imports even when matching files, aliases and packages exist", t => {
+	const entries = {
+		"package.json": JSON.stringify({ type: "module", imports: { "#omp-runtime": "./runtime/ensure-omp.mjs" }, scripts: {} }),
+		"runtime/ensure-omp.mjs": "export {};",
+		"node_modules/@oh-my-pi/pi-coding-agent/package.json": JSON.stringify({ exports: "./index.js" }),
+		"node_modules/@oh-my-pi/pi-coding-agent/index.js": "export {};",
+		"server/omp/session.ts": "export {};",
+		"tests/lib/omp-suite.mjs": "export {};",
+		"tests/example-test.mjs": [
+			'import "#omp-runtime";',
+			'export * from "../runtime/ensure-omp.mjs";',
+			'await import("../dist/server/omp/session.js");',
+			'require("@oh-my-pi/pi-coding-agent");',
+			'import "./lib/omp-suite.mjs";',
+		].join("\n"),
+		"dev/experiment.mjs": 'await import("#omp-runtime");',
+		"server/pi/live.ts": 'import "../omp/session.js";',
+		"tests/retired-test.mjs": 'send({ type: "omp_activity" }); const current = state.omp;',
+	};
+	const result = fixture(t, entries);
+	for (const name of ["#omp-runtime", "ensure-omp.mjs", "server/omp/session.js", "@oh-my-pi/pi-coding-agent",
+		"lib/omp-suite.mjs", "dev/experiment.mjs", "server/pi/live.ts", "retired message omp_activity", "retired snapshot field omp"]) {
+		assert(result.includes(name), name + " missing from " + result);
+	}
+});
+
+test("a renamed wire operation cannot bring back retired controls", t => {
+	const operations = ["recall_queue", "pi_goal", "pi_prediction_result", "pi_stream_settings", "pi_audio", "pi_btw_history", "pi_session_preview"];
+	const result = fixture(t, {
+		"tests/example-test.mjs": operations.map(type => `send({ type: "${type}" });`).join("\n"),
+	});
+	for (const type of operations) assert(result.includes("retired message " + type), type + " missing from " + result);
+});
+
+test("deployment scripts, Windows launch tests and CI cannot require retired artifacts", t => {
+	const result = fixture(t, {
+		"tests/portable-test.ps1": "$module = Join-Path $appDir 'resources/app/runtime/omp-runtime.lock.json'",
+		".github/workflows/build.yml": "jobs:\n  build:\n    steps:\n    - run: node runtime/ensure-omp.mjs",
+		"Dockerfile": "ENV PI_WEB_OMP_HOME=/data",
+		"build/afterPack.cjs": "module.exports = async () => bundleOmp();",
+	});
+	for (const file of ["tests/portable-test.ps1", "build.yml", "Dockerfile", "build/afterPack.cjs"]) {
+		assert(result.includes(file + ": retired runtime dependency"), file + " missing from " + result);
+	}
 });

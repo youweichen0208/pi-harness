@@ -1,3 +1,4 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 /**
  * vscode-editor 插件 — 浏览器 UI 冒烟测试（零 token）。
  *
@@ -10,22 +11,16 @@
  * 运行：先 npm run build:server，再 node tests/vscode-editor-ui-test.mjs
  */
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { portUp } from "./lib/port-utils.mjs";
 import { chromium } from "playwright-core";
-import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { ensurePluginSsh2Dep } from "./lib/mock-ssh.mjs";
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { testEnv } from "./lib/test-env.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
 const CHROME = CHROME_PATH;
-const PORT = 8968;
-const URL = `http://localhost:${PORT}`;
 
 let failures = 0;
 function check(name, ok, extra = "") {
@@ -52,19 +47,12 @@ writeFileSync(join(workspace, "src", "crlf.js"), "let a = 1;\r\nlet b = 2;\r\n")
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ["dist/server/index.js"], {
-		cwd: repo,
-		env: { ...testEnv(), PORT: String(PORT), ...profileEnv(dataDir), PI_WEB_CWD: workspace },
-		stdio: ["ignore", "pipe", "pipe"],
-	});
-	server.stderr.on("data", (d) => process.stderr.write(`[server] ${d}`));
-	for (let i = 0; i < 60 && !(await portUp(PORT)); i++) await sleep(250);
-	if (!(await portUp(PORT))) throw new Error("server did not start");
+	server = await startIsolatedHarness({ env: { ...profileEnv(dataDir), PI_WEB_CWD: workspace } });
 
 	browser = await chromium.launch({ executablePath: CHROME, headless: true });
 	const page = await browser.newPage();
 	page.on("pageerror", (e) => console.error("[pageerror]", e.message));
-	await page.goto(URL);
+	await page.goto("http://127.0.0.1:" + server.port);
 
 	// 等插件清单到达（顶栏出现插件 tab）
 	await openWorkbenchView(page, "plugins");
@@ -140,7 +128,7 @@ try {
 	console.error("test error:", err);
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(dataDir, { recursive: true, force: true });
 }
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);

@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 await offlineCase("left-panel", async c => {
 	const a = c.cwd, b = join(c.home, "second-project");
 	await mkdir(b);
+	await mkdir(c.data, { recursive: true });
 	await writeFile(join(a, "a.txt"), "A");
 	await writeFile(join(b, "b.txt"), "B");
 	await writeFile(join(c.data, "project-workspaces.json"), JSON.stringify({
@@ -25,7 +26,7 @@ await offlineCase("left-panel", async c => {
 	assert.equal(await panel.locator(".session-item.active").count(), 1);
 	for (const [target, file, other] of [[b, "b.txt", "a.txt"], [a, "a.txt", "b.txt"]]) {
 		await panel.locator(".project-item[title=" + JSON.stringify(target) + "]").click();
-		await wire.wait(() => wire.state.cwd === target && wire.state.omp.ready, "workspace switch");
+		await wire.wait(() => wire.state.cwd === target && wire.state.runtime.ready, "workspace switch");
 		await page.locator(".workspace-files-toggle").click();
 		await page.locator(".panel-right .file-name", { hasText: file }).waitFor();
 		assert.equal(await page.locator(".panel-right .file-name", { hasText: other }).count(), 0);

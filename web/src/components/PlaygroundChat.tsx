@@ -1,4 +1,3 @@
-import { preview as available } from "../preview";
 import { buildTranscript, streamTranscript } from "../chat-transcript";
 import { ThinkingLabel } from "./ThinkingLabel";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -26,14 +25,7 @@ function ChatMessage({ message, streaming = false, thinkingWrap = false }: { mes
 	return <Message message={visible} parts={model.parts.get(message.id)} liveOutputs={emptyMap} toolStatuses={emptyMap} streaming={streaming} live={streaming} isLast={streaming} thinkingWrap={thinkingWrap} />;
 
 }
-export function PlaygroundChat(props: Parameters<typeof LivePlaygroundChat>[0]) {
-	const t = useT();
-	return available.playground ? <LivePlaygroundChat {...props} /> : <section className="pg-chat wiki-assistant">
-		<header>{t("pgChatAsk")}</header>
-		<p className="panel-empty">{t("previewDisabled")}</p>
-	</section>;
-}
-function LivePlaygroundChat({ context, apply }: { context: PlaygroundChatContext; apply: (base: string, code: string) => boolean }) {
+export function PlaygroundChat({ context, apply }: { context: PlaygroundChatContext; apply: (base: string, code: string) => boolean }) {
 	const t = useT();
 	const host = usePlaygroundHost();
 	const { state, draft, pending, switching, error, connected } = usePlaygroundChat();

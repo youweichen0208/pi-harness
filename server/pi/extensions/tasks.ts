@@ -1,6 +1,6 @@
 import { Type } from "typebox";
 import type { ExtensionAPI, ExtensionContext, ExtensionFactory } from "@earendil-works/pi-coding-agent";
-import type { OmpJob, OmpTodo } from "../../protocol.js";
+import type { PiJob, PiTodo } from "../../protocol.js";
 import type { HostCall } from "../runtime.js";
 import { Background } from "./background.js";
 import { jobEntry, savedTasks, todoEntry, todoList } from "./task-state.js";
@@ -14,14 +14,14 @@ const phases = Type.Array(Type.Object({
 }), { maxItems: 128 });
 const id = Type.String({ minLength: 36, maxLength: 36 });
 const text = (data: unknown) => [{ type: "text" as const, text: JSON.stringify(data) }];
-const result = (job: OmpJob, output?: string) => ({
+const result = (job: PiJob, output?: string) => ({
 	content: text({ ...job, output }), details: { jobs: [job] },
 });
 
 export class Tasks {
 	private api!: ExtensionAPI;
-	private todos: OmpTodo[] = [];
-	private jobs = new Map<string, OmpJob>();
+	private todos: PiTodo[] = [];
+	private jobs = new Map<string, PiJob>();
 	private background: Background;
 
 	constructor(options: { dataDir: string; host: HostCall }, private changed: () => void, private available: () => boolean) {

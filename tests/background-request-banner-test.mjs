@@ -1,4 +1,4 @@
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 // Issue #140: background extension requests must not overlap or overflow.
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -55,13 +55,25 @@ try {
 	assert(outgoing.some(message => message.type === "switch_conversation" && message.id === "background-one"));
 	const mismatch = JSON.stringify({ type: "ready", protocolVersion: -1, serverVersion: "fixture" });
 	wire.send(mismatch);
-	const warning = page.locator('.protocol-banner[role="alert"]');
+	// A second ready frame cannot renegotiate a live v94 socket. Exercise the
+	// warning on a separate connection whose *first* frame is incompatible.
+	await input.focus();
+	await page.mouse.move(0, 0);
+	await banners.last().waitFor({ state: "detached", timeout: 8000 });
+	assert.equal(await page.locator('.protocol-banner[role="alert"]').count(), 0);
+	const stale = await browser.newPage();
+	stale.on("pageerror", error => errors.push(error.message));
+	let blocked;
+	await stale.routeWebSocket("**/ws", route => {
+		blocked = route;
+		route.onMessage(raw => { if (JSON.parse(String(raw)).type === "hello") route.send(mismatch); });
+	});
+	await stale.goto('http://127.0.0.1:' + harness.port);
+	const warning = stale.locator('.protocol-banner[role="alert"]');
 	await warning.waitFor();
 	await warning.getByRole('button').click();
 	await warning.waitFor({state: 'detached'});
-	await page.mouse.move(0, 0);
-	await banners.last().waitFor({state: 'detached', timeout: 8000});
-	wire.send(mismatch);
+	blocked.send(mismatch);
 	assert.equal(await warning.count(), 0);
 	assert.deepEqual(errors, []);
 	console.log("PASS long background requests wrap, stack, scroll and retain conversation navigation");

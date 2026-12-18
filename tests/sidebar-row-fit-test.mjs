@@ -6,7 +6,7 @@
 // The same rules also left the timestamp competing with the title for width.
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { historyFixture } from "./lib/omp-history-fixture.mjs";
+import { historyFixture } from "./lib/pi-history-fixture.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
@@ -33,7 +33,7 @@ try {
 	const errors = [];
 	page.on("pageerror", e => errors.push(e.message));
 	await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "sidebar-fit"));
-	// Project existing branch metadata as well as ordinary OMP sessions.
+	// Project existing branch metadata as well as ordinary Pi sessions.
 	await page.routeWebSocket("**/ws", route => {
 		const server = route.connectToServer();
 		route.onMessage(raw => server.send(raw));

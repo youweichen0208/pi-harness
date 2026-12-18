@@ -33,14 +33,11 @@ test("newest edits come first, respecting subsequent moves, deletions and projec
 	])).toEqual(["docs/overview.md", "updated.svg", "manual.md"]);
 });
 
-test("a plan review replaces the corresponding local draft but keeps same-named workspace documents", () => {
-	const local = ["PLAN.md", "walkthrough.md", "image.png"];
-	expect(workspaceArtifacts(["PLAN.md"], local, { id: "rev", title: "New plan" })).toEqual([
+test("a plan review keeps same-named workspace documents", () => {
+	expect(workspaceArtifacts(["PLAN.md"], { id: "rev", title: "New plan" })).toEqual([
 		{ kind: "plan", path: "rev", title: "New plan" },
-		{ kind: "local", path: "walkthrough.md", title: "Walkthrough" },
 		{ kind: "file", path: "PLAN.md", title: "PLAN" },
 	]);
-	expect(workspaceArtifacts([], local)[0]).toMatchObject({ kind: "local", path: "PLAN.md" });
 	expect(artifactTitle("docs/implementation-plan_phase3.md")).toBe("Implementation Plan Phase3");
 	expect(artifactTitle("分析/发布说明.md")).toBe("发布说明");
 	expect(artifactTitle("images/flow.png")).toBe("Flow.png");

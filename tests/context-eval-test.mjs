@@ -9,6 +9,12 @@ import { snapshotSources } from "../dev/context-eval/corpus.mjs";
 import { evaluateAnswer, parseAnswer, summarize } from "../dev/context-eval/evaluate.mjs";
 import { doctor, main, runEvaluation } from "../dev/context-eval/index.mjs";
 
+test("the bundled example can snapshot its whole evidence allowlist offline", async () => {
+	const config = await loadConfig("dev/context-eval/example.json", {});
+	const corpus = await snapshotSources(config.sources, config.baseDir);
+	assert.equal(corpus.sources.length, config.sources.length);
+});
+
 async function fixture(t) {
 	const root = await mkdtemp(join(tmpdir(), "pi-context-eval-"));
 	t.after(() => rm(root, { recursive: true, force: true }));

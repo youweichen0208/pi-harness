@@ -1,4 +1,4 @@
-// Exercise the same JSONC writer as omp_configure_model. Wire secrecy is checked
+// Exercise the same JSONC writer as pi_configure_model. Wire secrecy is checked
 // independently by the workbench and model setup browser tests.
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -11,7 +11,7 @@ import { writeProfile } from "./lib/pi-profile.mjs";
 const profile = mkdtempSync(join(tmpdir(), "pi-model-preservation-"));
 const file = join(profile, "models.json");
 const request = {
-	type: "omp_configure_model", conversationId: "test", provider: "fixture", api: "openai-completions",
+	type: "pi_configure_model", conversationId: "test", provider: "fixture", api: "openai-completions",
 	modelId: "chat", baseUrl: "http://127.0.0.1:23456/v1", apiKey: "rotated-fixture",
 };
 const read = () => readFileSync(file, "utf8");

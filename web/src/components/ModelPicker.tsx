@@ -13,7 +13,7 @@ export type ModelPickerMsg =
 	| Extract<ClientMessage, { type: "login_provider" }>
 	| Extract<ClientMessage, { type: "list_logout_accounts" }>
 	| Extract<ClientMessage, { type: "logout_provider" }>
-	| Extract<ClientMessage, { type: "omp_model_picker" }>
+	| Extract<ClientMessage, { type: "pi_model_picker" }>
 	| { type: "list_models" }
 	| Extract<ClientMessage, { type: "set_thinking" | "set_model" | "set_cache_warming" }>
 	| Extract<ClientMessage, { type: "set_run_settings" }>;
@@ -22,7 +22,7 @@ export type ModelPickerMsg =
  *  stable while tokens stream in, so the shallow-compared memo() below keeps
  *  both toolbars idle during streaming. */
 interface Props {
-	state: Pick<UiState, "thinkingStatus" | "model" | "routedModel" | "conversationId" | "runSettings" | "wiki">
+	state: Pick<UiState, "thinkingStatus" | "model" | "conversationId" | "runSettings" | "wiki">
 		& Partial<Pick<UiState, "thinkingLevel" | "availableThinkingLevels">> | null;
 	accounts?: import("../types").ModelAccount[];
 	models: ModelInfo[];
@@ -30,7 +30,6 @@ interface Props {
 	send: (msg: ModelPickerMsg) => boolean;
 	/** Opens the custom-model config modal (App-level state). */
 	onManageModels: () => void;
-	onOpenPresets?: () => void;
 	/** Compact triggers for narrow toolbars (mobile input row). */
 	compact?: boolean;
 	separateEffort?: boolean;
@@ -40,7 +39,7 @@ export function isCurrentModelUnavailable(model: UiState["model"] | undefined, m
 	return !!model && !loading && models.length > 0 && !models.some(item => item.id === `${model.provider}/${model.id}`);
 }
 
-/** The current OMP session supplies both the allowed levels and the confirmed selection. */
+/** The current Pi session supplies both the allowed levels and the confirmed selection. */
 function ComposerEffort({ state, send }: { state: NonNullable<Props["state"]>; send: Props["send"] }) {
 	const t = useT();
 	const [open, setOpen] = useState(false);
@@ -48,12 +47,12 @@ function ComposerEffort({ state, send }: { state: NonNullable<Props["state"]>; s
 	const levels = state.availableThinkingLevels ?? [];
 	const status = state.thinkingStatus;
 	if (!status) return null;
-	const label = <><LuBrain aria-hidden="true" /><span className="visually-hidden">{t("ompPickerEffort")} </span><ThinkingLabel status={status} /></>;
-	if (levels.length < 2 || status.mode === "fixed" || status.mode === "adaptive") {
-		return <span className="composer-effort-static" title={t("ompPickerEffort")}>{label}</span>;
+	const label = <><LuBrain aria-hidden="true" /><span className="visually-hidden">{t("piPickerEffort")} </span><ThinkingLabel status={status} /></>;
+	if (levels.length < 2) {
+		return <span className="composer-effort-static" title={t("piPickerEffort")}>{label}</span>;
 	}
 	return <div className="composer-effort" ref={root}>
-		<Dropdown trigger={label} triggerTitle={t("ompPickerEffort")} triggerClassName="composer-effort-trigger"
+		<Dropdown trigger={label} triggerTitle={t("piPickerEffort")} triggerClassName="composer-effort-trigger"
 			direction="up" keyboardNavigation open={open} onOpenChange={setOpen} menuClassName="composer-effort-menu">
 			{levels.map(level => (
 				<DropdownItem key={level} active={level === state.thinkingLevel} onClick={() => {
@@ -61,7 +60,7 @@ function ComposerEffort({ state, send }: { state: NonNullable<Props["state"]>; s
 					root.current?.querySelector<HTMLButtonElement>(".composer-effort-trigger")?.focus({ preventScroll: true });
 					if (level !== state.thinkingLevel) send({ type: "set_thinking", conversationId: state.conversationId, level });
 				}}>
-					<ThinkingLabel status={{ mode: level === "auto" ? "auto" : "level", level }} />
+					<ThinkingLabel status={{ mode: "level", level }} />
 				</DropdownItem>
 			))}
 		</Dropdown>
@@ -69,7 +68,7 @@ function ComposerEffort({ state, send }: { state: NonNullable<Props["state"]>; s
 }
 
 /** Shared model picker and native run settings. */
-export const ModelPicker = memo(function ModelPicker({ state, models, accounts, modelsLoading, send, onManageModels, onOpenPresets, compact = false, separateEffort = false }: Props) {
+export const ModelPicker = memo(function ModelPicker({ state, models, accounts, modelsLoading, send, onManageModels, compact = false, separateEffort = false }: Props) {
 	const t = useT();
 	const warmingHint = useId();
 	const model = state?.model;
@@ -80,7 +79,7 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 	// Model dropdown filter — the list can be long (all providers × models),
 	// so a type-to-filter box sits above it. Reset when the dropdown closes.
 	const [modelFilter, setModelFilter] = useState("");
-	const [response, setResponse] = useState<Extract<ServerMessage, { type: "omp_model_picker_result" }> & { query: string }>();
+	const [response, setResponse] = useState<Extract<ServerMessage, { type: "pi_model_picker_result" }> & { query: string }>();
 	const [refreshId, refreshPicker] = useState(0);
 	const query = modelFilter.trim();
 	const conversationId = state?.conversationId;
@@ -90,29 +89,29 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 		if (!conversationId || !ready) return;
 		const requestId = randomUuid();
 		const onResult = (event: Event) => {
-			const msg = (event as CustomEvent<Extract<ServerMessage, { type: "omp_model_picker_result" }>>).detail;
+			const msg = (event as CustomEvent<Extract<ServerMessage, { type: "pi_model_picker_result" }>>).detail;
 			if (msg?.requestId === requestId && msg.conversationId === conversationId) setResponse({ ...msg, query });
 		};
-		window.addEventListener("omp_model_picker_result", onResult);
+		window.addEventListener("pi_model_picker_result", onResult);
 		const timer = window.setTimeout(() => {
-			if (!send({ type: "omp_model_picker", conversationId, requestId, query, limit: 200 })) setModelOpen(false);
+			if (!send({ type: "pi_model_picker", conversationId, requestId, query, limit: 200 })) setModelOpen(false);
 		}, query ? 120 : 0);
 		return () => {
 			window.clearTimeout(timer);
-			window.removeEventListener("omp_model_picker_result", onResult);
+			window.removeEventListener("pi_model_picker_result", onResult);
 		};
 	}, [modelOpen, query, conversationId, ready, send, refreshId]);
 	const picker = response && response.conversationId === conversationId && response.query === query ? response : undefined;
-	// Only decorate OMP's rows. The catalog can differ from the live picker
-	// (roles, provider scopes, recency, or a stale background refresh).
+	// Only decorate Pi's rows. The catalog can differ from the live picker
+	// (provider scopes, recency, or a stale background refresh).
 	const details = useMemo(() => new Map(models.map(m => [m.id, m])), [models]);
-	const current = picker?.rows.find(row => row.current && !row.role);
+	const current = picker?.rows.find(row => row.current);
 	const loginRows = accounts?.filter(a => !query || a.name.toLowerCase().includes(query.toLowerCase()) || picker?.rows.some(m => m.provider === a.provider));
 
-	const runSettings = state?.runSettings && <details className="model-run-settings"><summary>{t("modelMenuSettings")}</summary><div className="model-run-settings-body">
+	const runSettings = !state?.wiki && state?.runSettings && <details className="model-run-settings"><summary>{t("modelMenuSettings")}</summary><div className="model-run-settings-body">
 		{current?.thinking?.length && current.thinkingLevel ? <label className="model-cache-warming">
-			<span>{t("ompPickerEffort")}</span>
-			<select value={current.thinkingLevel} aria-label={t("ompPickerEffort")} onChange={event => {
+			<span>{t("piPickerEffort")}</span>
+			<select value={current.thinkingLevel} aria-label={t("piPickerEffort")} onChange={event => {
 				send({ type: "set_thinking", conversationId, level: event.target.value });
 				setModelOpen(false);
 			}}>
@@ -127,44 +126,29 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 			<span>{t("conversationAutoRetry")}</span>
 			<select value={state.runSettings.autoRetry === undefined ? "" : state.runSettings.autoRetry ? "on" : "off"} aria-label={t("conversationAutoRetry")}
 				onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, autoRetry: event.target.value === "on" })}>
-				<option disabled value="">{t("ompManaged")}</option>
-				<option value="on">{t("ompEnabled")}</option>
+				<option disabled value="">{t("piManaged")}</option>
+				<option value="on">{t("piEnabled")}</option>
 				<option value="off">{t("cacheWarmingOff")}</option>
 			</select>
 		</label>
-		{typeof state.runSettings.fastMode === "boolean" && <label>
-			<input type="checkbox" checked={state.runSettings.fastMode} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, fastMode: event.target.checked })} />
-			{t("ompFastMode")}
-		</label>}
-		{state.runSettings.slowModeSupported && typeof state.runSettings.slowMode === "boolean" && <label>
-			<input type="checkbox" checked={state.runSettings.slowMode} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, slowMode: event.target.checked })} />
-			{t("ompSlowMode")}
-		</label>}
 		{state.runSettings.steeringMode && <label className="model-cache-warming">
-			<span>{t("ompSteeringMode")}</span>
-			<select value={state.runSettings.steeringMode} aria-label={t("ompSteeringMode")} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, steeringMode: event.target.value as "all" | "one-at-a-time" })}>
-				<option value="one-at-a-time">{t("ompQueueModeOne")}</option>
-				<option value="all">{t("ompQueueModeAll")}</option>
+			<span>{t("piSteeringMode")}</span>
+			<select value={state.runSettings.steeringMode} aria-label={t("piSteeringMode")} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, steeringMode: event.target.value as "all" | "one-at-a-time" })}>
+				<option value="one-at-a-time">{t("piQueueModeOne")}</option>
+				<option value="all">{t("piQueueModeAll")}</option>
 			</select>
 		</label>}
 		{state.runSettings.followUpMode && <label className="model-cache-warming">
-			<span>{t("ompFollowUpMode")}</span>
-			<select value={state.runSettings.followUpMode} aria-label={t("ompFollowUpMode")} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, followUpMode: event.target.value as "all" | "one-at-a-time" })}>
-				<option value="one-at-a-time">{t("ompQueueModeOne")}</option>
-				<option value="all">{t("ompQueueModeAll")}</option>
-			</select>
-		</label>}
-		{state.runSettings.interruptMode && <label className="model-cache-warming">
-			<span>{t("ompInterruptMode")}</span>
-			<select value={state.runSettings.interruptMode} aria-label={t("ompInterruptMode")} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, interruptMode: event.target.value as "immediate" | "wait" })}>
-				<option value="immediate">{t("ompInterruptImmediate")}</option>
-				<option value="wait">{t("ompInterruptWait")}</option>
+			<span>{t("piFollowUpMode")}</span>
+			<select value={state.runSettings.followUpMode} aria-label={t("piFollowUpMode")} onChange={event => send({ type: "set_run_settings", conversationId: state.conversationId, followUpMode: event.target.value as "all" | "one-at-a-time" })}>
+				<option value="one-at-a-time">{t("piQueueModeOne")}</option>
+				<option value="all">{t("piQueueModeAll")}</option>
 			</select>
 		</label>}
 		<label className="model-cache-warming">
-			<span>{t("cacheWarmingSession")}</span>
-			<select value={state.runSettings.cacheWarming ?? ""} aria-label={t("cacheWarmingSession")} aria-describedby={warmingHint} onChange={event => send({ type: "set_cache_warming", conversationId, mode: event.target.value as "off" | "streaming" | "idle" })}>
-				<option disabled value="">{t("ompManaged")}</option>
+			<span>{t("cacheWarmingProfile")}</span>
+			<select value={state.runSettings.cacheWarming ?? ""} aria-label={t("cacheWarmingProfile")} aria-describedby={warmingHint} onChange={event => send({ type: "set_cache_warming", conversationId, mode: event.target.value as "off" | "streaming" | "idle" })}>
+				<option disabled value="">{t("piManaged")}</option>
 				<option value="off">{t("cacheWarmingOff")}</option>
 				<option value="streaming">{t("cacheWarmingStreaming")}</option>
 				<option value="idle">{t("cacheWarmingIdle")}</option>
@@ -190,7 +174,6 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 						{modelUnavailable && <FiAlertCircle className="chip-model-alert" aria-hidden="true" />}
 						<span className="chip-model">
 							{model ? model.name : t("selectModel")}
-							{state?.routedModel && <span className="chip-routed-model" title={`${state.routedModel.provider}/${state.routedModel.id}`}> → {state.routedModel.name}</span>}
 						</span>
 						{!separateEffort && <ThinkingLabel status={state?.thinkingStatus} />}
 						{!compact && model?.vision && (
@@ -233,28 +216,25 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 						const id = row.provider + "/" + row.id;
 						const meta = details.get(id);
 						return <DropdownItem
-							key={(row.role ?? "") + ":" + id}
+							key={id}
 							title={row.name + " · " + row.provider}
 							active={row.current === true}
 							onClick={() => {
-								if (row.role || currentModelId !== id) send({
+								if (currentModelId !== id) send({
 									type: "set_model", conversationId, modelId: id,
-									...(row.role && { role: row.role, thinkingLevel: row.thinkingLevel }),
 								});
 								setModelOpen(false);
 							}}
 						>
 							<span className="dd-model-cell">
-								<span className="dd-model-name">{row.role ? "@" + row.role + " · " : ""}{row.name}</span>
+								<span className="dd-model-name">{row.name}</span>
 								<span className="dd-model-meta">
 									<span className="dd-model-provider">{row.provider}</span>
 									<span className="dd-model-badges">
-										{row.roles?.map(role => <span key={role.role} className="dd-model-badge">{role.label}</span>)}
 										{row.thinkingLevel ? <span className="dd-model-badge">{row.thinkingLevel}</span>
 											: meta?.reasoning && <span className="dd-model-badge">{t("reasoning")}</span>}
 										{meta?.vision && <span className="dd-model-badge">{t("vision")}</span>}
-										{meta?.audio && <span className="dd-model-badge">{t("audioInput")}</span>}
-										{row.overContext && <span className="dd-model-badge">{t("ompOverContext")}</span>}
+										{row.overContext && <span className="dd-model-badge">{t("piOverContext")}</span>}
 									</span>
 								</span>
 							</span>
@@ -275,8 +255,6 @@ export const ModelPicker = memo(function ModelPicker({ state, models, accounts, 
 					{runSettings}
 					{/* Fixed footer — refresh / manage never scroll away. */}
 					<div className="dd-footer">
-						{onOpenPresets && <button type="button" className="dd-refresh" title={t("ompPresetHint")}
-							onClick={() => { setModelOpen(false); onOpenPresets(); }}>{t("ompPresets")}</button>}
 						<button
 							type="button"
 							className="dd-refresh"

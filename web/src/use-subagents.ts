@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { activityHistory, visibleAgents } from "./activity-history";
-import type { OmpAgent, UiState } from "./types";
+import type { PiAgent, UiState } from "./types";
 
-// OMP promotes the last agent to report progress to the front of its roster.
+// Pi promotes the last agent to report progress to the front of its roster.
 // Keep existing rows in place while reading, with new agents above the history.
-export function useAgentRows(agents: OmpAgent[]) {
+export function useAgentRows(agents: PiAgent[]) {
 	const [order, setOrder] = useState(() => agents.map(agent => agent.id));
 	const rows = useMemo(() => {
 		const incoming = new Map(agents.map(agent => [agent.id, agent]));
-		const retained: OmpAgent[] = [];
+		const retained: PiAgent[] = [];
 		for (const id of order) {
 			const agent = incoming.get(id);
 			if (agent) {
@@ -51,7 +51,7 @@ export function useSubagentTabs(state: UiState | null) {
 		setTabs(kept);
 		if (!kept.some(tab => tab.id === selected)) select(undefined);
 	}
-	const open = useCallback((agent: OmpAgent) => {
+	const open = useCallback((agent: PiAgent) => {
 		const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 		const tab = { id: agent.id, owner: agent.parentToolCallId, opener };
 		setTabs(current => current.some(t => t.id === tab.id)

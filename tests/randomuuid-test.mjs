@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 
@@ -25,7 +25,7 @@ try {
 		socket.on("framesent", ({ payload }) => sent.push(JSON.parse(String(payload))));
 		socket.on("framereceived", ({ payload }) => {
 			const event = JSON.parse(String(payload));
-			if (event.type === "snapshot" && event.state.omp?.ready) bound.resolve(event.state);
+			if (event.type === "snapshot" && event.state.runtime?.ready) bound.resolve(event.state);
 		});
 	});
 	await page.addInitScript(() => { delete Crypto.prototype.randomUUID; });
@@ -52,7 +52,7 @@ try {
 	assert.match(terminalId, uuid);
 	assert.notEqual(terminalId, clientId);
 	const snapshot = await Promise.race([bound.promise, new Promise((_, reject) =>
-		setTimeout(() => reject(Error("Did not receive a bound OMP session")), 30000).unref())]);
+		setTimeout(() => reject(Error("Did not receive a bound Pi session")), 30000).unref())]);
 	assert.equal(snapshot.cwd, cwd);
 	assert.deepEqual(errors, []);
 	console.log("PASS non-secure browser UUIDs, bound session and PTY output");

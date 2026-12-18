@@ -21,7 +21,7 @@ await offlineCase("phased todo, manual edits, restart and clear", async c => {
 	assert.equal(await wire.turn("Prepare a checklist."), "updated");
 	assert.deepEqual(wire.activity.todos.map(t => t.phase), ["Build", "Verify"]);
 	assert.deepEqual(lastResult(wire).todos, wire.activity.todos);
-	const edit = phases => wire.send({ type: "omp_set_todos", conversationId: wire.id, phases });
+	const edit = phases => wire.send({ type: "pi_set_todos", conversationId: wire.id, phases });
 	const copy = structuredClone(phases);
 	copy[0].tasks[0].status = "completed";
 	edit(copy);
@@ -39,7 +39,7 @@ await offlineCase("phased todo, manual edits, restart and clear", async c => {
 	assert.equal(wire.activity.todos.length, 0);
 	wire.send({ type: "new_chat" });
 	await wire.wait(() => wire.id !== id && wire.state.runtime.ready, "empty session");
-	wire.send({ type: "omp_set_todos", conversationId: id, phases });
+	wire.send({ type: "pi_set_todos", conversationId: id, phases });
 	await wire.wait(() => wire.events.some(e => e.type === "notice" && e.level === "error"), "scope rejection");
 	assert.equal(wire.activity.todos.length, 0);
 	edit(phases);
@@ -55,7 +55,7 @@ await offlineCase("phased todo, manual edits, restart and clear", async c => {
 
 await offlineCase("manual checklist visible to the next turn, no synthetic messages on disk", async c => {
 	const wire = await c.start();
-	wire.send({ type: "omp_set_todos", conversationId: wire.id, phases });
+	wire.send({ type: "pi_set_todos", conversationId: wire.id, phases });
 	await wire.wait(() => wire.activity.todos.length === 2, "manual list");
 	c.reply = body => {
 		const prompt = JSON.stringify(body.messages);

@@ -71,7 +71,7 @@ try {
 		route.onMessage((raw) => { outgoing.push(JSON.parse(String(raw))); backend.send(raw); });
 		backend.onMessage((raw) => {
 			const msg = JSON.parse(String(raw));
-			if (["snapshot","snapshot_delta","cwd_result","notice"].includes(msg.type)) diagnostics.push([msg.type,msg.state?.cwd ?? msg.cwd,msg.ok,msg.state?.messages?.length ?? msg.appended?.length,msg.state?.errorMessage ?? msg.error ?? msg.text,msg.state?.conversationId,msg.state?.omp?.ready]);
+			if (["snapshot","snapshot_delta","cwd_result","notice"].includes(msg.type)) diagnostics.push([msg.type,msg.state?.cwd ?? msg.cwd,msg.ok,msg.state?.messages?.length ?? msg.appended?.length,msg.state?.errorMessage ?? msg.error ?? msg.text,msg.state?.conversationId,msg.state?.runtime?.ready]);
 			// Keep acknowledgements slow enough to exercise the display-only state.
 			if (["snapshot", "snapshot_delta", "cwd_result"].includes(msg.type)) setTimeout(() => route.send(raw), 150);
 			else route.send(raw);

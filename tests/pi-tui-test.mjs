@@ -3,41 +3,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { stripVTControlCharacters as clean } from "node:util";
+import { terminal } from "./lib/pi-terminal.mjs";
 import { call } from "./lib/pi-case-utils.mjs";
 import { offlineCase } from "./lib/pi-suite.mjs";
 import { requestToolNames, textOf } from "./lib/pi-workbench.mjs";
 
 const setup = { settings: { lastChangelogVersion: "1.10.0", quietStartup: true, defaultThinkingLevel: "off" } };
-function terminal(wire) {
-	let start = wire.events.length;
-	const output = () => clean(wire.events.slice(start).filter(m => m.type === "omp_tui_output").map(m => m.data).join(""));
-	const command = (action, extra = {}) => wire.send({ type: "omp_tui", conversationId: wire.id, generation: wire.state.runtime.runtimeId, action, ...extra });
-	const write = data => command("input", { data });
-	const submit = async data => { write(data); await delay(150); write("\r"); };
-	const wait = async (predicate, label) => {
-		try { await wire.wait(predicate, label, 14500); }
-		catch (e) {
-			console.error("PTY", output().slice(-1500), wire.events.filter(m => m.type === "notice").slice(-4));
-			throw e;
-		}
-	};
-	const open = async () => {
-		start = wire.events.length;
-		command("open", { cols: 115, rows: 32 });
-		await wait(() => wire.state.runtime.tui === "active" && /fixture/i.test(output()), "official Pi terminal");
-		command("resize", { cols: 108, rows: 30 });
-		command("replay");
-		await wait(() => wire.events.slice(start).some(e => e.type === "omp_tui_output" && e.reset && e.data), "PTY replay");
-		await delay(200);
-	};
-	const back = async () => {
-		command("close");
-		await wait(() => !wire.state.runtime.tui && wire.state.runtime.runtimeId && wire.state.runtime.ready, "return to Web");
-	};
-	return { command, open, back, wait, write, submit, output };
-}
 
 await offlineCase("Web and official terminal share one locked session across all three extensions", async c => {
 	const wire = await c.start(setup);
@@ -182,7 +153,7 @@ await offlineCase("CLI handoff waits for dialogs and running jobs", async c => {
 	const wire = await c.start(setup);
 	const blocked = async () => {
 		const { hostId, runtimeId } = wire.state.runtime;
-		const result = await wire.request({ type: "omp_tui", action: "open", conversationId: wire.id }, m => m.type === "notice" && m.level === "error");
+		const result = await wire.request({ type: "pi_tui", action: "open", conversationId: wire.id }, m => m.type === "notice" && m.level === "error");
 		assert.match(result.text, /Finish running tasks/);
 		assert(!wire.state.runtime.tui);
 		assert.equal(wire.state.runtime.hostId, hostId);

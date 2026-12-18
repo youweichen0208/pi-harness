@@ -57,7 +57,7 @@ describe("native transcript", () => {
 		const times = new Map([["tool-a", { startedAt: 3000, completedAt: 4000 }]]);
 		expect(workDuration(actions, times, repeat.callOccurrences)).toBe(3000);
 	});
-	it("keeps disclosure choices by position while OMP repairs duplicate IDs", () => {
+	it("keeps disclosure choices by position while Pi repairs duplicate IDs", () => {
 		const user: UiMessage = { id: "u", role: "user", content: [] };
 		const first = call("a").content[0];
 		const draft = { ...call("a"), content: [first, first] };

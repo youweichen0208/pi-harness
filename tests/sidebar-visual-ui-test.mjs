@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
 import { contrastRatios } from "./lib/contrast.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 
 const root = mkdtempSync(join(tmpdir(), "pi-sidebar-visual-"));
@@ -183,7 +183,7 @@ try {
 	for (const button of extraSections) await button.click();
 	await tasks.locator('[data-section="todos"]').getByText("暂无任务", { exact: true }).waitFor();
 	assert.equal(await tasks.locator(".activity-new-task").count(), 1, "a manually opened task panel allows the first task");
-	const noteOffsets = await tasks.locator(".activity-body > .omp-note").evaluateAll(notes =>
+	const noteOffsets = await tasks.locator(".activity-body > .pi-note").evaluateAll(notes =>
 		notes.map(note => note.getBoundingClientRect().left + parseFloat(getComputedStyle(note).paddingLeft)));
 	assert.equal(noteOffsets.length, 3);
 	assert.equal(new Set(noteOffsets).size, 1, "all empty messages align");
@@ -217,7 +217,7 @@ try {
 			document.documentElement.dataset.theme = theme;
 			document.documentElement.dataset.appearance = theme === "graphite" ? "dark" : "light";
 		}, theme);
-		for (const result of await contrastRatios(page, ".session-title, .session-time, .tree-search, .compact-workspace-trigger > span, .compact-workspace-trigger small, .workspace-projects-label, .project-count, .project-path, .project-name, .workspace-tasks .activity-body > .omp-note, .workspace-tasks header [role=status]")) {
+		for (const result of await contrastRatios(page, ".session-title, .session-time, .tree-search, .compact-workspace-trigger > span, .compact-workspace-trigger small, .workspace-projects-label, .project-count, .project-path, .project-name, .workspace-tasks .activity-body > .pi-note, .workspace-tasks header [role=status]")) {
 			assert(result.ratio >= 4.5, theme + " " + JSON.stringify(result));
 		}
 	}

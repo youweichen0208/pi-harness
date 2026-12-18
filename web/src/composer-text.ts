@@ -1,8 +1,5 @@
 import { useEffect } from "react";
 
-// Advisory only. Locked OMP session-persistence.ts measures UTF-16 code units.
-export const exceedsOmpHistoryLimit = (text: string) => text.length > 500_000 && text.trim().length > 500_000;
-
 /**
  * Pushing text into the composer from outside it.
  *

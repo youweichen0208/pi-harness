@@ -476,7 +476,7 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 			commit.observe(row, { childList: true, characterData: true, subtree: true });
 			resize.observe(row);
 		}
-		for (const el of root.querySelectorAll(":scope > .trailing-working, :scope > .omp-interaction")) resize.observe(el);
+		for (const el of root.querySelectorAll(":scope > .trailing-working, :scope > .pi-interaction")) resize.observe(el);
 		return () => { commit.disconnect(); resize.disconnect(); };
 	}, [lastOwner, liveRow, searchOpen, hasInteraction]);
 

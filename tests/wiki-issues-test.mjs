@@ -1,4 +1,4 @@
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import { wikiToolbar, wikiInsert } from "./lib/wiki-toolbar.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // #116/#117: detached Wiki chat defaults, live outline, heading caret and table boundaries.

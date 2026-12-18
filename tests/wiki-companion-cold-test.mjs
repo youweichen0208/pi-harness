@@ -1,5 +1,5 @@
 import { testEnv } from "./lib/test-env.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 import assert from "node:assert/strict";
 import { _electron as electron } from "playwright-core";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
@@ -29,7 +29,7 @@ try {
 	app = await electron.launch({
 		executablePath: join(bundle, "Contents/Helpers/pi 知识库.app/Contents/MacOS/pi-wiki"),
 		env: testEnv({ ...profileEnv(data, { home: agent, entries: ["chat", "wiki"] }), PI_WEB_CWD: cwd,
-			PI_WEB_PKG_ROOT: join(bundle, "Contents/Resources/app"), PI_WEB_OMP_CACHE_DIR: join(base, "cache") }),
+			PI_WEB_PKG_ROOT: join(bundle, "Contents/Resources/app"), }),
 	});
 	child = app.process();
 	await app.evaluate(({ dialog }) => { dialog.showErrorBox = (title, message) => { console.error("Cold startup failed:", title, message); }; });

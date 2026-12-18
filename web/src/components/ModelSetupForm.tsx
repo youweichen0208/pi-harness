@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { FiCheck, FiEye, FiEyeOff, FiPlus, FiX } from "react-icons/fi";
 import { useT } from "../i18n";
-import { modelEndpoint, modelIdList, modelTemplate, MODEL_PROTOCOLS, type ModelApi, type ModelPreset, type ModelRequest } from "../model-setup";
+import { modelEndpoint, modelIdList, modelTemplate, MODEL_PROTOCOLS, type ModelApi, type ServiceTemplate, type ModelRequest } from "../model-setup";
 import type { Notice } from "../notices";
 import { playgroundChatRequest, refreshPlaygroundModels, usePlaygroundChat } from "../playground-chat-store";
-import type { ClientMessage, ModelInfo, OmpConfiguredProvider, UiState } from "../types";
+import type { ClientMessage, ModelInfo, PiConfiguredProvider, UiState } from "../types";
 import { ModelCatalog, ModelTestResult, TestModelButton, useModelTests, type ModelTests } from "./ModelCatalog";
 
 type Profile = NonNullable<ModelRequest["profile"]>;
@@ -13,7 +13,7 @@ type Pending = { models: ModelInfo[]; notices: Notice[]; target?: Target };
 type Feedback = { error?: boolean; text: string; saved?: Target };
 const presets = { custom: "modelCustom", bailian: "modelBailian", official: "modelOfficial" } as const;
 
-function formValues(preset: ModelPreset, api: ModelApi) {
+function formValues(preset: ServiceTemplate, api: ModelApi) {
 	const { modelId, ...connection } = modelTemplate(preset, api);
 	return { ...connection, modelIds: [modelId] };
 }
@@ -108,7 +108,7 @@ export function ModelSetupForm({ state, send, close, notices, models, children, 
 	const tests = useModelTests(state.conversationId, send);
 	const [revealed, setRevealed] = useState(false);
 	const [api, setApi] = useState<ModelApi>("anthropic-messages");
-	const [preset, setPreset] = useState<ModelPreset>("custom");
+	const [preset, setPreset] = useState<ServiceTemplate>("custom");
 	const [fields, setFields] = useState(() => formValues(preset, api));
 	const fromPlayground = !state.wiki && initialProfile === "playground";
 	const [pending, setPending] = useState<Pending>();
@@ -163,7 +163,7 @@ export function ModelSetupForm({ state, send, close, notices, models, children, 
 		setRevealed(false);
 	}
 
-	function choose(next: ModelPreset, protocol: ModelApi) {
+	function choose(next: ServiceTemplate, protocol: ModelApi) {
 		const nextFields = formValues(next, protocol);
 		if (next === preset) {
 			// Keep manually supplied fields, switching only the generated defaults.
@@ -182,7 +182,7 @@ export function ModelSetupForm({ state, send, close, notices, models, children, 
 		setFields(nextFields);
 	}
 
-	function load(connection: OmpConfiguredProvider, id: string) {
+	function load(connection: PiConfiguredProvider, id: string) {
 		clearKey();
 		tests.clear();
 		setFeedback(undefined);
@@ -228,7 +228,7 @@ export function ModelSetupForm({ state, send, close, notices, models, children, 
 		const { provider, modelIds, baseUrl, apiKey } = values;
 		const target = { provider, modelIds };
 		const selection = modelIds.length === 1 ? { modelId: modelIds[0] } : { modelIds };
-		if (!send({ type: "omp_configure_model", profile: "all", provider, ...selection, conversationId: state.conversationId, baseUrl, api, apiKey })) {
+		if (!send({ type: "pi_configure_model", profile: "all", provider, ...selection, conversationId: state.conversationId, baseUrl, api, apiKey })) {
 			setFeedback({ error: true, text: t("modelConfigFailed") });
 			return;
 		}
@@ -241,13 +241,13 @@ export function ModelSetupForm({ state, send, close, notices, models, children, 
 	}
 
 	const validation = (name: string) => invalid === name ? { "aria-invalid": true, "aria-errormessage": "model-feedback" } : {};
-	return <form ref={form} className="omp-provider-form" noValidate onSubmit={submit} aria-busy={!!pending}>
+	return <form ref={form} className="pi-provider-form" noValidate onSubmit={submit} aria-busy={!!pending}>
 		<div className="model-setup-body">
 			<ModelCatalog models={models} current={state.model ? state.model.provider + "/" + state.model.id : undefined}
 				selected={fields.modelIds.length === 1 ? fields.provider + "/" + fields.modelIds[0] : undefined}
 				conversationId={state.conversationId} send={send} tests={tests} choose={load} busy={!!pending}
 				refreshing={!!pending && !pending.target} refresh={() => {
-					if (send({ type: "omp_recheck" })) { setFeedback(undefined); setInvalid(undefined); setPending({ models, notices }); }
+					if (send({ type: "pi_recheck" })) { setFeedback(undefined); setInvalid(undefined); setPending({ models, notices }); }
 				}} />
 			<div className="model-form-scroll">
 				<fieldset className="model-fields" disabled={!!pending} onChange={() => { tests.clear(); setFeedback(undefined); setInvalid(undefined); }}>
@@ -264,8 +264,8 @@ export function ModelSetupForm({ state, send, close, notices, models, children, 
 							</label>;
 						})}
 					</div>
-					<div className="model-presets" role="group" aria-label={t("modelPreset")}>
-						{(Object.keys(presets) as ModelPreset[]).map(value => <button type="button" key={value} data-preset={value} aria-pressed={preset === value}
+					<div className="service-templates" role="group" aria-label={t("serviceTemplate")}>
+						{(Object.keys(presets) as ServiceTemplate[]).map(value => <button type="button" key={value} data-preset={value} aria-pressed={preset === value}
 							onClick={() => { if (value !== preset) choose(value, api); }}>{t(presets[value])}</button>)}
 					</div>
 					{preset === "bailian" && <p className="model-field-hint">{t("modelBailianHint")}</p>}

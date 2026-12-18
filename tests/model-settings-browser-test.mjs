@@ -1,4 +1,4 @@
-// Existing chat and initially empty SSH and Playground profiles. Exercise the settings entry
+// Chat, SSH and Playground share the Pi model catalog. Exercise the settings entry
 // points with a private profile and no inference request.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -6,9 +6,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { openBrowser } from "./lib/omp-browser.mjs";
+import { openBrowser } from "./lib/pi-browser.mjs";
 import { startMockSsh } from "./lib/mock-ssh.mjs";
-import { writeProfile } from "./lib/omp-profile.mjs";
 import { openPanelShortcut, openRuntimeSettings, openWorkbenchView, workspaceFixture } from "./lib/workbench-navigation.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "pi-model-settings-"));
@@ -17,13 +16,11 @@ const secret = randomUUID();
 let harness, browser;
 try {
 	await mkdir(cwd);
-	writeProfile(join(data, "omp", "profiles", "ssh"), { providers: {} });
-	writeProfile(join(data, "omp", "profiles", "playground"), { providers: {} });
-	harness = await startIsolatedHarness({ env: { ...workspaceFixture(data, [cwd]), HOME: root, USERPROFILE: root } });
+	harness = await startIsolatedHarness({ env: { ...workspaceFixture(data, [cwd]) } });
 	browser = await openBrowser("http://127.0.0.1:" + harness.port, { timeout: 30000 });
 	const { page, wire } = browser;
 	await page.locator(".unified-nav .nav-settings").waitFor();
-	const form = page.locator(".omp-provider-form");
+	const form = page.locator(".pi-provider-form");
 	const key = form.locator("input[name=key]"), catalog = form.locator(".model-catalog");
 	const sharedSettings = async () => {
 		await catalog.waitFor();
@@ -38,7 +35,7 @@ try {
 	};
 	await openPanelShortcut(page, "models");
 	await sharedSettings();
-	// Reading an existing YAML catalog may finish before the session opens.
+	// Reading an existing models.json catalog may finish before the session opens.
 	// Allow typing while it starts, but don't submit to a busy worker.
 	assert(await form.evaluate(el => !el.textContent.includes("Loading session") ||
 		el.querySelector("button[type=submit]").disabled && !el.querySelector("input[name=provider]").disabled));
@@ -62,7 +59,7 @@ try {
 	await save.click();
 	assert.equal(await address.getAttribute("aria-invalid"), "true");
 	assert.equal(await form.locator(".model-route").count(), 0);
-	assert(!wire.sent.some(m => m.type === "omp_configure_model"));
+	assert(!wire.sent.some(m => m.type === "pi_configure_model"));
 	await close();
 
 	await openWorkbenchView(page, "nodes");
@@ -81,18 +78,18 @@ try {
 		await connection.locator("input[type=password]").fill("secret123");
 		await connection.getByRole("button", { name: "Connect and save" }).click();
 		const agent = () => wire.events.findLast(m => m.type === "node_event" && m.event === "agent_state")?.data.agent;
-		await wire.wait(() => agent() && agent().phase !== "starting", "SSH without a model");
+		await wire.wait(() => agent()?.phase === "ready" && agent().model?.id === "unused", "SSH starts on the shared fixture model");
 		const agentId = agent().id;
 		const actions = page.locator(".node-agent > header .dropdown > button");
 		const newSession = page.locator(".node-agent > header .dd-item").first();
 		await actions.click();
-		assert(await newSession.isDisabled(), "wait for a model before starting a new session");
+		assert(await newSession.isEnabled(), "the shared model is available in a new SSH session");
 		await page.keyboard.press("Escape");
 		const draft = page.locator(".node-agent-input textarea");
 		await draft.fill("Draft for this SSH connection");
-		assert(await page.locator(".node-agent-input button[type=submit]").isDisabled());
-		await draft.press("Enter");
-		await page.locator(".node-agent-welcome button").click();
+		assert(await page.locator(".node-agent-input button[type=submit]").isEnabled());
+		await page.locator(".node-agent-input .chip-model").click();
+		await page.locator(".node-agent-input .assistant-model-setup").click();
 		await sharedSettings();
 		await provider.fill("local");
 		await form.locator("input[name=modelId]").fill("ssh-local");
@@ -101,9 +98,13 @@ try {
 		await save.click();
 		await form.locator(".model-feedback[role=status]", { hasText: "ssh-local" }).waitFor();
 		await close();
+		await wire.wait(() => agent()?.models.some(m => m.id === "ssh-local"), "SSH sees the saved model");
+		assert.equal(agent().model.id, "unused", "saving alone preserves SSH selection");
+		await page.locator(".node-agent-input .chip-model").click();
+		await page.locator('.node-agent-input .assistant-models [title="local / ssh-local"]').click();
 		await page.locator(".node-agent-input .chip-model", { hasText: "ssh-local" }).waitFor({ timeout: 30000 });
 		assert.equal(agent().id, agentId, "the original SSH agent must remain bound to the connection");
-		assert.equal(wire.sent.filter(m => m.type === "node_request" && m.action === "agent_start" && m.conversationId === agentId).length, 1);
+		assert.equal(wire.sent.filter(m => m.type === "node_request" && m.action === "agent_start" && m.conversationId === agentId).length, 0, "no restart request for an agent with an existing model");
 		assert.equal(await draft.inputValue(), "Draft for this SSH connection");
 		assert(await page.locator(".node-agent-input button[type=submit]").isEnabled());
 		await actions.click();
@@ -177,7 +178,7 @@ try {
 	await search.fill("fixture");
 	await existing.locator("button.model-catalog-name").click();
 	assert.equal(await provider.inputValue(), "fixture");
-	assert.equal(await address.inputValue(), "http://127.0.0.1:1");
+	assert.equal(await address.inputValue(), "http://127.0.0.1:1/v1");
 	assert.equal(await key.inputValue(), "");
 	assert(await form.locator("input[value=openai-completions]").isChecked());
 	const ids = form.locator("input[name=modelId]");
@@ -193,16 +194,16 @@ try {
 		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
 	});
 	assert.deepEqual(await ids.evaluateAll(els => els.map(el => el.value)), ["extra", "second", "third"]);
-	await address.fill("http://127.0.0.1:1/chat/completions/");
+	await address.fill("http://127.0.0.1:1/v1/chat/completions/");
 	const previous = wire.sent.length;
 	await ids.last().fill("x".repeat(241));
 	await save.click();
 	assert.equal(await ids.last().getAttribute("aria-invalid"), "true");
-	assert(!wire.sent.slice(previous).some(m => m.type === "omp_configure_model"));
+	assert(!wire.sent.slice(previous).some(m => m.type === "pi_configure_model"));
 	await ids.last().fill("third");
 	await save.click();
 	await form.locator(".model-feedback[role=status]", { hasText: "Saved 3 models" }).waitFor();
-	const batch = wire.sent.slice(previous).filter(m => m.type === "omp_configure_model");
+	const batch = wire.sent.slice(previous).filter(m => m.type === "pi_configure_model");
 	assert.equal(batch.length, 1);
 	assert.deepEqual(batch[0].modelIds, ["extra", "second", "third"]);
 	assert.equal(batch[0].apiKey, undefined, "one provider key is reused for the whole batch");
@@ -224,14 +225,14 @@ try {
 	await provider.fill("fixture");
 	await form.locator("input[value=openai-completions]").check();
 	await form.locator("input[name=modelId]").fill("shared-third");
-	await address.fill("http://127.0.0.1:1/chat/completions/");
+	await address.fill("http://127.0.0.1:1/v1/chat/completions/");
 	await save.click();
 	await form.getByRole("button", { name: "Use in Playground" }).click();
 	await pgModel.filter({ hasText: "shared-third" }).waitFor();
 	assert.equal(wire.state.model.id, "second", "the Playground shortcut must not switch Chat");
 	assert.equal(await pgInput.inputValue(), "Keep this unsent draft");
-	assert(wire.sent.filter(m => m.type === "omp_configure_model").every(m => m.profile === "all"));
-	assert(!wire.sent.some(m => m.type === "omp_test_model" || m.type === "prompt" || m.type === "playground_chat" && m.action === "send"));
+	assert(wire.sent.filter(m => m.type === "pi_configure_model").every(m => m.profile === "all"));
+	assert(!wire.sent.some(m => m.type === "pi_test_model" || m.type === "prompt" || m.type === "playground_chat" && m.action === "send"));
 	assert(!JSON.stringify(wire.events).includes(secret) && !harness.logs.includes(secret));
 	console.log("PASS model setup: settings, credential isolation, shared list, SSH and Playground activation, chat selection");
 } finally {

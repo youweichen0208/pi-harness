@@ -1,5 +1,5 @@
 import { openPanelShortcut } from "./lib/workbench-navigation.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import assert from 'node:assert/strict';
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync} from 'node:fs';
@@ -16,7 +16,7 @@ writeFileSync(join(cwd,longName),'{}');
 writeFileSync(join(cwd,'docs','example.ts'),'export const example = true;');
 let server,browser;
 try {
-	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, "data"), PI_WEB_OMP_HOME: join(root, "agent") } });
+	server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, "data"), PI_CODING_AGENT_DIR: join(root, "agent") } });
 	const port = server.port;
 	browser=await chromium.launch({executablePath:CHROME_PATH});
 	mkdirSync('tests/scratch',{recursive:true});
@@ -27,7 +27,7 @@ try {
 		route.onMessage(wire => upstream.send(wire));
 		upstream.onMessage(wire => {
 			const message = JSON.parse(wire.toString());
-			if (message.type === 'snapshot') message.state.omp = projectedOmp(message.state);
+			if (message.type === 'snapshot') Object.assign(message.state, projectedPi(message.state));
 			if (message.type === 'git_branch') message.notRepo = false;
 			if (message.type === 'scm_data' && message.kind === 'status') Object.assign(message, {ok:true,notRepo:false,files:[{path:'docs/example.ts',x:' ',y:'M'}]});
 			route.send(JSON.stringify(message));

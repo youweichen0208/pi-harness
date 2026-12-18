@@ -5,59 +5,50 @@ import type { ServerMessage, SlashCommandInfo, SlashSubcommand } from "../types"
 import type { ChatInputProps } from "./ChatInput";
 import { useChanges } from "../changes-context";
 import { useT } from "../i18n";
-import { emitTreeResponse } from "../tree-events";
 import { isTopDialog, useDialogFocus } from "../use-dialog-focus";
 import { randomUuid } from "../uuid";
-import { effortCommand } from "../slash-completion";
 
-type Preview = Extract<ServerMessage, { type: "omp_session_preview_result" }>;
-type Dialog = "resume" | "hotkeys" | "login" | "local" | "link";
-type Props = Pick<ChatInputProps, "activeConversationId" | "accounts" | "sessions" | "sessionFile" | "interactive" | "hasGoal" |
-	"modelState" | "streaming" | "slashCommands" | "send" | "onManageModels" | "onImageSettings" | "onNotice" | "desktopAudio" | "webRtcAudio" | "ready">;
+type Preview = Extract<ServerMessage, { type: "pi_last_assistant_result" }>;
+type Dialog = "resume" | "hotkeys" | "login" | "link";
+type Props = Pick<ChatInputProps, "activeConversationId" | "accounts" | "sessions" | "sessionFile" | "interactive" |
+	"streaming" | "slashCommands" | "send" | "onManageModels" | "onRuntimeSettings" | "onNotice" | "ready">;
 
-const normalOnly = new Set(["tree","branch","fork","live","delete","clear","setup","login","logout","move","wt","handoff","fresh","export"]);
-const noArgs = new Set(["new","resume","delete","tree","branch","hotkeys","git","settings","clear","live","hub","plan-review","pause","agents","extensions","leave"]);
-const title = { resume: "ompResume", hotkeys: "ompKeys", login: "ompChooseProvider", local: "ompLocalFiles", link: "ompOpenLink" } as const;
+// Only add commands implemented by this client. The active Pi session
+// owns all extension, template and skill names, including collisions.
+const clientCommands = {
+	new: "newChat", resume: "piResume", copy: "copy", git: "fileViewChanges",
+	login: "piChooseProvider", logout: "piLogout", setup: "modelMenuManage",
+	settings: "settings", hotkeys: "piKeys", open: "piOpenLink",
+} as const;
+const normalOnly = new Set(["tree", "fork", "setup", "login", "logout", "export", "reload"]);
+const noArgs = new Set(["new", "resume", "tree", "fork", "hotkeys", "git", "settings", "reload"]);
+const title = { resume: "piResume", hotkeys: "piKeys", login: "piChooseProvider", link: "piOpenLink" } as const;
 
 export function privateCommand(text: string) {
 	return /^\s*\/(?:secrets|join|collab|login)(?:[\s:]|$)/i.test(text);
 }
 
 export function useWorkbenchCommands(props: Props) {
-	const { activeConversationId: conversationId, interactive, streaming, slashCommands, hasGoal, accounts, modelState, send, ready, onNotice } = props;
+	const { activeConversationId: conversationId, interactive, streaming, slashCommands, accounts, send, ready, onNotice } = props;
 	const t = useT();
 	const changes = useChanges();
-	const startLive = useRef<() => boolean>(null);
 	const [dialog, setDialog] = useState<Dialog>();
 	const [preview, setPreview] = useState<Preview>();
 	const pending = useRef<string>();
-	const levels = modelState?.availableThinkingLevels;
-	const audio = !!(props.desktopAudio || props.webRtcAudio && typeof RTCPeerConnection !== "undefined" && navigator.mediaDevices?.getUserMedia);
-	const commands = useMemo(() => slashCommands.map(c => {
-		const name = c.canonical ?? c.name;
-		if (!c.route) {
+	const commands = useMemo(() => {
+		const catalog = [...slashCommands];
+		for (const [name, key] of Object.entries(clientCommands)) {
+			if (catalog.some(c => c.name === name)) continue;
+			catalog.push({ name, source: "builtin", route: "workbench", description: t(key) });
+		}
+		return catalog.map(c => {
 			if (c.source !== "builtin") return c;
-			if (interactive && normalOnly.has(name)) return { ...c, unavailable: "normal" as const };
-			if (name === "session" && (interactive || streaming)) {
-				const unavailable = interactive ? "normal" as const : "settle" as const;
-				return { ...c, subcommands: c.subcommands?.map(s => s.name === "delete" ? { ...s, unavailable } : s) };
-			}
-			if (name === "effort") return effortCommand(c, levels);
-			return c;
-		}
-		let unavailable: SlashSubcommand["unavailable"] = c.unavailable;
-		if (name === "plan-review" && !interactive?.modes.plan) unavailable = "review";
-		else if (interactive && normalOnly.has(name)) unavailable = "normal";
-		else if (!interactive && streaming && (c.route === "interactive" || ["delete","clear","login","logout"].includes(name))) unavailable = "settle";
-		else if (name === "live" && !audio) unavailable = "audio";
-		else if (name === "goal" || name === "guided-goal") {
-			if (interactive?.modes.plan || interactive?.modes.precise || interactive?.modes.vibe) unavailable = "inactive";
-		} else if (name === "plan" || name === "precise" || name === "vibe") {
-			const modes = interactive?.modes;
-			if (!modes?.[name] && (hasGoal || modes?.goal || modes?.plan || modes?.precise || modes?.vibe)) unavailable = "inactive";
-		}
-		return unavailable ? { ...c, unavailable } : c;
-	}), [slashCommands, levels, interactive, streaming, hasGoal, audio]);
+			let unavailable: SlashSubcommand["unavailable"] = c.unavailable;
+			if (interactive && normalOnly.has(c.name)) unavailable = "normal";
+			else if (streaming && ["login", "logout", "reload"].includes(c.name)) unavailable = "settle";
+			return unavailable ? { ...c, unavailable } : c;
+		});
+	}, [slashCommands, interactive, streaming, t]);
 	useEffect(() => {
 		setDialog(undefined);
 		setPreview(undefined);
@@ -68,50 +59,35 @@ export function useWorkbenchCommands(props: Props) {
 			pending.current = undefined;
 			setPreview(result);
 		};
-		window.addEventListener("omp_session_preview_result", onPreview);
-		return () => window.removeEventListener("omp_session_preview_result", onPreview);
+		window.addEventListener("pi_last_assistant_result", onPreview);
+		return () => window.removeEventListener("pi_last_assistant_result", onPreview);
 	}, [conversationId, ready]);
-	const showPreview = useCallback((kind: "link" | "local", name?: string) => {
+	const showLink = useCallback(() => {
 		const requestId = randomUuid();
-		if (!send({ type: "omp_session_preview", conversationId, requestId, kind, name })) return false;
+		if (!send({ type: "pi_last_assistant", conversationId, requestId, target: "link" })) return false;
 		pending.current = requestId;
 		setPreview(undefined);
-		setDialog(kind);
+		setDialog("link");
 		return true;
 	}, [send, conversationId]);
-	useEffect(() => {
-		const open = (event: Event) => {
-			const detail = (event as CustomEvent<{ conversationId: string; name: string }>).detail;
-			if (ready && detail.conversationId === conversationId) showPreview("local", detail.name);
-		};
-		window.addEventListener("pi:preview-session-file", open);
-		return () => window.removeEventListener("pi:preview-session-file", open);
-	}, [ready, conversationId, showPreview]);
-
-	function run(command: SlashCommandInfo, args: string): "keep" | "clear" | "pass" | "debug" {
+	function run(command: SlashCommandInfo, args: string): "keep" | "clear" | "pass" {
 		const name = command.canonical ?? command.name;
 		const verb = args.split(/\s+/, 1)[0];
 		const limit = command.unavailable ?? command.subcommands?.find(s => s.name === verb)?.unavailable;
 		const warn = (text: string) => { onNotice("warning", text); return "keep" as const; };
-		const result = (ok: boolean) => ok ? "clear" as const : warn(t("ompActionFailed"));
-		const usage = () => warn(t("ompUnknownArgs", { name }));
+		const result = (ok: boolean) => ok ? "clear" as const : warn(t("piActionFailed"));
+		const usage = () => warn(t("piUnknownArgs", { name }));
 		if (limit) return warn(t(`slashLimit_${limit}`));
-		if (!command.route && name !== "session") return "pass";
+		if (!command.route) return "pass";
 		if (args && noArgs.has(name)) return usage();
 		switch (name) {
 			case "new": return result(send({ type: "new_chat" }));
 			case "resume":
 				if (!send({ type: "list_sessions" })) return result(false);
 				setDialog("resume"); return "clear";
-			case "session":
-			case "delete":
-				if (name === "session" && args !== "delete") return verb === "delete" ? usage() : "pass";
-				if (!window.confirm(t("deleteSession") + "?")) return "keep";
-				return result(send({ type: "delete_session", path: conversationId }));
 			case "copy":
-				if (args && !["code","cmd","command","url","link","local"].includes(args)) return usage();
+				if (args && !["code","cmd","command","url","link"].includes(args)) return usage();
 				return "pass";
-			case "branch": emitTreeResponse({ type: "tree_open", conversationId, mode: "fork" }); return "clear";
 			case "git":
 				if (!changes) return warn(t("slashLimit_inactive"));
 				changes.set({ open: true, list: false, scope: "work", selected: "" }); return "clear";
@@ -125,32 +101,21 @@ export function useWorkbenchCommands(props: Props) {
 			case "setup":
 				if (args && args !== "providers") return usage();
 				props.onManageModels(); return "clear";
-			case "settings": props.onImageSettings?.(); return "clear";
+			case "settings": props.onRuntimeSettings?.(); return "clear";
 			case "hotkeys": setDialog("hotkeys"); return "clear";
-			case "live": return result(startLive.current?.() ?? false);
 			case "open":
 				if (args && !["url","link"].includes(args)) return usage();
-				return result(showPreview("link"));
-			case "local": return result(showPreview("local", args || undefined));
-			case "debug": if (!args) return "debug"; break;
-			case "join": if (!args) return usage(); break;
+				return result(showLink());
 		}
-		const confirmation = name === "plan" && !args && interactive?.modes.plan ? t("ompLeavePlan") :
-			name === "clear" ? t("ompClearConfirm") :
-			name === "collab" && !["list","stop","status"].includes(verb) ? t(verb === "view" ? "ompShareView" : "ompShareConfirm") :
-			name === "join" ? t("ompJoinConfirm") :
-			name === "goal" && verb === "drop" ? t("ompEndGoal") :
-			["skills install","skills update","skills forget","secrets rm","debug clear-cache","schedule cancel"].includes(name + " " + verb)
-				? t("ompConfirmCommands", { name: name + " " + verb }) : undefined;
-		return confirmation && !window.confirm(confirmation) ? "keep" : "pass";
+		return "pass";
 	}
 	const modal = dialog && <CommandDialog {...props} dialog={dialog} preview={preview}
-		close={() => { pending.current = undefined; setDialog(undefined); setPreview(undefined); }} view={name => showPreview("local", name)} />;
-	return { commands, run, modal, startLive };
+		close={() => { pending.current = undefined; setDialog(undefined); setPreview(undefined); }} />;
+	return { commands, run, modal };
 }
 
-function CommandDialog({ dialog, close, preview, view, sessions, accounts, send, activeConversationId, sessionFile, onManageModels }: Props & {
-	dialog: Dialog; close(): void; preview?: Preview; view(name?: string): void;
+function CommandDialog({ dialog, close, preview, sessions, accounts, send, activeConversationId, sessionFile, onManageModels }: Props & {
+	dialog: Dialog; close(): void; preview?: Preview;
 }) {
 	const ref = useDialogFocus<HTMLElement>();
 	const t = useT();
@@ -166,31 +131,27 @@ function CommandDialog({ dialog, close, preview, view, sessions, accounts, send,
 		(s.name || s.firstMessage || t("newChat")).toLowerCase().includes(query.trim().toLowerCase()));
 	const providers = accounts?.filter(a => a.enabled && !a.loggedIn);
 	return createPortal(<div className="modal-backdrop" onClick={e => { if (e.target === e.currentTarget) close(); }}>
-		<section className="modal omp-command-dialog" role="dialog" aria-modal="true" aria-labelledby="command-dialog-title" tabIndex={-1} ref={ref}>
+		<section className="modal pi-command-dialog" role="dialog" aria-modal="true" aria-labelledby="command-dialog-title" tabIndex={-1} ref={ref}>
 			<div className="modal-head"><h2 id="command-dialog-title">{t(title[dialog])}</h2>
 				<button type="button" className="icon-btn" aria-label={t("close")} onClick={close}><FiX /></button>
 			</div>
 			<div className="modal-body">
 				{dialog === "hotkeys" && <><p>{t("composerShortcutHint")}</p>
-					<p><kbd>Alt+Enter</kbd> {t("ompKeyQueue")}</p><p><kbd>↑</kbd> {t("ompKeyRecall")}</p>
-					<p><kbd>⌘/Ctrl+D</kbd> {t("ompKeyChanges")}</p><p><kbd>Esc</kbd> {t("ompKeyEscape")}</p></>}
+					<p><kbd>Alt+Enter</kbd> {t("piKeyQueue")}</p>
+					<p><kbd>⌘/Ctrl+D</kbd> {t("piKeyChanges")}</p><p><kbd>Esc</kbd> {t("piKeyEscape")}</p></>}
 				{dialog === "resume" && <>
-					<input type="search" aria-label={t("ompResume")} value={query} onChange={e => setQuery(e.target.value)} />
+					<input type="search" aria-label={t("piResume")} value={query} onChange={e => setQuery(e.target.value)} />
 					{chats?.length ? chats.map(s => <button className="btn" type="button" key={s.path} onClick={() => {
 						if (send({ type: "switch_session", path: s.path })) close();
-					}}>{s.name || s.firstMessage || t("newChat")} · {new Date(s.modified).toLocaleString()}</button>) : <p>{t("ompNoOtherChats")}</p>}
+					}}>{s.name || s.firstMessage || t("newChat")} · {new Date(s.modified).toLocaleString()}</button>) : <p>{t("piNoOtherChats")}</p>}
 				</>}
 				{dialog === "login" && <>
 					{providers?.length ? providers.map(a => <button className="btn" type="button" key={a.provider} onClick={() => {
 						if (send({ type: "login_provider", provider: a.provider, conversationId: activeConversationId })) close();
-					}}>{a.name}</button>) : <p>{t("ompNoLogin")}</p>}
+					}}>{a.name}</button>) : <p>{t("piNoLogin")}</p>}
 					<button type="button" className="btn" onClick={() => { close(); onManageModels(); }}>{t("modelMenuManage")}</button>
 				</>}
-				{dialog === "link" && (!preview ? t("loading") : preview.link ? <a href={preview.link} target="_blank" rel="noopener noreferrer">{preview.link}</a> : t("ompNoLinks"))}
-				{dialog === "local" && (!preview ? t("loading") : preview.files ? preview.files.length ?
-					preview.files.map(name => <button type="button" className="btn" key={name} onClick={() => view(name)}>{name}</button>) : t("ompLocalEmpty")
-					: <><button type="button" className="btn" onClick={() => view()}>‹ {t("ompLocalFiles")}</button>
-						{preview.unavailable ? <p role="alert">{t("ompPreviewFailed")}</p> : <><strong>{preview.name}</strong><pre>{preview.text}</pre></>}</>)}
+				{dialog === "link" && (!preview ? t("loading") : preview.text ? <a href={preview.text} target="_blank" rel="noopener noreferrer">{preview.text}</a> : t("piNoLinks"))}
 			</div>
 		</section>
 	</div>, document.body);

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { observeWorkbench } from "./lib/omp-workbench.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { observeWorkbench } from "./lib/pi-workbench.mjs";
 
 await offlineCase("freeze", async c => {
 	c.reply = () => "Back online";
@@ -39,12 +39,12 @@ await offlineCase("freeze", async c => {
 			await responsive();
 			assert(peak === 1 && created > 1 && created <= 6, JSON.stringify({ created, peak }));
 		});
-		await seen.wait(() => seen.events.slice(before).some(e => e.type === "ready") && seen.state.omp?.ready && seen.id === prior, "reconnected session");
+		await seen.wait(() => seen.events.slice(before).some(e => e.type === "ready") && seen.state.runtime?.ready && seen.id === prior, "reconnected session");
 		const input = page.locator(".inputbar textarea");
 		await input.fill("Are you back?");
 		await input.press("Enter");
 		await page.locator(".msg-assistant .msg-text", { hasText: "Back online" }).waitFor();
-		await seen.wait(() => !seen.state.isStreaming && seen.activity.events.some(e => e.name === "session_settled"), "settled after restart");
+		await seen.wait(() => !seen.state.isStreaming && seen.activity.events.some(e => e.name === "agent_settled"), "settled after restart");
 		assert.equal(peak, 1);
 		assert.equal(c.requests.length, 1);
 		assert.deepEqual(errors, []);

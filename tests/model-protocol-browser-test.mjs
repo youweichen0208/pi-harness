@@ -71,7 +71,7 @@ for (const [api, base, suffix] of routes) {
 		browser = await openBrowser("http://127.0.0.1:" + harness.port, { timeout: 30000 });
 		const { page, wire } = browser;
 		await wire.wait(() => wire.state?.runtime?.needsModel, "first launch without credentials", 45000);
-		const form = page.locator(".omp-provider-form");
+		const form = page.locator(".pi-provider-form");
 		await form.locator(`input[name=api][value="${api}"]`).check();
 		await form.locator('[data-preset="bailian"]').click();
 		assert.equal(await form.locator("input[name=url]").inputValue(), "https://dashscope.aliyuncs.com" + base);
@@ -92,7 +92,7 @@ for (const [api, base, suffix] of routes) {
 		const probe = { path: base + suffix, query: "", model: other, authorized: true, streamed: true, prompt: false };
 		assert.deepEqual(requests, [probe]);
 		assert(wire.state.runtime.needsModel);
-		assert(!wire.sent.some(m => m.type === "omp_configure_model" || m.type === "prompt"));
+		assert(!wire.sent.some(m => m.type === "pi_configure_model" || m.type === "prompt"));
 		await form.locator("input[name=key]").fill("wrong-key");
 		assert.equal(await draft.locator(".model-test-result").count(), 0, "key changes invalidate the previous check");
 		await draft.locator(".model-test-button").click();
@@ -105,7 +105,7 @@ for (const [api, base, suffix] of routes) {
 			m.models.some(v => v.id === name + "/" + id))), "both models available from one save");
 		await wire.ready();
 		await form.waitFor({ state: "detached" });
-		const saves = wire.sent.filter(m => m.type === "omp_configure_model");
+		const saves = wire.sent.filter(m => m.type === "pi_configure_model");
 		assert.equal(saves.length, 1);
 		assert.equal(saves[0].profile, "all");
 		assert.deepEqual(saves[0].modelIds, [model, other]);
@@ -119,7 +119,7 @@ for (const [api, base, suffix] of routes) {
 		await saved.locator(".model-test-button").click();
 		await saved.locator('.model-test-result[data-state="ok"]').waitFor();
 		assert.deepEqual(requests[2], { ...probe, model: second });
-		assert.equal(wire.sent.findLast(m => m.type === "omp_test_model").connection, undefined);
+		assert.equal(wire.sent.findLast(m => m.type === "pi_test_model").connection, undefined);
 		assert.equal(wire.state.model.id, first, "a check does not switch the model");
 		assert(!wire.sent.some(m => m.type === "prompt" || m.type === "set_model"));
 		await page.keyboard.press("Escape");

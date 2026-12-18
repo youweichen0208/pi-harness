@@ -4,7 +4,7 @@ import {
 	createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, type AgentSession, type AgentSessionEvent,
 	type AgentSessionRuntime, type ExtensionAPI, type ExtensionContext, type ExtensionFactory, type ModelRuntime,
 } from "@earendil-works/pi-coding-agent";
-import type { OmpActivity, OmpAgent } from "../../protocol.js";
+import type { PiActivity, PiAgent } from "../../protocol.js";
 import { agentEntry, childSession, savedAgents } from "./agent-history.js";
 import { describeError } from "../ipc.js";
 
@@ -20,14 +20,14 @@ const parameters = Type.Object({
 	tasks: Type.Array(assignment, { minItems: 1, maxItems: 4 }),
 });
 type Assignment = Static<typeof assignment>;
-type Job = { agent: OmpAgent; runtime?: AgentSessionRuntime; cancelled: boolean; started: number; done?: Promise<string> };
-type Events = NonNullable<OmpActivity["agentEvents"]>;
+type Job = { agent: PiAgent; runtime?: AgentSessionRuntime; cancelled: boolean; started: number; done?: Promise<string> };
+type Events = NonNullable<PiActivity["agentEvents"]>;
 type Options = { agentDir: string; dataDir: string; modelRuntime: ModelRuntime; changed: () => void; canLaunch: () => boolean };
 
 export class Subagents {
 	private api!: ExtensionAPI;
 	private jobs = new Map<string, Job>();
-	private agents = new Map<string, OmpAgent>();
+	private agents = new Map<string, PiAgent>();
 	private events: Events = [];
 	private timer?: NodeJS.Timeout;
 	private closing = false;
@@ -46,7 +46,7 @@ export class Subagents {
 		this.closing = false;
 	}
 
-	private record(agent: OmpAgent) {
+	private record(agent: PiAgent) {
 		this.api.appendEntry(agentEntry, agent);
 		this.agents.set(agent.id, agent);
 		this.options.changed();

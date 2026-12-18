@@ -1,7 +1,7 @@
 /**
  * Wire protocol between the browser client and the pi-harness server.
- * Pure JSON over WebSocket. The web frontend mirrors these types in
- * web/src/types.ts (kept in sync by hand — types only, no shared runtime code).
+ * Pure JSON over WebSocket. web/src/types.ts re-exports the wire types
+ * without importing any server runtime code.
  */
 
 // ---------------------------------------------------------------------------
@@ -19,7 +19,7 @@ export interface UiThinkingBlock {
 	thinking: string;
 	/** Provider-authored display summary, distinct from general thinking text. */
 	displaySummary?: string;
-	/** OMP redactedThinking block (encrypted reasoning whose plaintext is unavailable). */
+	/** Pi redactedThinking block (encrypted reasoning whose plaintext is unavailable). */
 	redacted?: boolean;
 	truncated?: boolean;
 	segmentId?: string;
@@ -44,25 +44,6 @@ export interface UiImageBlock {
 	type: "image";
 	dataUrl?: string;
 	mimeType?: string;
-}
-
-export interface AudioReference {
-	conversationId: string;
-	messageId: string;
-	id: string;
-}
-
-/** Native bytes stay with the active server-side message, never in a WebSocket snapshot. */
-export interface UiAudioBlock {
-	type: "audio";
-	name: string;
-	mimeType: string;
-	size?: number;
-	durationSeconds?: number;
-	sampleRate?: number;
-	unavailable?: "invalid" | "size" | "format";
-	url?: string;
-	audioRef?: AudioReference;
 }
 
 /** Live bash/python execution (`!` / eval transcript message). */
@@ -90,7 +71,6 @@ export type UiContentBlock =
 	| UiThinkingBlock
 	| UiToolCallBlock
 	| UiImageBlock
-	| UiAudioBlock
 	| UiBashBlock
 	| UiServerToolBlock
 	| { type: string; [k: string]: unknown };
@@ -180,8 +160,7 @@ export interface UiSummaryFiles {
 	readRefs?: Record<string, UiSummaryReadRef>;
 }
 
-export type ThinkingSetting = "auto" | "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "persistent";
-export interface ThinkingStatus { mode: "auto" | "level" | "adaptive" | "single" | "fixed"; level?: string }
+export interface ThinkingStatus { mode: "level"; level: string }
 
 export interface UiMessage {
 	archived?: boolean;
@@ -205,13 +184,13 @@ export interface UiMessage {
 	/** Present on toolResult messages; links to the assistant message's toolCall block. */
 	toolCallId?: string;
 	toolName?: string;
-	/** OMP wall-clock completion, in milliseconds since epoch. */
+	/** Pi wall-clock completion, in milliseconds since epoch. */
 	completedAt?: number;
 	durationMs?: number;
 	/** Only committed Todo snapshots. An empty list explicitly clears the plan. */
-	todos?: OmpTodo[];
-	agents?: OmpAgent[];
-	jobs?: OmpJob[];
+	todos?: PiTodo[];
+	agents?: PiAgent[];
+	jobs?: PiJob[];
 	toolOutputUrl?: string;
 	isError?: boolean;
 	nestedCalls?: { calls: UiNestedToolCall[]; complete: boolean };
@@ -256,12 +235,12 @@ export interface UiToolDetails extends UiFileResult {
 	durationMs?: number;
 }
 
-export interface OmpTodo {
+export interface PiTodo {
 	phase: string;
 	text: string;
 	status: string;
 }
-export interface OmpAgent {
+export interface PiAgent {
 	title?: string;
 	id: string;
 	name: string;
@@ -271,7 +250,7 @@ export interface OmpAgent {
 	detached?: boolean;
 	durationMs?: number;
 }
-export interface OmpJob {
+export interface PiJob {
 	truncated?: boolean;
 	outputUrl?: string;
 	id: string;
@@ -283,28 +262,12 @@ export interface OmpJob {
 	durationMs?: number;
 }
 
-export type ModelSourceId = "pi" | "claude" | "codex" | "opencode";
-export interface ModelSourceStatus {
-	pending?: boolean;
-	missing?: string[];
-	source: ModelSourceId;
-	enabled: boolean;
-	status: "ready" | "partial" | "missing" | "invalid" | "unreadable" | "incomplete" | "unsupported" | "disabled";
-	failures?: number;
-	failureReasons?: ModelSourceStatus["status"][];
-	count: number;
-	checkedAt: number;
-}
-export interface ModelOrigin { sources: ModelSourceId[]; mode: "synced" | "local" }
-
 export interface UiModelInfo {
-	origin?: ModelOrigin;
 	id: string;
 	name: string;
 	provider: string;
 	/** Whether the model accepts image input (SDK `input` includes "image"). */
 	vision: boolean;
-	audio?: boolean;
 }
 
 
@@ -319,7 +282,7 @@ export interface UiCacheWarming {
 }
 
 
-export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" | "conversation" | "trace-chain" | "trace-chain-html" };
+export type SessionExportResult = { type: "session_export"; conversationId: string; sessionId: string; token: string; name: string; format: "html" | "jsonl" };
 
 export interface RemoteNodeRequest {
 	hostId: string;
@@ -334,62 +297,27 @@ export interface RemoteNodeState {
 	nodes: { id: string; name: string; host: string; defaultDir?: string }[];
 	nodeId?: string;
 }
-export type OmpUsageLimit =
-	| { stage: "low_priority"; resetsAtSec: number; allowanceLeftPercent?: number }
-	| { stage: "wrap_up"; extraUsage: boolean; resetsAtSec?: number };
-export interface OmpModelPickerRow {
+export interface PiModelPickerRow {
 	provider: string;
 	id: string;
 	name: string;
-	role?: string;
-	roles?: { role: string; label: string; auto?: boolean }[];
 	thinking?: string[];
 	thinkingLevel?: string;
 	overContext?: boolean;
 	current?: boolean;
 }
-export interface OmpGoalInfo {
-	id?: string;
-	objective: string;
-	status: string;
-	tokensUsed?: number;
-	tokenBudget?: number;
-	timeUsedSeconds?: number;
-}
-export type OmpStreamSettings = {
-	subagents: "events" | "progress" | "off";
-	messageUpdates: "full" | "delta";
-	omitted: string[];
-};
-export interface OmpSideTurn {
-	question: string;
-	answer: string;
-	status: string;
-	error?: string;
-	inject?: string;
-	createdAt?: number;
-}
-export interface OmpActivity {
-	stream?: OmpStreamSettings;
-	optionalEvents?: string[];
+export interface PiActivity {
 	agentEvents?: { id: string; at: number; name: string; detail?: string }[];
-	questionCount?: number;
 	events: { name: string; at: number }[];
-	todos: OmpTodo[];
-	jobs?: OmpJob[];
-	agents: OmpAgent[];
-	questions: (OmpSideTurn & { id: string; turnCount?: number; truncated?: boolean })[];
+	todos: PiTodo[];
+	jobs?: PiJob[];
+	agents: PiAgent[];
 	pending: boolean;
 	compacting: boolean;
 	retrying: boolean;
-	warming?: boolean;
-	fallback?: string;
-	goal?: OmpGoalInfo | null;
-	advisorWaiting?: string[];
-	ttsrRules?: string[];
 }
-export type OmpMode = "plan" | "precise" | "vibe" | "loop" | "goal";
-export type OmpPlanChoice = "execute" | "compact" | "keep" | "refine" | "save";
+export type PiMode = "plan";
+export type PiPlanChoice = "execute" | "compact" | "keep" | "refine" | "save";
 
 export interface ExecutionModel { provider: string; modelId: string; thinkingLevel: string }
 export interface PlanModel { provider: string; modelId: string; name: string; levels: string[] }
@@ -402,7 +330,7 @@ export interface QuestionForm {
 	draftNote?: string;
 }
 
-export interface OmpPlanReview {
+export interface PiPlanReview {
 	models?: PlanModel[];
 	execution?: ExecutionModel;
 	id: string;
@@ -412,39 +340,28 @@ export interface OmpPlanReview {
 	editable: boolean;
 	commentable: boolean;
 	comments: { id: string; at?: number; quote: string; note: string }[];
-	options: { id: OmpPlanChoice; label: string; disabled: boolean }[];
-	tiers: { role: string; provider: string; model: string; thinkingLevel?: string }[];
-	selectedTier?: string;
+	options: { id: PiPlanChoice; label: string; disabled: boolean }[];
 }
 
-export interface OmpPanel {
-	form?: QuestionForm;
+export interface PiPanel {
+	form: QuestionForm;
 	revision: number;
-	title: string;
-	text: string;
-	/** Revision-scoped actions from OMP's native model preset selector. */
-	presets?: { close: string; clear?: string };
-	controls: { id: string; label: string; kind: "button" | "input" | "item" | "toggle"; selected?: boolean; value?: string; disabled?: boolean; guarded?: boolean }[];
 }
 
-export interface OmpInteractiveState {
+export interface PiInteractiveState {
 	cold?: boolean;
 	generation: string;
 	phase: "opening" | "ready" | "returning";
-	modes: Partial<Record<OmpMode, "active" | "paused">>;
-	review?: OmpPlanReview;
-	panel?: OmpPanel;
-	status?: string;
-	canReturn?: boolean;
-	keepOpen?: boolean;
+	modes: Partial<Record<PiMode, "active" | "paused">>;
+	review?: PiPlanReview;
+	panel?: PiPanel;
 }
 
-export type OmpInteraction =
-	| { kind: "mode"; mode: OmpMode; action: "enter" | "exit" }
-	| { kind: "review"; reviewId: string; revision: number; action: OmpPlanChoice | "cancel" | "edit" | "comment" | "uncomment" | "tier";
-		text?: string; quote?: string; at?: number; commentId?: string; role?: string; execution?: ExecutionModel }
-	| { kind: "control"; revision: number; id: string; value?: string }
-	| { kind: "return" };
+export type PiInteraction =
+	| { kind: "mode"; mode: PiMode; action: "enter" | "exit" }
+	| { kind: "review"; reviewId: string; revision: number; action: PiPlanChoice | "cancel" | "edit" | "comment" | "uncomment";
+		text?: string; quote?: string; at?: number; commentId?: string; execution?: ExecutionModel }
+	| { kind: "control"; revision: number; id: string; value?: string };
 
 export interface PiRuntime {
 	hostId?: string;
@@ -467,10 +384,9 @@ export interface PiRuntime {
 
 export interface UiState {
 	runtime?: PiRuntime;
-	activity?: OmpActivity;
-	plan?: OmpInteractiveState;
+	activity?: PiActivity;
+	plan?: PiInteractiveState;
 	planParent?: string;
-	omp?: { interactive?: OmpInteractiveState; continueShortcuts?: string[]; bashRunning?: boolean; needsModel?: boolean; wikiUsesChatModel?: boolean; startupMs?: number; activity?: OmpActivity; desktopAudio?: boolean; webRtcAudio?: boolean; version: string; profile: string; executable?: string; permissions?: { browserGlobal: boolean; desktop: boolean; version: string }; ready: boolean; tui?: "opening" | "active"; tokensPerSecond?: number | null; usageLimit?: OmpUsageLimit | null };
 	/** In-flight native tools, also available to clients reconnecting mid-turn. */
 	activeTools?: { toolCallId: string; toolName: string; startedAt: number }[];
 	tree?: UiTreeState;
@@ -478,13 +394,8 @@ export interface UiState {
 		autoCompaction: boolean;
 		autoRetry?: boolean;
 		cacheWarming?: CacheWarmingMode;
-		fastMode?: boolean;
-		fastModeActive?: boolean;
-		slowModeSupported?: boolean;
-		slowMode?: boolean;
 		steeringMode?: "all" | "one-at-a-time";
 		followUpMode?: "all" | "one-at-a-time";
-		interruptMode?: "immediate" | "wait";
 	};
 	clientId: string;
 	cwd: string;
@@ -512,7 +423,6 @@ export interface UiState {
 	/** Initial detached Wiki session; never restores ordinary conversation history. */
 	wiki?: boolean;
 	model: UiModelInfo | null;
-	routedModel?: UiModelInfo & { thinkingLevel?: string };
 	thinkingLevel: string;
 	thinkingStatus?: ThinkingStatus | null;
 	/**
@@ -584,7 +494,7 @@ export interface SlashSubcommand {
 	name: string;
 	description?: string;
 	usage?: string;
-	unavailable?: "terminal" | "multiplexer" | "private" | "review" | "inactive" | "settle" | "normal" | "audio";
+	unavailable?: "terminal" | "multiplexer" | "private" | "review" | "inactive" | "settle" | "normal";
 }
 
 export interface SlashCommandInfo {
@@ -601,7 +511,7 @@ export interface SlashCommandInfo {
 	canonical?: string;
 	aliases?: string[];
 	subcommands?: SlashSubcommand[];
-	/** Missing on dynamically registered OMP commands, which use normal dispatch. */
+	/** Missing on dynamically registered Pi commands, which use normal dispatch. */
 	route?: "workbench" | "interactive" | "terminal";
 	unavailable?: SlashSubcommand["unavailable"];
 	nativeSource?: "custom" | "file" | "mcp_prompt";
@@ -614,7 +524,6 @@ export interface SlashCommandInfo {
  *  workspace-path attachments (inline/reference/lines), raw pasted/dropped
  *  images (imageData) and raw uploaded files (fileData). */
 export interface PromptAttachment {
-	audioRef?: AudioReference;
 	nativeRef?: { entryId: string; index: number };
 	editorSnapshot?: {
 		cwd: string; text: string; dirty: boolean; version?: string;
@@ -672,68 +581,40 @@ export interface UiAskAnswer {
 	customInput?: string;
 }
 
-export interface OmpFormField {
-	name: string;
-	label: string;
-	kind: "text" | "number" | "textarea" | "password" | "email" | "url" | "choice" | "hidden";
-	value?: string;
-	required?: boolean;
-	min?: number;
-	max?: number;
-	maxLength?: number;
-	minLength?: number;
-	pattern?: string;
-	multiple?: boolean;
-	other?: boolean;
-	options?: { value: string; label: string; selected: boolean; disabled: boolean }[];
-}
-export interface OmpForm { context: string[]; fields: OmpFormField[] }
-export type OmpFormData = Record<string, string | number | string[]>;
-
 export type ClientMessage =
 	| { type: "provider_auth_response"; requestId: string; promptId: string; value: string }
 	| { type: "provider_auth_cancel"; requestId: string }
 	| PlaygroundChatRequest
 	| { type: "clear_queue"; conversationId: string }
-	| { type: "recall_queue"; conversationId: string; requestId: string }
-	| { type: "queue_recall_ack"; conversationId: string; requestId: string }
-	| { type: "remove_queued_message"; conversationId: string; message: string; queue: "steering" | "followUp" }
-	| { type: "promote_queued_message"; conversationId: string; message: string }
-	| { type: "abort_and_deliver_queue"; conversationId: string }
 	| TreeRequest
 	| { type: "node_request"; requestId: string; action: string; nodeId?: string; terminalId?: string; conversationId?: string; payload?: Record<string, unknown> }
 	| { type: "hello"; clientId: string; protocolVersion?: number; wikiWindow?: true; wikiCwd?: string }
 	| { type: "prepare_wiki"; conversationId: string; wikiClientId: string }
 	/** Re-request the slash-command catalog (also pushed on attach / cwd change). */
 	| { type: "get_commands" }
-	| { type: "omp_recheck" }
-	| { type: "omp_stream_settings"; conversationId: string; settings: OmpStreamSettings }
-	| { type: "omp_activity"; conversationId: string; action: "refresh" | "btw_history" | "steer" | "cancel" | "transcript" | "btw" | "btw_cancel" | "compact" | "abort_retry" | "clear_context" | "handoff" | "abort_bash"; id?: string; text?: string; inject?: boolean; before?: number; requestId?: string }
-	| { type: "omp_goal"; conversationId: string; op: "get" | "create" | "resume" | "pause" | "drop"; objective?: string; tokenBudget?: number }
+	| { type: "pi_recheck" }
+	| { type: "pi_activity"; conversationId: string; action: "refresh" | "steer" | "cancel" | "transcript" | "compact" | "abort_retry" | "abort_bash"; id?: string; text?: string; before?: number; requestId?: string }
 	| { type: "job_cancel"; conversationId: string; id: string }
-	| { type: "omp_set_todos"; conversationId: string; phases: { name: string; tasks: { content: string; status: "pending" | "in_progress" | "completed" | "abandoned" }[] }[] }
-	| { type: "omp_model_picker"; conversationId: string; requestId: string; query?: string; limit?: number }
-	| { type: "omp_last_assistant"; conversationId: string; requestId: string; target?: "code" | "cmd" | "link" | "local" }
-	| { type: "omp_session_preview"; conversationId: string; requestId: string; kind: "local" | "link"; name?: string }
-	| { type: "omp_prediction"; conversationId: string; requestId: string; text: string; cursor: number; feedback?: { accepted: boolean; suggestion: string } }
-	| { type: "omp_audio"; conversationId: string; action: "dictation_start" | "dictation_stop" | "live_start" | "live_stop" | "live_connect" | "live_mute"; captureId: string; sdpOffer?: string; voice?: string; instructions?: string; muted?: boolean }
-	| { type: "omp_permission"; conversationId: string; key: "browserGlobal" | "desktop"; enabled: boolean; version: string }
-	| { type: "omp_model_catalog"; conversationId: string; requestId: string }
-	| { type: "omp_test_model"; conversationId: string; requestId: string; provider: string; modelId: string;
+	| { type: "pi_set_todos"; conversationId: string; phases: { name: string; tasks: { content: string; status: "pending" | "in_progress" | "completed" | "abandoned" }[] }[] }
+	| { type: "pi_model_picker"; conversationId: string; requestId: string; query?: string; limit?: number }
+	| { type: "pi_last_assistant"; conversationId: string; requestId: string; target?: "code" | "cmd" | "link" }
+	| { type: "pi_permission"; conversationId: string; key: "browserGlobal" | "desktop"; enabled: boolean; version: string }
+	| { type: "pi_model_catalog"; conversationId: string; requestId: string }
+	| { type: "pi_test_model"; conversationId: string; requestId: string; provider: string; modelId: string;
 		/** Omit for a saved model. Credentials are resolved on the host. */
-		connection?: OmpModelEndpoint & { apiKey?: string } }
+		connection?: PiModelEndpoint & { apiKey?: string } }
 	| ({
-		type: "omp_configure_model"; profile?: "all" | "chat" | "wiki" | "ssh" | "playground"; conversationId: string;
+		type: "pi_configure_model"; profile?: "all" | "chat" | "wiki" | "ssh" | "playground"; conversationId: string;
 		provider: string; apiKey?: string;
-	} & OmpModelEndpoint & ({ modelId: string; modelIds?: never } | { modelIds: string[]; modelId?: never }))
+	} & PiModelEndpoint & ({ modelId: string; modelIds?: never } | { modelIds: string[]; modelId?: never }))
 	| { type: "plan_history"; conversationId: string; requestId: string }
-	| { type: "omp_interaction"; conversationId: string; requestId: string; generation?: string; action: OmpInteraction }
-	| { type: "omp_tui"; conversationId: string; generation?: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
+	| { type: "pi_interaction"; conversationId: string; requestId: string; generation?: string; action: PiInteraction }
+	| { type: "pi_tui"; conversationId: string; generation?: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
 	| { type: "query_prompt_receipt"; requestId: string }
 	| {
 			type: "prompt";
 			/** Explicit native operator action, scoped to a target and a durable request ID. */
-			operation?: "resume" | "abort_and_prompt" | "bash";
+			operation?: "bash";
 			excludeFromContext?: boolean;
 			wikiProject?: { workspaceId: string; path: string };
 			target?: { cwd: string; conversationId: string; sessionId: string };
@@ -841,14 +722,14 @@ export type ClientMessage =
 	| { type: "write_file"; path: string; text: string; requestId?: string; cwd?: string; expectedVersion?: string; force?: boolean }
 	| { type: "list_models" }
 
-	| { type: "set_model"; conversationId?: string; modelId: string; role?: string; thinkingLevel?: string }
+	| { type: "set_model"; conversationId?: string; modelId: string; thinkingLevel?: string }
 	| { type: "set_thinking"; conversationId?: string; level: string }
 	| { type: "set_cwd"; path: string; requestId?: string; source?: "ui" }
 	| { type: "complete_path"; path: string }
-	| { type: "set_run_settings"; conversationId: string; autoCompaction?: boolean; autoRetry?: boolean; fastMode?: boolean; slowMode?: boolean; steeringMode?: "all" | "one-at-a-time"; followUpMode?: "all" | "one-at-a-time"; interruptMode?: "immediate" | "wait" }
+	| { type: "set_run_settings"; conversationId: string; autoCompaction?: boolean; autoRetry?: boolean; steeringMode?: "all" | "one-at-a-time"; followUpMode?: "all" | "one-at-a-time" }
 	| { type: "set_cache_warming"; conversationId?: string; mode: CacheWarmingMode }
 	| { type: "get_cache_warming"; conversationId: string }
-	| { type: "dialog_response"; conversationId: string; id: string; value: string | boolean | UiAskAnswer[] | OmpFormData | null }
+	| { type: "dialog_response"; conversationId: string; id: string; value: string | boolean | UiAskAnswer[] | null }
 	// -- self-update ----------------------------------------------------------
 	/** Check the npm registry for a newer pi-harness version. */
 	| { type: "check_update" }
@@ -858,9 +739,7 @@ export type ClientMessage =
 	// -- display preferences and native resource views ------------
 	/** Request the current settings state (also pushed automatically on attach). */
 	| { type: "get_settings" }
-	/** Apply a partial settings update: main-session prompt/toggles or isolated
-	 *  reviewer prompt/skill toggles. Each change is persisted per client; main
-	 *  session changes reload the runtime, while review changes affect the next review. */
+	/** Persist display preferences and UI plugin visibility for this client. */
 	| {
 			type: "set_settings";
 			editResendNewSession?: boolean;
@@ -873,24 +752,18 @@ export type ClientMessage =
 			thinkingWrap?: boolean;
 			/** 工具调用是否默认展开（默认开）。纯 UI 偏好，不需要 reload runtime。 */
 			toolsWrap?: boolean;
-
 	  }
 	// -- plugins (<dataDir>/plugins) -----------------------------------------
 	/** App-level message from a plugin's client bundle to its server side.
 	 *  Routed by pluginId; unknown/failed plugins are silently ignored. */
 	| { type: "plugin_message"; pluginId: string; payload: unknown }
-	/** Re-scan the plugin directory: deactivate removed entries, activate new
-	 *  ones, bump the epoch and re-push the catalog. Same spirit as
-	 *  extensions_reload but for pi-harness's own UI plugins. */
+	/** Re-scan UI plugins, refresh active entries and publish a new catalog. */
 	| { type: "plugins_reload" }
 
 	/** Save a UI plugin's declarative settings (manifest "settings" schema).
 	 *  The host validates against the schema, persists to storage.json and
 	 *  notifies the plugin (host.onSettingsChanged). */
 	| { type: "plugin_settings"; pluginId: string; values: Record<string, unknown> }
-	/** Replace the current settings with the named preset and apply it. */
-
-	/** Remove the named preset. */
 
 	/** Drop one workspace from this client's recent-project list (UI state
 	 *  only — nothing on disk is touched). */
@@ -1084,73 +957,27 @@ export interface ScmCommitEntry {
 }
 
 export interface ModelInfo {
-	origin?: ModelOrigin;
 	id: string;
 	name: string;
 	provider: string;
 	reasoning: boolean;
 	/** Whether the model accepts image input (SDK `input` includes "image"). */
 	vision: boolean;
-	audio?: boolean;
 }
 
-export interface OmpModelEndpoint {
+export interface PiModelEndpoint {
 	api: "openai-completions" | "openai-responses" | "anthropic-messages";
 	baseUrl: string;
 }
 
 /** Allowlisted display fields only. No login, headers or key material. */
-export interface OmpConfiguredProvider extends OmpModelEndpoint {
+export interface PiConfiguredProvider extends PiModelEndpoint {
 	provider: string;
 	modelIds: string[];
 }
 
-export type OmpModelTestStatus = "ok" | "invalid" | "credentials" | "auth" | "missing" | "limited" | "http"
+export type PiModelTestStatus = "ok" | "invalid" | "credentials" | "auth" | "missing" | "limited" | "http"
 	| "network" | "timeout" | "response" | "busy";
-
-// ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
-// Custom model configuration (agentDir/models.json) — browser-editable shape
-// ---------------------------------------------------------------------------
-
-/** Safe editable compatibility fields. null removes an override; omission preserves it. */
-export interface UiModelCompat {
-	supportsMessageThreads?: boolean | null;
-	promptCacheKeyMode?: "auto" | "enabled" | "disabled" | null;
-	requiresNonNullAssistantContent?: boolean | null;
-	requiresToolsWithToolHistory?: boolean | null;
-}
-
-/** One model definition inside a custom provider. */
-export interface UiModelConfigEntry {
-	id: string;
-	name?: string;
-	reasoning?: boolean;
-	input?: string[];
-	contextWindow?: number;
-	maxTokens?: number;
-	compat?: UiModelCompat;
-}
-
-/** A custom provider block in models.json (providers.<id>). */
-export interface UiProviderConfig {
-	compat?: UiModelCompat;
-	origin?: ModelOrigin;
-	/** Typed image/classifier entries are retained server-side by the chat editor. */
-	nonChatModelCount?: number;
-	providerId: string;
-	name?: string;
-	/** api type: openai-completions / openai-responses / anthropic-messages / google-generative-ai. */
-	api?: string;
-	baseUrl?: string;
-	apiKey?: string;
-	authHeader?: boolean;
-	/** headers are NOT returned to the browser — they can contain Authorization
-	 *  / API-key values; saveModelConfig preserves them server-side. */
-	models: UiModelConfigEntry[];
-}
 
 // ---------------------------------------------------------------------------
 // Plugins (optional UI components dropped into <dataDir>/plugins/<id>/)
@@ -1224,14 +1051,6 @@ export interface ProviderAuthState {
 	prompt?: { id: string; kind: "text" | "secret" | "select" | "manual_code"; message: string; placeholder?: string; options?: { id: string; label: string }[] };
 }
 
-export interface ProviderStatus {
-	id: string;
-	name: string;
-	configured: boolean;
-	oauth?: boolean;
-	/** Where auth came from: stored / runtime / environment / models_json_key … */
-	source?: string;
-}
 /** One RUNNING conversation of the current project (each runs its own session
  *  in parallel). The list is per project and only contains conversations that
  *  were displaced to the background while still streaming; background-finish
@@ -1256,13 +1075,6 @@ export interface ConversationSummary {
 	sessionFile?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Settings (system prompt / skills / extensions / presets)
-// ---------------------------------------------------------------------------
-
-/** One loaded skill, with whether it is currently enabled. Disabled skills are
- *  excluded from the system prompt and from the /skill: command catalog. */
-/** Native discovery and versioned skill filters for the settings page. */
 export interface ScmWorktree {
 	path: string; branch?: string; current: boolean; bare?: boolean; detached?: boolean; locked?: string; prunable?: string;
 }
@@ -1272,35 +1084,29 @@ export interface ScmOperationResult { cwd: string; conversationId: string; text?
 
 /** Full settings state pushed to the browser (settings_state). */
 export interface UiSettingsState {
-	thinkingMode?: ThinkingSetting;
 	editResendNewSession?: boolean;
 	thinkingWrap: boolean;
 	toolsWrap: boolean;
 	disabledPlugins: string[];
+	runtimeId?: string;
 	effectiveSystemPrompt: string;
 }
 
 export type ServerMessage =
 	| { type: "worker_capacity"; limit: number; busy: { sessionId: string; entryType: string }[] }
 	| { type: "provider_auth"; state: ProviderAuthState | null }
-	| { type: "omp_activity_open"; conversationId: string; section?: "questions" | "agents" | "goal" | "session" }
-	| { type: "omp_subagent_transcript"; conversationId: string; unavailable?: boolean; subagentId: string; requestId?: string; before?: number; messages: UiMessage[] }
-	| { type: "omp_btw_history"; conversationId: string; requestId?: string; before?: string; records: { id: string; turns: OmpSideTurn[] }[] }
-	| { type: "omp_last_assistant_result"; conversationId: string; requestId: string; text?: string }
-	| { type: "omp_session_preview_result"; conversationId: string; requestId: string; files?: string[]; name?: string; text?: string; link?: string; unavailable?: boolean }
-	| { type: "omp_prediction_result"; conversationId: string; requestId: string; suffix: string }
-	| { type: "omp_audio_event"; conversationId: string; captureId: string; event: string; text: string; phase?: string; error?: string; role?: string; turn?: number; final?: boolean; inputLevel?: number; outputLevel?: number; sdpAnswer?: string; voice?: string; muted?: boolean }
+	| { type: "pi_subagent_transcript"; conversationId: string; unavailable?: boolean; subagentId: string; requestId?: string; before?: number; messages: UiMessage[] }
+	| { type: "pi_last_assistant_result"; conversationId: string; requestId: string; text?: string }
 	| { type: "plan_history_result"; conversationId: string; requestId: string; messages?: UiMessage[]; error?: string }
-	| { type: "omp_interaction_result"; conversationId: string; requestId: string; ok: boolean; error?: string }
-	| { type: "omp_tui_output"; conversationId: string; data: string; reset?: boolean }
+	| { type: "pi_interaction_result"; conversationId: string; requestId: string; ok: boolean; error?: string }
+	| { type: "pi_tui_output"; conversationId: string; data: string; reset?: boolean }
 	| { type: "logout_accounts"; conversationId: string; requestId: string; error?: string; provider: string; accounts: { credentialId: number; provider: string; label: string; detail?: string; type: "api_key" | "oauth"; active: boolean }[] }
-	| { type: "omp_model_picker_result"; conversationId: string; error?: string; requestId: string; recent: number; total: number; rows: OmpModelPickerRow[] }
-	| { type: "omp_model_catalog_result"; conversationId: string; requestId: string; providers: OmpConfiguredProvider[]; unavailable?: boolean }
-	| { type: "omp_test_model_result"; conversationId: string; requestId: string; status: OmpModelTestStatus; httpStatus?: number; elapsedMs: number }
+	| { type: "pi_model_picker_result"; conversationId: string; error?: string; requestId: string; recent: number; total: number; rows: PiModelPickerRow[] }
+	| { type: "pi_model_catalog_result"; conversationId: string; requestId: string; providers: PiConfiguredProvider[]; unavailable?: boolean }
+	| { type: "pi_test_model_result"; conversationId: string; requestId: string; status: PiModelTestStatus; httpStatus?: number; elapsedMs: number }
 
 	| PlaygroundChatEvent
 	| SessionExportResult
-	| { type: "queue_recalled"; conversationId: string; requestId: string; text: string; images: { data: string; mimeType: string }[]; attachments?: PromptAttachment[] }
 	| TreeResponse
 	| { type: "node_event"; requestId?: string; event: string; nodeId?: string; terminalId?: string; conversationId?: string; data?: Record<string, unknown>; error?: string }
 	| {
@@ -1535,8 +1341,7 @@ export type ServerMessage =
 			conversationId: string;
 			source: string;
 			id: string;
-			kind: "select" | "confirm" | "input" | "editor" | "ask" | "form";
-			form?: OmpForm;
+			kind: "select" | "confirm" | "input" | "editor" | "ask";
 			questions?: UiAskQuestion[];
 			timeoutMs?: number;
 			optionDetails?: { description?: string }[];
@@ -1566,15 +1371,7 @@ export type ServerMessage =
 			upToDate: boolean;
 			error?: string;
 	  }
-	// -- goal / review -------------------------------------------------------
-	/** Goal status pushed whenever it changes (set / review start-end / verdict).
-	 *  Review result CARDS are inserted into the main conversation flow as real
-	 *  custom messages (rendered like an attachment card), so they persist across
-	 *  snapshots/reconnects — this only drives the goal bar status. */
-
-	/** Current settings state (system prompt mode/text, enabled skills &
-	 *  extensions, saved presets). Pushed on attach and after every settings
-	 *  change. */
+	/** Per-client display preferences and the current read-only system prompt. */
 	| { type: "settings_state"; settings: UiSettingsState }
 	// -- plugins (<dataDir>/plugins) -----------------------------------------
 	/** Installed-plugin catalog. Pushed on attach (the dir is re-scanned each

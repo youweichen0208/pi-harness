@@ -1,11 +1,11 @@
 import { expandWork, openTool } from "./lib/chat-actions.mjs";
-import { historyFixture } from "./lib/omp-history-fixture.mjs";
+import { historyFixture } from "./lib/pi-history-fixture.mjs";
 import { desktopClientId } from "../electron/client-identity.mjs";
 import { electronWindow, disposeElectronFixture } from "./lib/electron-window.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { openTaskPanel } from "./lib/open-task-panel.mjs";
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** Standalone design acceptance: real backend/tree, deterministic model-free transcript. */
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -34,10 +34,8 @@ rmSync(join(cwd,'archive'),{recursive:true});
 const lines=['CONTEXT.md','docs/adr/0001-embed-pi-sdk.md','docs/adr/0002-preserve-research-versions.md','docs/agents/domain.md','docs/agents/triage-labels.md','docs/agents/issue-tracker.md','.scratch/trading-agent-cockpit/data-source-research.md','.scratch/us-stock-research/spec.md',...Array.from({length:9},(_,i)=>`.scratch/us-stock-research/issues/${i}.md`)];
 const command='ls ~/projects/youwei-knowledge-base/ 2>/dev/null | head; echo "---"; find ~/projects/youwei-trading-agent -type f -not -name ".DS_Store" | head -30; echo "---NEWEST---"; find … -exec stat -f "%Sm %N" -t "%m-%d %H:%M" {} \\; | sort -r | head -8';
 const timestamp=new Date('2026-09-24T07:58:00+08:00').getTime();
-const model = { id: 'fixture', name: 'Fixture', provider: 'fixture' };
+const model = { id: 'unused', name: 'Unused', provider: 'fixture' };
 const messages=[
-...Array.from({length:3},(_,i)=>({id:`goal-${i}`,role:'user',content:[{type:'text',text:'【目标已设定】\n\n把首页标题改为 Goal Buddy\n\n请现在开始实现这个目标。'}]})),
-{id:'goal-done',role:'user',content:[{type:'text',text:'✅ 目标已达成并通过审查（第 1 轮）。\n\n目标：把首页标题改为 Goal Buddy\n\n审查通过。\n\n（目标模式已解除，接下来按你的普通指令响应。）'}]},
 {id:'user',role:'user',timestamp,content:[{type:'text',text:'审查一下最近的代码改动请求，先看看项目里都有哪些文件，最近改了什么。'}]},
 {id:'assistant-tool',role:'assistant',model:model.id,timestamp,content:[{type:'thinking',thinking:'先检查目录与最近修改，再核对项目约束。',durationMs:3000},{type:'toolCall',id:'bash-design',name:'bash',argumentsText:JSON.stringify({command})}]},
 {id:'result',role:'toolResult',toolCallId:'bash-design',toolName:'bash',isError:false,content:[{type:'text',text:lines.join('\n')+'\n'}]},
@@ -89,7 +87,7 @@ if (message.type === 'models') availableModels = message.models;
 // transcript revisions after that, even when native startup finishes mid-click.
 if(message.type==='snapshot_delta'||message.type==='snapshot'&&latestState)return;
 if(message.type==='snapshot'){
-Object.assign(message.state,{messages,omp: projectedOmp(message.state),model,thinkingLevel:'minimal',availableThinkingLevels:['off','minimal','low','medium','high']});
+Object.assign(message.state,{messages,...projectedPi(message.state),model,thinkingLevel:'minimal',availableThinkingLevels:['off','minimal','low','medium','high']});
 message.state.stats.contextUsage={tokens:17300,contextWindow:1000000,percent:1.73};latestState=message.state;
 }
 if(message.type==='settings_state')Object.assign(message.settings??message,{toolsWrap:true,thinkingWrap:false});
@@ -103,8 +101,6 @@ await page.goto(app?page.url():`http://127.0.0.1:${server.port}`);
 await page.locator('.execution').first().waitFor();
 await expandWork(page);
 await page.locator('[data-tool-call-id="bash-design"].execution-tool').waitFor();
-await page.locator('.goal-event.complete',{hasText:'目标已完成'}).waitFor();
-assert.equal(await page.locator('.goal-event.complete .goal-event-details').count(),1);
 await page.locator('.tab-change-count',{hasText:'6'}).waitFor();
 await page.mouse.move(0,0);
 await page.waitForFunction(()=>getComputedStyle(document.querySelector('.qn-rail')).opacity==='0');
@@ -156,14 +152,14 @@ assert.equal(await page.locator('.msg-assistant > .msg-meta:visible').count(),0)
 assert.equal(await page.locator('.reply-actions').count(),1,'one footer for the entire settled reply');
 const tool=(id,command)=>({id,role:'assistant',model:model.id,content:[{type:'toolCall',id:'call-'+id,name:'bash',argumentsText:JSON.stringify({command})}]});
 const result=(id,text)=>({id:'result-'+id,role:'toolResult',toolCallId:'call-'+id,content:[{type:'text',text}]});
-const conversation=[messages[4],tool('a','rg div'),result('a','331:                       <div className="'+ 'long'.repeat(90)+'">'),tool('b','ls'),result('b','short')];
+const conversation=[messages[0],tool('a','rg div'),result('a','331:                       <div className="'+ 'long'.repeat(90)+'">'),tool('b','ls'),result('b','short')];
 emit({messages:conversation,isStreaming:false,streamingMessage:null});
 await page.locator('.execution-summary').filter({hasText:'Ran commands'}).waitFor();
 const first = await openTool(page, 'call-a');
 assert.equal(await page.locator('.execution-tool[data-tool-name=bash]').count(),2);
 assert.match(await first.locator('.execution-output').innerText(), /331:/);
 assert.equal(await first.locator('.bash-output-label [title]').count(), 0, 'same-workspace command has no redundant directory label');
-emit({messages:[{...messages[4],timestamp:Date.now()}],isStreaming:true,streamingMessage:null});
+emit({messages:[{...messages[0],timestamp:Date.now()}],isStreaming:true,streamingMessage:null});
 const waitingLabel = page.locator('.trailing-working .waiting-label');
 await waitingLabel.waitFor();
 assert.equal(await waitingLabel.innerText(), 'Thinking');
@@ -178,7 +174,7 @@ assert.equal(await page.locator('.status-item.working').count(),0);
 assert.equal(await page.locator('.agent-working').count(),0,'visible thinking replaces the waiting footer');
 assert.equal(await page.locator('.inputbox .working-dots,.inputbox .status-dot,.inputbox .thinking-spinner').count(),0,'no extra working dot in composer');
 assert.equal(await page.locator('.reply-actions').count(),0,'actions wait for native settlement');
-assert.equal(await page.locator('.inputbox textarea').getAttribute('placeholder'),'输入消息，@ 选择角色，/ 使用命令');
+assert.equal(await page.locator('.inputbox textarea').getAttribute('placeholder'),'输入消息，/ 使用命令');
 const stop = page.locator('.inputbox .composer-action.stop');
 const input = page.locator('.inputbox textarea');
 await stop.waitFor();
@@ -225,7 +221,7 @@ const reads={id:'reads',role:'assistant',model:model.id,content:[
 {type:'toolCall',id:'read-two',name:'read',argumentsText:JSON.stringify({path:join(cwd,'docs/note.md')})},
 ]};
 const skillOutput='---\nname: grilling\ndescription: Ask hard questions\n---\n# Usage\n'+Array.from({length:14},(_,i)=>`Line ${i+1}`).join('\n');
-emit({messages:[messages[4],reads,{id:'read-result-one',role:'toolResult',toolCallId:'read-one',content:[{type:'text',text:skillOutput}]},{id:'read-result-two',role:'toolResult',toolCallId:'read-two',content:[{type:'text',text:'# Note'}]}],isStreaming:false,streamingMessage:null});
+emit({messages:[messages[0],reads,{id:'read-result-one',role:'toolResult',toolCallId:'read-one',content:[{type:'text',text:skillOutput}]},{id:'read-result-two',role:'toolResult',toolCallId:'read-two',content:[{type:'text',text:'# Note'}]}],isStreaming:false,streamingMessage:null});
 const groupedReads = page.locator('.execution').filter({hasText:'Explored files'});
 const readToggle = groupedReads.locator('.execution-summary').filter({hasText:'Explored files'});
 await readToggle.waitFor();
@@ -242,11 +238,11 @@ const moreLines = groupedReads.locator('.execution-more').first();
 if (await moreLines.isVisible()) await moreLines.click();
 assert((await groupedReads.locator('.execution-markdown').first().textContent()).includes('Line 14'));
 
-// The shell card retains all Git status lines and the task panel shows OMP todos.
+// The shell card retains all Git status lines and the task panel shows Pi todos.
 const commitCommand=`cd "${cwd}" && git commit -q -m "feat(ledger): wire agent-runtime subprocess boundary for phase1b llm_adjusted"`;
 const gitRows=[' M docs/plan.md', ...Array.from({length:6},(_,i)=>`A  src/new-${i}.ts`), ...Array.from({length:4},(_,i)=>` M src/changed-${i}.ts`)];
-const running = projectedOmp(latestState, { todos: [{ phase: 'Implement ledger', text: '提交', status: 'in_progress' }] });
-emit({messages:[messages[4],tool('git',`cd "${cwd}" && git status --short`),result('git',gitRows.join('\n')),tool('commit',commitCommand)],omp:running,isStreaming:true,streamingMessage:null});
+const running = projectedPi(latestState, { todos: [{ phase: 'Implement ledger', text: '提交', status: 'in_progress' }] });
+emit({messages:[messages[0],tool('git',`cd "${cwd}" && git status --short`),result('git',gitRows.join('\n')),tool('commit',commitCommand)],...running,isStreaming:true,streamingMessage:null});
 toolStatus('call-commit','bash',true);
 await page.locator('[data-tool-call-id="call-commit"][data-tool-state="running"]').waitFor({state:'attached'});
 const git = await openTool(page,'call-git');
@@ -256,7 +252,7 @@ const status = await git.locator('.bash-output-lines .bash-output-line').evaluat
 assert.deepEqual(status, gitRows.map(row => row.trim().replace(/\s+/g, ' ')));
 assert.equal(await git.locator('.bash-output-label [title]').count(),0);
 await openTaskPanel(page, 'zh');
-await page.locator('.omp-todo-list [data-step=in_progress]').filter({ hasText: '提交' }).waitFor();
+await page.locator('.pi-todo-list [data-step=in_progress]').filter({ hasText: '提交' }).waitFor();
 assert(await page.locator('.right-files-pane [role=tree]').isHidden(), 'Tasks replaces Files');
 await page.locator('.workspace-files-toggle').click();
 assert.equal(await page.locator('.status-item.working,.agent-working').count(),0);
@@ -268,10 +264,10 @@ await page.locator('.file-dir-main',{hasText:'src'}).waitFor();
 await stop.click();
 await page.waitForFunction(()=>document.querySelector('.inputbox textarea')!==null);
 assert(sent.some(m=>m.type==='abort'),'composer stop targets task');
-emit({omp:projectedOmp(latestState)});
+emit({...projectedPi(latestState)});
 const editCall={id:'edit-call',role:'assistant',model:model.id,content:[{type:'toolCall',id:'edit-1',name:'edit',argumentsText:JSON.stringify({path:'web/index.html',oldText:'old',newText:'new'})}]};
 const editResult={id:'edit-result',role:'toolResult',toolCallId:'edit-1',toolName:'edit',isError:false,content:[{type:'text',text:'Edit complete'}],details:{diff:'-  3 old\n+  3 new'}};
-emit({messages:[messages[4],editCall,editResult],isStreaming:false,streamingMessage:null});
+emit({messages:[messages[0],editCall,editResult],isStreaming:false,streamingMessage:null});
 await page.locator('.execution-tool[data-tool-call-id=edit-1]').waitFor();
 const edit = await openTool(page,'edit-1');
 assert.equal(await edit.locator('.chat-file-name').first().getAttribute('title'),'web/index.html');
@@ -285,7 +281,7 @@ assert(diffWidths.line>=diffWidths.container-2,'diff tint spans the block width'
 const multiCommand='cd '+cwd+' && echo "=== PORTS ===" && rg 899 tests && echo "=== GIT ===" && git status';
 const multiCall={id:'multi',role:'assistant',model:model.id,content:[{type:'toolCall',id:'multi-bash',name:'bash',argumentsText:JSON.stringify({command:multiCommand})}]};
 const multiResult={id:'multi-result',role:'toolResult',toolCallId:'multi-bash',toolName:'bash',isError:true,content:[{type:'text',text:'=== PORTS ===\ntests/a.mjs:8992\n=== GIT ===\nfatal: not a git repository\nCommand exited with code 128'}]};
-emit({messages:[messages[4],multiCall,multiResult],isStreaming:false,streamingMessage:null});
+emit({messages:[messages[0],multiCall,multiResult],isStreaming:false,streamingMessage:null});
 const checkFailure = async (id, expected) => {
 	const failed = page.locator('.execution-tool[data-tool-state="failed"][data-tool-call-id="'+id+'"]');
 	await failed.waitFor();
@@ -297,12 +293,12 @@ const checkFailure = async (id, expected) => {
 await checkFailure('multi-bash',/PORTS[\s\S]*GIT[\s\S]*not a git repository/);
 const failureCall={id:'failed',role:'assistant',model:model.id,content:[{type:'toolCall',id:'failed-bash',name:'bash',argumentsText:JSON.stringify({command:'npm run typecheck'})}]};
 const failureResult={id:'failed-result',role:'toolResult',toolCallId:'failed-bash',toolName:'bash',isError:true,content:[{type:'text',text:'src/problem.ts(1,7): error TS2322: Type number is not assignable to string\nCommand exited with code 2'}]};
-emit({messages:[messages[4],failureCall,failureResult],isStreaming:false,streamingMessage:null});
+emit({messages:[messages[0],failureCall,failureResult],isStreaming:false,streamingMessage:null});
 await checkFailure('failed-bash',/src\/problem.ts\(1,7\): error TS2322/);
 const groupedTools={id:'grouped-tools',role:'assistant',model:model.id,content:[
 {type:'toolCall',id:'grep-one',name:'grep',argumentsText:JSON.stringify({pattern:'TODO',path:'src'})},
 ]};
-emit({messages:[messages[4],groupedTools,{id:'grep-result',role:'toolResult',toolCallId:'grep-one',content:[{type:'text',text:'src/problem.ts:1:TODO check\n'}]}],isStreaming:false,streamingMessage:null});
+emit({messages:[messages[0],groupedTools,{id:'grep-result',role:'toolResult',toolCallId:'grep-one',content:[{type:'text',text:'src/problem.ts:1:TODO check\n'}]}],isStreaming:false,streamingMessage:null});
 await page.locator('.execution-count',{hasText:'1 match'}).waitFor();
 const grep = await openTool(page, 'grep-one');
 assert.match(await grep.locator('.execution-output').innerText(), /TODO check/);
@@ -315,7 +311,7 @@ const box=await page.locator('.inputbox').boundingBox();
 const rect=await stop.boundingBox();
 assert(rect.x>=box.x&&rect.x+rect.width<=box.x+box.width+1,`busy action fits ${width}`);
 }
-emit({messages:[messages[4],{id:'long',role:'assistant',model:model.id,content:[{type:'text',text:Array.from({length:80},(_,i)=>`Paragraph ${i}: more content.`).join('\n\n')}]}],isStreaming:false,streamingMessage:null});
+emit({messages:[messages[0],{id:'long',role:'assistant',model:model.id,content:[{type:'text',text:Array.from({length:80},(_,i)=>`Paragraph ${i}: more content.`).join('\n\n')}]}],isStreaming:false,streamingMessage:null});
 for(const width of widths){
 await resize(width);
 await page.locator('.messages').evaluate(el=>{

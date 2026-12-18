@@ -1,4 +1,4 @@
-import type { OmpAgent, OmpJob, OmpTodo } from "../../server/protocol.js";
+import type { PiAgent, PiJob, PiTodo } from "../../server/protocol.js";
 import { field } from "./tool-presentation.js";
 
 // Native assignments share a goal and typically start each task with a Target
@@ -14,11 +14,11 @@ export interface Assignment {
 	instructions: string;
 	scope: string;
 	tools: string[];
-	agent?: OmpAgent;
-	job?: OmpJob;
+	agent?: PiAgent;
+	job?: PiJob;
 }
 
-export function taskAssignments(args: Record<string, unknown>, agents: OmpAgent[] = [], jobs: OmpJob[] = []) {
+export function taskAssignments(args: Record<string, unknown>, agents: PiAgent[] = [], jobs: PiJob[] = []) {
 	if (!Array.isArray(args.tasks) || !args.tasks.length) return;
 	const ids = new Set<string>();
 	const rows: Assignment[] = [];
@@ -42,10 +42,10 @@ export function taskAssignments(args: Record<string, unknown>, agents: OmpAgent[
 
 export type TaskAssignments = NonNullable<ReturnType<typeof taskAssignments>>;
 
-// OMP can rename a requested child (for example, OceanScout → OceanScout-2).
+// Pi can rename a requested child (for example, OceanScout → OceanScout-2).
 // Keep the submitted instructions intact. Link the actual child and its job
 // by native identity only, even if several children share a role.
-export function taskShortcuts(tasks: TaskAssignments | undefined, agents: OmpAgent[] = [], jobs: OmpJob[] = [], open = false) {
+export function taskShortcuts(tasks: TaskAssignments | undefined, agents: PiAgent[] = [], jobs: PiJob[] = [], open = false) {
 	const rows: Assignment[] = [];
 	const remaining = new Set(jobs);
 	const linked = new Set<string>();
@@ -65,9 +65,9 @@ export function taskShortcuts(tasks: TaskAssignments | undefined, agents: OmpAge
 
 /** Older calls may carry phases only in the requested arguments. Such steps
  * are shown as input, never as evidence of a committed change. */
-export function requestedSteps(phases: unknown): OmpTodo[] | undefined {
+export function requestedSteps(phases: unknown): PiTodo[] | undefined {
 	if (!Array.isArray(phases)) return;
-	const steps: OmpTodo[] = [];
+	const steps: PiTodo[] = [];
 	for (const phase of phases) {
 		if (!Array.isArray(phase?.tasks)) return;
 		for (const task of phase.tasks) {

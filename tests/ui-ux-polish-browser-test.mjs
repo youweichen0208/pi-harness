@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
-await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, emit, sent, respond }) => {
+await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, snapshot, emit, sent, respond }) => {
 	await page.locator(".empty-state .welcome-motto").waitFor();
 	await page.evaluate(() => document.fonts.ready);
 	const welcome = page.locator(".chat-home .empty-state");
@@ -122,6 +122,9 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, emit, sent
 	const input = page.locator(".inputbar textarea");
 	// The prompt is simulated here, so defer its receipt lookup too.
 	respond("query_prompt_receipt", () => {});
+	respond("pi_interaction", msg => {
+		emit({ type: "pi_interaction_result", conversationId: base.conversationId, requestId: msg.requestId, ok: true });
+	});
 	for (const editing of [false, true]) {
 		const id = "question-" + editing;
 		const before = sent.length;
@@ -130,11 +133,10 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, emit, sent
 		const request = sent.slice(before).find(m => m.type === "prompt");
 		assert(request);
 		if (editing) await input.fill("Keep editing this draft");
-		emit({
-			type: "dialog", kind: "form", conversationId: base.conversationId, source: "fixture", id, title: "Question", args: [],
-			form: { context: [], fields: [{ kind: "text", label: "Choice", name: "choice" }] },
-		});
-		const field = page.locator(".dialog-inline input[name=choice]");
+		snapshot({ plan: { generation: "fixture", phase: "ready", modes: {}, panel: { revision: 1,
+			form: { id, index: 0, questions: [{ title: "Choice", options: [], notes: {}, selected: [] }] },
+		} } });
+		const field = page.locator(".pi-ask-field input");
 		await field.waitFor();
 		const focused = editing ? input : field;
 		assert(await focused.evaluate(el => el === document.activeElement), "form focus follows unsent edits");
@@ -145,10 +147,11 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, emit, sent
 			await page.keyboard.press("Escape");
 		} else {
 			assert.equal(await input.inputValue(), "Keep editing this draft");
-			await page.locator(".dialog-dismiss").click();
+			await page.locator(".pi-ask-actions .cancel").click();
 		}
-		assert(sent.some(m => m.type === "dialog_response" && m.id === id && m.value === null));
-		emit({ type: "dialog_closed", id, conversationId: base.conversationId });
+		await page.waitForFunction(() => document.querySelector('.pi-ask-card[aria-busy="false"]'));
+		assert(sent.some(m => m.type === "pi_interaction" && m.action.id === id + "/cancel"));
+		snapshot({ plan: undefined });
 		await field.waitFor({ state: "detached" });
 	}
 	assert(!sent.some(m => m.type === "abort"));

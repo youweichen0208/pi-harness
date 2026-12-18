@@ -24,7 +24,7 @@ await offlineCase("settings", async c => {
 	assert.equal(first.thinkingWrap, false);
 	for (const field of ["promptMode", "customSystemPrompt", "presets", "extensions", "skills"]) assert(!Object.hasOwn(first, field));
 	const saved = await prefs({ thinkingWrap: true, toolsWrap: true, editResendNewSession: true, disabledPlugins: ["example"],
-		// A legacy sender cannot replace OMP's system instructions.
+		// A legacy sender cannot replace Pi's system instructions.
 		promptMode: "replace", customSystemPrompt: "HOST_OVERRIDE_SENTINEL" });
 	assert.equal(saved.effectiveSystemPrompt, first.effectiveSystemPrompt);
 	assert.equal(saved.toolsWrap, true);
@@ -35,7 +35,9 @@ await offlineCase("settings", async c => {
 	assert.deepEqual(merged, { ...saved, toolsWrap: false });
 	wire = await c.restart();
 	const restored = await prefs();
-	assert.deepEqual(restored, merged);
+	assert.equal(restored.runtimeId, wire.state.runtime.runtimeId);
+	assert.notEqual(restored.runtimeId, merged.runtimeId, "restart creates a new Worker");
+	assert.deepEqual(restored, { ...merged, runtimeId: restored.runtimeId });
 	wire = await c.connect({ clientId: "other" });
 	await wire.ready(c.model);
 	assert.equal((await prefs()).thinkingWrap, false);

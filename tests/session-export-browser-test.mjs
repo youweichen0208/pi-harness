@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { offlineCase } from "./lib/omp-suite.mjs";
-import { nonce } from "./lib/omp-case-utils.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
+import { nonce } from "./lib/pi-case-utils.mjs";
 
 await offlineCase("export-browser", async c => {
 	const code = nonce(), secret = "synthetic-" + nonce();
@@ -13,7 +13,7 @@ await offlineCase("export-browser", async c => {
 	for (const format of ["html", "jsonl"]) {
 		const [download, request] = await Promise.all([page.waitForEvent("download"), c.browser.submit("/export " + format)]);
 		await wire.wait(() => wire.events.some(e => e.type === "prompt_result" && e.requestId === request.requestId && e.ok && e.commandExecuted), "export command");
-		assert.equal(download.suggestedFilename(), "omp-session-" + wire.id + "." + format);
+		assert.equal(download.suggestedFilename(), "pi-session-" + wire.id + "." + format);
 		const source = await readFile(await download.path(), "utf8");
 		assert(!source.includes(secret), "Secret in exported source");
 		const content = format === "html" ? Buffer.from(source.match(/id="session-data"[^>]*>([A-Za-z0-9+/=\s]+)</)[1], "base64").toString() : source;

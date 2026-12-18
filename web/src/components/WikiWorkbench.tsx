@@ -1,4 +1,3 @@
-import { preview as available } from "../preview";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { WikiDeleteDialog, WikiDeletionRecord, type DeleteTarget } from "./WikiDeletion";
 import { WikiTitleEditor } from "./WikiTitleEditor";
@@ -343,7 +342,7 @@ export function WikiWorkbench({ coordinator, navigating, onRetryOpen, cwd, conve
 		} finally { if (alive.current) setDeleting(false); }
 	};
 	const ask = async (text: string, target = path) => {
-		if (!available.wiki || sending || onRetryOpen || wikiRestrictedPath(target) || !text.trim()) return false;
+		if (sending || onRetryOpen || wikiRestrictedPath(target) || !text.trim()) return false;
 		const sequence = docSequence.current;
 		const request = { id: randomUuid(), cwd, conversationId, path: target, text };
 		setSending(true);
@@ -527,10 +526,10 @@ export function WikiWorkbench({ coordinator, navigating, onRetryOpen, cwd, conve
 			<section className="wiki-link-results">{matches.paths.map(target => <button key={target} onClick={() => { setMatches(undefined); open(target, matches.anchor); }}>{target}</button>)}</section>
 			<div><button onClick={() => setMatches(undefined)}>{t("cancel")}</button></div>
 		</WikiDialog>}
-		{available.wiki && !onRetryOpen && selectionMenu && createPortal(<div className="wiki-selection-menu" style={{ left: selectionMenu.x, top: selectionMenu.y }} onMouseDown={e => e.preventDefault()}><button onClick={() => { void ask(selectionMenu.text); setSelectionMenu(null); }}>{t("wikiAskPi")}</button></div>, document.querySelector(".wiki-document-dialog") ?? document.body)}
+		{!onRetryOpen && selectionMenu && createPortal(<div className="wiki-selection-menu" style={{ left: selectionMenu.x, top: selectionMenu.y }} onMouseDown={e => e.preventDefault()}><button onClick={() => { void ask(selectionMenu.text); setSelectionMenu(null); }}>{t("wikiAskPi")}</button></div>, document.querySelector(".wiki-document-dialog") ?? document.body)}
 		{search && !nav && <WikiSearch cwd={cwd} query={query} setQuery={setQuery} onClose={() => setSearch(false)}
 			busy={busy || sending} onOpen={hit => open(hit.path, hit.nameMatch ? undefined : { line: hit.line, snippet: hit.snippet, page: hit.page, query: query.trim() })}
-			onAsk={!available.wiki || onRetryOpen ? undefined : hit => ask(hit.snippet, hit.path)} />}
+			onAsk={onRetryOpen ? undefined : hit => ask(hit.snippet, hit.path)} />}
 		{nav && <UnsavedChangesDialog dialogRef={navigationDialogRef} saving={saving} busy={editorBusy || !ready} onCancel={() => { cancelNavigation.current?.(); setNav(null); }} onDiscard={() => { const next = nav; setDraft(doc?.text ?? ""); setNav(null); next(); }} onSave={() => void (async () => { if (await save()) { const next = nav; setNav(null); next(); } })()} />}
 		{zoomImage && <WikiImageZoom image={zoomImage} onClose={() => setZoomImage(null)} />}
 	</section>;

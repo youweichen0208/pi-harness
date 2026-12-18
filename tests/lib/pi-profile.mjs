@@ -34,7 +34,7 @@ export function writeProfile(agentDir, models = unused, settings = {}) {
 	const [provider, config] = Object.entries(models.providers ?? {})[0] ?? [];
 	writeFileSync(join(agentDir, "settings.json"), JSON.stringify({
 		defaultProvider: provider, defaultModel: config?.models?.[0]?.id, retry: { enabled: false },
-		cacheWarming: { mode: "off" }, ...settings,
+		cacheWarming: "off", ...settings,
 	}), { mode: 0o600 });
 	return agentDir;
 }
@@ -48,6 +48,8 @@ export function fixtureDataDir(dataDir) {
 	}
 	return dataDir;
 }
+
+export const wikiFixtureEnv = dataDir => profileEnv(dataDir);
 
 export function profileEnv(dataDir, { models, settings, home = join(dataDir, "home") } = {}) {
 	const agentDir = join(home, ".pi", "agent");

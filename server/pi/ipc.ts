@@ -42,7 +42,7 @@ export type WorkerAction =
 	| { kind: "job_cancel"; id: string }
 	| { kind: "child"; action: "steer" | "cancel"; id?: string; text?: string }
 	| { kind: "bash"; command: string; excludeFromContext: boolean }
-	| { kind: "plan"; generation: string; action: import("../protocol.js").OmpInteraction; key?: string; nextRuntimeId?: string }
+	| { kind: "plan"; generation: string; action: import("../protocol.js").PiInteraction; key?: string; nextRuntimeId?: string }
 	| { kind: "name"; name: string }
 	| { kind: "model"; model: Selection }
 	| { kind: "thinking"; level: string }
@@ -54,9 +54,15 @@ export type WorkerAction =
 	| { kind: "fork"; target?: string; position?: "at" | "before"; id: string }
 	| { kind: "export"; format: "html" | "jsonl"; outputPath: string }
 	| { kind: "dialog"; id: string; response?: unknown };
+export interface ReloadResult {
+	state: WorkerState;
+	resources: { extensions: string[]; skills: string[]; prompts: string[] };
+	errors: { path: string; message: string }[];
+}
+
 export type PiEvent =
 	| { type: "ui"; frame: import("./extension-ui.js").UiFrame }
-	| { type: "agent_settled" }
+	| { type: "agent_settled" | "auto_retry_start" | "auto_retry_end" | "compaction_start" | "compaction_end" }
 	| { type: "state"; state: WorkerState }
 	| { type: "delta"; messageId: string; delta: { type: string; contentIndex: number; delta: string } }
 	| { type: "error" | "notice"; message: string }

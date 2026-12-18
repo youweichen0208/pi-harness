@@ -15,7 +15,7 @@ export function outputPath(path: string, cwd: string): string {
 	};
 	const root = normalize(cwd).replace(/\/$/, "");
 	const normalized = normalize(path);
-	// macOS may give OMP /var or /tmp while Node's realpath has /private.
+	// macOS may give Pi /var or /tmp while Node's realpath has /private.
 	const relativeTo = (base: string, value: string) => base && value.startsWith(base + "/") ? value.slice(base.length + 1) : undefined;
 	const publicPath = (value: string) => value.replace(/^\/private(?=\/(var|tmp)(?:\/|$))/, "");
 	return relativeTo(root, normalized) ?? relativeTo(publicPath(root), publicPath(normalized)) ?? normalized;

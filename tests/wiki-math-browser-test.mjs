@@ -1,24 +1,20 @@
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Real Wiki formula rendering, source preservation, editing and native undo.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
-const port = 9387, base = mkdtempSync(join(tmpdir(), 'wiki-format-editor-'));
+const base = mkdtempSync(join(tmpdir(), 'wiki-format-editor-'));
 const original = "# 数学公式\n\n中文 $E=mc^2$ 与分式 $\\frac{a}{b}$。\n\n$$\n\\sum_{i=1}^n i=\\frac{n(n+1)}{2}\n$$\n\n`$not_math$`\n\n```python\nprice = \"$5\"\n```\n\n错误 $\\notacommand{x}$\n\nInsert here.\n";
 writeFileSync(join(base, 'note.md'), original);
 let server, browser;
 try {
-	assert.equal(await portUp(port), false);
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	await page.goto(`http://127.0.0.1:${port}`);
@@ -73,7 +69,6 @@ try {
 	console.log('PASS Wiki math rendering, invalid-source fallback, edit, insert, save and reload');
 } finally {
 	await browser?.close();
-	await stopFixtureServer(server);
-	if (server) await new Promise(resolve => { server.once('exit', resolve); setTimeout(resolve, 3000); });
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 15, retryDelay: 100 });
 }

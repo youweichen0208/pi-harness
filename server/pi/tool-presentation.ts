@@ -1,6 +1,6 @@
 import { jobIndex, todoList } from "./extensions/task-state.js";
 import { agentIndex } from "./extensions/agent-history.js";
-import type { UiMessage, UiToolDetails } from "../protocol.js";
+import type { UiMessage, UiToolDetails, UiFileResult } from "../protocol.js";
 
 /** Explicit projection. Tool results can contain arbitrary nested provider
  * metadata, credentials or local paths that are not display fields. */
@@ -32,6 +32,27 @@ export function projectToolResult(out: UiMessage, source: Record<string, unknown
 	if (typeof source.diff === "string") {
 		details.diff = source.diff.slice(0, 200_000);
 		if (details.diff !== source.diff) details.diffTruncated = true;
+	}
+	if (Array.isArray(source.perFileResults)) {
+		const files: UiFileResult[] = [];
+		let remaining = 200_000;
+		for (const item of source.perFileResults.slice(0, 100)) {
+			if (!item || typeof item.path !== "string" || !item.path || item.path.length > 8192) continue;
+			const file: UiFileResult = { path: item.path };
+			if (typeof item.diff === "string") {
+				file.diff = String(item.diff).slice(0, remaining);
+				remaining -= file.diff.length;
+				if (file.diff !== item.diff) file.diffTruncated = true;
+			}
+			if (item.unchanged === true) file.unchanged = true;
+			if (item.isError === true) file.isError = true;
+			if (Number.isSafeInteger(item.firstChangedLine) && item.firstChangedLine > 0) file.firstChangedLine = item.firstChangedLine;
+			if (["create", "update", "delete", "move"].includes(item.op)) file.op = item.op;
+			if (typeof item.sourcePath === "string") file.sourcePath = item.sourcePath.slice(0, 8192);
+			files.push(file);
+		}
+		if (files.length) details.perFileResults = files;
+		if (files.length < source.perFileResults.length) details.omitted = source.perFileResults.length - files.length;
 	}
 	if (Object.keys(details).length) out.details = details;
 }

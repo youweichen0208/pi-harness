@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { contrastRatios } from "./lib/contrast.mjs";
-import { withSnapshotBrowser } from "./lib/omp-snapshot-browser.mjs";
+import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await withSnapshotBrowser([["web", 375, "zh"]], async ({ page, snapshot }) => {
 	const longPath = "/projects/" + "long-directory/".repeat(40);

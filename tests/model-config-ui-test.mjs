@@ -20,7 +20,7 @@ try {
 	browser = await openBrowser("http://127.0.0.1:" + harness.port, { timeout: 45000 });
 	const { page, wire } = browser;
 	await wire.wait(() => wire.state?.runtime?.needsModel, "first launch without credentials");
-	const dialog = page.locator(".setup-modal"), form = dialog.locator(".omp-provider-form");
+	const dialog = page.locator(".setup-modal"), form = dialog.locator(".pi-provider-form");
 	await form.waitFor();
 	assert(await dialog.evaluate(el => el.contains(document.activeElement)));
 	const profile = form.locator("select[name=profile]"), provider = form.locator("input[name=provider]");
@@ -38,7 +38,7 @@ try {
 	const save = form.locator("button[type=submit]");
 	await provider.fill("invalid provider");
 	await save.click();
-	assert(!wire.sent.some(m => m.type === "omp_configure_model"));
+	assert(!wire.sent.some(m => m.type === "pi_configure_model"));
 	const providers = {};
 	for (const [index, selected] of protocols.entries()) {
 		const apiKey = randomUUID(), modelId = "local-" + index, name = "fixture-" + index, baseUrl = "http://127.0.0.1:1";
@@ -55,7 +55,7 @@ try {
 		await inputs.last().fill(ids[1]);
 		await keyField.fill(apiKey);
 		await save.click();
-		const saveMessage = await wire.wait(() => wire.sent.find(m => m.type === "omp_configure_model" && m.provider === name), "shared setup submission");
+		const saveMessage = await wire.wait(() => wire.sent.find(m => m.type === "pi_configure_model" && m.provider === name), "shared setup submission");
 		assert.equal(saveMessage.profile, "all");
 		assert.deepEqual(saveMessage.modelIds, ids);
 		if (!index) {
@@ -78,8 +78,8 @@ try {
 	const expectedIds = Object.entries(providers).flatMap(([name, p]) => p.models.map(m => name + "/" + m.id)).sort();
 	assert.deepEqual(wire.events.findLast(e => e.type === "models").models.map(m => m.id).sort(), expectedIds);
 	for (const key of keys) assert(!JSON.stringify(wire.events).includes(key) && !harness.logs.includes(key) && !(await page.locator("body").innerText()).includes(key));
-	assert.equal(wire.sent.filter(m => m.type === "omp_configure_model").length, 3);
-	assert(!wire.sent.some(m => m.type === "prompt" || m.type === "login_provider" || m.type === "omp_test_model"));
+	assert.equal(wire.sent.filter(m => m.type === "pi_configure_model").length, 3);
+	assert(!wire.sent.some(m => m.type === "prompt" || m.type === "login_provider" || m.type === "pi_test_model"));
 	console.log("PASS Pi first launch, isolated JSON profile, all supported APIs and no credential echo");
 } finally {
 	await browser?.close();

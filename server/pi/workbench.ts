@@ -430,9 +430,8 @@ export class PiWorkbench {
 				await chat.request({ kind: "compact", instructions: args });
 				local = true;
 			} else if (action === "reload") {
-				await chat.request({ kind: "reload" });
-				await chat.refresh();
-				this.catalogs();
+				await chat.reloadResources(id);
+				if (chat === this.active) this.catalogs();
 				local = true;
 			} else if (action === "queue") {
 				if (!args || /^[!/]/.test(args)) throw Error("Use /queue <message>");
@@ -478,23 +477,23 @@ export class PiWorkbench {
 	async handle(msg: ClientMessage, source?: Sink) {
 		const chat = this.active;
 		try {
-			if (chat.state.runtime?.tui && !["omp_tui", "get_state", "prompt", "query_prompt_receipt", "list_sessions",
+			if (chat.state.runtime?.tui && !["pi_tui", "get_state", "prompt", "query_prompt_receipt", "list_sessions",
 				"list_projects", "get_settings", "get_git_branch", "list_commands", "list_files", "terminal_replay", "terminal_resize",
 				"terminal_input", "terminal_kill"].includes(msg.type)) throw Error("Return from Pi TUI first");
 			if (this.paused() && ["terminal_create","run_command","prompt","set_model","set_thinking","new_chat"].includes(msg.type) && msg.type !== "prompt") throw Error("Service paused");
 			if ((msg.type === "set_model" || msg.type === "set_thinking" || msg.type === "set_cache_warming" || msg.type === "get_cache_warming")
 				&& (this.navigating || msg.conversationId !== undefined && msg.conversationId !== this.conversationId)) throw Error("Conversation changed");
 			switch (msg.type) {
-				case "omp_tui":
+				case "pi_tui":
 					if (this.navigating || msg.action === "open" && this.paused()) throw Error("Conversation changed");
 					try { await chat.tui(msg); }
 					finally { if (msg.action === "open" && this.active === chat && !this.disposed) this.catalogs(); }
 					return;
-				case "omp_permission":
+				case "pi_permission":
 					if (msg.conversationId !== this.conversationId || this.paused() || this.navigating) throw Error("Conversation changed");
 					chat.setPermission(msg.key, msg.enabled, msg.version); return;
-				case "omp_interaction": {
-					const result = { type: "omp_interaction_result" as const, requestId: msg.requestId, conversationId: msg.conversationId };
+				case "pi_interaction": {
+					const result = { type: "pi_interaction_result" as const, requestId: msg.requestId, conversationId: msg.conversationId };
 					const reply = source ?? ((response: ServerMessage) => this.emit(response));
 					try {
 						if (!msg.requestId || this.paused() || this.navigating || msg.conversationId !== this.conversationId) throw Error("Conversation changed");
@@ -530,21 +529,16 @@ export class PiWorkbench {
 				case "prompt": await this.prompt(msg); return;
 				case "query_prompt_receipt": this.emit(promptReceiptsFor(join(this.store.dataDir, "pi")).query(this.clientId, msg.requestId)); return;
 				case "abort": await chat.abort(); return;
-				case "omp_last_assistant": case "omp_session_preview": {
+				case "pi_last_assistant": {
 					if (msg.conversationId !== this.conversationId || this.navigating) throw Error("Conversation changed");
 					const reply = source ?? ((result: ServerMessage) => this.emit(result));
 					const { requestId, conversationId } = msg;
-					if (msg.type === "omp_session_preview") {
-						reply({ type: "omp_session_preview_result", requestId, conversationId,
-							...(msg.kind === "link" ? { link: lastConversationTarget(chat.state.messages, "link") } : { unavailable: true }) });
-					} else {
-						const text = msg.target && msg.target !== "local" ? lastConversationTarget(chat.state.messages, msg.target) :
-							messageText(chat.state.messages.findLast(m => m.role === "assistant"));
-						reply({ type: "omp_last_assistant_result", conversationId, requestId, text });
-					}
+					const text = msg.target ? lastConversationTarget(chat.state.messages, msg.target) :
+						messageText(chat.state.messages.findLast(m => m.role === "assistant"));
+					reply({ type: "pi_last_assistant_result", conversationId, requestId, text });
 					return;
 				}
-				case "omp_model_picker": {
+				case "pi_model_picker": {
 					if (msg.conversationId !== this.conversationId || this.navigating) throw Error("Conversation changed");
 					const query = String(msg.query ?? "").trim().toLowerCase();
 					const available = chat.models.filter(m => (m.provider + "/" + m.id + " " + m.name).toLowerCase().includes(query));
@@ -553,11 +547,11 @@ export class PiWorkbench {
 						return { provider: m.provider, id: m.id, name: m.name, current, thinking: m.thinking,
 							thinkingLevel: current ? chat.state.thinkingLevel : undefined };
 					});
-					(source ?? (m => this.emit(m)))({ type: "omp_model_picker_result", conversationId: this.conversationId,
+					(source ?? (m => this.emit(m)))({ type: "pi_model_picker_result", conversationId: this.conversationId,
 						requestId: msg.requestId, recent: 0, total: available.length, rows });
 					return;
 				}
-				case "omp_set_todos":
+				case "pi_set_todos":
 				case "job_cancel": {
 					if (msg.conversationId !== this.conversationId || this.navigating || this.paused() || chat.identity.wiki ||
 						chat.state.runtime?.tui || chat.state.plan || chat.plans.busy) throw Error("Tasks unavailable");
@@ -572,10 +566,10 @@ export class PiWorkbench {
 					await chat.refresh();
 					return;
 				}
-				case "omp_activity":
+				case "pi_activity":
 					if (msg.conversationId !== this.conversationId || this.navigating || this.paused()) throw Error("Conversation changed");
 					if (msg.action === "transcript" && msg.id) {
-						const base = { type: "omp_subagent_transcript" as const, conversationId: msg.conversationId, subagentId: msg.id, requestId: msg.requestId };
+						const base = { type: "pi_subagent_transcript" as const, conversationId: msg.conversationId, subagentId: msg.id, requestId: msg.requestId };
 						const reply = source ?? ((response: ServerMessage) => this.emit(response));
 						try { reply({ ...base, ...chat.childPage(msg.id, msg.before) }); }
 						catch { reply({ ...base, unavailable: true, messages: [] }); }
@@ -587,26 +581,26 @@ export class PiWorkbench {
 					}
 					else if (msg.action === "compact") await chat.request({ kind: "compact", instructions: msg.text });
 					else if (msg.action === "abort_retry" || msg.action === "abort_bash") await chat.abort();
-					else if (msg.action !== "refresh") throw Error("Unavailable in this preview");
+					else if (msg.action !== "refresh") throw Error("Unsupported activity action");
 					await chat.refresh();
 					this.flushSnapshot();
 					return;
-				case "omp_model_catalog":
-				case "omp_test_model": {
+				case "pi_model_catalog":
+				case "pi_test_model": {
 					const { requestId, conversationId } = msg;
 					if (!source || !this.sinks.has(source) || typeof requestId !== "string" || !uuid.test(requestId) ||
 						conversationId !== this.conversationId || this.disposed || this.navigating || this.paused()) throw Error("Model settings unavailable");
 					const profile = chat.state.runtime?.profile;
-					if (msg.type === "omp_model_catalog") {
+					if (msg.type === "pi_model_catalog") {
 						try {
 							if (!profile) throw Error("No active profile");
-							source({ type: "omp_model_catalog_result", requestId, conversationId, providers: configuredProviders(profile) });
+							source({ type: "pi_model_catalog_result", requestId, conversationId, providers: configuredProviders(profile) });
 						} catch {
-							source({ type: "omp_model_catalog_result", requestId, conversationId, providers: [], unavailable: true });
+							source({ type: "pi_model_catalog_result", requestId, conversationId, providers: [], unavailable: true });
 						}
 						return;
 					}
-					const reply = { type: "omp_test_model_result", requestId, conversationId } as const;
+					const reply = { type: "pi_test_model_result", requestId, conversationId } as const;
 					if (!profile || this.modelTest) {
 						source({ ...reply, status: this.modelTest ? "busy" : "invalid", elapsedMs: 0 });
 						return;
@@ -621,7 +615,7 @@ export class PiWorkbench {
 					} finally { this.modelTest = undefined; }
 					return;
 				}
-				case "omp_configure_model": {
+				case "pi_configure_model": {
 					if (msg.conversationId !== this.conversationId || this.paused() || this.busy) throw Error("Wait for this conversation to be idle");
 					if (msg.profile && !["chat", "wiki", "ssh", "playground", "all"].includes(msg.profile)) throw Error("Invalid model profile");
 					await configurePiModel(chat.state.runtime!.profile, msg);
@@ -632,7 +626,7 @@ export class PiWorkbench {
 					await chat.reload(true);
 					this.catalogs(); this.flushSnapshot(true); return;
 				}
-				case "omp_recheck":
+				case "pi_recheck":
 					await chat.refreshModels(true);
 					await this.openWithCatalog(chat);
 					this.catalogs(); this.flushSnapshot(true); return;
@@ -856,8 +850,13 @@ export class PiWorkbench {
 				case "set_settings": case "get_settings": {
 					if (msg.type === "set_settings") this.store.saveSettings(this.clientId, msg);
 					const prefs = this.store.getSettings(this.clientId);
-					const effectiveSystemPrompt = chat.isOpen ? await chat.request<string>({ kind: "systemPrompt" }) : "";
-					this.emit({ type: "settings_state", settings: { ...prefs, disabledPlugins: prefs.disabledPlugins ?? [], effectiveSystemPrompt } }); return;
+					// Preferences remain available for cold history and during startup.
+					// A system prompt belongs only to the worker that produced it.
+					const runtimeId = chat.isOpen && !chat.wiki ? chat.state.runtime?.runtimeId : undefined;
+					const effectiveSystemPrompt = runtimeId ? await chat.request<string>({ kind: "systemPrompt" }) : "";
+					if (chat !== this.active || runtimeId && runtimeId !== chat.state.runtime?.runtimeId) return;
+					this.emit({ type: "settings_state", settings: { ...prefs, disabledPlugins: prefs.disabledPlugins ?? [], runtimeId, effectiveSystemPrompt } });
+					return;
 				}
 				case "terminal_create": case "terminal_input": case "terminal_resize": case "terminal_kill": case "terminal_rename": case "terminal_replay": case "run_command": {
 					const key = projectRootKey(msg.workspaceId ?? this.cwd);

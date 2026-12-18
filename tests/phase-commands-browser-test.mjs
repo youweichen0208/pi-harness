@@ -1,4 +1,4 @@
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import assert from 'node:assert/strict';
 import { expandWork, openTool } from './lib/chat-actions.mjs';
 import { writeFileSync } from 'node:fs';
@@ -27,7 +27,7 @@ try {
 			const m = JSON.parse(String(w));
 			if (m.type === 'snapshot' || m.type === 'snapshot_delta') {
 				base = { ...base, ...m.state };
-				route.send(JSON.stringify({ type: 'snapshot', state: { ...base, omp: projectedOmp(base), isStreaming: false, messages, streamingMessage: null } }));
+				route.send(JSON.stringify({ type: 'snapshot', state: { ...base, ...projectedPi(base), isStreaming: false, messages, streamingMessage: null } }));
 			} else route.send(w);
 		});
 	});
@@ -76,7 +76,7 @@ try {
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	await page.setViewportSize({width:1440,height:1000});
 	messages.push(call('running-command', '正在检查排序规则。'));
-	browserSocket.send(JSON.stringify({type:'snapshot',state:{...base,omp: projectedOmp(base),isStreaming:true,messages,streamingMessage:null}}));
+	browserSocket.send(JSON.stringify({type:'snapshot',state:{...base,...projectedPi(base),isStreaming:true,messages,streamingMessage:null}}));
 	browserSocket.send(JSON.stringify({type:'tool_status',conversationId:base.conversationId,toolCallId:'running-command',toolName:'bash',running:true,isError:false}));
 	const running = page.locator('.execution-tool[data-tool-state="running"]');
 	await running.waitFor();
@@ -88,7 +88,7 @@ try {
 	const retry = call('retry'); retry.content[0].argumentsText = JSON.stringify({command: 'echo original'});
 	const original = call('original');
 	messages.splice(0, messages.length, user, original, result('original', true), retry, result('retry'));
-	browserSocket.send(JSON.stringify({type:'snapshot',state:{...base,omp: projectedOmp(base),isStreaming:false,messages,streamingMessage:null}}));
+	browserSocket.send(JSON.stringify({type:'snapshot',state:{...base,...projectedPi(base),isStreaming:false,messages,streamingMessage:null}}));
 	await page.locator('[data-tool-call-id="retry"][data-tool-state="success"]').waitFor();
 	await page.locator('[data-tool-call-id="original"][data-tool-state="failed"] .execution-details').waitFor();
 	assert.equal(await page.locator(".execution-summary").count(), 0, "a successful retry cannot absorb a failed attempt");

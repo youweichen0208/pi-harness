@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import type { OmpInteraction, OmpPlanReview, OmpInteractiveState } from "../../protocol.js";
+import type { PiInteraction, PiPlanReview, PiInteractiveState } from "../../protocol.js";
 
 export const planEntry = "harness:plan";
 export const planTools = ["read", "grep", "find", "ls", "submit_plan", "ask"] as const;
 export const canPlan = (name: string) => planTools.some(tool => name === tool);
-export type ReviewAction = Extract<OmpInteraction, { kind: "review" }>;
-export type PlanDraft = Pick<OmpPlanReview, "id" | "revision" | "title" | "text" | "comments">;
+export type ReviewAction = Extract<PiInteraction, { kind: "review" }>;
+export type PlanDraft = Pick<PiPlanReview, "id" | "revision" | "title" | "text" | "comments">;
 export type PlanRecord = { mode: "normal" | "planning" | "review" | "approved"; draft?: PlanDraft };
 export const initialPlan = (): PlanRecord => ({ mode: "normal" });
 export const isPlanning = (state: PlanRecord) => state.mode === "planning" || state.mode === "review";
@@ -39,13 +39,13 @@ export function fromPlanBranch(branch: readonly SessionEntry[]): PlanRecord {
 	return { mode, draft };
 }
 
-export function planView(state: PlanRecord, generation: string): OmpInteractiveState | undefined {
+export function planView(state: PlanRecord, generation: string): PiInteractiveState | undefined {
 	if (!isPlanning(state)) return;
 	const draft = state.draft;
 	return {
 		generation, phase: "ready", modes: { plan: "active" }, cold: !generation,
 		review: state.mode === "review" && draft ? {
-			...draft, editable: true, commentable: true, tiers: [],
+			...draft, editable: true, commentable: true,
 			options: (["execute", "compact", "keep"] as const).map(id => ({ id, label: id, disabled: false })),
 		} : undefined,
 	};

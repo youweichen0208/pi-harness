@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { profileEnv } from "./lib/omp-profile.mjs";
-import { connectWorkbench } from "./lib/omp-workbench.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
+import { connectWorkbench } from "./lib/pi-workbench.mjs";
 
 test("macOS terminal repairs its own copied spawn-helper and starts a working PTY", { skip: process.platform !== "darwin" }, async () => {
 	const root = mkdtempSync(join(tmpdir(), "pty-helper-"));

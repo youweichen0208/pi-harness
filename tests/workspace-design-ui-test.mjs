@@ -1,5 +1,5 @@
 import { captureClipboard, openTool } from "./lib/chat-actions.mjs";
-import { projectedOmp } from "./lib/omp-snapshot-browser.mjs";
+import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** Standalone design acceptance: real backend/tree, deterministic model-free transcript. */
 import assert from 'node:assert/strict';
 import { execFileSync} from 'node:child_process';
@@ -25,7 +25,6 @@ const lines=['CONTEXT.md','docs/adr/0001-embed-pi-sdk.md','docs/adr/0002-preserv
 const command='ls ~/projects/youwei-knowledge-base/ 2>/dev/null | head; echo "---"; find ~/projects/youwei-trading-agent -type f -not -name ".DS_Store" | head -30; echo "---NEWEST---"; find … -exec stat -f "%Sm %N" -t "%m-%d %H:%M" {} \\; | sort -r | head -8';
 const timestamp=new Date('2026-09-24T07:58:00+08:00').getTime();
 const messages=[
-...Array.from({length:3},(_,i)=>({id:`goal-${i}`,role:'user',content:[{type:'text',text:'【目标已设定】\n\n把首页标题改为 Goal Buddy\n\n请现在开始实现这个目标。'}]})),
 {id:'user',role:'user',timestamp,content:[{type:'text',text:'审查一下最近的代码改动请求，先看看项目里都有哪些文件，最近改了什么。'}]},
 {id:'assistant-tool',role:'assistant',model:'glm-5.3',timestamp,content:[{type:'thinking',thinking:'先检查目录与最近修改，再核对项目约束。',durationMs:3000},{type:'toolCall',id:'bash-design',name:'bash',argumentsText:JSON.stringify({command})}]},
 {id:'result',role:'toolResult',toolCallId:'bash-design',toolName:'bash',isError:false,content:[{type:'text',text:lines.join('\n')+'\n'}]},
@@ -44,7 +43,7 @@ route.onMessage(wire=>{const message=JSON.parse(wire.toString());sent.push(messa
 upstream.onMessage(wire=>{
 const message=JSON.parse(wire.toString());
 if(message.type==='snapshot'){
-Object.assign(message.state,{messages,omp: projectedOmp(message.state),model:{id:'glm-5.3',name:'GLM 5.3',provider:'volc-glm'},thinkingLevel:'minimal',availableThinkingLevels:['off','minimal','low','medium','high']});
+Object.assign(message.state,{messages,...projectedPi(message.state),model:{id:'glm-5.3',name:'GLM 5.3',provider:'volc-glm'},thinkingLevel:'minimal',availableThinkingLevels:['off','minimal','low','medium','high']});
 message.state.stats.contextUsage={tokens:17300,contextWindow:1000000,percent:1.73};
 message.state.stats.tokens={input:7500,output:1000,cacheRead:86000,cacheWrite:6500,total:101000};
 message.state.stats.contextParts={system:1800,tools:5200,conversation:9300,attachments:1000};
@@ -96,8 +95,7 @@ assert.equal(geometry.header.h,48);
 assert(geometry.left.w>=220 && geometry.right.w>=240);
 assert(geometry.composer.w===840,JSON.stringify(geometry));
 assert(geometry.font.includes('Inter'));
-assert.equal(await page.locator('.goal-event:not(.cwd-event)').count(),1);
-assert.equal(await page.locator('.goal-event-count').textContent(),'×3');
+assert.equal(await page.locator('.messages .msg-user').count(),1);
 assert.equal((await page.locator('.design-workspace > .statusbar').boundingBox()).width,1600);
 await page.locator('.messages').evaluate(e=>e.scrollTop=0);
 await page.evaluate(()=>document.fonts.ready);

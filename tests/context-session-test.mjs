@@ -114,8 +114,8 @@ test("cleanup attempts every release and preserves the original evaluation failu
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	await writeFile(join(directory, "marker"), "temporary");
 	const timeout = new Error("Evaluation question timed out");
-	const cleanupError = new Error("transport close");
-	const session = { transport: { async close() { throw cleanupError; } } };
+	const cleanupError = new Error("session disposal");
+	const session = { async dispose() { throw cleanupError; } };
 	let closed = false;
 	const relay = { async close() { closed = true; } };
 	await closeQuestion({ session, relay, directory }, timeout);
@@ -266,7 +266,7 @@ test("both arms get identical PDF page text and provenance with dotted source ID
 	} finally { await model.close(); await mcp.close(); await source.close(); }
 });
 
-test("selected OMP Anthropic model uses its pinned route and runtime-only credentials", async () => {
+test("selected Pi Anthropic model uses its pinned route and runtime-only credentials", async () => {
 	const source = await fixture();
 	const requests = [];
 	const model = await listen(async (req, res) => {
@@ -285,7 +285,7 @@ test("selected OMP Anthropic model uses its pinned route and runtime-only creden
 		res.end();
 	});
 	try {
-		const config = { ...configuration(model), model: { ...configuration(model).model, fromOmp: true, provider: "intranet-provider", api: "anthropic-messages", reasoning: true, thinkingLevel: "low", baseUrl: `${model.url}/compatible/anthropic`, apiKey: "private-native-api-key", headers: { "X-Company-Gateway": "private-gateway-token" } } };
+		const config = { ...configuration(model), model: { ...configuration(model).model, fromPi: true, provider: "intranet-provider", api: "anthropic-messages", reasoning: true, thinkingLevel: "low", baseUrl: `${model.url}/compatible/anthropic`, apiKey: "private-native-api-key", headers: { "X-Company-Gateway": "private-gateway-token" } } };
 		const result = await runQuestion(config, { arm: "baseline", question, corpus: source.corpus });
 		assert.equal(result.answer, finalAnswer);
 		assert.equal(result.thinkingLevel, "low");
@@ -305,20 +305,20 @@ test("selected OMP Anthropic model uses its pinned route and runtime-only creden
 	} finally { await model.close(); await source.close(); }
 });
 
-test("selected OMP model still refuses redirects and unsupported API protocols", async () => {
+test("selected Pi model still refuses redirects and unsupported API protocols", async () => {
 	const source = await fixture();
 	let leaked = 0;
 	const target = await listen((_req, res) => { leaked++; res.end("unexpected"); });
 	const model = await mockModel([{ redirect: `${target.url}/leak` }]);
 	try {
-		const config = { ...configuration(model), model: { ...configuration(model).model, fromOmp: true, provider: "selected-provider", api: "openai-completions", apiKey: "private-native-api-key" } };
+		const config = { ...configuration(model), model: { ...configuration(model).model, fromPi: true, provider: "selected-provider", api: "openai-completions", apiKey: "private-native-api-key" } };
 		await assert.rejects(runQuestion(config, { arm: "baseline", question, corpus: source.corpus }), /Selected model failed/);
 		assert.equal(leaked, 0);
 		await assert.rejects(runQuestion({ ...config, model: { ...config.model, api: "unsupported-api" } }, { arm: "baseline", question, corpus: source.corpus }), /Unsupported evaluation model API/);
 	} finally { await model.close(); await target.close(); await source.close(); }
 });
 
-test("selected OMP Responses model keeps its native protocol and bearer credential", async () => {
+test("selected Pi Responses model keeps its native protocol and bearer credential", async () => {
 	const source = await fixture();
 	let captured;
 	const model = await listen(async (req, res) => {
@@ -337,7 +337,7 @@ test("selected OMP Responses model keeps its native protocol and bearer credenti
 		res.end();
 	});
 	try {
-		const config = { ...configuration(model), model: { ...configuration(model).model, fromOmp: true, provider: "selected-provider", api: "openai-responses", apiKey: "private-responses-key" } };
+		const config = { ...configuration(model), model: { ...configuration(model).model, fromPi: true, provider: "selected-provider", api: "openai-responses", apiKey: "private-responses-key" } };
 		const result = await runQuestion(config, { arm: "baseline", question, corpus: source.corpus });
 		assert.equal(captured.path, "/v1/responses");
 		assert.equal(captured.headers.authorization, "Bearer private-responses-key");

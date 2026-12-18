@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { offlineCase } from "./lib/omp-suite.mjs";
+import { offlineCase } from "./lib/pi-suite.mjs";
 
 const notification = "[acp_delegate FAILED ⚠️] **researcher** (runId `del_mvqe9kh7_2098`, exit ?) No delegates are currently running. This delegate did NOT complete its task — its result is missing from your work. Read the error excerpt (and the result file if present), then decide whether to re-dispatch the task before wrapping up. This is an automated system notification, NOT a user message.\n\nError excerpt: fixture process exited unexpectedly.";
 
@@ -15,7 +15,7 @@ await offlineCase("delegate-notification", async c => {
 	if (c.browser) await c.browser.submit("/fixture-notice send");
 	else await wire.submit("/fixture-notice");
 	await wire.wait(() => wire.messages.some(m => m.customType === "acp-delegate") &&
-		!wire.state.isStreaming && wire.activity.events.some(e => e.name === "session_settled") &&
+		!wire.state.isStreaming && wire.activity.events.some(e => e.name === "agent_settled") &&
 		wire.messages.some(m => m.role === "assistant"), "notification and response");
 	const projected = wire.messages.find(m => m.customType === "acp-delegate");
 	assert.equal(projected.role, "custom");

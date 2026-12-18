@@ -5,27 +5,21 @@ import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
  * the server must stay up, report sync failures as a notice, and keep serving.
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import WebSocket from 'ws';
-import { testEnv } from "./lib/test-env.mjs";
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
+import { profileEnv } from "./lib/pi-profile.mjs";
 
-const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
-const PORT = 8963;
 const root = mkdtempSync(join(tmpdir(), 'pi-malformed-'));
 const cwd = join(root, 'ws'); mkdirSync(cwd);
-const server = spawn(process.execPath, [join(REPO, 'dist', 'server', 'index.js')], {
-	env: { ...testEnv(), PORT: String(PORT), PI_WEB_CWD: cwd, PI_WEB_DATA_DIR: join(root, 'data'), PI_CODING_AGENT_DIR: join(root, 'agent') },
-	stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
-});
-let exited = null, log = '';
-server.on('exit', (code, signal) => { exited = { code, signal }; });
-server.stdout.on('data', d => log += d); server.stderr.on('data', d => log += d);
+const server = await startIsolatedHarness({ env: { PI_WEB_CWD: cwd, ...profileEnv(join(root, "data")) } });
+const { port: PORT } = server;
+let exited = null;
+server.child.on('exit', (code, signal) => { exited = { code, signal }; });
 
 const CRASHERS = {
 	edit_message: { messageId: 'm', text: [] },
@@ -41,7 +35,6 @@ const CRASHERS = {
 };
 
 try {
-	for (let i = 0; i < 100 && !exited; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/api/health`)).ok) break; } catch {} await sleep(100); }
 	const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`);
 	const notices = [];
 	await new Promise(resolve => ws.on('open', resolve));
@@ -51,7 +44,7 @@ try {
 	for (const [type, fields] of Object.entries(CRASHERS)) {
 		ws.send(JSON.stringify({ type, ...fields }));
 		await sleep(60);
-		assert.equal(exited, null, `server must survive malformed "${type}"\n${log.slice(-600)}`);
+		assert.equal(exited, null, `server must survive malformed "${type}"\n${server.logs.slice(-600)}`);
 	}
 	ws.send(JSON.stringify({ type: 'ping-after-malformed-and-not-a-real-type' }));
 	ws.send('not json at all');
@@ -71,7 +64,6 @@ try {
 	}
 	console.log('PASS malformed messages are contained; server stays up; unsafe clientIds are refused');
 } finally {
-	server.kill();
-	await sleep(300);
+	await server.stop();
 	rmSync(root, { recursive: true, force: true });
 }

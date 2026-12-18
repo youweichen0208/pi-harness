@@ -42,12 +42,12 @@ if(mode==='seed') {
  assert.equal(store.getSettings('upgrade').thinkingWrap,false);
  assert.equal(store.getSettings('upgrade').toolsWrap,true);
  assert.equal(fs.readFileSync(data+'/desktop-client-id','utf8'),'upgrade');
- const {OmpWorkbench}=await load('dist/server/omp/workbench.js');
+ const {PiWorkbench}=await load('dist/server/pi/workbench.js');
  const {WikiService}=await load('dist/server/wiki-service.js');
- const client=new OmpWorkbench('upgrade',cwd,store,()=>false,new WikiService(data+'/wiki'));
+ const client=new PiWorkbench('upgrade',cwd,store,()=>false,new WikiService(data+'/wiki'));
  try {
   let snapshot;client.attach(msg=>{if(msg.type==='snapshot') snapshot=msg.state});
-  assert(snapshot.omp && !snapshot.messages.length && snapshot.sessionFile!==path);
+  assert(snapshot.runtime && !snapshot.messages.length && snapshot.sessionFile!==path);
   assert.equal(JSON.parse(fs.readFileSync(agent+'/settings.json')).reviewPreference,'preserved');
   assert.equal(JSON.parse(fs.readFileSync(agent+'/auth.json')).fixture.key,'fake-upgrade-fixture');
   assert.equal(fs.readFileSync(data+'/uploads/upgrade/attachment.txt','utf8'),'upgrade-attachment-marker');
@@ -57,7 +57,7 @@ if(mode==='seed') {
 console.log('PASS packaged upgrade '+mode);
 `);
 try {
-	const env = testEnv({ HOME: temp, USERPROFILE: temp, PI_WEB_OMP_HOME: join(temp, "home"),
+	const env = testEnv({ HOME: temp, USERPROFILE: temp,
 		ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "", NODE_PATH: "", PI_CODING_AGENT_DIR: join(temp, "agent"), PI_WEB_DATA_DIR: join(temp, "data"), PI_WEB_CWD: join(temp, "workspace") });
 	const runs = phase ? [[phase, paths[0], paths[1]]] : [["seed", paths[0], paths[1]], ["verify", paths[2], paths[3]]];
 	for (const [mode, executable, root] of runs) {

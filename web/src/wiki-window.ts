@@ -62,7 +62,7 @@ export function buildWikiWindowUrl(cwd: string, doc: string | null, client: stri
 
 /** 打开（或聚焦已打开的）Wiki 独立窗口。每次打开生成新的窗口级客户端 ID：
  * 复用窗口导航到新文档时 URL 变化，客户端随之更换，临时会话全新开始。
- * 模型和思考档位由 Wiki 的 OMP 会话管理。 */
+ * 模型和思考档位由 Wiki 的 Pi 会话管理。 */
 export function openWikiWindow(cwd: string, doc: string | null): void {
 	const open = (globalThis as { open?: (url: string, target: string, features: string) => void }).open;
 	open?.(buildWikiWindowUrl(cwd, doc, randomUuid()), WIKI_WINDOW_NAME, "width=1100,height=800");

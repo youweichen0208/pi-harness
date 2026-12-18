@@ -1,7 +1,6 @@
 import { useContext, useMemo, useState, type CSSProperties } from "react";
 import { FiChevronRight } from "react-icons/fi";
-import { MessageAudio } from "./MessageAudio";
-import type { UiAudioBlock, UiToolCallBlock, UiToolDetails } from "../types";
+import type { UiToolCallBlock, UiToolDetails } from "../types";
 import { executionText, useT } from "../i18n";
 import { field, readSkill, readTarget, operation, type ToolFile } from "../tool-presentation";
 import { chatToolState, type ToolView } from "../chat-tool-state";
@@ -138,11 +137,11 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 	});
 	const zoomTitle = t(skill ? "skillOpenReader" : "zoomCode");
 	// A child can fail after a successful launch. Keep the failing row visible,
-	// without turning OMP's original job instructions into an error report.
+	// without turning Pi's original job instructions into an error report.
 	const launch = tasks && !result?.isError && !details?.isError && tasks.rows.some(row => row.job) &&
 		/^Spawned\s+\d+\s+background agents?\b/i.test(output);
 	const compact = !!code || !!files.length || read || snapshot;
-	const title = skill?.name || (read ? target.path : todo ? executionText("ompTodos") : snapshot ? executionText("browserActionSnapshot") : "");
+	const title = skill?.name || (read ? target.path : todo ? executionText("piTodos") : snapshot ? executionText("browserActionSnapshot") : "");
 
 	return <ToolCard name={block.name} title={title}
 		icon={skill ? "puzzle" : imageOnly ? "image" : undefined} count={tasks?.rows.length}
@@ -203,7 +202,6 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 					{!json && !snapshot && more}
 					{!imageOnly && !output && result?.toolOutputUrl && <span>{t("toolOutputFileOnly")}</span>}
 					{truncated && <p className="trunc-note">{t("toolOutputTruncated")}</p>}
-					{result?.content.map((part, index) => part.type === "audio" && <MessageAudio key={index} block={part as UiAudioBlock} />)}
 					{images.map((url, i) => <figure key={i} className="execution-image">
 						<a href={url} target="_blank" rel="noreferrer"><img src={url} alt={target.path || t("toolResultImage")} loading="lazy" /></a>
 						<a href={url} download={imageDownload(url, i, read ? target.path : "")}>{t("downloadImage")}</a>

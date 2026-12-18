@@ -1,19 +1,14 @@
+import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { openKnowledge } from "./lib/open-knowledge.mjs";
 // Wiki document images open a full-screen zoom viewer, and wide screens keep the document and outline together. No model calls.
-import { stopFixtureServer } from "./lib/isolated-server.mjs";
-import { wikiFixtureEnv } from "./lib/omp-profile.mjs";
+import { wikiFixtureEnv } from "./lib/pi-profile.mjs";
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
-import { portUp } from './lib/port-utils.mjs';
-import { testEnv } from "./lib/test-env.mjs";
 
-const port = 9353;
-assert.equal(await portUp(port), false);
 const base = mkdtempSync(join(tmpdir(), 'wiki-image-zoom-'));
 const original = '# 构建日志排查\n\n下面是昨晚的构建日志截图。\n\n![构建日志](shot.png)\n\n## 结论\n\n日志文字很小，需要放大查看。\n';
 writeFileSync(join(base, 'doc.md'), original);
@@ -21,8 +16,8 @@ copyFileSync(join(import.meta.dirname, '../build/icon.png'), join(base, 'shot.pn
 
 let server, browser;
 try {
-	server = spawn(process.execPath, ['dist/server/index.js'], { env: { ...testEnv(), PORT: String(port), PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) }, stdio: 'ignore' });
-	for (let i = 0; i < 100 && !await portUp(port); i++) await new Promise(r => setTimeout(r, 100));
+	server = await startIsolatedHarness({ env: { PI_WEB_TOKEN: '', PI_WEB_CWD: base, ...wikiFixtureEnv(join(base, 'data')) } });
+	const { port } = server;
 	browser = await chromium.launch({ executablePath: CHROME_PATH });
 	let page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	page.setDefaultTimeout(10000);
@@ -87,6 +82,6 @@ try {
 	assert.deepEqual(errors, []);
 } finally {
 	if (browser) await browser.close();
-	await stopFixtureServer(server);
+	await server?.stop();
 	rmSync(base, { recursive: true, force: true, maxRetries: 5 });
 }
