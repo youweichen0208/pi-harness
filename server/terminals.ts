@@ -155,6 +155,7 @@ interface TermEntry {
 	pendingOut: string;
 	/** Timer for the coalescing window; null = nothing pending. */
 	flushTimer: ReturnType<typeof setTimeout> | null;
+	startup?: { input: string; prefix: string; timer: NodeJS.Timeout };
 }
 
 const isWindows = process.platform === "win32";
@@ -180,7 +181,14 @@ export function stripAnsi(s: string): string {
 		.replace(/\r(?!\n)/g, ""); // 孤立 CR（进度条原地重绘）
 }
 
-/** 截断过长的工具结果：保留头尾，中间省略。 */
+// ConPTY can emit a screen clear and title before Git Bash initializes
+// its line editor. Wait for bracketed paste mode or printable shell output.
+// CSI and OSC sequences can arrive split between data events.
+function bashStarted(prefix: string): boolean {
+	if (prefix.includes("\x1b[?2004h")) return true;
+	const complete = prefix.replace(/\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?)?$/, "");
+	return stripAnsi(complete).trim().length > 0;
+}
 
 /** `-i` makes bash interactive; cmd.exe / powershell.exe are interactive on their own. */
 function bashArgs(shell: string): string[] {
@@ -554,7 +562,7 @@ export class TerminalManager {
 			// last known size so the replacement matches the xterm's dimensions.
 			if (!existing.exited) {
 				this.flushPending(existing);
-				existing.exited = true;
+				this.closeInput(existing);
 				try {
 					existing.pty.kill();
 				} catch {
@@ -570,8 +578,7 @@ export class TerminalManager {
 		const ok = this.spawnShell(id, dir, cols, rows, title, def);
 		if (!ok) return;
 		this.emitList();
-		// Clear the previous run's output, then show a banner and run the command
-		// (the PTY input buffer holds it until the shell is ready).
+		// The local banner must not signal that the new shell is ready.
 		const banner =
 			"\x1b[2J\x1b[3J\x1b[H" +
 			`\x1b[90m> ${command}\x1b[0m  \x1b[90m(${dir})\x1b[0m\r\n`;
@@ -608,8 +615,10 @@ export class TerminalManager {
 		// (e.g. a global npm install replaced the helper while this server runs).
 		repairSpawnHelperPermissions();
 		let pty: IPty;
+		let waitForBash: boolean;
 		try {
 			const { shell, args } = forceBash ? resolveBashShell() : resolveShell();
+			waitForBash = isWindows && args.includes("-i");
 			pty = spawn(shell, args, {
 				name: "xterm-256color",
 				cols: Math.max(2, Math.floor(cols) || 80),
@@ -642,14 +651,23 @@ export class TerminalManager {
 			waiters: new Set(),
 			pendingOut: "",
 			flushTimer: null,
-
 		};
 		this.terms.set(id, entry);
+		if (waitForBash) {
+			// A custom prompt can be silent. Bound the wait without resending
+			// anything that may already have reached the shell.
+			const timer = setTimeout(() => this.releaseInput(entry), 2500).unref();
+			entry.startup = { input: "", prefix: "", timer };
+		}
 		// The closures capture `entry`: after a restart the map points at the
 		// replacement, so a late event from the OLD pty must be ignored.
 		pty.onData((data) => {
 			if (this.terms.get(id) !== entry) return;
 			this.appendOutput(entry, data);
+			if (entry.startup) {
+				entry.startup.prefix += data;
+				if (entry.startup.prefix.length >= 4096 || bashStarted(entry.startup.prefix)) this.releaseInput(entry);
+			}
 			// Coalesce instead of emitting per chunk: node-pty onData fires per
 			// ConPTY read buffer (dozens of bytes to a few KB each), so a build or
 			// `cat` of a big file used to produce hundreds/thousands of WS frames
@@ -785,18 +803,35 @@ export class TerminalManager {
 			.map((entry) => ({ terminalId: entry.id, data: entry.output }));
 	}
 
+	private closeInput(entry: TermEntry): void {
+		entry.exited = true;
+		if (entry.startup) clearTimeout(entry.startup.timer);
+		entry.startup = undefined;
+	}
+
+	private releaseInput(entry: TermEntry): void {
+		const startup = entry.startup;
+		if (!startup) return;
+		clearTimeout(startup.timer);
+		entry.startup = undefined;
+		if (!startup.input || entry.exited || this.terms.get(entry.id) !== entry) return;
+		try { entry.pty.write(startup.input); }
+		catch { this.emit({ type: "notice", level: "error", text: "终端输入写入失败" }); }
+	}
+
 	/**
 	 * Input from the browser. Oversized payloads are dropped with a notice rather
 	 * than written into the PTY (a truncated shell command is worse than none).
 	 */
 	input(id: string, data: string): void {
-		if (data.length > MAX_INPUT) {
+		const entry = this.terms.get(id);
+		if (!entry || entry.exited) return;
+		if ((entry.startup?.input.length ?? 0) + data.length > MAX_INPUT) {
 			this.emit({ type: "notice", level: "error", text: `输入过长（上限 ${MAX_INPUT} 字符）` });
 			return;
 		}
-		const entry = this.terms.get(id);
-		if (!entry || entry.exited) return;
-		entry.pty.write(data);
+		if (entry.startup) entry.startup.input += data;
+		else entry.pty.write(data);
 	}
 
 	/** Emit a terminal failure (bad cwd, spawn error) and mark the terminal dead. */
@@ -819,7 +854,7 @@ export class TerminalManager {
 		const banner = `\r\n\x1b[90m[进程已退出，退出码 ${exitCode}]\x1b[0m\r\n`;
 		this.appendOutput(entry, banner);
 		this.emit({ type: "terminal_output", terminalId: id, data: banner });
-		entry.exited = true;
+		this.closeInput(entry);
 		entry.exitCode = exitCode;
 		this.terms.delete(id);
 		while (this.history.size >= MAX_TERMINAL_HISTORY) {
@@ -854,7 +889,7 @@ export class TerminalManager {
 		if (entry) {
 
 			this.flushPending(entry);
-			entry.exited = true;
+			this.closeInput(entry);
 			try {
 				entry.pty.kill();
 			} catch {
@@ -893,7 +928,7 @@ export class TerminalManager {
 		for (const entry of this.terms.values()) {
 
 			if (entry.exited) continue;
-			entry.exited = true;
+			this.closeInput(entry);
 			try {
 				entry.pty.kill();
 			} catch {

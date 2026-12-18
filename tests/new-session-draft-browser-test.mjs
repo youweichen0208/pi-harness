@@ -19,6 +19,7 @@ await offlineCase("session-draft", async c => {
 	const denied = await c.browser.submit("/export invalid");
 	const rejected = await wire.wait(() => outcome(denied.requestId), "invalid export");
 	assert.equal(rejected.receipt, "rejected");
+	await c.browser.waitForComposer(denied.text);
 	assert.equal(await input.inputValue(), "/export invalid");
 	assert.equal(wire.id, firstId);
 	const newChat = () => page.keyboard.press(process.platform === "darwin" ? "Meta+n" : "Control+n");

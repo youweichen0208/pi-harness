@@ -41,7 +41,7 @@ await offlineCase("extension-ui", async c => {
 			const request = await c.browser.submit("/" + name + " from-browser");
 			const receipt = await event("prompt_result", m => m.requestId === request.requestId && m.receipt !== "processing", after);
 			assert(receipt.ok && receipt.commandExecuted);
-			await c.browser.page.waitForFunction(() => document.querySelector(".inputbar textarea")?.value === "");
+			await c.browser.waitForComposer("");
 		} else await wire.submit("/" + name);
 		await event("notice", m => m.text === "extension-" + name, after);
 		assert(!wire.events.slice(after).some(e => e.type === "tree_open"));
@@ -58,16 +58,14 @@ await offlineCase("extension-ui", async c => {
 			const response = await event("prompt_result", m => m.requestId === request.requestId && m.receipt !== "processing");
 			assert.equal(response.ok, true);
 			assert.equal(response.attachmentsConsumed, false);
-			await page.waitForFunction(() => document.querySelector(".inputbar textarea").value === "");
+			await c.browser.waitForComposer("");
 			if (value === "fail") await event("notice", m => m.level === "error" && m.text === "rejected locally");
 			assert.equal(await chip.count(), 1);
 			await event("notice", m => m.text === "arguments=" + value);
 		}
 		const invalid = await c.browser.submit("/export invalid");
 		await event("prompt_result", m => m.requestId === invalid.requestId && !m.ok && m.receipt === "rejected");
-		// A rejection keeps the text. Check that the browser handled the
-		// receipt and cleared its recovery record before submitting again.
-		await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith("pi-pending-prompt:")));
+		await c.browser.waitForComposer(invalid.text);
 		assert.equal(await input.inputValue(), invalid.text);
 		assert.equal(await chip.count(), 1);
 		const editor = page.locator('[data-dialog-kind="editor"]');

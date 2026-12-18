@@ -12,8 +12,9 @@ import { installPtyProbe, probeCommand, probeOutput } from "./lib/terminal-probe
 
 const workdir = mkdtempSync(join(tmpdir(), "piweb-term-"));
 const workspaceId = realpathSync.native(workdir);
-installPtyProbe(workdir);
 const dataDir = mkdtempSync(join(tmpdir(), "piweb-term-data-"));
+const executionLog = join(dataDir, "pty-probes.log");
+installPtyProbe(workdir, executionLog);
 const agentDir = join(dataDir, "omp");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function waitFor(predicate, timeoutMs = 8000) {
@@ -208,10 +209,15 @@ async function main(PORT, server) {
 	});
 	check("terminal_list identifies the canonical workspace and live terminal", await waitFor(() => terminalList?.workspaceId === workspaceId && isLive(t1)));
 	send({ type: "terminal_input", terminalId: t1, data: probeCommand("manual") + "\r" });
-	check(
-		"input executes through PTY",
-		await waitFor(() => probeRan(t1, "manual")),
-	);
+	const executed = await waitFor(() => probeRan(t1, "manual"));
+	check("input executes through PTY", executed);
+	if (!executed) {
+		const output = outputs.get(t1) ?? "";
+		console.error("Initial terminal probe", {
+			chars: output.length, echoed: output.includes(probeCommand("manual")),
+			logged: existsSync(executionLog), exited: exits.has(t1),
+		});
+	}
 
 	send({ type: "terminal_resize", terminalId: t1, cols: 100, rows: 40 });
 	await sleep(200);
@@ -284,6 +290,12 @@ async function main(PORT, server) {
 
 	send({ type: "terminal_input", terminalId: t2, data: "exit\r" });
 	check("shell exit emits terminal_exit", await waitFor(() => exits.get(t2) === 0));
+	// A retry could make the output checks pass while executing a command
+	// twice. Only the child process can write this separate execution log.
+	const probes = existsSync(executionLog) ? readFileSync(executionLog, "utf8").split(/\r?\n/) : [];
+	for (const marker of ["manual", "run", "restart", "interactive", "renamed"]) {
+		check("PTY executed " + marker + " exactly once", probes.filter(item => item === marker).length === 1);
+	}
 	// Exited PTYs leave the live map: the same name can be created again and
 	// accepts input, proving exited entries do not consume the terminal limit.
 	send({

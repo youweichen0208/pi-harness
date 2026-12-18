@@ -25,9 +25,20 @@ export async function openBrowser(url, options, lang = "en") {
 			upstream.onMessage(raw => { wire.receive(raw); route.send(raw); });
 		});
 		await page.goto(url);
+		// The socket observer sees receipts before React applies them. A rejected
+		// command retains its text, so the value alone cannot establish readiness.
+		async function waitForComposer(expected) {
+			await page.waitForFunction(value => {
+				const field = document.querySelector(".inputbar textarea");
+				const client = sessionStorage.getItem("pi-web-client-id");
+				return field && !field.disabled && (value === undefined || field.value === value) &&
+					client && !sessionStorage.getItem("pi-pending-prompt:" + client);
+			}, expected);
+		}
 		return {
-			wire, page, close: () => browser.close(),
+			wire, page, waitForComposer, close: () => browser.close(),
 			async submit(text) {
+				await waitForComposer();
 				const after = wire.sent.length;
 				const input = page.locator(".inputbar textarea");
 				await input.fill(text);

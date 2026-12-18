@@ -23,6 +23,7 @@ await offlineCase("reload-ui", async c => {
 
 	async function reload(added) {
 		const before = wire.events.length, sent = wire.sent.length, requests = c.requests.length;
+		await c.browser.waitForComposer();
 		await input.fill("/reload ");
 		await input.press("Enter");
 		const prompt = await wire.wait(() => wire.sent.slice(sent).find(m => m.type === "prompt"), "reload from the composer");
@@ -36,6 +37,7 @@ await offlineCase("reload-ui", async c => {
 		await wire.wait(() => wire.events.slice(before).some(e => e.type === "slash_commands" && hasSkill(e.commands) === added), "updated command inventory without refresh", 5000);
 		assert(!wire.sent.slice(sent).some(m => m.type === "get_commands"), "the update must arrive without a manual request");
 		assert.equal(c.requests.length, requests, "resource reload is a local command");
+		await c.browser.waitForComposer("");
 		assert.equal(await input.inputValue(), "");
 		await input.fill("/reload-pr");
 		if (added) await skill.waitFor();

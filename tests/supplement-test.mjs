@@ -13,9 +13,11 @@ await offlineCase("supplement", async c => {
 		await c.browser.submit(question);
 		await wire.wait(() => wire.state.isStreaming && c.requests.length === 1, "busy first turn");
 		await page.locator(".composer-action.stop").waitFor();
+		await c.browser.waitForComposer("");
 		await input.fill(extra);
 		await input.press("Alt+Enter");
 		await wire.wait(() => wire.state.queue.followUp.includes(extra), "queued follow-up");
+		await c.browser.waitForComposer("");
 		assert.equal(await input.inputValue(), "");
 		assert.equal(wire.sent.find(m => m.type === "prompt" && m.text === extra)?.queue, true);
 		assert.equal(c.requests.length, 1);
