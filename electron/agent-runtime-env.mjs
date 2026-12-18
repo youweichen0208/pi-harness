@@ -1,4 +1,9 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+
+/** A packaged Windows GUI process cannot receive ConPTY stdin directly. */
+export function desktopServerExecutable(executable = process.execPath, platform = process.platform) {
+	return platform === "win32" ? join(dirname(executable), "pi-console.exe") : executable;
+}
 
 /** The server and its built-in workers use the current Electron executable. */
 export function agentRuntimeEnvironment(_pkgRoot, _dataDir, executable = process.execPath) {

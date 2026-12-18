@@ -19,12 +19,29 @@ const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
 
+// The GUI subsystem does not attach to ConPTY when started by node-pty.
+// Build a console host from the very same Electron runtime, before signing.
+// This keeps the desktop launcher windowless and the CLI's PID and stdio real.
+function prepareConsoleHost(directory, product) {
+	const vswhere = path.join(process.env["ProgramFiles(x86)"], "Microsoft Visual Studio", "Installer", "vswhere.exe");
+	const tools = execFileSync(vswhere, [
+		"-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+		"-find", "VC\\Tools\\MSVC\\**\\bin\\Hostx64\\x64\\editbin.exe", "-utf8",
+	], { encoding: "utf8" }).trim().split(/\r?\n/).filter(Boolean);
+	const editbin = tools.sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1);
+	if (!editbin) throw Error("Install MSVC x64 Build Tools to build the desktop console host");
+	const target = path.join(directory, "pi-console.exe");
+	fs.copyFileSync(path.join(directory, product + ".exe"), target);
+	execFileSync(editbin, ["/NOLOGO", "/SUBSYSTEM:CONSOLE", target], { stdio: "inherit" });
+}
+
 module.exports = async function afterPack(context) {
 	const product = context.packager.appInfo.productFilename;
 	const packagedRoot = context.electronPlatformName === "darwin"
 		? path.join(context.appOutDir, `${product}.app`, "Contents/Resources/app")
 		: path.join(context.appOutDir, "resources/app");
 	if (context.electronPlatformName === "win32") {
+		prepareConsoleHost(context.appOutDir, product);
 		// The installed app may be read-only. Patch the actual shipped files
 		// before signing, independently of any test or development server.
 		const { patchWindowsPtyFiles } = require(path.join(packagedRoot, "dist/server/patch-windows-pty.js"));

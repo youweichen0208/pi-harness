@@ -24,8 +24,11 @@ function review(wire, action, fields) {
 }
 
 function indexed(c) {
-	const db = new DatabaseSync(join(c.data, "pi", "workbench.sqlite"), { readOnly: true });
+	const db = new DatabaseSync(join(c.data, "pi", "workbench.sqlite"), { readOnly: true, timeout: 2000 });
 	try {
+		// The host can save another snapshot during this provider request.
+		// Read selection, conversation and intent from one committed view.
+		db.exec("BEGIN");
 		return { selected: db.prepare("SELECT id FROM selections WHERE owner=?").get(c.clientId).id,
 			rows: db.prepare("SELECT metadata FROM conversations WHERE owner=?").all(c.clientId).map(r => JSON.parse(r.metadata)),
 			intents: db.prepare("SELECT * FROM plan_handoff_intents WHERE owner=?").all(c.clientId) };

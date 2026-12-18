@@ -35,7 +35,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync } from "
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { desktopClientId } from "./client-identity.mjs";
-import { agentRuntimeEnvironment, desktopPythonEnvironment } from "./agent-runtime-env.mjs";
+import { agentRuntimeEnvironment, desktopPythonEnvironment, desktopServerExecutable } from "./agent-runtime-env.mjs";
 import { bearerHeaders, desktopServerToken, desktopWindowUrl } from "./server-auth.mjs";
 // electron-updater 是 CJS 包，Node ESM 下不能直接 named import，
 // 得走默认导出再解构（Node 的 CJS→ESM 互操作不会自动分析 named exports）。
@@ -139,9 +139,12 @@ async function startServer(reusePort) {
 	// 桌面版数据目录与命令行版分开（见文件头注释），确保存在
 	mkdirSync(dataDir, { recursive: true, mode: 0o700 });
 
+	const serverExecutable = app.isPackaged ? desktopServerExecutable() : process.execPath;
 	serverProcess = fork(serverPath, [], {
+		execPath: serverExecutable,
+		windowsHide: true,
 		env: {
-			...agentRuntimeEnvironment(getPkgRoot(), dataDir),
+			...agentRuntimeEnvironment(getPkgRoot(), dataDir, serverExecutable),
 			...(app.isPackaged ? desktopPythonEnvironment(process.resourcesPath) : {}),
 			PORT: String(serverPort),
 			PI_WEB_HOST: "127.0.0.1",

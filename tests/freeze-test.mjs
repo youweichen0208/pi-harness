@@ -15,6 +15,9 @@ await offlineCase("freeze", async c => {
 		const seen = observeWorkbench();
 		let active = 0, peak = 0, created = 0;
 		page.on("pageerror", e => errors.push(e.message));
+		page.on("response", response => {
+			if (response.status() >= 400) errors.push(response.status() + " " + new URL(response.url()).pathname);
+		});
 		page.on("console", m => {
 			if (m.type() === "error" && !/ERR_CONNECTION_(REFUSED|RESET|CLOSED)|Connection reset|WebSocket is closed/i.test(m.text())) errors.push(m.text());
 		});
@@ -25,8 +28,12 @@ await offlineCase("freeze", async c => {
 			socket.on("close", () => active--);
 			socket.on("framereceived", ({ payload }) => seen.receive(payload));
 		});
+		// Do not tear down the first server while the newly mounted composer
+		// is still loading host permissions from that instance.
+		const permissions = page.waitForResponse(response => new URL(response.url()).pathname === "/api/remote-node");
 		await page.goto(c.url);
 		await seen.ready(c.model);
+		assert.equal((await permissions).status(), 200);
 		const prior = seen.id, before = seen.events.length;
 		const responsive = async () => {
 			const start = performance.now();

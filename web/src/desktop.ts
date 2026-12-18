@@ -14,6 +14,7 @@ export interface DesktopWindowState {
 }
 
 export interface BrowserState {
+	revision: number;
 	confirmation?: { id: string; site: string; target: string; purpose?: string };
 	active?: number;
 	owner?: string;

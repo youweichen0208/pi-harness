@@ -42,9 +42,20 @@ try {
 			const tabs = Array.from({ length: 8 }, (_, index) => ({
 				id: index + 1, title: `Reference page with a long title ${index + 1}`, url: `https://example.invalid/${index + 1}`,
 			}));
+			let notify, revision = 0;
 			window.electronAPI = {
 				platform, windowAction() {}, onWindowState() { return () => {}; },
-				async browser() { return { tabs, active: tabs.length }; }, onBrowser() { return () => {}; },
+				async browser(action) {
+					const result = { tabs, active: tabs.length, revision: ++revision };
+					if (action === "reload") {
+						// A completed page notification can beat the loading result
+						// of the IPC call that started this navigation.
+						notify({ ...result, revision: ++revision, tabs: tabs.map(tab => ({ ...tab, title: "Recovered" })) });
+						return { ...result, tabs: tabs.map(tab => ({ ...tab, loading: true })) };
+					}
+					return result;
+				},
+				onBrowser(callback) { notify = callback; return () => { notify = undefined; }; },
 			};
 			localStorage.setItem('pi-left-collapsed', 'true');
 		}, platform);
@@ -245,6 +256,8 @@ try {
 			assert.deepEqual(await page.locator('.unified-nav [aria-current=page]').evaluateAll(items => items.map(item => item.dataset.navId)), ['browser']);
 			const panel = page.locator('.embedded-browser');
 			await panel.locator('.embedded-tabs .selected').waitFor();
+			await panel.locator('.embedded-navigation > button').nth(2).click();
+			await panel.locator('.browser-tab[aria-pressed=true][aria-busy=false]').filter({ hasText: 'Recovered' }).waitFor();
 			for (const size of [520, 320, 180]) {
 				await panel.evaluate((element, width) => { element.style.width = width + 'px'; }, size);
 				await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));

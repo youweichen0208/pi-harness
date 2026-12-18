@@ -185,7 +185,7 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 	const navigation = new WeakMap();
 	const icons = new WeakMap();
 	let active, shown, bounds, owner, snapshot, snapshotOwner, attached, visual, confirmation;
-	let frameRevision = 0;
+	let frameRevision = 0, stateRevision = 0;
 	const requests = new Map();
 	const current = () => tabs.get(active)?.webContents;
 	const invalidate = () => {
@@ -196,6 +196,8 @@ export function installEmbeddedBrowser(getWindow, getOrigin, getClient) {
 		confirmation?.finish(false);
 	};
 	const state = () => ({
+		// IPC replies and pushed page events can reach React out of order.
+		revision: ++stateRevision,
 		active,
 		owner,
 		confirmation: confirmation?.display,

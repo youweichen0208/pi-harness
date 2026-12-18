@@ -67,7 +67,7 @@ await offlineCase("manual checklist visible to the next turn, no synthetic messa
 });
 
 function record(c, id) {
-	const db = new DatabaseSync(join(c.data, "pi", "workbench.sqlite"), { readOnly: true });
+	const db = new DatabaseSync(join(c.data, "pi", "workbench.sqlite"), { readOnly: true, timeout: 2000 });
 	try { return db.prepare("SELECT * FROM jobs WHERE jobId=?").get(id); }
 	finally { db.close(); }
 }

@@ -108,6 +108,13 @@ export class SessionEvents {
 		});
 	}
 
+	// Publish refreshes in the same ordered IPC stream as deltas and
+	// agent_settled. A host awaiting a request result may resume only
+	// after Node has already dispatched the rest of the batch.
+	checkpoint(full = false) {
+		this.send({ type: "state", state: this.snapshot(full, full) });
+	}
+
 	private flush() {
 		this.send({ type: "state", state: this.snapshot(this.changed) });
 		this.changed = false;

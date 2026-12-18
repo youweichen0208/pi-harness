@@ -407,11 +407,14 @@ export class PiChat {
 	private sync(data: WorkerState) {
 		const { state, identity } = this;
 		if (identity.id !== data.sessionId) throw Error("Unexpected Pi session");
+		// The first persisted entry can be an edit to a blank conversation.
+		// Index the path before exposing it, even on a lightweight update.
+		const firstWrite = !!data.stamp && identity.file !== data.file;
 		if (data.stamp) { this.stamp = data.stamp; identity.file = state.sessionFile = data.file; }
 		if (data.name) identity.title = data.name;
 		if (data.commands && !this.wiki) this.commands = [...data.commands, ...builtins.filter(b => !data.commands?.some(c => c.name === b.name))];
 		if (data.model) identity.model = { provider: data.model.provider, modelId: data.model.id, thinkingLevel: data.thinkingLevel };
-		const changed = !!data.messages || identity.activeRun !== !data.idle;
+		const changed = firstWrite || !!data.messages || identity.activeRun !== !data.idle;
 		identity.activeRun = !data.idle;
 		for (const key of ["isStreaming", "model", "stats", "thinkingLevel", "availableThinkingLevels", "tools", "runSettings",
 			"queue", "streamingMessage", "activeTools"] as const) Object.assign(state, { [key]: data[key] });
@@ -463,8 +466,7 @@ export class PiChat {
 		const status = { type: "reload_status", conversationId: this.identity.id, requestId, timestamp: started } as const;
 		this.emit({ ...status, phase: "running" });
 		try {
-			const { state, resources, errors } = await this.request<ReloadResult>({ kind: "reload" });
-			this.sync(state);
+			const { resources, errors } = await this.request<ReloadResult>({ kind: "reload" });
 			this.emit({ ...status, phase: "done", resources, errors, durationMs: Date.now() - started,
 				extensions: resources.extensions.length, skills: resources.skills.length, prompts: resources.prompts.length });
 		} catch (error) {
@@ -474,7 +476,7 @@ export class PiChat {
 	}
 
 	async refresh() {
-		if (this.worker) this.sync(await this.request<WorkerState>({ kind: "state" }));
+		if (this.worker) await this.request({ kind: "refresh" });
 		else await this.view();
 	}
 

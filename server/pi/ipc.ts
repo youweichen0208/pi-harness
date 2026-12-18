@@ -36,7 +36,7 @@ export interface WorkerState extends Pick<UiState, "plan" | "isStreaming" | "sta
 }
 export type WorkerAction =
 	| { kind: "start"; boot: WorkerBoot }
-	| { kind: "state" | "prepareTui" | "systemPrompt" | "cycleModel" | "cycleThinking" | "close" | "abort" | "clearQueue" | "reload" | "checkFile" }
+	| { kind: "state" | "refresh" | "prepareTui" | "systemPrompt" | "cycleModel" | "cycleThinking" | "close" | "abort" | "clearQueue" | "reload" | "checkFile" }
 	| { kind: "prompt"; text: string; images?: ImageContent[]; mode?: "steer" | "followUp" }
 	| { kind: "todos"; phases: unknown }
 	| { kind: "job_cancel"; id: string }
@@ -55,7 +55,6 @@ export type WorkerAction =
 	| { kind: "export"; format: "html" | "jsonl"; outputPath: string }
 	| { kind: "dialog"; id: string; response?: unknown };
 export interface ReloadResult {
-	state: WorkerState;
 	resources: { extensions: string[]; skills: string[]; prompts: string[] };
 	errors: { path: string; message: string }[];
 }

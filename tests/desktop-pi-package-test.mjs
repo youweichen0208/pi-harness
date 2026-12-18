@@ -92,6 +92,15 @@ test("a manual build cannot update release assets and every platform must verify
 	}
 });
 
+test("Windows runs the desktop server and its CLI under a console-capable Electron host", async () => {
+	const { desktopServerExecutable } = await import("../electron/agent-runtime-env.mjs");
+	const exe = join("Pi 测试", "pi.exe");
+	assert.equal(desktopServerExecutable(exe, "win32"), join("Pi 测试", "pi-console.exe"));
+	for (const platform of ["linux", "darwin"]) assert.equal(desktopServerExecutable(exe, platform), exe);
+	assert.match(read("build/afterPack.cjs"), /\/SUBSYSTEM:CONSOLE/i);
+	assert.match(read("electron/main.mjs"), /execPath: serverExecutable/);
+});
+
 test("a restart handoff job builds the web entry point before starting the replacement", () => {
 	const jobs = parse(read(".github/workflows/ci.yml")).jobs;
 	const steps = jobs["node-workbench"].steps.map(step => step.run?.trim());

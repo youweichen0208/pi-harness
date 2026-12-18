@@ -15,7 +15,8 @@ export function BrowserPanel({ owner, close, vision, onDraft }: {
 	const t = useT();
 	const viewport = useRef<HTMLDivElement>(null);
 	const activeTab = useRef<HTMLDivElement>(null);
-	const [state, setState] = useState<BrowserState>({ tabs: [] });
+	const [state, setState] = useState<BrowserState>({ revision: 0, tabs: [] });
+	const receive = (next: BrowserState) => setState(previous => next.revision > previous.revision ? next : previous);
 	const [address, setAddress] = useState("");
 	const [expanded, expand] = useState(false);
 	const [commandFailed, setCommandFailed] = useState(false);
@@ -40,10 +41,10 @@ export function BrowserPanel({ owner, close, vision, onDraft }: {
 	}
 	function command(action: string, value?: unknown) {
 		setCommandFailed(false);
-		void browser(action, value).then(setState, () => setCommandFailed(true));
+		void browser(action, value).then(receive, () => setCommandFailed(true));
 	}
 	useLayoutEffect(() => {
-		const unsubscribe = desktopAPI!.onBrowser!(setState);
+		const unsubscribe = desktopAPI!.onBrowser!(receive);
 		command("open", owner);
 		let previous = "";
 		const measure = () => {

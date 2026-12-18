@@ -245,7 +245,7 @@ export class PlaygroundChat {
 				if (!this.session) await this.open(source);
 				if (!this.session || typeof req.thinking !== "string") throw Error("pgChatModelUnavailable");
 				await this.session.request({ kind: "thinking", level: req.thinking });
-				this.update(await this.session.request({ kind: "state" }));
+				await this.session.request({ kind: "refresh" });
 				this.historyItem().thinking = this.state.thinking;
 			} else if (req.action === "new" || req.action === "switch") {
 				const id = req.action === "new" ? randomUUID() : req.targetId!;

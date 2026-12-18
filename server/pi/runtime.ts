@@ -166,7 +166,8 @@ export class SessionRuntime {
 			let admitted = false;
 			const admit = (result: string) => {
 				admitted = true;
-				this.events.publish();
+				// Confirm the admission state before the receipt can release the lease.
+				this.events.checkpoint();
 				resolve(result);
 			};
 			const session = this.runtime.session;
@@ -253,7 +254,7 @@ export class SessionRuntime {
 					}
 					this.commit = undefined;
 					committed = true;
-					this.send({ type: "state", state: this.events.snapshot(true, true) });
+					this.events.checkpoint(true);
 					resolve();
 				} catch (error) { reject(error); throw error; }
 			};
@@ -269,13 +270,14 @@ export class SessionRuntime {
 	async action(action: WorkerAction): Promise<unknown> {
 		if (this.closing) throw Error("Pi worker is closing");
 		const s = this.runtime.session;
-		if (this.boot.assistant && !["abort", "state", "checkFile", "prompt", "thinking", "cycleThinking", "clearQueue"].includes(action.kind)) {
+		if (this.boot.assistant && !["abort", "state", "refresh", "checkFile", "prompt", "thinking", "cycleThinking", "clearQueue"].includes(action.kind)) {
 			throw Error("Operation unavailable in a restricted assistant");
 		}
 		if (action.kind === "dialog") return this.ui?.answer(action.id, action.response);
 		if (action.kind === "abort") return this.abort();
 		if (action.kind === "systemPrompt") return s.systemPrompt;
 		if (action.kind === "state") return this.events.snapshot(true, true);
+		if (action.kind === "refresh") return this.events.checkpoint(true);
 		if (action.kind === "fork") return saveBranch(s.sessionManager, action.id, action.target, action.position);
 		if (action.kind === "clearQueue") {
 			const result = s.clearQueue();
@@ -366,8 +368,8 @@ export class SessionRuntime {
 				case "reload": {
 					await s.reload();
 					const loader = s.resourceLoader, result = loader.getExtensions();
+					this.events.checkpoint(true);
 					return {
-						state: this.events.snapshot(true, true),
 						resources: {
 							extensions: result.extensions.map(e => basename(e.path)),
 							skills: loader.getSkills().skills.map(skill => skill.name),

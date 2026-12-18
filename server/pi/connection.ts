@@ -39,6 +39,7 @@ export class WorkerConnection {
 		this.gate = new HostGate(options.identity, options.operations);
 		this.child = fork(new URL("./worker.js", import.meta.url), [], {
 			cwd: options.cwd ?? options.identity.workspace, execPath: process.execPath, execArgv: [],
+			...(process.platform === "win32" && { windowsHide: true }),
 			env: nodeEnvironment(options.env), stdio: ["ignore", "ignore", "ignore", "ipc"],
 			serialization: "advanced",
 		});

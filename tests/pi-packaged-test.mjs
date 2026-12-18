@@ -4,6 +4,7 @@ import { access, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { packagedEnv } from "./lib/packaged-env.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { scriptedProvider } from "./lib/pi-contract-provider.mjs";
@@ -13,7 +14,9 @@ import { connectWorkbench, requestToolNames, textOf } from "./lib/pi-workbench.m
 
 const [appArg, executableArg] = process.argv.slice(2);
 assert(appArg && executableArg, "Pass the packaged Resources/app folder and Electron executable");
-const root = await realpath(resolve(appArg)), executable = await realpath(resolve(executableArg));
+const root = await realpath(resolve(appArg));
+const { desktopServerExecutable } = await import(pathToFileURL(join(root, "electron/agent-runtime-env.mjs")).href);
+const executable = await realpath(desktopServerExecutable(resolve(executableArg)));
 const sdk = join(root, "node_modules/@earendil-works");
 const manifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 for (const name of ["pi-coding-agent", "pi-ai"]) {

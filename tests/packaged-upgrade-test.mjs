@@ -65,7 +65,9 @@ function clientStore(mode, executable, root) {
 	}) });
 }
 
-async function openPi(mode, executable, root) {
+async function openPi(mode, launcher, root) {
+	const { desktopServerExecutable } = await import(pathToFileURL(join(root, "electron/agent-runtime-env.mjs")).href);
+	const executable = desktopServerExecutable(launcher);
 	const fixture = await scriptedProvider();
 	let server, wire;
 	try {

@@ -59,8 +59,17 @@ const rgRelative = relative(appRoot, rgPath);
 assert(existsSync(rgPath) && !isAbsolute(rgRelative) && !rgRelative.startsWith(".."), "ripgrep binary must be shipped inside the app");
 assert.match(execFileSync(rgPath, ["--version"], { encoding: "utf8", timeout: 10000 }), /ripgrep/);
 console.log("PASS packaged ripgrep binary runs without a system installation");
-const { agentRuntimeEnvironment, desktopPythonEnvironment } = await import(pathToFileURL(join(appRoot, "electron/agent-runtime-env.mjs")).href);
-assert.equal(agentRuntimeEnvironment(appRoot, "", executable).PI_WEB_NODE_RUNTIME, executable);
+const { agentRuntimeEnvironment, desktopPythonEnvironment, desktopServerExecutable } = await import(pathToFileURL(join(appRoot, "electron/agent-runtime-env.mjs")).href);
+const serverExecutable = desktopServerExecutable(executable);
+assert.equal(agentRuntimeEnvironment(appRoot, "", serverExecutable).PI_WEB_NODE_RUNTIME, serverExecutable);
+if (process.platform === "win32") {
+	const subsystem = file => {
+		const bytes = readFileSync(file);
+		return bytes.readUInt16LE(bytes.readUInt32LE(0x3c) + 24 + 68);
+	};
+	assert.equal(subsystem(executable), 2, "The desktop launcher must remain a GUI application");
+	assert.equal(subsystem(serverExecutable), 3, "The TUI must inherit console handles from ConPTY");
+}
 const runtime = desktopPythonEnvironment(resolve(appRoot, ".."), "");
 execFileSync(executable, ["--input-type=module", "--eval", `
 	import assert from 'node:assert/strict';
@@ -144,9 +153,9 @@ await new Promise((resolve, reject) => {
 });
 console.log("PASS packaged SQLite worker: table and row data");
 const server = await startIsolatedHarness({
-	executable, cwd: workspace, args: [join(appRoot, "dist/server/index.js")], ipc: true, timeoutMs: 30000,
+	executable: serverExecutable, cwd: workspace, args: [join(appRoot, "dist/server/index.js")], ipc: true, timeoutMs: 30000,
 	env: {
-		PI_WEB_NODE_RUNTIME: agentRuntimeEnvironment(appRoot, join(temp, "data"), executable).PI_WEB_NODE_RUNTIME,
+		PI_WEB_NODE_RUNTIME: agentRuntimeEnvironment(appRoot, join(temp, "data"), serverExecutable).PI_WEB_NODE_RUNTIME,
 		NODE_PATH: "",
 		NODE_OPTIONS: "",
 		ELECTRON_RUN_AS_NODE: "1",

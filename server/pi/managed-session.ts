@@ -152,19 +152,10 @@ export class ManagedSession {
 		if (!this.available || !this.child) throw Error("Pi worker is unavailable");
 		this.calls++;
 		this.updateLease();
-		const idle = this.idle;
-		if (action.kind === "prompt") this.idle = false;
+		// Busy until the call returns. Only ordered Worker events can update
+		// the lease afterwards, including when a whole turn fits in one read.
 		try {
-			const result = await this.child.request<T>(action);
-			// An idle snapshot emitted during extension initialization can
-			// arrive between dispatch and preflight. A later "started" or
-			// "queued" receipt is authoritative until the next worker state.
-			if (action.kind === "prompt" && result !== "handled") this.idle = false;
-			if (action.kind === "state") this.idle = (result as WorkerState).idle;
-			return result;
-		} catch (error) {
-			if (action.kind === "prompt") this.idle = idle;
-			throw error;
+			return await this.child.request<T>(action);
 		} finally { this.calls--; this.updateLease(); }
 	}
 

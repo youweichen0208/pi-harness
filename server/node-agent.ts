@@ -48,8 +48,7 @@ export class NodeAgent {
 		if (this.catalogDirty && !this.busy) { await this.reloadModels(); return; }
 		const session = this.session;
 		if (!session || this.state.phase !== "ready") { this.changed(this.state); return; }
-		const state = await session.request<WorkerState>({ kind: "state" });
-		if (session === this.session) this.sync(state);
+		await session.request({ kind: "refresh" });
 	}
 	terminalCommand(command: NonNullable<NodeAgentState["terminalCommands"]>[number]) {
 		this.set({ terminalCommands: [...(this.state.terminalCommands ?? []).filter(item => item.commandId !== command.commandId), command].slice(-200) }, true);
