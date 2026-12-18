@@ -36,8 +36,13 @@ await offlineCase("extension-ui", async c => {
 	await event("slash_commands", m => m.commands.some(command => command.name === "fixture-retain" && command.source === "extension"));
 	for (const name of ["help", "tree", "copy", "live", "dictation"]) {
 		const after = wire.events.length;
-		if (c.browser) await c.browser.submit("/" + name + " from-browser");
-		else await wire.submit("/" + name);
+		if (c.browser) {
+			// An extension can notify before its command receipt releases the composer.
+			const request = await c.browser.submit("/" + name + " from-browser");
+			const receipt = await event("prompt_result", m => m.requestId === request.requestId && m.receipt !== "processing", after);
+			assert(receipt.ok && receipt.commandExecuted);
+			await c.browser.page.waitForFunction(() => document.querySelector(".inputbar textarea")?.value === "");
+		} else await wire.submit("/" + name);
 		await event("notice", m => m.text === "extension-" + name, after);
 		assert(!wire.events.slice(after).some(e => e.type === "tree_open"));
 	}
@@ -60,6 +65,9 @@ await offlineCase("extension-ui", async c => {
 		}
 		const invalid = await c.browser.submit("/export invalid");
 		await event("prompt_result", m => m.requestId === invalid.requestId && !m.ok && m.receipt === "rejected");
+		// A rejection keeps the text. Check that the browser handled the
+		// receipt and cleared its recovery record before submitting again.
+		await page.waitForFunction(() => !Object.keys(sessionStorage).some(key => key.startsWith("pi-pending-prompt:")));
 		assert.equal(await input.inputValue(), invalid.text);
 		assert.equal(await chip.count(), 1);
 		const editor = page.locator('[data-dialog-kind="editor"]');

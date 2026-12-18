@@ -108,6 +108,17 @@ test("a restart handoff job builds the web entry point before starting the repla
 	assert(restart > 0 && steps.slice(0, restart).includes("npm run build"), "restart requires the packaged Web UI");
 });
 
+test("a failed native browser test stops a Windows matrix step before the next command", () => {
+	const job = parse(read(".github/workflows/ci.yml")).jobs["desktop-rendering"];
+	assert(job.strategy.matrix.os.some(os => os.startsWith("windows")));
+	for (const step of job.steps) {
+		if (!step.if && step.run?.trim().includes("\n")) {
+			assert.equal(step.shell ?? job.defaults?.run?.shell, "bash", step.name);
+			assert(!step["continue-on-error"], step.name);
+		}
+	}
+});
+
 test("Windows release verification cannot skip the terminal or restart handoff", () => {
 	const windows = workflow.jobs["build-win"];
 	assert(!windows["continue-on-error"]);

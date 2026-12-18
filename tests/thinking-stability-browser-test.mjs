@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
+import { waitForFirstSnapshot } from "./lib/pi-snapshot-browser.mjs";
 import { playgroundFixture } from "./lib/playground-fixture.mjs";
 
 const fixture = await playgroundFixture();
@@ -17,17 +18,22 @@ try {
 		{ id: "result", role: "toolResult", toolName: "read", toolCallId: read.id, content: [{ type: "text", text: "example" }] }];
 	let showLive = false;
 	const send = () => socket.send(JSON.stringify({ type: "snapshot", state: { ...base, ...(base?.runtime ? { runtime: { ...base.runtime, needsModel: false } } : {}), isStreaming: streaming, messages, streamingMessage: streaming && showLive ? live : null } }));
+	const ready = Promise.withResolvers();
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		socket = route;
 		const upstream = route.connectToServer();
 		route.onMessage(w => upstream.send(w));
 		upstream.onMessage(w => {
 			const m = JSON.parse(String(w));
-			if (m.type === "snapshot" || m.type === "snapshot_delta") { base = { ...base, ...m.state }; send(); }
-			else route.send(w);
+			if (m.type === "snapshot" || m.type === "snapshot_delta") {
+				base = { ...base, ...m.state };
+				send();
+				if (m.type === "snapshot") ready.resolve();
+			} else route.send(w);
 		});
 	});
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
+	await waitForFirstSnapshot(ready, "thinking stream");
 	const assertAligned = async selector => {
 		const marker = page.locator(selector).first();
 		await marker.waitFor();

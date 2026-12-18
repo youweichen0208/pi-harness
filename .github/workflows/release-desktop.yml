@@ -190,7 +190,10 @@ jobs:
         run: npm ci
 
       - name: Check desktop packaging and service configuration
-        run: node --test tests/desktop-pi-package-test.mjs
+        shell: pwsh
+        run: |
+          ./tests/windows-package-wait-test.ps1
+          node --test tests/desktop-pi-package-test.mjs
 
       - name: Build web + server
         run: npm run build
@@ -249,6 +252,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PREVIOUS: ${{ needs.prepare-release.outputs.previous }}
         run: |
+          . ./tests/lib/windows-package.ps1
           $previous = Join-Path $env:RUNNER_TEMP 'pi-previous'
           $dest = Join-Path $env:LOCALAPPDATA 'Programs\pi-release-test'
           $state = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ("pi-upgrade-" + [guid]::NewGuid()))).FullName
@@ -259,7 +263,7 @@ jobs:
           function Install-PiCandidate([string]$directory) {
             $installer = Get-ChildItem "$directory/*setup-x64.exe" | Select-Object -First 1
             $proc = Start-Process -FilePath $installer.FullName -ArgumentList @('/S', '/currentuser', "/D=$dest") -PassThru
-            if (-not $proc.WaitForExit(180000) -or $proc.ExitCode -ne 0) { throw 'NSIS installation failed' }
+            Wait-PiPackageExit $proc $installer.Name
           }
           Install-PiCandidate $previous
           node tests/packaged-upgrade-test.mjs seed "$dest/pi.exe" "$dest/resources/app" $state

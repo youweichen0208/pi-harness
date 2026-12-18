@@ -10,6 +10,13 @@ import { startIsolatedHarness } from "./isolated-server.mjs";
 import { profileEnv } from "./pi-profile.mjs";
 import { testEnv } from "./test-env.mjs";
 
+// The cold connection has the harness startup budget. Interaction and
+// animation checks keep their shorter timeouts after the first snapshot.
+export async function waitForFirstSnapshot(ready, label) {
+	const timer = setTimeout(() => ready.reject(Error("No snapshot for " + label)), 20000);
+	try { await ready.promise; } finally { clearTimeout(timer); }
+}
+
 export function projectedPi(state, activity = {}) {
 	return {
 		runtime: { ...state.runtime, ready: true, needsModel: false },
@@ -72,10 +79,7 @@ export async function withSnapshotBrowser(layouts, run, setup) {
 			}, { platform, lang, theme });
 			await page.goto("http://127.0.0.1:" + harness.port);
 			await page.locator(".inputbar textarea").waitFor();
-			// A cold first connection has the same budget as harness startup.
-			// Keep the shorter interaction timeout for the actual layout checks.
-			const timer = setTimeout(() => ready.reject(Error(`No snapshot for ${platform} at ${width}px`)), 20000);
-			try { await ready.promise; } finally { clearTimeout(timer); }
+			await waitForFirstSnapshot(ready, platform + " at " + width + "px");
 			await run({ page, base, snapshot, emit, pin, respond, sent, width, lang, platform, theme });
 			assert.deepEqual(errors, [], "Browser exception or duplicate keys");
 			await page.close();

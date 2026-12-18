@@ -128,6 +128,11 @@ jobs:
       - run: node tests/restart-handoff-test.mjs
 
   desktop-rendering:
+    # Bash stops at the failing command in a multi-test step on both platforms.
+    # PowerShell otherwise returns only the last native command's exit code.
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:

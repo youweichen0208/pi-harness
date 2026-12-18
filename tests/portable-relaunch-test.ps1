@@ -1,5 +1,6 @@
 param([Parameter(Mandatory=$true)][string]$PortableExe)
 $ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/lib/windows-package.ps1"
 $base = Join-Path $env:RUNNER_TEMP ("pi-portable-test-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $base | Out-Null
 $userData = Join-Path $base 'profile'
@@ -13,7 +14,9 @@ try {
   $first = Start-Process $PortableExe -ArgumentList "--user-data-dir=$userData" -PassThru
   $launchers += $first
   $main = $null
-  for ($i = 0; $i -lt 180; $i++) {
+  $startup = [Diagnostics.Stopwatch]::StartNew()
+  while ($startup.Elapsed.TotalSeconds -lt $piPackageTimeoutSeconds) {
+    if ($first.HasExited) { throw "First portable launcher exited early with code $($first.ExitCode)" }
     $main = Get-CimInstance Win32_Process -Filter "name='pi.exe'" | Where-Object { $_.CommandLine -like "*$userData*" -and $_.CommandLine -notlike '*--type=*' } | Select-Object -First 1
     if ($main) { break }
     Start-Sleep -Seconds 1
@@ -28,7 +31,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw 'First portable server did not start' }
   $second = Start-Process $PortableExe -ArgumentList "--user-data-dir=$userData" -PassThru
   $launchers += $second
-  if (-not $second.WaitForExit(180000)) { throw 'Second portable launcher did not exit' }
+  Wait-PiPackageExit $second 'Second portable launcher'
   if (-not (Get-Process -Id $main.ProcessId -ErrorAction SilentlyContinue)) { throw 'First app exited during relaunch' }
   if (-not (Test-Path $module)) { throw "ERR_MODULE_NOT_FOUND after relaunch: $module" }
   node tests/pi-packaged-test.mjs "$appDir/resources/app" "$appDir/pi.exe"
