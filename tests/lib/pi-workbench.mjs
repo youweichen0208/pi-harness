@@ -83,7 +83,16 @@ export function observeWorkbench({ check = () => {}, timeout = 30000, observe = 
 			if (value) return value;
 			await delay(25);
 		}
-		throw Error("Timed out waiting for " + label);
+		// Keep CI failures diagnosable without logging prompts, provider keys or local paths.
+		const progress = {
+			revision: state?.rev, streaming: state?.isStreaming, pending: state?.activity?.pending,
+			worker: !!state?.runtime?.runtimeId, conflict: state?.runtime?.conflict,
+			roles: state?.messages?.slice(-6).map(m => m.role),
+			blocks: state?.streamingMessage?.content.map(b => b.type),
+			activity: state?.activity?.events?.slice(-4).map(e => e.name),
+			frames: events.slice(-24).map(e => e.type),
+		};
+		throw Error("Timed out waiting for " + label + " " + JSON.stringify(progress));
 	}
 	const wire = {
 		get state() { return state; }, get id() { return state.conversationId; },

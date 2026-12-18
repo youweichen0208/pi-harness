@@ -19,12 +19,12 @@ const args = process.argv.slice(2);
 const phase = ["seed", "verify", "rollback", "resume"].includes(args[0]) ? args.shift() : null;
 assert.equal(args.length, phase ? 3 : 4, "Expected phase, executable, app root and temp folder, or two executable/root pairs");
 const paths = args.map(p => resolve(p));
-const temp = realpathSync(phase ? paths[2] : mkdtempSync(join(tmpdir(), "pi-upgrade-")));
+const temp = realpathSync.native(phase ? paths[2] : mkdtempSync(join(tmpdir(), "pi-upgrade-")));
 const inside = (base, file) => {
 	const path = relative(base, file);
 	return path && !isAbsolute(path) && path !== ".." && !path.startsWith(".." + sep);
 };
-assert(inside(realpathSync(tmpdir()), temp), "Use an isolated directory below the system temp folder");
+assert(inside(realpathSync.native(tmpdir()), temp), "Use an isolated directory below the system temp folder");
 const home = join(temp, "home"), data = join(temp, "data"), cwd = join(temp, "workspace");
 const agent = join(home, ".pi", "agent");
 const legacy = [join(home, ".omp"), join(data, "omp")];

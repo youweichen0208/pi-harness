@@ -119,6 +119,18 @@ async function launch() {
 	await files.click();
 	await page.locator('.drawer-right .tree-root').waitFor();
 	assert.equal(await files.getAttribute("aria-expanded"), "true", "Files remains available to close the tree");
+	const overlay = page.locator('.drawer-right[role="dialog"]');
+	if (await overlay.count()) {
+		await overlay.locator(".fluid-drawer-close").click();
+		await overlay.waitFor({ state: "detached" });
+		assert.equal(await files.getAttribute("aria-expanded"), "false");
+	}
+	// Leave room for the 65px resize below, even on a small virtual display.
+	if (await page.evaluate(() => innerWidth < 1200)) {
+		await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()
+			.find(w => w.webContents.getURL().startsWith("http://127.0.0.1:")).setSize(1200, 800));
+		await page.waitForFunction(() => innerWidth >= 1200);
+	}
 	await openWorkbenchView(page, "browser");
 	assert.equal(await browser.getAttribute("aria-current"), "page");
 	await page.locator(".embedded-viewport").waitFor();
@@ -189,7 +201,7 @@ try {
 	if (process.env.PI_BROWSER_TEST_SCREENSHOT)
 		await page.locator(".embedded-browser").screenshot({ path: process.env.PI_BROWSER_TEST_SCREENSHOT });
 	await go();
-	const guestTitle = title => page.locator('.embedded-tabs [aria-busy="false"]').filter({ hasText: title }).waitFor();
+	const guestTitle = title => page.locator('.embedded-tabs [aria-pressed="true"][aria-busy="false"]').filter({ hasText: title }).waitFor();
 	await guestTitle("Login");
 	const siteOrigin = "http://127.0.0.1:" + site.address().port;
 	const address = page.locator(".embedded-toolbar input");
@@ -431,6 +443,10 @@ try {
 	assert(afterFill.tabs.some(tab => tab.id === tabs.active && tab.title === "Saved314"));
 	assert.match(await direct({ action: "selectTab", tab: tabs.active }), /Tab selected/);
 	await guestTitle("Saved314");
+	// A background tab can already have this title. Wait for the selected
+	// WebContentsView to finish reflowing before using screenshot coordinates.
+	await app.evaluate(({ webContents }) => webContents.getAllWebContents()
+		.find(w => w.getTitle() === "Saved314").executeJavaScript("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))"));
 	const scrollSnapshot = JSON.parse(await direct({action:"view"}));
 	assert.match(await direct({action:"scrollAt", x:40, y:170, direction:"down", snapshot:scrollSnapshot.snapshot}), /Done/);
 	assert.ok(await app.evaluate(({ webContents }) => webContents.getAllWebContents().find(w => w.getTitle() === "Saved314").executeJavaScript("scrollY > 0")));
@@ -528,6 +544,7 @@ try {
 			.find(w => w.webContents.getURL().startsWith("http://127.0.0.1:"))
 			.setSize(840, 680),
 	);
+	await page.waitForFunction(() => innerWidth <= 840);
 	const panel = page.locator(".embedded-browser");
 	const narrow = await panel.boundingBox();
 	assert.ok(narrow.width >= 310 && narrow.x + narrow.width <= 841);

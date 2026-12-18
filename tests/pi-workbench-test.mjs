@@ -38,11 +38,13 @@ await offlineCase("workbench", async c => {
 			return read("evidence.txt");
 		}
 		assert(JSON.stringify(body).includes(marker));
+		const start = wire.events.length;
 		return { blocks: [{ thinking: "verified", signature: "fixture" }, {
 			text: "round " + n,
 			// Wait for the empty block to cross the bridge so this turn covers a
 			// genuine incremental update as well as the coalesced provider case.
-			beforeText: () => wire.wait(() => wire.state.streamingMessage?.content.some(b => b.type === "text" && !b.text), "empty text block", 5000),
+			beforeText: () => wire.wait(() => wire.events.slice(start).some(frame =>
+				frame.state?.streamingMessage?.content.some(b => b.type === "text" && b.text === "")), "empty text block", 5000),
 		}] };
 	};
 	let wire = await c.start({ cycleModels: true });

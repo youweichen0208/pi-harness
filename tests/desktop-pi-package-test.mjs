@@ -92,6 +92,13 @@ test("a manual build cannot update release assets and every platform must verify
 	}
 });
 
+test("a restart handoff job builds the web entry point before starting the replacement", () => {
+	const jobs = parse(read(".github/workflows/ci.yml")).jobs;
+	const steps = jobs["node-workbench"].steps.map(step => step.run?.trim());
+	const restart = steps.indexOf("node tests/restart-handoff-test.mjs");
+	assert(restart > 0 && steps.slice(0, restart).includes("npm run build"), "restart requires the packaged Web UI");
+});
+
 test("Windows release verification cannot skip the terminal or restart handoff", () => {
 	const windows = workflow.jobs["build-win"];
 	assert(!windows["continue-on-error"]);

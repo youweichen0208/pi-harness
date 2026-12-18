@@ -49,7 +49,11 @@ export async function localModel(current, model = "fixture") {
 				} else {
 					const text = typeof part === "string" ? part : part.text;
 					start({ type: "text", text: "" });
-					if (part.beforeText) await part.beforeText();
+					if (part.beforeText) {
+						// Flush the start event before waiting on its round trip through Pi.
+						await new Promise((resolve, reject) => res.write(": checkpoint\n\n", err => err ? reject(err) : resolve()));
+						await part.beforeText();
+					}
 					delta({ type: "text_delta", text });
 				}
 				if (part.hold) await part.hold;

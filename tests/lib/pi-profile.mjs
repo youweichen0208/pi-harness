@@ -8,10 +8,11 @@ const unused = { providers: { fixture: {
 } } };
 
 function isolatedDirectory(path) {
-	// Validate every parent before creating directories. On macOS tmpdir()
-	// can itself be an alias of /private/var, so accept either spelling.
+	// Match fs.promises.realpath used by the harness: Windows TEMP may use
+	// an 8.3 name and macOS /var may alias /private/var. Only the trusted
+	// root may be an alias. Check every child before creating directories.
 	const inside = value => value && value !== ".." && !value.startsWith(".." + sep) && !isAbsolute(value);
-	const temp = realpathSync(tmpdir());
+	const temp = realpathSync.native(tmpdir());
 	const rel = [relative(tmpdir(), path), relative(temp, path)].find(inside);
 	if (!rel) throw Error("A Pi test profile must be in an isolated temporary directory");
 	let current = temp;
@@ -20,7 +21,7 @@ function isolatedDirectory(path) {
 		if (!existsSync(current)) mkdirSync(current, { mode: 0o700 });
 		if (!lstatSync(current).isDirectory()) throw Error("Unsafe fixture directory");
 	}
-	if (!inside(relative(temp, realpathSync(path)))) throw Error("Unsafe fixture directory");
+	if (!inside(relative(temp, realpathSync.native(path)))) throw Error("Unsafe fixture directory");
 }
 
 export function writeProfile(agentDir, models = unused, settings = {}) {

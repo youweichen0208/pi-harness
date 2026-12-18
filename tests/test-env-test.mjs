@@ -68,6 +68,17 @@ test("scrub clears host credentials once and preserves subsequent explicit fixtu
 	`);
 });
 
+test("the native path of a temporary directory is accepted even when TEMP is an alias", async t => {
+	const { realpath } = await import("node:fs/promises");
+	const root = mkdtempSync(join(tmpdir(), "pi-real-temp-"));
+	t.after(() => rmSync(root, { force: true, recursive: true, maxRetries: 5 }));
+	const physical = await realpath(root);
+	for (const base of [root, physical]) {
+		const env = profileEnv(join(base, "data"));
+		assert.equal(await realpath(env.HOME), join(physical, "data", "home"));
+	}
+});
+
 test("Pi fixtures isolate HOME and reject unsafe directories or hard-linked profile files", async t => {
 	const { existsSync, mkdirSync, linkSync, symlinkSync } = await import("node:fs");
 	const root = mkdtempSync(join(tmpdir(), "pi-profile-"));

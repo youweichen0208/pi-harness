@@ -68,6 +68,9 @@ try {
 	}
 	assert(!(await readdir(temp, { recursive: true })).some(path => /(^|[\\/])\.?omp([\\/]|$)/.test(path)));
 	console.log("PASS", container ? "container" : "npm CLI", pkg.version, process.version, "bundled Web, local SDK turn, lazy restart");
+} catch (error) {
+	console.error({ container, providerRequests: fixture.requests.length, exitCode: server?.child?.exitCode });
+	throw error;
 } finally {
 	wire?.close();
 	try { await server?.stop(); }

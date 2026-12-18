@@ -69,10 +69,20 @@ try {
 	assert(await drawer.locator('.fluid-drawer-close').evaluate(el=>el===document.activeElement));
 	// A real pointer drag follows the pointer, then release momentum dismisses.
 	const grip=await drawer.locator('.fluid-drawer-grip').boundingBox();
-	await page.mouse.move(grip.x+160,grip.y+20);await page.mouse.down();
-	await page.mouse.move(grip.x+75,grip.y+20,{steps:5});
+	// Send real Chromium input with an explicit 85ms gesture. The bounding
+	// box round trip may take over 100ms on a busy runner and must not
+	// turn a flick into a stationary release.
+	const input=await page.context().newCDPSession(page);
+	const start=Date.now()/1000-0.2;
+	const pointer=(type,offset,ms)=>input.send("Input.dispatchMouseEvent",{
+		type,x:grip.x+offset,y:grip.y+20,button:"left",buttons:type==="mouseReleased"?0:1,
+		clickCount:type==="mouseMoved"?0:1,timestamp:start+ms/1000,
+	});
+	await pointer("mousePressed",160,0);
+	for(let step=1;step<=5;step++) await pointer("mouseMoved",160-step*17,step*16);
 	const dragged=await drawer.boundingBox();assert(dragged.x < -60 && dragged.x > -100);
-	await page.mouse.up();
+	await pointer("mouseReleased",75,85);
+	await input.detach();
 	await page.waitForFunction(()=>document.querySelector('.drawer-left').inert);
 	await toggle.click();
 	await page.waitForFunction(()=>Math.abs(document.querySelector('.drawer-left').getBoundingClientRect().x)<1);

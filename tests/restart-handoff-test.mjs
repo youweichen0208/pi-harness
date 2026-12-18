@@ -21,11 +21,13 @@ try {
 		} catch { return undefined; }
 	};
 	assert.equal(await health(), first.child.pid);
+	let stderr = "";
 	next = spawn(process.execPath, ["dist/server/index.js"], {
-		env: testEnv({ ...env, PORT: String(first.port), PI_WEB_RESTART_CHILD: "1" }), stdio: "ignore",
+		env: testEnv({ ...env, PORT: String(first.port), PI_WEB_RESTART_CHILD: "1" }), stdio: ["ignore", "ignore", "pipe"],
 	});
+	next.stderr.on("data", chunk => { stderr = (stderr + chunk).slice(-3000); });
 	await delay(2500);
-	assert.equal(next.exitCode, null);
+	assert.equal(next.exitCode, null, stderr);
 	assert.equal(next.signalCode, null);
 	assert.equal(await health(), first.child.pid);
 	await first.stop();

@@ -17,6 +17,7 @@ import { join } from "node:path";
 import WebSocket from "ws";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { profileEnv } from "./lib/pi-profile.mjs";
+import { ensurePluginSsh2Dep } from "./lib/mock-ssh.mjs";
 
 
 const repoRoot = join(import.meta.dirname, "..");
@@ -35,6 +36,10 @@ mkdirSync(plugDst, { recursive: true });
 cpSync(join(repoRoot, "dev", "plugins", "vscode-editor", "manifest.json"), join(plugDst, "manifest.json"));
 cpSync(join(repoRoot, "dev", "plugins", "vscode-editor", "index.mjs"), join(plugDst, "index.mjs"));
 cpSync(join(repoRoot, "dev", "plugins", "vscode-editor", "client"), join(plugDst, "client"), { recursive: true });
+
+// Activation preloads SSH. Resolve the locked copy locally so no npm child
+// can outlive the test and recreate the temporary profile during cleanup.
+ensurePluginSsh2Dep(plugDst);
 
 // 工作区：src/main.js + GBK 中文 txt + node_modules 噪音
 mkdirSync(join(workspace, "src"), { recursive: true });

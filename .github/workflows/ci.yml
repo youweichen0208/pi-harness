@@ -59,7 +59,8 @@ jobs:
 
       # 零 token 协议冒烟（每个测试自起隔离 server：独立端口 + 临时 data-dir）
       - name: Protocol smoke tests
-        run: xvfb-run -a npm run test:smoke
+        # The embedded browser runs at device scale 2 and exercises a 1440px window.
+        run: xvfb-run -a -s "-screen 0 3200x2000x24" npm run test:smoke
 
       - name: Locked Pi SDK contracts and offline context fixtures
         run: |
@@ -111,7 +112,10 @@ jobs:
           cache: npm
       - run: npm run check:lockfile
       - run: npm ci
-      - run: npm run build:server
+      # The restart child refuses an incomplete installation without web/dist.
+      - run: npm run build
+      - run: node --test tests/test-env-test.mjs
+      - run: npm run test:unit -- tests/unit/pi-storage-path.test.ts tests/unit/workspace-path.test.ts
       - run: node tests/node-workbench-test.mjs
       - run: npm run test:pi-contract
       - run: node tests/pi-workbench-test.mjs
