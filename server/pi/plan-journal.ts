@@ -3,7 +3,7 @@ import { closeSync, existsSync, fsyncSync, openSync, unlinkSync } from "node:fs"
 import { basename, dirname } from "node:path";
 import type { ExecutionModel } from "../protocol.js";
 import type { ChatIdentity, ConversationIndex } from "./catalog.js";
-import { executionPrompt, type PlanDraft, type ReviewAction } from "./extensions/plan-state.js";
+import { type PlanDraft, type ReviewAction } from "./extensions/plan-state.js";
 import { acquireSessionOwnership } from "./ownership.js";
 import { officialDirectory, piPath, readSession, sameWorkspace, validSessionId } from "./session-file.js";
 
@@ -43,14 +43,14 @@ export class PlanJournal {
 		`);
 	}
 
-	begin(old: ChatIdentity, runtimeId: string, draft: PlanDraft, action: ReviewAction, model: ExecutionModel) {
+	begin(old: ChatIdentity, runtimeId: string, draft: PlanDraft, action: ReviewAction, model: ExecutionModel, prompt: string) {
 		if (!old.file || !runtimeId || draft.id !== action.reviewId || draft.revision !== action.revision
 			|| !["execute", "keep", "compact"].includes(action.action) || draft.comments.length) throw Error("Invalid plan approval");
 		const key = randomUUID();
 		const result = this.index.db.prepare(`INSERT OR IGNORE INTO plan_handoff_intents
 			(key, owner, old_id, runtime_id, plan_id, revision, strategy, prompt_hash, model, phase)
 			VALUES (?,?,?,?,?,?,?,?,?,'creating')`)
-			.run(key, old.owner, old.id, runtimeId, draft.id, draft.revision, action.action, digest(executionPrompt(draft)), JSON.stringify(model));
+			.run(key, old.owner, old.id, runtimeId, draft.id, draft.revision, action.action, digest(prompt), JSON.stringify(model));
 		if (!result.changes) throw Error("This plan revision has already been approved");
 		return key;
 	}

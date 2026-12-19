@@ -33,7 +33,9 @@ export class SessionEvents {
 	private thinkingDurations: Record<number, number> = {};
 
 	constructor(readonly session: AgentSession, readonly file: ReturnType<typeof guardedSession>, readonly send: (event: PiEvent) => void, private plan: import("./extensions/plan.js").PlanExtension,
-		private children: import("./extensions/subagents.js").Subagents, private tasks: import("./extensions/tasks.js").Tasks) {
+		private children: import("./extensions/subagents.js").Subagents, private tasks: import("./extensions/tasks.js").Tasks,
+		private monitor?: import("./request-collector.js").RequestCollector,
+		private restrictedHooks?: import("./assistant-runtime.js").RestrictedMonitorHooks) {
 		this.unsubscribe = session.subscribe(event => this.receive(event));
 	}
 
@@ -125,8 +127,12 @@ export class SessionEvents {
 			case "agent_start":
 				this.settled = false;
 				break;
+			case "agent_end":
+				this.restrictedHooks?.sweep("Assistant run ended before provider response completed");
+				break;
 			case "agent_settled":
 				this.settled = true;
+				this.restrictedHooks?.sweep("Assistant session settled before provider response completed");
 				this.send({ type: "agent_settled" });
 				this.active.clear();
 				this.live = null;
@@ -176,6 +182,7 @@ export class SessionEvents {
 			}
 			case "message_end":
 				if (event.message.role === "assistant") {
+					this.restrictedHooks?.onMessageEnd(event.message);
 					for (const [index, started] of this.thinkingStarted) {
 						this.thinkingDurations[index] ??= Date.now() - started;
 					}
@@ -184,7 +191,11 @@ export class SessionEvents {
 				}
 				this.publish(true);
 				return;
+			case "turn_end":
+				this.restrictedHooks?.onTurnEnd(event.toolResults.length > 0);
+				break;
 			case "tool_execution_start": {
+				this.restrictedHooks?.onToolStart(event.toolCallId);
 				const tool = {
 					toolCallId: event.toolCallId, toolName: event.toolName, startedAt: Date.now(),
 					...(event.parentToolCallId ? { parentToolCallId: event.parentToolCallId } : {}),
@@ -202,6 +213,7 @@ export class SessionEvents {
 				return;
 			}
 			case "tool_execution_end": {
+				this.restrictedHooks?.onToolEnd(event.toolCallId, event.isError, event.result);
 				const start = this.active.get(event.toolCallId);
 				const completedAt = Date.now();
 				const durationMs = start && Math.max(0, completedAt - start.startedAt);
@@ -225,6 +237,8 @@ export class SessionEvents {
 			case "queue_update":
 				break;
 			case "auto_retry_start":
+				if (this.restrictedHooks) this.restrictedHooks.onAutoRetry();
+				else this.monitor?.noteAutoRetry("parent");
 				this.send({
 					type: "auto_retry_start",
 					attempt: event.attempt,

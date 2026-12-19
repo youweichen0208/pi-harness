@@ -10,7 +10,8 @@ import { answer } from "./pi/host-tools.js";
 import { assistantPaths, applyDelta } from "./pi/assistant.js";
 import { piPath, readSession, validSessionId } from "./pi/session-file.js";
 import { transcript } from "./pi/presentation.js";
-import type { PiEvent, WorkerState } from "./pi/ipc.js";
+import { describeError, type PiEvent, type WorkerState } from "./pi/ipc.js";
+import { sharedTelemetry } from "./pi/request-telemetry-store.js";
 
 export function playgroundCodeVersion(code: string) { return createHash("sha256").update(code).digest("hex"); }
 export function playgroundPrompt(question: string, context: PlaygroundChatContext): string {
@@ -125,6 +126,14 @@ export class PlaygroundChat {
 				break;
 			}
 			case "error": this.state.error = event.message; break;
+			case "request_telemetry":
+				if (this.session) {
+					sharedTelemetry(this.dataDir).ingest(
+						{ sessionId: this.meta.current, runtimeId: this.session.runtimeId, entryType: "playground" },
+						event.record,
+					);
+				}
+				break;
 			case "external_change": this.state.error = "Playground conversation changed externally. Reopen the assistant."; break;
 		}
 		if (!this.timer) this.timer = setTimeout(() => this.emit(), 60);
@@ -190,6 +199,7 @@ export class PlaygroundChat {
 				onEvent: event => { if (live && live === this.session) this.event(event); },
 				onExit: error => {
 					if (!live || live !== this.session) return;
+					sharedTelemetry(this.dataDir).markOrphaned(id, live.runtimeId, error ? describeError(error) : "Playground worker exited mid-request");
 					this.session = undefined;
 					if (this.state.running) this.state.interrupted = true;
 					this.finish(error?.message);

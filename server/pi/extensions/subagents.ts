@@ -12,9 +12,10 @@ import { describeRoles, loadRoles, narrowTools, type AgentRole } from "./agent-r
 import { confine, create, discard, finish, inspect, sweep, type Outcome, type Tree } from "./agent-worktree.js";
 import { collectRuntimeDiagnostics, formatExtensionError } from "../diagnostics.js";
 import { describeError } from "../ipc.js";
+import type { SubagentActorMeta } from "../request-collector.js";
 
-const readOnlyChildTools = ["read", "grep", "find", "ls"];
-const childTools = [...readOnlyChildTools, "bash", "write", "edit"];
+export const readOnlyChildTools: string[] = ["read", "grep", "find", "ls"];
+export const childTools: string[] = [...readOnlyChildTools, "bash", "write", "edit"];
 // Children that can change files are the only ones worth isolating.
 const writingTools = ["bash", "write", "edit"];
 const DEFAULT_SUBAGENT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -57,7 +58,15 @@ type Plan = {
 type Report = Outcome & { parentDirty?: true };
 type Job = { agent: PiAgent; runtime?: AgentSessionRuntime; cancelled: boolean; started: number; done?: Promise<string>; worktree?: Report };
 type Events = NonNullable<PiActivity["agentEvents"]>;
-type Options = { agentDir: string; dataDir: string; modelRuntime: ModelRuntime; changed: () => void; canLaunch: () => boolean };
+type Options = {
+	agentDir: string;
+	dataDir: string;
+	modelRuntime: ModelRuntime;
+	changed: () => void;
+	canLaunch: () => boolean;
+	monitor?: (meta: SubagentActorMeta, isAborted?: () => boolean) => ExtensionFactory;
+	onAutoRetry?: (id: string) => void;
+};
 
 /** Isolated children write through operations that refuse any path outside their own worktree. */
 function confined(tree: Tree, allowed: ReadonlySet<string>) {
@@ -124,6 +133,7 @@ export class Subagents {
 	private progress(id: string, event: AgentSessionEvent) {
 		const name = event.type;
 		if (name === "auto_retry_start") {
+			this.options.onAutoRetry?.(id);
 			const seconds = Math.max(1, Math.round(event.delayMs / 1000));
 			this.pushEvent(id, name, `${event.attempt}/${event.maxAttempts} (${seconds}s): ${describeError(event.errorMessage).slice(0, 400)}`);
 			return;
@@ -266,7 +276,21 @@ export class Subagents {
 				const services = await createAgentSessionServices({
 					cwd, agentDir, modelRuntime, resourceLoaderOptions: {
 						noExtensions: true, noSkills: true, noThemes: true, noContextFiles: true, noPromptTemplates: true,
-						disabledBuiltinExtensions: ["mcp", "codemode", "tool-search"], extensionFactories: [guard],
+						disabledBuiltinExtensions: ["mcp", "codemode", "tool-search"],
+						extensionFactories: [
+							guard,
+							...(this.options.monitor ? [{
+								name: "harness-subagent-monitor",
+								factory: this.options.monitor({
+									agentId: id,
+									agentName: task.name,
+									role: plan.role?.name,
+									worktree: !!plan.tree,
+									parentToolCallId: job.agent.parentToolCallId,
+								}, () => !!limitReason),
+								hidden: true,
+							}] : []),
+						],
 						// The override form keeps any discovered APPEND_SYSTEM.md; a plain string would be read as a file path.
 						...(plan.role?.prompt && { appendSystemPromptOverride: (base: string[]) => [...base, `# Subagent role: ${plan.role?.name}\n\n${plan.role?.prompt}`] }),
 					},

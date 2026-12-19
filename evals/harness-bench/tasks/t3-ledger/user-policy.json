@@ -1,0 +1,11 @@
+{
+	"planProposal": "accept",
+	"planApproval": "execute",
+	"askAnswers": [
+		{ "match": "round|舍入|half|银行家", "answer": "Use round-half-to-even on the converted minor-unit value, exactly as specified." },
+		{ "match": "rate|汇率|inverse|反向", "answer": "Prefer the latest direct rate on or before the date; otherwise use 1/rate of the latest reverse rate; otherwise throw NO_RATE." },
+		{ "match": "csv|import|导入", "answer": "Group rows by txId in order of first appearance, report errors per group with the 1-based line number of the group's first row, and keep importing other groups." },
+		{ "match": "status|http|状态码", "answer": "Use exactly the status-code mapping in the prompt: 400 validation, 404 unknown, 409 conflicts, 422 NO_RATE." }
+	],
+	"defaultAskAnswer": "Follow the exact specification in the prompt, keep zero npm dependencies, and keep existing tests passing."
+}

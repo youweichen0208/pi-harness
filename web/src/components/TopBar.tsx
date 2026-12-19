@@ -3,7 +3,7 @@ import { openSessionTree } from "../tree-events";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
-	FiBookOpen, FiCode, FiFeather, FiCpu,
+	FiActivity, FiBookOpen, FiCode, FiFeather, FiCpu,
 	FiSidebar,
 	FiFolder,
 	FiMoreHorizontal,
@@ -241,6 +241,9 @@ export function TopBar({
 				{chat.state?.runtime?.ready && !chat.state.wiki && <DropdownItem title="Pi TUI" onClick={() => { setSettingsOpen(false); openPiTui(); }}><FiTerminal aria-hidden="true" /><span className="workspace-menu-label">Pi TUI</span></DropdownItem>}
 				{session?.activity && !session.wiki && <DropdownItem onClick={() => { setSettingsOpen(false); openActivity(session.conversationId, "session"); }}>
 					<FiSliders aria-hidden="true" /><span className="workspace-menu-label" data-action="session">{t("activitySession")}</span>
+				</DropdownItem>}
+				{chat.ready && session && <DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("requests", "open"); }}>
+					<FiActivity aria-hidden="true" /><span className="workspace-menu-label" data-action="requests">{t("requestMonitorTitle")}</span>
 				</DropdownItem>}
 				<DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("tasks", "open"); }}><FiCheckSquare aria-hidden="true" /><span className="workspace-menu-label" data-action="tasks">{t("openTasks")}</span></DropdownItem>
 				{showFileActions && <DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("right", "open"); }}><FiFolder aria-hidden="true" /><span className="workspace-menu-label" data-action="files">{t("openFiles")}</span></DropdownItem>}

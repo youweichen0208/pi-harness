@@ -11,7 +11,8 @@ import { randomUuid } from "../uuid";
 type Preview = Extract<ServerMessage, { type: "pi_last_assistant_result" }>;
 type Dialog = "resume" | "hotkeys" | "login" | "link";
 type Props = Pick<ChatInputProps, "activeConversationId" | "accounts" | "sessions" | "sessionFile" | "interactive" |
-	"streaming" | "slashCommands" | "send" | "onManageModels" | "onRuntimeSettings" | "onNotice" | "ready">;
+	"streaming" | "slashCommands" | "send" | "onManageModels" | "onRuntimeSettings" | "onNotice" | "ready" |
+	"onShowRequests" | "onExportRequests">;
 
 // Only add commands implemented by this client. The active Pi session
 // owns all extension, template and skill names, including collisions.
@@ -19,9 +20,10 @@ const clientCommands = {
 	new: "newChat", resume: "piResume", copy: "copy", git: "fileViewChanges",
 	login: "piChooseProvider", logout: "piLogout", setup: "modelMenuManage",
 	settings: "settings", hotkeys: "piKeys", open: "piOpenLink",
+	requests: "requestMonitorTitle", "trace-export": "rmExportJson",
 } as const;
 const normalOnly = new Set(["tree", "fork", "setup", "login", "logout", "export", "reload"]);
-const noArgs = new Set(["new", "resume", "tree", "fork", "hotkeys", "git", "settings", "reload"]);
+const noArgs = new Set(["new", "resume", "tree", "fork", "hotkeys", "git", "settings", "reload", "requests", "trace-export"]);
 const title = { resume: "piResume", hotkeys: "piKeys", login: "piChooseProvider", link: "piOpenLink" } as const;
 
 export function privateCommand(text: string) {
@@ -106,6 +108,12 @@ export function useWorkbenchCommands(props: Props) {
 			case "open":
 				if (args && !["url","link"].includes(args)) return usage();
 				return result(showLink());
+			case "requests":
+				if (!props.onShowRequests) return warn(t("slashLimit_inactive"));
+				props.onShowRequests(); return "clear";
+			case "trace-export":
+				if (!props.onExportRequests) return warn(t("slashLimit_inactive"));
+				props.onExportRequests(); return "clear";
 		}
 		return "pass";
 	}

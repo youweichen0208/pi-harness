@@ -98,7 +98,9 @@ export function FluidDrawer({ side, open, overlay, className, label, onClose, on
 	// A closed drawer stays mounted for its contents and animation. Only an
 	// open dialog should occlude the desktop browser's native view.
 	return <div ref={root} className={className} data-fluid-drawer={overlay ? "overlay" : undefined}
-		role={overlay && open ? "dialog" : undefined} aria-label={overlay && open ? label : undefined}
+		role={overlay && open ? "dialog" : undefined}
+		aria-modal={overlay && open ? "true" : undefined}
+		aria-label={overlay && open ? label : undefined}
 		onKeyDown={event => {
 			if (!overlay || !open || event.defaultPrevented || event.nativeEvent.isComposing) return;
 			// Nested dialogs own Escape and Tab while they have focus.

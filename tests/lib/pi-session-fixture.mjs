@@ -34,13 +34,14 @@ async function fixture(t) {
 	const http = await scriptedProvider();
 	t.after(() => http.close());
 	writeProfile(agentDir, http.models);
-	async function open({ tools, customTools, factories = [], dir = sessions, sessionManager: initialSession, vision = false, credentials, rebind } = {}) {
+	async function open({ tools, customTools, factories = [], dir = sessions, sessionManager: initialSession, vision = false, credentials, rebind, settings, model: modelOverride } = {}) {
 		const runtime = await createAgentSessionRuntime(async ({ sessionManager, sessionStartEvent }) => {
 			const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false, modelsPath: join(agentDir, "models.json"),
 				...(credentials ? { credentials } : { authPath: join(agentDir, "auth.json") }) });
 			const services = await createAgentSessionServices({ cwd, agentDir, modelRuntime,
+				...(settings && { settingsManager: settings }),
 				resourceLoaderOptions: { ...isolated, extensionFactories: factories } });
-			const model = vision ? modelRuntime.getModel("vision", "qwen-4-max") : modelRuntime.getModel("fixture", "fixture-chat");
+			const model = modelOverride ?? (vision ? modelRuntime.getModel("vision", "qwen-4-max") : modelRuntime.getModel("fixture", "fixture-chat"));
 			assert(model);
 			const result = await createAgentSessionFromServices({ sessionManager, sessionStartEvent, services, model, tools, customTools });
 			return { ...result, services, diagnostics: services.diagnostics };

@@ -7,6 +7,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { createDryRunHandler } from "./lib/dry-run-model.mjs";
+import { auditArm, renderAuditMarkdown } from "./lib/monitor-audit.mjs";
 import { startEvalRelay } from "./lib/relay.mjs";
 import { renderHtmlReport, renderMarkdownReport } from "./lib/report.mjs";
 import { runHarnessArm } from "./lib/runner-harness.mjs";
@@ -66,7 +67,7 @@ function parseArgs(argv) {
 				"  --thinking <level>           off|minimal|low|medium|high|xhigh|max (default: medium)",
 				"  --max-requests <N>           Max upstream HTTP requests per arm (default: 80)",
 				"  --timeout-sec <N>            Wall timeout per arm in seconds (default: 600)",
-				"  --tasks <csv>                t1-quick-fix,t2-task-hub",
+				"  --tasks <csv>                t1-quick-fix,t2-task-hub,t3-ledger",
 				"  --arms <csv>                 native-pi,pi-harness",
 				"  --plan-trigger <mode>        natural|slash (default: natural)",
 				"  --light-model <id>           Optional scout.md lightweight role model for pi-harness",
@@ -220,6 +221,7 @@ async function main() {
 	const sharedRuntimeRef = { current: undefined };
 	const summaries = [];
 	const tracesByKey = new Map();
+	const audits = [];
 
 	try {
 		for (const modelSpec of opts.models) {
@@ -291,7 +293,7 @@ async function main() {
 								cwd: repoDir,
 								promptText,
 								userPolicy,
-								planTrigger: taskId === "t2-task-hub" ? opts.planTrigger : "natural",
+								planTrigger: taskId === "t1-quick-fix" ? "natural" : opts.planTrigger,
 								relay,
 								modelConfig,
 								lightModelEntry: lightEntry,
@@ -335,6 +337,13 @@ async function main() {
 					});
 					writeFileSync(join(artifactDir, "summary.json"), JSON.stringify(summary, null, 2), "utf8");
 					summaries.push(summary);
+					if (arm === "pi-harness") {
+						const audit = auditArm(artifactDir);
+						writeFileSync(join(artifactDir, "monitor-audit.json"), JSON.stringify(audit, null, 2), "utf8");
+						audits.push(renderAuditMarkdown(label, audit));
+						writeFileSync(join(outDir, "monitor-audit.md"), `# Request Monitor vs relay audit\n\n${audits.join("\n")}`, "utf8");
+						console.log(`  ↳ monitor coverage ${audit.matching.coveragePct}% | missed=${audit.matching.missedByMonitor.length} phantom=${audit.matching.phantomInMonitor.length} usageΔ=${audit.accuracy.usageMismatch.length}`);
+					}
 					tracesByKey.set(`${modelSpec}::${taskId}::${arm}`, trace.events);
 
 					// Write incremental reports after every arm so progress is always inspectable

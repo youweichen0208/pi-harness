@@ -15,8 +15,10 @@ await offlineCase("browser questions, reload, review, execution model and folded
 		}
 		if (n === 3) return "Ready for review";
 		assert.equal(n, 4);
-		assert(!JSON.stringify(body.messages).includes(privateText));
-		assert(JSON.stringify(body.messages).includes("Validate logs"));
+		const sent = JSON.stringify(body.messages);
+		assert(sent.includes("## Original request") && sent.includes(privateText));
+		assert(!sent.includes("Ready for review"), "planning replies stay out of the fresh context");
+		assert(sent.includes("Validate logs"));
 		return "Completed the plan";
 	};
 	const wire = await c.start({ cycleModels: true });

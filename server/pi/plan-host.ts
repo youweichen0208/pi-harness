@@ -5,7 +5,7 @@ import type { HostIdentity, HostOperation } from "./identity.js";
 import type { ManagedSession } from "./managed-session.js";
 import type { PlanJournal } from "./plan-journal.js";
 import type { PiChat } from "./chat.js";
-import { fromPlanBranch, planView, reviewDraft } from "./extensions/plan-state.js";
+import { approvalPrompt, fromPlanBranch, planView, reviewDraft } from "./extensions/plan-state.js";
 import { isRecord } from "./presentation.js";
 
 export interface PlanBindings {
@@ -107,10 +107,11 @@ export class PlanHost {
 				const execution = action.execution;
 				const choice = chat.models.find(m => m.provider === execution?.provider && m.id === execution.modelId);
 				if (!choice || !execution || !choice.thinking.some(level => level === execution.thinkingLevel)) throw Error("Select an available execution model and thinking level");
-				const draft = reviewDraft(fromPlanBranch(chat.reader().getBranch()), action);
+				const branch = chat.reader().getBranch();
+				const draft = reviewDraft(fromPlanBranch(branch), action);
 				const key = this.bindings.journal.begin(chat.identity, worker.runtimeId, draft, action, {
 					provider: choice.provider, modelId: choice.id, thinkingLevel: execution.thinkingLevel,
-				});
+				}, approvalPrompt(draft, action.action, branch));
 				this.pending = { key, nextRuntimeId: randomUUID() };
 			}
 			await worker.request({ kind: "plan", generation: worker.runtimeId, action, key: this.pending?.key, nextRuntimeId: this.pending?.nextRuntimeId });

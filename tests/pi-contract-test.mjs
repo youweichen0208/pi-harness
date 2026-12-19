@@ -10,10 +10,11 @@ import { fixture, ok, tool, call } from "./lib/pi-session-fixture.mjs";
 import { writeProfile } from "./lib/pi-profile.mjs";
 
 const {
-	createCodemodeExtension, SessionManager, ModelRuntime, parseSessionEntries, readStoredCredential, VERSION,
+	createCodemodeExtension, SessionManager, SettingsManager, ModelRuntime, parseSessionEntries, readStoredCredential, VERSION,
 } = await import("@earendil-works/pi-coding-agent");
+const piAi = await import("@earendil-works/pi-ai");
 assert.equal(VERSION, "1.10.0");
-assert.equal((await import("@earendil-works/pi-ai")).PI_AI_VERSION, "1.10.0");
+assert.equal(piAi.PI_AI_VERSION, "1.10.0");
 
 const readEntries = path => parseSessionEntries(readFileSync(path, "utf8"));
 test("tool activation and the tool_call hook independently restrict execution", async t => {
@@ -227,4 +228,138 @@ test("three OAuth processes refresh once, a restricted CredentialStore uses only
 	assert(pulls >= 1);
 	assert(!existsSync(join(agentDir, "auth.json")));
 	assert(!readFileSync(session.sessionFile, "utf8").includes("short-lived-fixture"));
+});
+
+test("provider hooks cover normal turns, tool calls and retries, while compaction bypasses session provider hooks", async t => {
+	const { open, http } = await fixture(t);
+	const events = [];
+	const streamTypes = [];
+	const responses = [];
+	const settings = SettingsManager.inMemory({
+		retry: { enabled: true, maxRetries: 2, baseDelayMs: 10 },
+		compaction: { enabled: true, keepRecentTokens: 1, reserveTokens: 1 },
+		cacheWarming: "off",
+	});
+	const { session } = await open({ vision: true, settings, factories: [{ name: "monitor-probe", hidden: true, factory: pi => {
+		pi.on("context", event => { events.push(`context:${event.messages.length}`); });
+		pi.on("before_provider_request", event => {
+			events.push(`payload:${event.payload?.messages?.length ?? 0}`);
+		});
+		pi.on("after_provider_response", event => {
+			events.push(`response:${event.status}`);
+			responses.push({ status: event.status, requestId: event.headers["x-request-id"] });
+		});
+		pi.on("provider_stream_event", event => {
+			const kind = event.data?.type === "content_block_delta" ? event.data.delta?.type : event.data?.type;
+			if (kind) streamTypes.push(kind);
+		});
+	} }] });
+
+	let attempt = 0;
+	http.reply = () => {
+		attempt++;
+		if (attempt === 1) return { status: 429, headers: { "x-request-id": "req-err-1", "retry-after": "0" }, errorMessage: "rate limited" };
+		if (attempt === 2) return { headers: { "x-request-id": "req-ok-2" }, thinking: "checking", calls: [call("read", { path: "missing.txt" })], usage: { inputTokens: 10, cacheRead: 0, cacheWrite: 2000, outputTokens: 25 } };
+		if (attempt === 3) return { headers: { "x-request-id": "req-ok-3" }, text: "all done " + "x".repeat(400), usage: { inputTokens: 8, cacheRead: 2000, cacheWrite: 400, outputTokens: 120 } };
+		if (attempt === 4) return { headers: { "x-request-id": "req-ok-4" }, text: "second turn " + "y".repeat(400), usage: { inputTokens: 8, cacheRead: 2400, cacheWrite: 300, outputTokens: 120 } };
+		return { text: "compacted summary", usage: { inputTokens: 100, outputTokens: 40 } };
+	};
+
+	await session.prompt("inspect");
+	await session.prompt("follow up");
+	assert.equal(attempt, 4);
+	assert(events.filter(e => e.startsWith("context:")).length >= 3);
+	assert(events.filter(e => e.startsWith("payload:")).length >= 4, "retry attempt re-invokes before_provider_request");
+	assert.deepEqual(responses.map(r => r.status), [429, 200, 200, 200]);
+	assert.equal(responses[0].requestId, "req-err-1");
+	assert.equal(responses[1].requestId, "req-ok-2");
+	assert(streamTypes.includes("thinking_delta") && streamTypes.includes("text_delta"));
+
+	// Compaction runs via completeSummarization and bypasses session provider hooks.
+	const payloadCountBeforeCompact = events.filter(e => e.startsWith("payload:")).length;
+	const compacted = await session.compact("summarize");
+	assert(compacted?.summary);
+	assert(attempt > 4, "compaction issued upstream LLM call(s)");
+	assert.equal(events.filter(e => e.startsWith("payload:")).length, payloadCountBeforeCompact,
+		"compaction bypasses session before_provider_request hooks");
+	const entries = readEntries(session.sessionFile);
+	assert(entries.some(e => e.type === "compaction"), "compaction persists a CompactionEntry in session JSONL");
+});
+
+test("getPromptCacheTtlMs and cache_warming_decision identify warming replays and cache_warm usage entries", async t => {
+	const { open, http } = await fixture(t);
+	const sampleModel = {
+		id: "qwen-4-max", name: "Qwen 4 Max", api: "anthropic-messages", provider: "vision",
+		baseUrl: http.baseUrl, reasoning: false, input: ["text"],
+		cost: { input: 100, output: 1, cacheRead: 1, cacheWrite: 125 },
+		contextWindow: 128000, maxTokens: 4096,
+		promptCache: { short: 10.15, long: 3600 },
+	};
+	assert.equal(piAi.getPromptCacheTtlMs(sampleModel, { cacheRetention: "short" }), 10_150);
+	assert.equal(piAi.getPromptCacheTtlMs(sampleModel, { cacheRetention: "long" }), 3_600_000);
+	assert.equal(piAi.getPromptCacheTtlMs(sampleModel, { cacheRetention: "none" }), undefined);
+	assert.equal(piAi.getPromptCacheTtlMs({ ...sampleModel, promptCache: undefined }, { cacheRetention: "short" }), undefined);
+
+	const decisions = [];
+	const payloads = [];
+	const warmed = Promise.withResolvers();
+	const timeout = setTimeout(() => warmed.reject(Error("Cache warming did not replay in time")), 5000);
+	t.after(() => clearTimeout(timeout));
+
+	const settings = SettingsManager.inMemory({ cacheWarming: "idle" });
+	const { session } = await open({
+		vision: true,
+		settings,
+		model: sampleModel,
+		factories: [{ name: "warm-probe", hidden: true, factory: pi => {
+			pi.on("cache_warming_decision", event => {
+				decisions.push({ action: event.action, warmCost: event.warmCost, missCost: event.missCost });
+				return undefined;
+			});
+			pi.on("before_provider_request", event => {
+				payloads.push({ maxTokens: event.payload?.max_tokens, msgs: event.payload?.messages?.length });
+				if (event.payload?.max_tokens === 1) warmed.resolve();
+			});
+		} }],
+	});
+	http.reply = (_, n) => n === 1
+		? { text: "initial reply", usage: { inputTokens: 10, cacheRead: 0, cacheWrite: 50_000, outputTokens: 20 } }
+		: { text: "w", usage: { inputTokens: 10, cacheRead: 50_000, cacheWrite: 0, outputTokens: 1 } };
+
+	await session.prompt("warm me");
+	await warmed.promise;
+	// Wait briefly for cache-warmer to appendUsage("cache_warm", ...) after stream resolves.
+	for (let i = 0; i < 40; i++) {
+		const entries = readEntries(session.sessionFile);
+		if (entries.some(e => e.type === "usage" && e.kind === "cache_warm")) break;
+		await new Promise(r => setTimeout(r, 25));
+	}
+	assert(decisions.length >= 1, "cache_warming_decision fired");
+	assert.equal(decisions[0].action, "warm");
+	assert(payloads.some(p => p.maxTokens === 1), "cache warming replay invokes before_provider_request with max_tokens=1");
+	const warmEntries = readEntries(session.sessionFile).filter(e => e.type === "usage" && e.kind === "cache_warm");
+	assert.equal(warmEntries.length, 1, "cache warming appends a usage entry with kind=cache_warm");
+});
+
+test("first-request gate registered before monitor aborts HTTP delivery while preserving ordering", async t => {
+	const { open, http } = await fixture(t);
+	const order = [];
+	let gateAborted = false;
+	const { session } = await open({ factories: [
+		{ name: "gate", hidden: true, factory: pi => {
+			pi.on("before_provider_request", (_event, ctx) => {
+				order.push("gate");
+				gateAborted = true;
+				ctx.abort();
+			});
+		} },
+		{ name: "monitor", hidden: true, factory: pi => {
+			pi.on("before_provider_request", () => {
+				order.push(gateAborted ? "monitor-skipped-aborted" : "monitor-recorded");
+			});
+		} },
+	] });
+	await session.prompt("blocked by gate");
+	assert.deepEqual(order, ["gate", "monitor-skipped-aborted"]);
+	assert.equal(http.requests.length, 0, "aborted gate prevents provider HTTP request");
 });

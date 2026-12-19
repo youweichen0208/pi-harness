@@ -8,6 +8,7 @@ import type { UiPluginInfo } from "../types";
 import { FluidDrawer } from "./FluidDrawer";
 import { LoadingIndicator } from "./LoadingIndicator";
 import { PluginView } from "./PluginView";
+import { RequestMonitorPanel } from "./RequestMonitorPanel";
 import { ResourceMenu, type ResourceKind } from "./ResourceMenu";
 import type { TerminalPanelProps } from "./TerminalPanel";
 import { TerminalViewBoundary } from "./TerminalViewBoundary";
@@ -15,7 +16,7 @@ import { TerminalViewBoundary } from "./TerminalViewBoundary";
 // Keep xterm out of the startup bundle, including when only a catalog opens.
 const TerminalPanel = lazy(() => import("./TerminalPanel").then(m => ({ default: m.TerminalPanel })));
 
-export type ToolKind = ResourceKind | "terminal";
+export type ToolKind = ResourceKind | "terminal" | "requests";
 
 interface WorkspaceToolsProps extends Pick<TerminalPanelProps, "chat" | "send" | "terminal" | "focusRequest"> {
 	host: HTMLElement;
@@ -25,6 +26,7 @@ interface WorkspaceToolsProps extends Pick<TerminalPanelProps, "chat" | "send" |
 	views: LoadedPluginView[];
 	onPlugin: (id?: string) => void;
 	onSkill: (command: string) => void;
+	onRequestSummary?: (summary: { conversationId: string; errorCount: number; warnCount: number; totalRequests: number } | null) => void;
 	overlay: boolean;
 	expanded: boolean;
 	width: number;
@@ -35,7 +37,7 @@ interface WorkspaceToolsProps extends Pick<TerminalPanelProps, "chat" | "send" |
 
 /** One right-hand surface. Hiding a PTY or plugin must not dispose it or
  * repeat its startup command the next time the panel is shown. */
-export function WorkspaceTools({ host, tool, plugin, plugins, views, onPlugin, onSkill, overlay, expanded,
+export function WorkspaceTools({ host, tool, plugin, plugins, views, onPlugin, onSkill, onRequestSummary, overlay, expanded,
 	width, switching, onExpand, close, chat, send, terminal, focusRequest }: WorkspaceToolsProps) {
 	const t = useT();
 	const opened = useRef(new Set<string>());
@@ -48,8 +50,8 @@ export function WorkspaceTools({ host, tool, plugin, plugins, views, onPlugin, o
 	const session = chat.state?.conversationId === chat.activeConversationId ? chat.state : null;
 	const loading = !chat.ready || !session || (!chat.slashCommands.length && !session.runtime?.ready &&
 		!session.runtime?.needsModel && !session.errorMessage && !session.runtime?.tui);
-	const label = tool === "skills" ? "Skills" : tool === "terminal" ? t("terminal") : t("navPlugins");
-	const large = tool === "terminal" || !!plugin;
+	const label = tool === "skills" ? "Skills" : tool === "terminal" ? t("terminal") : tool === "requests" ? t("requestMonitorTitle") : t("navPlugins");
+	const large = tool === "terminal" || tool === "requests" || !!plugin;
 	const expandLabel = t(expanded ? "restoreToolPanel" : "expandToolPanel");
 	const hideLabel = t("hideToolPanel");
 	const actions = !overlay && <div className="tool-panel-actions">
@@ -73,10 +75,19 @@ export function WorkspaceTools({ host, tool, plugin, plugins, views, onPlugin, o
 					close();
 				}}>
 				<div className="tool-panel-content">
-					{tool && tool !== "terminal" && !plugin && <ResourceMenu key={tool} kind={tool} plugins={plugins} actions={actions}
+					{tool && tool !== "terminal" && tool !== "requests" && !plugin && <ResourceMenu key={tool} kind={tool} plugins={plugins} actions={actions}
 						commands={loading ? undefined : session.wiki || session.runtime?.tui ? [] : chat.slashCommands}
 						onPlugin={onPlugin} onSkill={onSkill}
 						pluginsEpoch={chat.pluginsEpoch} onReload={chat.ready ? () => send({ type: "plugins_reload" }) : undefined} />}
+					{tool === "requests" && <RequestMonitorPanel
+						active={!switching}
+						clientId={session?.clientId}
+						conversationId={session?.conversationId}
+						isStreaming={session?.isStreaming}
+						messageCount={session?.stats?.totalMessages}
+						actions={actions}
+						onSummary={onRequestSummary}
+					/>}
 					{plugin && <div className="tool-plugin-heading">
 						<button type="button" className="tool-panel-action" ref={back} title={t("backToPlugins")} aria-label={t("backToPlugins")}
 							onClick={() => onPlugin()}><FiArrowLeft /></button>

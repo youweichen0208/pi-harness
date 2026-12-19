@@ -54,7 +54,9 @@ export type WorkerAction =
 	| { kind: "label"; target: string; label?: string }
 	| { kind: "fork"; target?: string; position?: "at" | "before"; id: string }
 	| { kind: "export"; format: "html" | "jsonl"; outputPath: string }
-	| { kind: "dialog"; id: string; response?: unknown };
+	| { kind: "dialog"; id: string; response?: unknown }
+	| { kind: "request_payload"; localSeq: number }
+	| { kind: "monitor_config"; capturePayloadPreview: boolean };
 export interface ReloadResult {
 	resources: { extensions: string[]; skills: string[]; prompts: string[] };
 	errors: { path: string; message: string }[];
@@ -77,7 +79,8 @@ export type PiEvent =
 	| { type: "notice"; level?: "info" | "warning" | "error"; message: string }
 	| { type: "external_change"; busy: boolean }
 	| Extract<ServerMessage, { type: "tool_status" }>
-	| { type: "tool_delta"; toolCallId: string; toolName: string; delta: string; replace: boolean };
+	| { type: "tool_delta"; toolCallId: string; toolName: string; delta: string; replace: boolean }
+	| { type: "request_telemetry"; record: import("./request-collector.js").TelemetryDraft };
 export type Reply =
 	| { ok: true; result?: unknown }
 	| { ok: false; error: string };

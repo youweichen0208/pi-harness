@@ -14,7 +14,8 @@
 
 [宿主](../../server/pi/identity.ts) 按连接绑定客户端、对话、运行实例、入口、项目、工具和模型。请求自报的身份不能改变绑定。拒绝重复请求 ID、过期连接、冲突身份和未授权操作。宿主执行敏感操作时还要复查项目、请求和当前授权。断开时撤销尚未完成的调用。
 
-- [受限助手](../../server/pi/assistant-runtime.ts) 使用独立目录与环境。禁用用户资源、MCP、Codemode 和工具搜索。用 `tools` 与 `customTools` 显式授权，启动时同时核对已激活和已注册的工具。主进程用公开 `ModelRuntime` 处理 OAuth 刷新与文件锁。助手用内存 `CredentialStore` 按需取得选定模型的请求凭据。刷新令牌只留在主配置一侧。
+- [受限助手](../../server/pi/assistant-runtime.ts) 使用独立目录与环境。禁用用户资源、MCP、Codemode 和工具搜索。用 `tools` 与 `customTools` 显式授权，启动时同时核对已激活和已注册的工具。主进程用公开 `ModelRuntime` 处理 OAuth 刷新与文件锁。助手用内存 `CredentialStore` 按需取得选定模型的请求凭据。刷新令牌只留在主配置一侧。受限助手的请求监控通过 `registerNativeProvider` 包装流式回调实现，不注册任何扩展，保持 `extensions.length === 0` 启动断言不变。
+- [请求监控](../../server/pi/request-collector.ts) 在普通聊天 Worker 中以隐藏、零工具扩展（`harness-monitor`, `hidden: true`）注册，且必须排在 `harness-plan` 与 `FirstRequestGate` 之后，以便观测规划过滤后的逻辑载荷并跳过被首请求闸门中止的调用。它不代理流量、不改写请求，响应头仅采白名单字段。宿主在[遥测存储](../../server/pi/request-telemetry-store.ts)中按 `fork()` 连接身份覆写 `runtimeId`、`sessionId` 与权威 `actor`（含规划态与受限入口），并施加单条 16 KiB 体积上限与速率限制。监控告警只用于事后可观测性与回归守卫，不替代上述运行时安全边界。
 - [规划](../../server/pi/extensions/plan.ts) 同时约束激活工具、模型请求及实际调用，只允许 `read`、`grep`、`find`、`ls`、`submit_plan`、`ask`。同名第三方工具不能借用这份授权。
 - 模型可调用 `request_plan_mode` 提议进入规划，由用户点一下确认。弹窗的标题和选项由宿主固定（前端按界面语言本地化展示，不改协议），模型只提供一句理由。只有精确选中“Enter Plan mode”才切换，备注、自由文本、取消、中止都不会进入。有后台命令或子代理运行时不弹窗。拒绝或关闭后，当前会话实例内不再接受提议；运行中止不计为拒绝。该工具顺序执行：同一条消息里排在它前面的调用按普通模式执行，排在后面的调用在用户批准后由上述三层约束拦下。它不在规划工具集内，规划期间不可用。Web 与终端走同一流程，终端用原生选择。没有新增协议字段，版本仍为 v94。
 - [子代理](../../server/pi/extensions/subagents.ts) 在同一 Worker 内各建独立运行时，最多四路并行。禁用递归 `task`、`ask` 和 SSH、内嵌浏览器、桌面控制。普通对话可加载与当前系统用户同权限的本地扩展。以上工具隔离用于防止模型越权，无法阻止恶意本地代码读写磁盘。子代理触达回合或时间上限时，父会话收到上限原因和子代理最后一段文本。

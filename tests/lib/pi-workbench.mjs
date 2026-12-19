@@ -61,7 +61,8 @@ function checkTurnOwner(origin, state, receipt) {
 	}
 }
 
-export function observeWorkbench({ check = () => {}, timeout = 30000, observe = () => {} } = {}) {
+// `retain` maps each frame before it is kept in `events`; long live runs use it to drop snapshot payloads.
+export function observeWorkbench({ check = () => {}, timeout = 30000, observe = () => {}, retain = msg => msg } = {}) {
 	const events = [], sent = [];
 	let state, failure;
 	function receive(raw) {
@@ -71,7 +72,7 @@ export function observeWorkbench({ check = () => {}, timeout = 30000, observe = 
 			if (state?.rev !== msg.baseRev) { failure = Error("Snapshot revision gap"); return; }
 			state = { ...msg.state, messages: [...state.messages, ...msg.appended] };
 		}
-		events.push(msg);
+		events.push(retain(msg));
 		observe(msg, state);
 	}
 	async function wait(test, label, ms = timeout) {

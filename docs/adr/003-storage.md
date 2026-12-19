@@ -14,8 +14,9 @@
 | `ownership/` | 按对话持有的进程级独占锁，跨 Web 与内置 TUI 交接保持 |
 | `prompt-receipts.json` | 发送接收事实。重连查询原请求 ID，未知结果保留草稿 |
 | `assistants/<入口>/<标识摘要>/` | 受限助手各自的 HOME、工作目录、配置和历史 |
-| `subagents/<父对话 ID>/<子代理 ID>.jsonl` | 子代理对话详情。父对话只保存轻量索引和有界摘要 |
+| `subagents/<父对话 ID>/<子代理 ID>.jsonl` | 子代理对话详情。父对话只保存轻量索引和有界摘要；删除对话时一并清理 |
 | `subagents/<父对话 ID>/worktrees/<子代理 ID>/` 与同级 `<子代理 ID>.json` | 开启 `isolation: "worktree"` 的子代理的临时 git worktree 及其登记（Worker 进程 ID、仓库、基准提交）。无改动自动删除，有改动保留并提交到分支，Worker 崩溃留下的在对话下次上线时回收。删除对话不会清理 |
+| `telemetry/<对话 ID>.jsonl` | 请求监控结构化遥测（权限 0600，单对话上限 500 条 / 4 MiB，仅存哈希骨架与指标，不落盘原始 prompt 或凭据）。由宿主分配单调序号并维护跨 Worker 回收的 diff 基线；启动时按 14 天 / 100 MiB 上限清理，删除对话时与子代理 `.jsonl` 一并清理 |
 | `jobs/` | 按所属对话校验的后台输出，每个作业文件上限 16 MiB，尾部缓冲 64 KiB |
 
 进程锁无法约束外部官方 CLI。[会话文件监视器](../../server/pi/session-file.ts) 记录文件标识、大小、纳秒修改时间与末尾 4 KiB 的摘要。目录监听与发送前复查配合，Windows 和缺少监听的环境增加轮询。空闲时自动重载并提示。生成期间冲突会阻止继续自动写入，用户可重载或另存分支。
@@ -41,4 +42,4 @@
 
 取消的等待由宽限期（3 秒）和输出收尾（最多 3 秒）两段组成。Windows 的优雅终止是尽力而为的 `taskkill /T`（不带 `/F`），可能被系统拒绝。优雅信号未送达时不再等待宽限期，核实进程身份后立即强制终止进程树，身份已变化（PID 被复用）则只标记中断，不终止。runner 在收到命令前遇到 SIGTERM 会直接退出。Windows 路径只由 `windows-latest` 的 CI 验证。
 
-验收见 [中断点测试](../../tests/pi-plan-journal-test.mjs)、[发送回执](../../tests/prompt-receipts-test.mjs)、[会话生命周期](../../tests/pi-lifecycle-test.mjs) 和 [后台作业](../../tests/pi-job-safety-test.mjs)。
+验收见 [中断点测试](../../tests/pi-plan-journal-test.mjs)、[发送回执](../../tests/prompt-receipts-test.mjs)、[会话生命周期](../../tests/pi-lifecycle-test.mjs)、[后台作业](../../tests/pi-job-safety-test.mjs) 和 [请求监控](../../tests/pi-request-monitor-test.mjs)。

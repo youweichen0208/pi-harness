@@ -70,6 +70,7 @@ import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "./cur
 
 import { FooterBar } from "./components/FooterBar";
 import { WorkspaceTools, type ToolKind } from "./components/WorkspaceTools";
+import { fetchRequestMonitor, requestExportUrl } from "./request-monitor";
 import { Dialog } from "./components/Dialog";
 const NodeWorkbench = lazy(() => import("./components/NodeWorkbench").then((m) => ({ default: m.NodeWorkbench })));
 import {
@@ -900,12 +901,69 @@ export function App() {
 	// All workbench tools use a single optional column. Only the selected
 	// tool owns the width and the splitter, including across width changes.
 	const [drawer, setDrawer] = useState<Drawer>(null);
-	const tool = drawer === "plugins" || drawer === "skills" || drawer === "terminal" ? drawer : null;
+	const tool = drawer === "plugins" || drawer === "skills" || drawer === "terminal" || drawer === "requests" ? drawer : null;
 	const [pluginId, setPluginId] = useState<string>();
 	const plugin = tool === "plugins" ? menuPlugins.find(item => item.id === pluginId && !item.error) : undefined;
 	const [toolWidth, setToolWidth] = useState(() => readPanelWidth("tools"));
 	const [expandedTool, setExpandedTool] = useState(false);
-	const largeTool = tool === "terminal" || !!plugin;
+	const largeTool = tool === "terminal" || tool === "requests" || !!plugin;
+	const [requestMonitorSummary, setRequestMonitorSummary] = useState<{ conversationId: string; errorCount: number; warnCount: number; totalRequests: number } | null>(null);
+	const activeRequestSummary = requestMonitorSummary?.conversationId === chat.activeConversationId ? requestMonitorSummary : null;
+	const openRequestMonitor = useCallback(() => {
+		setDrawer(current => current === "requests" ? null : "requests");
+	}, []);
+	const showRequestMonitor = useCallback(() => {
+		setDrawer("requests");
+	}, []);
+	const exportRequestTrace = useCallback(async () => {
+		const clientId = conversationState?.clientId;
+		const cid = conversationState?.conversationId;
+		if (!clientId || !cid) return;
+		try {
+			const res = await fetch(requestExportUrl(clientId, cid), { method: "GET", credentials: "same-origin", cache: "no-store" });
+			if (res.status === 404) {
+				pushNotice("warning", t("rmUnavailable"));
+				return;
+			}
+			if (!res.ok) {
+				pushNotice("error", `${t("rmLoadError")}: HTTP ${res.status}`);
+				return;
+			}
+			const blob = await res.blob();
+			const match = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "");
+			const objectUrl = URL.createObjectURL(blob);
+			const link = document.createElement("a");
+			link.href = objectUrl;
+			link.download = match?.[1] ?? `pi-requests-${cid.slice(0, 12)}.json`;
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+		} catch (error) {
+			pushNotice("error", `${t("rmLoadError")}: ${error instanceof Error ? error.message : String(error)}`);
+		}
+	}, [conversationState?.clientId, conversationState?.conversationId, pushNotice, t]);
+	const handleExportRequests = useCallback(() => { void exportRequestTrace(); }, [exportRequestTrace]);
+	useEffect(() => {
+		const clientId = conversationState?.clientId;
+		const cid = conversationState?.conversationId;
+		if (!chat.ready || !clientId || !cid || conversationState?.isStreaming || tool === "requests") return;
+		const ac = new AbortController();
+		void fetchRequestMonitor(clientId, cid, undefined, ac.signal).then(res => {
+			if (ac.signal.aborted) return;
+			if (res.status === "ok") {
+				setRequestMonitorSummary({
+					conversationId: res.snapshot.conversationId,
+					errorCount: res.snapshot.summary.alertCounts.error,
+					warnCount: res.snapshot.summary.alertCounts.warn,
+					totalRequests: res.snapshot.summary.totalRequests,
+				});
+			} else if (res.status === "unavailable") {
+				setRequestMonitorSummary(null);
+			}
+		});
+		return () => ac.abort();
+	}, [chat.ready, conversationState?.clientId, conversationState?.conversationId, conversationState?.stats?.totalMessages, conversationState?.isStreaming, tool]);
 	useLayoutEffect(() => {
 		if (!plugin) setPluginId(undefined);
 		setExpandedTool(false);
@@ -1655,6 +1713,7 @@ export function App() {
 				if (others.length > 0) void addLocalFiles(others);
 			}}
 		>
+			{view !== "wiki" && <a className="skip-to-content" href="#main-content">{t("skipToContent")}</a>}
 			{appDragOver && (
 				<div className="app-drop-overlay" aria-hidden>
 					<span><UiIcon name="paperclip" /> {t("dropHereToAttach")}</span>
@@ -1664,6 +1723,7 @@ export function App() {
 				chat={chat} send={send} terminal={terminal} focusRequest={terminalFocus} switching={!!switching}
 				overlay={toolsOverlay} expanded={toolExpanded} width={visibleToolWidth}
 				close={closeTool} onExpand={() => setExpandedTool(value => !value)} onPlugin={setPluginId}
+				onRequestSummary={setRequestMonitorSummary}
 				onSkill={command => {
 					setDrawer(null);
 					if (switching || !skillInputRef.current?.(command)) {
@@ -1715,7 +1775,7 @@ export function App() {
 				<ResizeHandle side="left" width={visibleLeftWidth} onResize={resizeLeft} />
 			)}
 
-			<div className="workspace-column">
+			<div className="workspace-column" {...(((isNarrow && drawer === "left") || (tasksOverlay && (tasksVisible || toolsOverlay))) ? { inert: "" } as Record<string, string> : {})}>
 				{view !== "wiki" && <TopBar
 					contentMode={contentMode}
 					onNavigate={target => { if (target === "knowledge") { enterWikiMode(); return; } setContentMode(target); setView("chat"); setLeftCollapsed(false); setDrawer(null); }}
@@ -1794,7 +1854,7 @@ export function App() {
 					{drawer && ((drawer === "left" && (isNarrow || !!previewFile)) || (rightOpen && filesOverlay)) && (
 						<div className="drawer-backdrop" onClick={() => setDrawer(null)} />
 					)}
-					<div ref={chatPane} className={`view-pane ${inlinePreviewHere ? "preview-open" : ""} ${view === "chat" ? "" : "hidden"}`}>
+					<div ref={chatPane} id="main-content" role={view === "chat" && !notesOpen && !scratchOpen ? "main" : undefined} className={`view-pane ${inlinePreviewHere ? "preview-open" : ""} ${view === "chat" ? "" : "hidden"}`}>
 						<ChatDock target={wikiFileRequest || documentPreview ? wikiChatHost : null}>
 							{conversationState ? (
 								<WorkspacePathContext.Provider value={conversationState.cwd}>
@@ -1862,6 +1922,11 @@ export function App() {
 								contextReader={wikiFileRequest ? wikiContextReader : contextReader}
 								contextSaver={wikiFileRequest ? wikiContextSaver : contextSaver}
 								stats={conversationState?.stats}
+								usageMessages={conversationState?.messages}
+								requestMonitor={activeRequestSummary}
+								onOpenRequests={chat.ready && conversationState ? openRequestMonitor : undefined}
+								onShowRequests={chat.ready && conversationState ? showRequestMonitor : undefined}
+								onExportRequests={chat.ready && conversationState?.clientId ? handleExportRequests : undefined}
 								promptResult={chat.promptResult}
 								verifying={conversationState?.tree?.verifying}
 								queue={conversationState?.queue}

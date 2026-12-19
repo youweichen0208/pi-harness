@@ -33,7 +33,7 @@ async function setup(t) {
 	const draft = { id: randomUUID(), title: "Plan", revision: 5, text: "Execute only this", comments: [] };
 	const action = { kind: "review", action: "execute", reviewId: draft.id, revision: 5 };
 	const execution = { provider: "fixture", modelId: "fixture-chat", thinkingLevel: "off" };
-	const begin = () => journal.begin(old, randomUUID(), draft, action, execution);
+	const begin = () => journal.begin(old, randomUUID(), draft, action, execution, executionPrompt(draft));
 	const key = begin();
 	assert.throws(begin, /already/);
 	const fresh = SessionManager.create(cwd, dir);

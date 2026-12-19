@@ -26,7 +26,7 @@ import { CodeSearch } from "../code-search.js";
 import { browseDirs } from "../dir-browser.js";
 import { FilesService, existingConversationFiles } from "../files-service.js";
 import { promptReceiptsFor } from "../prompt-receipts.js";
-import type { ClientMessage, ServerMessage, UiState } from "../protocol.js";
+import type { ClientMessage, RequestMonitorPlanStage, RequestMonitorSnapshot, ServerMessage, UiState } from "../protocol.js";
 import { projectRootKey, TerminalRegistry } from "../terminal-registry.js";
 import { loadCommands, saveCommandsFile } from "../terminals.js";
 import { composePiPrompt, resolvePiAttachments } from "./attachments.js";
@@ -38,6 +38,9 @@ import { ProviderAuthService } from "./provider-auth.js";
 import type { WikiService } from "../wiki-service.js";
 import { acquireSessionOwnership } from "./ownership.js";
 import { isRecord } from "./presentation.js";
+import { buildSanitizedExport } from "./transcript-analyzer.js";
+import { cleanupConversationArtifacts, sharedTelemetry, type RequestTelemetryStore } from "./request-telemetry-store.js";
+import { remoteAssociation } from "../remote-context.js";
 
 type Sink = (message: ServerMessage) => void;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -56,12 +59,14 @@ function routeInput(chat: PiChat, text: string) {
 
 export class PiWorkbench {
 	readonly downloads: PiDownloads;
+	readonly telemetry: RequestTelemetryStore;
 	readonly timings = new SnapshotTimings();
 	private sinks = new Set<Sink>();
 	private identities = new Map<string, ChatIdentity>();
 	private chats = new Map<string, PiChat>();
 	private retiring = new Map<string, Promise<void>>();
 	private active!: PiChat;
+	private planStages = new Map<string, RequestMonitorPlanStage>();
 	private disposed = false;
 	private modelTest?: { source: Sink; controller: AbortController };
 	private staleCatalogs = new WeakSet<PiChat>();
@@ -88,6 +93,7 @@ export class PiWorkbench {
 	constructor(readonly clientId: string, cwd: string, private store: ClientStateStore, private paused: () => boolean, private sharedWiki: WikiService, readonly wikiWindow = false, private toolEvent?: (event: PluginToolEvent) => void, private cwdChanged?: (cwd: string) => void, private projectAuthorized?: (id: string, path: string) => boolean, private releaseOwner?: (sessionId: string) => Promise<void>, private reclaimWorkspace?: (workspace: string) => Promise<void>, private wikiModel?: ChatModelSource) {
 
 		const dir = piPath(join(store.dataDir, "pi"), store.dataDir);
+		this.telemetry = sharedTelemetry(store.dataDir);
 		this.index = new ConversationIndex(dir);
 		this.index.plans.recover(clientId);
 		this.downloads = new PiDownloads(join(dir, "exports"));
@@ -162,7 +168,7 @@ export class PiWorkbench {
 				this.catalogs();
 				this.flushSnapshot(true);
 			},
-		}, this.index.jobs, this.sharedWiki);
+		}, this.index.jobs, this.sharedWiki, this.telemetry);
 		this.chats.set(identity.id, chat);
 		return chat;
 	}
@@ -752,6 +758,7 @@ export class PiWorkbench {
 							const parent = this.index.remove(target);
 							if (parent) this.identities.set(parent.id, parent);
 							this.index.jobs.forget(this.store.dataDir, this.clientId, target.id);
+							cleanupConversationArtifacts(this.store.dataDir, target.id, this.telemetry);
 							this.identities.delete(target.id);
 						} finally { lock.release(); }
 					}
@@ -898,6 +905,74 @@ export class PiWorkbench {
 		return nativeToolText(this.active, toolCallId, resultId);
 	}
 
+	private monitorOptions(conversationId: string) {
+		if (conversationId !== this.conversationId) throw Error("Unknown conversation");
+		const identity = this.active.identity;
+		const permissions = this.active.state.runtime?.permissions;
+		return {
+			conversationId: identity.id,
+			sessionId: identity.id,
+			sessionFile: identity.file,
+			sessionDir: identity.wiki ? assistantPaths(this.store.dataDir, "wiki", identity.owner, identity.id).dir : undefined,
+			cwd: identity.cwd,
+			policy: {
+				...(identity.wiki && this.active.wiki ? { restrictedAllowedTools: new Set(this.active.wiki.tools.map(t => t.name)) } : {}),
+				remoteAssociated: !!(this.remotePrincipal && remoteAssociation(this.remotePrincipal)),
+				browserAllowed: !!permissions?.browserGlobal,
+				desktopAllowed: !!permissions?.desktop,
+			},
+		};
+	}
+
+	requestMonitor(conversationId: string, sinceSeq?: number): RequestMonitorSnapshot {
+		const snapshot = this.telemetry.snapshot({ ...this.monitorOptions(conversationId), sinceSeq });
+		const planChain = this.planChain();
+		return planChain.length ? { ...snapshot, planChain } : snapshot;
+	}
+
+	/** Fresh Context drops the planning requests from this conversation; summarize them from its folded ancestors. */
+	private planChain(): RequestMonitorPlanStage[] {
+		const stages: RequestMonitorPlanStage[] = [];
+		let current = this.active.identity;
+		const seen = new Set([current.id]);
+		while (current.planParent && stages.length < 16) {
+			const old = this.identities.get(current.planParent);
+			if (!old?.file || old.foldedUnder !== current.id || seen.has(old.id) || old.cwd !== this.active.identity.cwd) break;
+			let stage = this.planStages.get(old.id);
+			if (!stage) {
+				const { summary, alerts } = this.telemetry.snapshot({ conversationId: old.id, sessionId: old.id, sessionFile: old.file, cwd: old.cwd });
+				stage = { conversationId: old.id, summary, alertCount: alerts.length };
+				// Folded planning conversations are frozen, so their summary never changes.
+				if (this.planStages.size >= 64) this.planStages.clear();
+				this.planStages.set(old.id, stage);
+			}
+			stages.unshift(stage);
+			seen.add(old.id);
+			current = old;
+		}
+		return stages;
+	}
+
+	async requestDetail(conversationId: string, seq: number) {
+		const opts = this.monitorOptions(conversationId);
+		const detail = this.telemetry.detail(opts, seq);
+		if (!detail) return null;
+		if (detail.record.hasPayloadPreview && detail.record.localSeq && detail.record.runtimeId === this.active.state.runtime?.runtimeId) {
+			const preview = await this.active.requestPayloadPreview(detail.record.localSeq);
+			if (preview !== undefined) detail.payloadPreview = preview;
+		}
+		return detail;
+	}
+
+	clearRequestMonitor(conversationId: string) {
+		if (conversationId !== this.conversationId) throw Error("Unknown conversation");
+		this.telemetry.clear(conversationId);
+	}
+
+	exportRequestMonitor(conversationId: string) {
+		return buildSanitizedExport(this.requestMonitor(conversationId));
+	}
+
 	get remotePrincipal() { return !this.navigating ? this.active.remotePrincipal : undefined; }
 	syncRemoteTool(active: boolean) { return !this.navigating ? this.active.syncRemoteTool(active) : Promise.resolve(); }
 	get hostId() { return this.active.state.runtime?.hostId; }
@@ -949,7 +1024,9 @@ export class PiWorkbench {
 						readSession(target.file, cwd, target.id, paths.dir);
 						rmSync(target.file);
 					}
-					this.index.remove(target); this.identities.delete(target.id); this.save();
+					this.index.remove(target);
+					cleanupConversationArtifacts(this.store.dataDir, target.id, this.telemetry);
+					this.identities.delete(target.id); this.save();
 				} finally { lock.release(); }
 				if (deletingActive && document) { this.active.identity.documentPath = document; this.active.identity.updated = Date.now(); this.index.save(this.active.identity); this.save(); }
 				return context();

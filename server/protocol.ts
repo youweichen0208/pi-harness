@@ -1671,3 +1671,248 @@ export interface ModelAccount {
 	loggedIn: boolean;
 	enabled: boolean;
 }
+
+/** Request Monitor & Harness Sentinel wire types (served via HTTP /api/requests*; WS remains v94). */
+export type RequestActor =
+	| "parent-normal"
+	| "parent-plan"
+	| "subagent"
+	| "cache-warm"
+	| "compaction"
+	| "branch-summary"
+	| "unattributed"
+	| "wiki"
+	| "ssh"
+	| "playground";
+
+export type RequestDataSource = "transcript" | "hook";
+
+export interface RequestAttempt {
+	attempt: number;
+	startedAt: number;
+	headersMs?: number;
+	ttftMs?: number;
+	durationMs?: number;
+	httpStatus?: number;
+	safeResponseHeaders?: Record<string, string>;
+	errorMessage?: string;
+	outcome: "in_flight" | "ok" | "http_error" | "stream_error" | "aborted" | "orphaned";
+}
+
+export interface RequestToolCallSummary {
+	id: string;
+	name: string;
+	durationMs?: number;
+	isError?: boolean;
+	errorPreview?: string;
+}
+
+export interface RequestToolSchemaSummary {
+	name: string;
+	schemaChars: number;
+	source?: string;
+}
+
+export interface RequestMessageSkeleton {
+	index: number;
+	role: string;
+	chars: number;
+	blocksCount: number;
+	hash8: string;
+	cacheControl?: boolean;
+	syntheticType?: string;
+}
+
+export interface RequestCacheBreakpoint {
+	target: "tools" | "system" | "message";
+	messageIndex?: number;
+	blockType: string;
+	ttl?: string;
+}
+
+export interface RequestSyntheticMessage {
+	customType: string;
+	index: number;
+	isTail: boolean;
+	chars: number;
+}
+
+export interface RequestSdkDiagnostic {
+	type: string;
+	message: string;
+}
+
+export interface RequestUsageSummary {
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+	promptTokens: number;
+	totalTokens: number;
+}
+
+export interface RequestRecord {
+	seq: number;
+	runtimeId?: string;
+	localSeq?: number;
+	source: RequestDataSource;
+	actor: RequestActor;
+	actorKey: string;
+	agentId?: string;
+	agentName?: string;
+	role?: string;
+	worktree?: boolean;
+	parentToolCallId?: string;
+	startedAt: number;
+	endedAt?: number;
+	durationMs?: number;
+	headersMs?: number;
+	ttftMs?: number;
+	tokensPerSecond?: number;
+	provider?: string;
+	api?: string;
+	/** Configured model id the request was sent with. */
+	model?: string;
+	/** Upstream-reported model id, only when it differs from `model`. */
+	responseModel?: string;
+	thinkingLevel?: string;
+	cacheRetention?: string;
+	ttlMs?: number;
+	wireMode?: "standard" | "thread-candidate" | "unknown";
+	structureKnown?: boolean;
+	logicalRequestBytes?: number;
+	logicalMessageCount?: number;
+	logicalToolsCount?: number;
+	logicalToolSchemaChars?: number;
+	systemPromptChars?: number;
+	imageCount?: number;
+	systemHash?: string;
+	toolsHash?: string;
+	prefixHash?: string;
+	messageHashes?: string[];
+	systemChanged?: boolean;
+	toolsChanged?: boolean;
+	prefixMutated?: boolean;
+	prefixReset?: boolean;
+	toolsAdded?: string[];
+	toolsRemoved?: string[];
+	usageSource?: "anthropic" | "openai" | "unknown";
+	rawUsage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+	usage: RequestUsageSummary;
+	cost?: number;
+	turnCacheHitRate?: number | null;
+	stopReason?: string;
+	errorMessage?: string;
+	attempts: RequestAttempt[];
+	toolCalls?: RequestToolCallSummary[];
+	diagnostics?: RequestSdkDiagnostic[];
+	tools?: RequestToolSchemaSummary[];
+	cacheBreakpoints?: RequestCacheBreakpoint[];
+	syntheticMessages?: RequestSyntheticMessage[];
+	messageSkeleton?: RequestMessageSkeleton[];
+	skeletonTruncated?: number;
+	systemPreview?: string;
+	hasPayloadPreview?: boolean;
+	note?: string;
+}
+
+export type RequestAlertSeverity = "error" | "warn" | "info";
+
+export type RequestAlertCode =
+	| "CACHE_PREFIX_BUST"
+	| "PREFIX_MUTATED_MID_SESSION"
+	| "EPHEMERAL_TAIL_INJECTION"
+	| "SYSTEM_PROMPT_DRIFT"
+	| "TOOLS_SCHEMA_MUTATION"
+	| "CACHE_TTL_EXPIRED"
+	| "INCLUSIVE_INPUT_TOKENS"
+	| "USAGE_MISSING"
+	| "PLAN_MODE_WRITE_TOOL_LEAK"
+	| "SUBAGENT_TOOL_LEAK"
+	| "RESTRICTED_TOOL_LEAK"
+	| "IDLE_HOST_TOOL_EXPOSED"
+	| "HIGH_TOOL_SCHEMA_TAX"
+	| "TOOL_ERROR_LOOP"
+	| "PROVIDER_HTTP_ERROR"
+	| "RETRY_STORM"
+	| "SLOW_TTFT"
+	| "CONTEXT_GROWTH_SPIKE"
+	| "SUBAGENT_TURN_FANOUT"
+	| "SDK_DIAGNOSTIC_EMITTED";
+
+export interface RequestAlert {
+	code: RequestAlertCode;
+	severity: RequestAlertSeverity;
+	requestSeqs: number[];
+	count: number;
+	evidence?: Record<string, string | number | boolean>;
+}
+
+export interface RequestMonitorSummary {
+	totalRequests: number;
+	parentRequests: number;
+	planRequests: number;
+	subagentRequests: number;
+	cacheWarmRequests: number;
+	unattributedRequests: number;
+	httpErrors: number;
+	totalRetries: number;
+	usageSemantics: "standard" | "inclusive-input";
+	tokens: {
+		input: number;
+		rawInput: number;
+		output: number;
+		cacheRead: number;
+		cacheWrite: number;
+		promptTokens: number;
+		total: number;
+	};
+	cost: number;
+	cacheHitRate: number;
+	rawCacheHitRate: number;
+	steadyCacheHitRate: number | null;
+	parentCacheHitRate: number | null;
+	subagentCacheHitRate: number | null;
+	cacheBustCount: number;
+	ttlExpirationCount: number;
+	avgTtftMs: number | null;
+	p95TtftMs: number | null;
+	avgDurationMs: number | null;
+	avgTokensPerSecond: number | null;
+	avgToolsCount: number | null;
+	maxToolsCount: number;
+	avgToolSchemaChars: number | null;
+	maxToolSchemaChars: number;
+	toolCallsTotal: number;
+	toolErrorCount: number;
+	toolErrorRate: number;
+	alertCounts: { error: number; warn: number; info: number };
+}
+
+export interface RequestMonitorSnapshot {
+	conversationId: string;
+	sessionId: string;
+	nextSeq: number;
+	reset?: boolean;
+	captureMode: "transcript-only" | "hybrid";
+	reconciledWithSessionStats: boolean;
+	summary: RequestMonitorSummary;
+	alerts: RequestAlert[];
+	records: RequestRecord[];
+	/** Planning conversations this one was executed from with Fresh Context, oldest first. */
+	planChain?: RequestMonitorPlanStage[];
+}
+
+export interface RequestMonitorPlanStage {
+	conversationId: string;
+	summary: RequestMonitorSummary;
+	alertCount: number;
+}
+
+export interface RequestDetailResponse {
+	conversationId: string;
+	sessionId: string;
+	record: RequestRecord;
+	previousRecord?: Pick<RequestRecord, "seq" | "systemHash" | "toolsHash" | "prefixHash" | "logicalToolsCount" | "logicalToolSchemaChars" | "model" | "thinkingLevel">;
+	payloadPreview?: unknown;
+}

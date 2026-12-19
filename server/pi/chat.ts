@@ -24,6 +24,7 @@ import { transcript } from "./presentation.js";
 import { fingerprint, officialDirectory, piPath, readSession, sameFingerprint, saveBranch, watchSession } from "./session-file.js";
 import { messageText } from "./session-preview.js";
 import { readTree } from "./tree.js";
+import type { RequestTelemetryStore } from "./request-telemetry-store.js";
 
 type Emit = (message: ServerMessage) => void;
 export const initialActivity = (): PiActivity => ({ events: [], todos: [], agents: [], pending: false, compacting: false, retrying: false });
@@ -141,7 +142,8 @@ export class PiChat {
 	}
 
 	constructor(public identity: ChatIdentity, private dataDir: string, private emit: Emit,
-		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, plans: PlanBindings, private jobs: JobRegistry, wiki: WikiService) {
+		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, plans: PlanBindings, private jobs: JobRegistry, wiki: WikiService,
+		private telemetry?: RequestTelemetryStore) {
 		if (identity.wiki) this.wiki = new WikiCapabilities(wiki, identity,
 			generation => this.selected && this.running && !!this.worker?.available && generation === this.worker.runtimeId);
 		this.plans = new PlanHost(this, () => this.worker, plans);
@@ -339,7 +341,10 @@ export class PiChat {
 
 	private exited(error?: Error) {
 		this.wiki?.revokeSource();
-		if (this.worker) this.jobs.recover(this.worker.runtimeId);
+		if (this.worker) {
+			this.jobs.recover(this.worker.runtimeId);
+			this.telemetry?.markOrphaned(this.identity.id, this.worker.runtimeId, error ? describeError(error) : "Pi worker exited mid-request");
+		}
 		this.worker = undefined;
 		this.renewHost();
 		this.ui({ type: "extension_ui_reset", conversationId: this.identity.id });
@@ -433,6 +438,16 @@ export class PiChat {
 			case "tool_delta":
 				if (this.active()) this.emit({ ...event, conversationId, seq: ++this.seq });
 				break;
+			case "request_telemetry": {
+				const runtimeId = this.worker?.runtimeId;
+				if (!runtimeId || !this.telemetry) break;
+				this.telemetry.ingest(
+					{ sessionId: this.identity.id, runtimeId, entryType: this.identity.wiki ? "wiki" : "chat" },
+					event.record,
+					{ isPlanMode: this.state.plan?.modes?.plan === "active" },
+				);
+				break;
+			}
 			case "external_change":
 				if (!event.busy && !this.running && !this.background) {
 					void this.reload().then(() => this.notifyReload(), error => this.fail(error));
@@ -491,6 +506,17 @@ export class PiChat {
 		const worker = this.worker;
 		if (!worker?.available) throw Error("Pi worker unavailable");
 		return worker.request<T>(action);
+	}
+
+	/** Fetch optional memory-only redacted payload preview from a live Worker without spawning one. */
+	async requestPayloadPreview(localSeq: number): Promise<unknown> {
+		if (!this.worker?.available) return undefined;
+		try {
+			const res = await this.worker.request<unknown>({ kind: "request_payload", localSeq });
+			return res ?? undefined;
+		} catch {
+			return undefined;
+		}
 	}
 
 	childPage(id: string, before?: number) {

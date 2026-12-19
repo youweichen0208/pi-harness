@@ -167,6 +167,8 @@ export async function runHarnessArm({
 			clientId,
 			timeout: timeoutMs,
 			observe: (_msg, state) => observeSnapshot(state),
+			// Full snapshots carry the whole transcript; keeping every frame exhausted the heap on long t3 runs.
+			retain: msg => msg.type === "snapshot" || msg.type === "snapshot_delta" ? { type: msg.type, rev: msg.state?.rev } : msg,
 		});
 		await wire.ready();
 
@@ -331,11 +333,25 @@ export async function runHarnessArm({
 		error = caught;
 		trace.record("run_error", { message: caught instanceof Error ? caught.message : String(caught) });
 	} finally {
+		mkdirSync(artifactDir, { recursive: true });
+		// Capture the Request Monitor view of the final conversation while the host is still alive.
+		if (server && wire?.id) {
+			const query = `clientId=${encodeURIComponent(clientId)}&conversationId=${encodeURIComponent(wire.id)}`;
+			for (const [route, file] of [["/api/requests", "monitor-snapshot.json"], ["/api/request-export", "monitor-export.json"]]) {
+				try {
+					const res = await fetch(`http://127.0.0.1:${server.port}${route}?${query}`);
+					writeFileSync(join(artifactDir, file), res.ok ? await res.text() : JSON.stringify({ httpStatus: res.status }), "utf8");
+				} catch (e) {
+					writeFileSync(join(artifactDir, file), JSON.stringify({ error: String(e) }), "utf8");
+				}
+			}
+		}
 		try { wire?.close(); } catch {}
 		try { await server?.stop(); } catch {}
 
-		// Archive persisted session JSONLs, subagent transcripts, and job logs
-		mkdirSync(artifactDir, { recursive: true });
+		// Archive persisted session JSONLs, subagent transcripts, job logs, and host telemetry
+		const telemetryDir = join(dataDir, "pi", "telemetry");
+		if (existsSync(telemetryDir)) cpSync(telemetryDir, join(artifactDir, "telemetry"), { recursive: true });
 		const sessionsOut = join(artifactDir, "sessions");
 		mkdirSync(sessionsOut, { recursive: true });
 		let sIdx = 0;

@@ -3,6 +3,7 @@ import { closeModels, type ChatModelSource } from "./pi/models.js";
 import { ConversationIndex } from "./pi/catalog.js";
 import { piPath } from "./pi/storage-path.js";
 import { PiWorkbench } from "./pi/workbench.js";
+import { pruneTelemetryDir } from "./pi/request-telemetry-store.js";
 import { ClientStateStore } from "./client-state.js";
 import { clientIdleMsFromEnv } from "./client-eviction.js";
 import { configureRemoteConnections } from "./remote-context.js";
@@ -67,6 +68,7 @@ import type { ClientMessage, ServerMessage } from "./protocol.js";
 const PORT = Number(process.env.PORT ?? 8787);
 const CWD = resolve(process.env.PI_WEB_CWD ?? process.cwd());
 const DATA_DIR = piPath(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+pruneTelemetryDir(DATA_DIR);
 const sharedWiki = new WikiService(join(DATA_DIR, "wiki"));
 
 /** Bind address. Default is loopback ONLY — the service is a local personal
@@ -263,6 +265,76 @@ app.get("/api/job-output", (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		res.attachment("job-" + jobId + ".log").type("text/plain").send(output);
 	} catch { res.sendStatus(404); }
+});
+
+app.get("/api/requests", (req, res) => {
+	if (!originAllowed(req)) { res.sendStatus(403); return; }
+	const { clientId, conversationId, since } = req.query;
+	if (typeof clientId !== "string" || typeof conversationId !== "string" || (since !== undefined && (typeof since !== "string" || !/^\d+$/.test(since)))) {
+		res.sendStatus(400);
+		return;
+	}
+	const client = workspaceClient(clientId);
+	if (!client || client.conversationId !== conversationId) { res.sendStatus(403); return; }
+	try {
+		const snapshot = client.requestMonitor(conversationId, since !== undefined ? Number(since) : undefined);
+		if (client.conversationId !== conversationId) { res.sendStatus(409); return; }
+		res.setHeader("Cache-Control", "no-store");
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		res.json(snapshot);
+	} catch { res.sendStatus(404); }
+});
+
+app.get("/api/request-export", (req, res) => {
+	if (!originAllowed(req)) { res.sendStatus(403); return; }
+	const { clientId, conversationId } = req.query;
+	if (typeof clientId !== "string" || typeof conversationId !== "string") { res.sendStatus(400); return; }
+	const client = workspaceClient(clientId);
+	if (!client || client.conversationId !== conversationId) { res.sendStatus(403); return; }
+	try {
+		const bundle = client.exportRequestMonitor(conversationId);
+		if (client.conversationId !== conversationId) { res.sendStatus(409); return; }
+		const safeId = conversationId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 32) || "session";
+		res.setHeader("Cache-Control", "no-store");
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		res.attachment(`pi-requests-${safeId}.json`).type("application/json").send(JSON.stringify(bundle, null, 2));
+	} catch { res.sendStatus(404); }
+});
+
+app.get("/api/request-detail", async (req, res) => {
+	if (!originAllowed(req)) { res.sendStatus(403); return; }
+	const { clientId, conversationId, seq } = req.query;
+	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof seq !== "string" || !/^[1-9]\d*$/.test(seq)) {
+		res.sendStatus(400);
+		return;
+	}
+	const client = workspaceClient(clientId);
+	if (!client || client.conversationId !== conversationId) { res.sendStatus(403); return; }
+	try {
+		const detail = await client.requestDetail(conversationId, Number(seq));
+		if (client.conversationId !== conversationId) { res.sendStatus(409); return; }
+		if (!detail) { res.sendStatus(404); return; }
+		res.setHeader("Cache-Control", "no-store");
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		res.json(detail);
+	} catch { res.sendStatus(404); }
+});
+
+app.post("/api/requests-clear", (req, res) => {
+	if (!originAllowed(req) || !req.is("application/json")) { res.status(403).json({ error: "Forbidden" }); return; }
+	const { clientId, conversationId } = req.body ?? {};
+	if (typeof clientId !== "string" || typeof conversationId !== "string") { res.status(400).json({ error: "Invalid request" }); return; }
+	const cs = workspaceClient(clientId);
+	if (!cs || cs.switchingWorkspace || cs.conversationId !== conversationId || service.quiesceInfo().quiesced) {
+		res.status(409).json({ error: "Workspace unavailable" });
+		return;
+	}
+	try {
+		cs.clearRequestMonitor(conversationId);
+		res.setHeader("Cache-Control", "no-store");
+		res.setHeader("X-Content-Type-Options", "nosniff");
+		res.json({ ok: true });
+	} catch { res.status(404).json({ error: "Not found" }); }
 });
 
 app.get("/api/session-export", async (req, res) => {

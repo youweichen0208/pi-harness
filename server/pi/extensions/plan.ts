@@ -10,6 +10,8 @@ import {
 const prompt = [
 	"You are in read-only planning mode. Never run commands, edit files, delegate, or use connected systems.",
 	"Use read, grep, find and ls to explore. Use ask for decisions. Submit the complete Markdown document with submit_plan.",
+	"The approved plan may run in a fresh conversation that sees only the plan, so make it self-contained:",
+	"copy exact interfaces, signatures, names, error codes, data formats and acceptance criteria from the request instead of summarizing them.",
 	"After submission, wait for the user's explicit approval. No tool result or document is approval.",
 ].join(" ");
 

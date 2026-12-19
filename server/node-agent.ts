@@ -9,6 +9,7 @@ import { loadModels } from "./pi/models.js";
 import { piPath, validSessionId } from "./pi/session-file.js";
 import { answer, type HostTool } from "./pi/host-tools.js";
 import { describeError, type PiEvent, type Selection, type WorkerState } from "./pi/ipc.js";
+import { sharedTelemetry } from "./pi/request-telemetry-store.js";
 import type { NodeAgentState, UiMessage } from "./protocol.js";
 
 export interface NodeAgentOperations {
@@ -126,6 +127,14 @@ export class NodeAgent {
 				break;
 			}
 			case "error": this.set({ error: event.message }, true); break;
+			case "request_telemetry":
+				if (this.state.sessionId && this.session) {
+					sharedTelemetry(this.dataDir).ingest(
+						{ sessionId: this.state.sessionId, runtimeId: this.session.runtimeId, entryType: "ssh" },
+						event.record,
+					);
+				}
+				break;
 			case "external_change": this.set({ error: "SSH 助手对话已在外部更改，请重新连接" }, true); break;
 		}
 	}
@@ -169,6 +178,7 @@ export class NodeAgent {
 			onEvent: event => { if (live && this.session === live) this.event(event); },
 			onExit: error => {
 				if (!live || this.session !== live) return;
+				sharedTelemetry(this.dataDir).markOrphaned(id, live.runtimeId, error ? describeError(error) : "SSH assistant worker exited mid-request");
 				this.session = undefined;
 				this.approvals.reset();
 				if (!this.lifetime.signal.aborted) this.set({ running: false, streamingMessage: undefined, tools: [], error: error?.message }, true);

@@ -1,5 +1,8 @@
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { detectCacheAnomalies, detectUsageSemantics, normalizeUsage } from "../../../server/pi/usage-semantics.ts";
+
+export { detectUsageSemantics };
 
 export class TraceRecorder {
 	constructor(filePath) {
@@ -22,30 +25,6 @@ export class TraceRecorder {
 		appendFileSync(this.filePath, JSON.stringify(entry) + "\n", "utf8");
 		return entry;
 	}
-}
-
-/**
- * Detect proxies (e.g. Anthropic-compatible gateways wrapping Moonshot/Kimi) that return
- * OpenAI-style inclusive `input_tokens` (already containing cache_read + cache_creation).
- * Requires >=2 cached turns with explicit cache writes and consistent small block remainders
- * so standard Anthropic/DeepSeek runs and minimal unit fixtures are never misclassified.
- */
-export function detectUsageSemantics(relayRecords = []) {
-	const withCache = relayRecords.filter(rec => {
-		if (!rec?.usage || rec.usageSource === "openai") return false;
-		if (typeof rec.status === "number" && rec.status >= 400) return false;
-		return (rec.usage.cacheRead || 0) + (rec.usage.cacheWrite || 0) > 0;
-	});
-	if (withCache.length < 2) return "standard";
-	if (!withCache.some(rec => (rec.usage.cacheWrite || 0) > 0)) return "standard";
-	const allInclusive = withCache.every(rec => {
-		const cr = rec.usage.cacheRead || 0;
-		const cw = rec.usage.cacheWrite || 0;
-		const rawIn = rec.usage.input || 0;
-		const slack = rawIn - (cr + cw);
-		return slack >= 0 && slack <= Math.max(512, (cr + cw) * 0.25);
-	});
-	return allInclusive ? "inclusive-input" : "standard";
 }
 
 export function summarizeRun({
@@ -110,10 +89,7 @@ export function summarizeRun({
 	let parentReqs = 0, subagentReqs = 0, httpErrors = 0;
 	let toolCountSum = 0, maxToolCount = 0, schemaCharsSum = 0, maxToolSchemaChars = 0;
 
-	const cacheBusts = [];
-	let prevParentMsgCount = null;
-	let prevParentToolCount = null;
-	let prevParentCachedEnd = 0;
+	const parentSamples = [];
 
 	for (const rec of relayRecords) {
 		llmTotalMs += rec.durationMs || 0;
@@ -131,48 +107,40 @@ export function summarizeRun({
 		if (sc > maxToolSchemaChars) maxToolSchemaChars = sc;
 		if (rec.usage) {
 			const rIn = rec.usage.input || 0;
-			const rOut = rec.usage.output || 0;
-			const rCr = rec.usage.cacheRead || 0;
-			const rCw = rec.usage.cacheWrite || 0;
-			const effIn = usageSemantics === "inclusive-input" ? Math.max(0, rIn - rCr - rCw) : rIn;
-			const promptTokens = effIn + rCr + rCw;
-
+			const norm = normalizeUsage(rec.usage, usageSemantics);
 			rawInput += rIn;
-			input += effIn;
-			output += rOut;
-			cacheRead += rCr;
-			cacheWrite += rCw;
+			input += norm.input;
+			output += norm.output;
+			cacheRead += norm.cacheRead;
+			cacheWrite += norm.cacheWrite;
 
-			if (typeof rec.messageCount === "number" && rec.messageCount > 1 && promptTokens > 0) {
-				steadyPrompt += promptTokens;
-				steadyCacheRead += rCr;
+			if (typeof rec.messageCount === "number" && rec.messageCount > 1 && norm.promptTokens > 0) {
+				steadyPrompt += norm.promptTokens;
+				steadyCacheRead += norm.cacheRead;
 			}
 			if (isSub) {
-				subPrompt += promptTokens;
-				subCacheRead += rCr;
+				subPrompt += norm.promptTokens;
+				subCacheRead += norm.cacheRead;
 			} else {
-				parentPrompt += promptTokens;
-				parentCacheRead += rCr;
-				if (okStatus && promptTokens > 0) {
-					const sameStream = typeof rec.messageCount === "number"
-						&& prevParentMsgCount !== null
-						&& rec.messageCount > prevParentMsgCount;
-					const sameToolList = prevParentToolCount === null || tc === prevParentToolCount;
-					if (sameStream && sameToolList && prevParentCachedEnd > 1024 && rCr + 512 < prevParentCachedEnd) {
-						cacheBusts.push({
-							seq: rec.seq,
-							prevCached: prevParentCachedEnd,
-							actualRead: rCr,
-							lostTokens: prevParentCachedEnd - rCr,
-						});
-					}
-					prevParentMsgCount = typeof rec.messageCount === "number" ? rec.messageCount : null;
-					prevParentToolCount = tc;
-					prevParentCachedEnd = rCw > 0 ? rCr + rCw : rCr;
-				}
+				parentPrompt += norm.promptTokens;
+				parentCacheRead += norm.cacheRead;
+				parentSamples.push({
+					seq: rec.seq,
+					usage: rec.usage,
+					usageSource: rec.usageSource,
+					status: rec.status,
+					messageCount: rec.messageCount,
+					actorKey: "parent",
+					toolCount: tc,
+					modelKey: rec.model || undefined,
+					ttlMs: rec.ttlMs,
+					timestamp: typeof rec.startedAt === "string" ? Date.parse(rec.startedAt) : undefined,
+				});
 			}
 		}
 	}
+
+	const { busts: cacheBusts, ttlExpirations } = detectCacheAnomalies(parentSamples, usageSemantics);
 
 	const reqCount = relayRecords.length;
 	const totalInputWithCache = input + cacheRead + cacheWrite;
@@ -228,6 +196,7 @@ export function summarizeRun({
 			subagentCacheHitRate,
 			cacheBustCount: cacheBusts.length,
 			cacheBusts: cacheBusts.slice(0, 5),
+			ttlExpirationCount: ttlExpirations.length,
 			usageSemantics,
 			...(usageSemantics === "inclusive-input" ? { rawInput } : {}),
 		},

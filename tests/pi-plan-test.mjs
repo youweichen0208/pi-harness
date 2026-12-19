@@ -44,8 +44,10 @@ await offlineCase("read-only plan, branch review, restart and exactly one fresh 
 		if (n === 1) return call("submit_plan", { title, text });
 		if (n === 2) return "Awaiting review";
 		assert.equal(n, 3);
-		assert(!JSON.stringify(body.messages).includes(secret));
-		assert(JSON.stringify(body.messages).includes("updated plan"));
+		const sent = JSON.stringify(body.messages);
+		assert(sent.includes("## Original request") && sent.includes("Investigate " + secret));
+		assert(!sent.includes("Awaiting review"), "planning replies stay out of the fresh context");
+		assert(sent.includes("updated plan"));
 		const { intents, rows, selected } = indexed(c);
 		assert.equal(intents.length, 1);
 		assert.equal(intents[0].phase, "committed");
@@ -100,8 +102,10 @@ await offlineCase("read-only plan, branch review, restart and exactly one fresh 
 		assert.equal(wire.state.thinkingLevel, execution.thinkingLevel);
 		assert.equal(wire.state.planParent, id);
 		assert(!wire.state.plan);
-		assert.equal(wire.messages.filter(m => m.role === "user").length, 1);
-		assert(!JSON.stringify(wire.messages).includes(secret));
+		const users = wire.messages.filter(m => m.role === "user");
+		assert.equal(users.length, 1);
+		assert(textOf(users[0]).includes("## Original request") && textOf(users[0]).includes("Investigate " + secret), "carries the planning request");
+		assert(!wire.messages.some(m => m.role !== "user" && JSON.stringify(m).includes(secret)), "planning exploration stays folded");
 		const requestId = randomUUID();
 		const previous = await wire.request({ type: "plan_history", conversationId: wire.id, requestId },
 			e => e.type === "plan_history_result" && e.requestId === requestId);
@@ -114,6 +118,9 @@ await offlineCase("read-only plan, branch review, restart and exactly one fresh 
 	assert.equal(wire.id, child);
 	assert.equal(wire.state.planParent, id);
 	assert.equal(c.requests.length, 3);
+	const monitor = await (await fetch(c.url + `/api/requests?clientId=${c.clientId}&conversationId=${child}`, { headers: { origin: c.url } })).json();
+	assert.deepEqual(monitor.planChain?.map(stage => stage.conversationId), [id], "monitor links the planning conversation");
+	assert(monitor.planChain[0].summary.totalRequests >= 1);
 	assert.equal(wire.events.filter(e => e.type === "sessions").at(-1).sessions.length, 1);
 	wire.send({ type: "delete_session", path: child });
 	await wire.wait(() => wire.id !== child && !indexed(c).rows.some(row => row.id === child), "remove only execution");

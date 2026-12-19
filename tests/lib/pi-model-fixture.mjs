@@ -20,7 +20,7 @@ export async function localModel(current, model = "fixture") {
 			assert(answer !== undefined, "Unexpected provider request in " + context.name + " at " + index);
 			if (res.destroyed) return;
 			if (answer.httpError) {
-				res.writeHead(answer.httpError, { "content-type": "application/json" });
+				res.writeHead(answer.httpError, { "content-type": "application/json", ...answer.headers });
 				res.end(JSON.stringify({ type: "error", error: { type: answer.type ?? "invalid_request_error", message: answer.message } }));
 				return;
 			}
@@ -29,9 +29,15 @@ export async function localModel(current, model = "fixture") {
 			const parts = answer.blocks ?? [answer];
 			const available = requestToolNames(body);
 			let structured = false;
-			res.writeHead(200, { "content-type": "text/event-stream" });
+			res.writeHead(200, { "content-type": "text/event-stream", ...answer.headers });
 			const event = (type, data) => res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
-			event("message_start", { message: { id: randomUUID(), type: "message", role: "assistant", model: body.model ?? model, content: [], usage: { input_tokens: answer.inputTokens ?? 500, output_tokens: 0 } } });
+			const startUsage = {
+				input_tokens: answer.inputTokens ?? 500,
+				output_tokens: 0,
+				...(answer.cacheRead !== undefined && { cache_read_input_tokens: answer.cacheRead }),
+				...(answer.cacheWrite !== undefined && { cache_creation_input_tokens: answer.cacheWrite }),
+			};
+			event("message_start", { message: { id: randomUUID(), type: "message", role: "assistant", model: body.model ?? model, content: [], usage: startUsage } });
 			for (const [index, part] of parts.entries()) {
 				const tool = typeof part === "object" && "name" in part;
 				const name = tool && available.find(name => toolName(name) === part.name);
@@ -65,7 +71,7 @@ export async function localModel(current, model = "fixture") {
 				res.end();
 				return;
 			}
-			event("message_delta", { delta: { stop_reason: structured ? "tool_use" : answer.stopReason ?? "end_turn" }, usage: { output_tokens: 10 } });
+			event("message_delta", { delta: { stop_reason: structured ? "tool_use" : answer.stopReason ?? "end_turn" }, usage: { output_tokens: answer.outputTokens ?? 10 } });
 			event("message_stop", {}); res.end();
 		} catch (error) {
 			context.failure = error;

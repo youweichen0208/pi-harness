@@ -6,15 +6,16 @@ import {
 	createCodemodeExtension, createMcpExtension, createToolSearchExtension,
 	SessionManager, ModelRuntime, type AgentSession, type AgentSessionRuntime,
 } from "@earendil-works/pi-coding-agent";
-import { assistantServices, assertRestricted } from "./assistant-runtime.js";
+import { assistantServices, assertRestricted, type RestrictedMonitorHooks } from "./assistant-runtime.js";
 import { customTools } from "./host-tools.js";
 import webScreenshot from "./extensions/web-screenshot.js";
 import { Tasks } from "./extensions/tasks.js";
 import { Subagents } from "./extensions/subagents.js";
 import { PlanExtension } from "./extensions/plan.js";
-import { executionPrompt } from "./extensions/plan-state.js";
+import { approvalPrompt } from "./extensions/plan-state.js";
 import { ExtensionUI } from "./extension-ui.js";
 import { FirstRequestGate } from "./first-request-gate.js";
+import { RequestCollector } from "./request-collector.js";
 import { SessionEvents } from "./events.js";
 import { collectReloadDiagnostics, collectRuntimeDiagnostics, formatExtensionError } from "./diagnostics.js";
 import { describeError, type PiEvent, type ReloadResult, type Selection, type WorkerAction, type WorkerBoot } from "./ipc.js";
@@ -45,6 +46,8 @@ export class SessionRuntime {
 	private switching?: { key: string; model: Selection; generation: string };
 	private approving = false;
 	private gate = new FirstRequestGate();
+	private monitor?: RequestCollector;
+	private restrictedHooks?: RestrictedMonitorHooks;
 	private events!: SessionEvents;
 	private ui?: ExtensionUI;
 	private guard!: ReturnType<typeof guardedSession>;
@@ -85,7 +88,15 @@ export class SessionRuntime {
 			}
 			this.guard = guardedSession(sessionManager, () => this.conflict());
 			if (assistant) {
-				const services = await assistantServices(assistant, agentDir, this.host);
+				this.monitor = new RequestCollector({
+					emit: record => this.send({ type: "request_telemetry", record }),
+					getAllTools: () => this.runtime?.session?.getAllTools() ?? [],
+				});
+				this.restrictedHooks = this.monitor.createRestrictedHooks(
+					this.boot.entry as "wiki" | "ssh" | "playground",
+					assistant.model,
+				);
+				const services = await assistantServices(assistant, agentDir, this.host, cwd, this.restrictedHooks);
 				const tools = customTools(hostTools, this.host);
 				const result = await createAgentSessionFromServices({
 					services, sessionStartEvent, sessionManager: this.guard.manager,
@@ -102,9 +113,17 @@ export class SessionRuntime {
 				authPath: piPath(join(agentDir, "auth.json"), dataDir),
 				allowModelNetwork: false,
 			});
+			this.monitor = new RequestCollector({
+				emit: record => this.send({ type: "request_telemetry", record }),
+				isPlanMode: () => !!this.plan?.planning,
+				isAbortedByGate: () => this.gate.aborted,
+				getAllTools: () => this.runtime?.session?.getAllTools() ?? [],
+			});
 			this.tasks = new Tasks({ dataDir, host: this.host }, () => this.events?.publish(), () => !this.plan.planning && !this.closing && !this.changed);
 			this.children = new Subagents({ dataDir, agentDir, modelRuntime,
-				changed: () => this.events?.publish(), canLaunch: () => !this.plan.planning && !this.closing && !this.changed });
+				changed: () => this.events?.publish(), canLaunch: () => !this.plan.planning && !this.closing && !this.changed,
+				monitor: (meta, isAborted) => this.monitor!.subagentFactory(meta, isAborted),
+				onAutoRetry: id => this.monitor?.noteAutoRetry(`subagent:${id}`) });
 			const services = await createAgentSessionServices({
 				cwd, agentDir, modelRuntime,
 				resourceLoaderOptions: {
@@ -131,6 +150,9 @@ export class SessionRuntime {
 								catch { ctx.abort(); }
 							});
 						},
+						// Invariant: harness-monitor MUST remain last (strictly after harness-plan and FirstRequestGate)
+						// so it observes plan-filtered payloads and skips requests aborted by the gate.
+						{ name: "harness-monitor", factory: this.monitor.factory, hidden: true },
 					],
 				},
 			});
@@ -149,7 +171,7 @@ export class SessionRuntime {
 
 	private async bind(session: AgentSession) {
 		this.changed = false;
-		this.events = new SessionEvents(session, this.guard, this.send, this.plan, this.children, this.tasks);
+		this.events = new SessionEvents(session, this.guard, this.send, this.plan, this.children, this.tasks, this.monitor, this.restrictedHooks);
 		this.unwatch = watchSession(session.sessionFile!, () => {
 			if (this.guard.changed()) this.conflict();
 		});
@@ -236,7 +258,7 @@ export class SessionRuntime {
 		if (draft.comments.length) throw Error("Resolve the plan comments first");
 		const s = this.runtime.session;
 		const model = selected(s.modelRuntime, action.execution);
-		const text = executionPrompt(draft);
+		const text = approvalPrompt(draft, action.action, s.sessionManager.getBranch());
 		let committed = false;
 		let startedExecution = false;
 		this.approving = true;
@@ -318,8 +340,13 @@ export class SessionRuntime {
 	async action(action: WorkerAction): Promise<unknown> {
 		if (this.closing) throw Error("Pi worker is closing");
 		const s = this.runtime.session;
-		if (this.boot.assistant && !["abort", "state", "refresh", "checkFile", "prompt", "thinking", "cycleThinking", "clearQueue"].includes(action.kind)) {
+		if (this.boot.assistant && !["abort", "state", "refresh", "checkFile", "prompt", "thinking", "cycleThinking", "clearQueue", "request_payload", "monitor_config"].includes(action.kind)) {
 			throw Error("Operation unavailable in a restricted assistant");
+		}
+		if (action.kind === "request_payload") return this.monitor?.getPayloadPreview(action.localSeq) ?? null;
+		if (action.kind === "monitor_config") {
+			this.monitor?.setCapturePayloadPreview(!!action.capturePayloadPreview);
+			return;
 		}
 		if (action.kind === "dialog") return this.ui?.answer(action.id, action.response);
 		if (action.kind === "abort") return this.abort();
@@ -450,7 +477,10 @@ export class SessionRuntime {
 
 	async dispose() {
 		this.closing = true;
-		try { await this.abort(); }
+		try {
+			this.monitor?.sweep(undefined, "Pi worker disposed mid-request");
+			await this.abort();
+		}
 		finally {
 			this.detach();
 			await this.runtime?.dispose();

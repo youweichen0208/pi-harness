@@ -10,7 +10,53 @@ export type PlanDraft = Pick<PiPlanReview, "id" | "revision" | "title" | "text" 
 export type PlanRecord = { mode: "normal" | "planning" | "review" | "approved"; draft?: PlanDraft; previousTools?: string[] };
 export const initialPlan = (): PlanRecord => ({ mode: "normal" });
 export const isPlanning = (state: PlanRecord) => state.mode === "planning" || state.mode === "review";
-export const executionPrompt = (draft: PlanDraft) => "Implement the approved plan below.\n\n" + draft.text;
+const refinePrefix = "Revise the following plan and submit it again.";
+const maxRequestChars = 64000;
+
+/** User requests that the plan was written for: every user message since the
+ * conversation last entered Plan mode, plus the message whose turn proposed it.
+ * Host-generated refine prompts already live in the plan and are skipped. */
+export function planRequests(branch: readonly SessionEntry[]): string[] {
+	let start = -1, planning = false;
+	branch.forEach((entry, i) => {
+		if (entry.type !== "custom" || entry.customType !== planEntry) return;
+		const mode = (entry.data as PlanRecord | undefined)?.mode;
+		const now = mode === "planning" || mode === "review";
+		if (now && !planning) start = i;
+		planning = now;
+	});
+	if (start < 0) return [];
+	let from = start;
+	for (let i = start - 1; i >= 0; i--) {
+		const entry = branch[i];
+		if (entry.type !== "message") continue;
+		if (entry.message.role === "user") { from = i; break; }
+		if (entry.message.role === "assistant" && entry.message.stopReason !== "toolUse") break;
+	}
+	const requests: string[] = [];
+	let budget = maxRequestChars;
+	for (const entry of branch.slice(from)) {
+		if (budget <= 0 || entry.type !== "message" || entry.message.role !== "user") continue;
+		const content = entry.message.content;
+		const text = (typeof content === "string" ? content : content.flatMap(part => part.type === "text" ? [part.text] : []).join("\n")).trim();
+		if (!text || text.startsWith(refinePrefix)) continue;
+		requests.push(text.length > budget ? text.slice(0, budget) + "\n[truncated]" : text);
+		budget -= text.length;
+	}
+	return requests;
+}
+
+export function executionPrompt(draft: PlanDraft, requests: readonly string[] = []) {
+	const plan = "Implement the approved plan below.\n\n" + draft.text;
+	if (!requests.length) return plan;
+	return plan + "\n\n## Original request\n\nThe plan was written for the request below. Where the plan is silent or less specific, "
+		+ "follow the exact names, interfaces, error codes and acceptance criteria in the request.\n\n"
+		+ requests.map(text => "<request>\n" + text + "\n</request>").join("\n\n");
+}
+
+/** "keep" continues in the planning conversation, which already holds the request. */
+export const approvalPrompt = (draft: PlanDraft, strategy: string, branch: readonly SessionEntry[]) =>
+	executionPrompt(draft, strategy === "keep" ? [] : planRequests(branch));
 
 function required(value: unknown, max = 256000): string {
 	if (typeof value !== "string" || !value.trim() || value.length > max) throw Error("Missing or invalid plan text");

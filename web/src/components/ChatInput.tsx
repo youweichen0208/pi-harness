@@ -26,7 +26,8 @@ import { useT, useI18n } from "../i18n";
 import { isRasterImage } from "../image-paste";
 
 import { isCurrentModelUnavailable, ModelPicker } from "./ModelPicker";
-import { UsagePopover } from "./UsagePopover";
+import { UsagePopover, type RequestAlertBadge } from "./UsagePopover";
+import type { UsageMessage } from "../usage-metrics";
 import { acceptRecommended, useQuestionAnswers } from "../question-answers";
 import { composeAnswers, isAnswered } from "../question-cards";
 
@@ -63,6 +64,11 @@ export interface ChatInputProps {
 	/** 发送即保存：当前文件有未保存修改时先落盘再发送。 */
 	contextSaver: MutableRefObject<SaveCurrentFile | null>;
 	stats?: UiState["stats"];
+	usageMessages?: readonly UsageMessage[];
+	requestMonitor?: RequestAlertBadge | null;
+	onOpenRequests?: () => void;
+	onShowRequests?: () => void;
+	onExportRequests?: () => void;
 	promptResult: Extract<ServerMessage, { type: "prompt_result" }> | null;
 	ready: boolean;
 	verifying?: boolean;
@@ -137,6 +143,11 @@ export const ChatInput = memo(function ChatInput({
 	remoteNode, bashRunning, piReady, interactive, tokensPerSecond, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, draftOnly, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
 	stats,
+	usageMessages,
+	requestMonitor,
+	onOpenRequests,
+	onShowRequests,
+	onExportRequests,
 	ready, promptResult, verifying, pendingCount = 0, queue, workingStatus,
 	streaming,
 	silentActivity,
@@ -314,7 +325,7 @@ export const ChatInput = memo(function ChatInput({
 		if (caret?.value === text) taRef.current?.setSelectionRange(caret.position, caret.position);
 	}, [text]);
 	const workbench = useWorkbenchCommands({ sessions, sessionFile, interactive, slashCommands: catalog, activeConversationId,
-		ready, streaming, accounts, send, onNotice, onManageModels, onRuntimeSettings });
+		ready, streaming, accounts, send, onNotice, onManageModels, onRuntimeSettings, onShowRequests, onExportRequests });
 	const slashCommands = ordinaryChat ? workbench.commands : catalog;
 	const picker = useComposerChoices({
 		active: ready && active, conversationId: activeConversationId, text, insertDraft, input: taRef, slashCommands,
@@ -661,7 +672,7 @@ export const ChatInput = memo(function ChatInput({
 					streaming={streaming} conversationId={activeConversationId} notify={onNotice} />}
 			</div>
 			<div className="input-tools-right">
-				<UsagePopover stats={stats} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} send={send} />
+				<UsagePopover stats={stats} messages={usageMessages} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} send={send} requestMonitor={requestMonitor} onOpenRequests={onOpenRequests} />
 				{renderActions()}
 			</div>
 		</div>

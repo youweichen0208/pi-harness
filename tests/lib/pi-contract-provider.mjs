@@ -16,8 +16,13 @@ export async function scriptedProvider() {
 			const result = await fixture.reply(body, requests.length, req.headers);
 			if (res.destroyed) return;
 			if (!result) throw Error("Unscripted model request");
-			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
 			const reply = typeof result === "string" ? { text: result } : result;
+			if (reply.status && reply.status >= 400) {
+				res.writeHead(reply.status, { "content-type": "application/json", ...reply.headers });
+				res.end(JSON.stringify(reply.errorBody ?? { type: "error", error: { type: reply.errorType ?? "rate_limit_error", message: reply.errorMessage ?? `HTTP ${reply.status}` } }));
+				return;
+			}
+			res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", ...reply.headers });
 			if (body.model === "qwen-4-max") anthropic(res, body.model, reply);
 			else await openai(res, body.model, reply);
 		} catch (error) { failures.push(error); res.destroy(); }
@@ -44,13 +49,22 @@ export async function scriptedProvider() {
 	return fixture;
 }
 
-async function openai(res, model, { text, calls, continuation }) {
+async function openai(res, model, { text, thinking, calls, continuation, usage }) {
 	const id = "chatcmpl-" + randomUUID();
+	const promptTokens = usage?.inputTokens ?? 10;
+	const completionTokens = usage?.outputTokens ?? 5;
+	const cachedTokens = usage?.cachedTokens ?? usage?.cacheRead ?? 0;
 	const chunk = (delta, finish_reason = null) => res.write("data: " + JSON.stringify({
 		id, object: "chat.completion.chunk", model, created: Math.floor(Date.now() / 1000),
 		choices: [{ index: 0, delta, finish_reason }],
-		...(finish_reason && { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }),
+		...(finish_reason && { usage: {
+			prompt_tokens: promptTokens,
+			completion_tokens: completionTokens,
+			total_tokens: promptTokens + completionTokens,
+			...(cachedTokens > 0 && { prompt_tokens_details: { cached_tokens: cachedTokens } }),
+		} }),
 	}) + "\n\n");
+	if (thinking) chunk({ role: "assistant", reasoning_content: thinking });
 	chunk({ role: "assistant", content: text, tool_calls: calls?.map(({ id, name, input }, index) => ({
 		index, id, type: "function", function: { name, arguments: JSON.stringify(input) },
 	})) });
@@ -60,19 +74,33 @@ async function openai(res, model, { text, calls, continuation }) {
 	res.end("data: [DONE]\n\n");
 }
 
-function anthropic(res, model, { text, calls }) {
+function anthropic(res, model, { text, thinking, calls, usage }) {
 	const event = (type, data) => res.write("event: " + type + "\ndata: " + JSON.stringify({ type, ...data }) + "\n\n");
+	const startUsage = {
+		input_tokens: usage?.inputTokens ?? 12,
+		output_tokens: 0,
+		...(usage?.cacheRead !== undefined && { cache_read_input_tokens: usage.cacheRead }),
+		...(usage?.cacheWrite !== undefined && { cache_creation_input_tokens: usage.cacheWrite }),
+	};
 	event("message_start", { message: { id: randomUUID(), type: "message", role: "assistant", model,
-		content: [], usage: { input_tokens: 12, output_tokens: 0 } } });
-	for (const [index, call] of (calls ?? [null]).entries()) {
-		event("content_block_start", { index, content_block: call
+		content: [], usage: startUsage } });
+	let blockIndex = 0;
+	if (thinking) {
+		event("content_block_start", { index: blockIndex, content_block: { type: "thinking", thinking: "", signature: "" } });
+		event("content_block_delta", { index: blockIndex, delta: { type: "thinking_delta", thinking } });
+		event("content_block_stop", { index: blockIndex });
+		blockIndex++;
+	}
+	for (const call of calls ?? [null]) {
+		event("content_block_start", { index: blockIndex, content_block: call
 			? { type: "tool_use", id: call.id, name: call.name, input: {} }
 			: { type: "text", text: "" } });
-		event("content_block_delta", { index, delta: call
+		event("content_block_delta", { index: blockIndex, delta: call
 			? { type: "input_json_delta", partial_json: JSON.stringify(call.input) } : { type: "text_delta", text } });
-		event("content_block_stop", { index });
+		event("content_block_stop", { index: blockIndex });
+		blockIndex++;
 	}
-	event("message_delta", { delta: { stop_reason: calls ? "tool_use" : "end_turn" }, usage: { output_tokens: 8 } });
+	event("message_delta", { delta: { stop_reason: calls ? "tool_use" : "end_turn" }, usage: { output_tokens: usage?.outputTokens ?? 8 } });
 	event("message_stop", {});
 	res.end();
 }
