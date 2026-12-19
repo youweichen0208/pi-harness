@@ -14990,6 +14990,8 @@ main.main, .wiki-assistant .main {
 	--winter-snow: #b0d9f2;
 	--winter-pine: #4487a1;
 	--winter-powder: #e3f4fb;
+	--winter-drift: #cde7fb;
+	--winter-frost: #629edc;
 	--spring-petal: #eb7895;
 	--spring-light: #f8b9c8;
 	--spring-branch: #a86955;
@@ -15005,6 +15007,8 @@ main.main, .wiki-assistant .main {
 	--winter-snow: #99cce4;
 	--winter-pine: #4c8199;
 	--winter-powder: #c2e1ee;
+	--winter-drift: #749fbb;
+	--winter-frost: #91cefa;
 	--summer-firefly: #ffe894;
 	--spring-branch: #e2af90;
 	--autumn-branch: #ecc58d;
@@ -15028,14 +15032,26 @@ main.main, .wiki-assistant .main {
 .inputbar:has(> .composer-working:not(:empty), > .question-answer-bar) .season-sky { opacity: .34; }
 .has-draft .composer-scene canvas:not(.season-sky), .composer-scene:not([data-season="winter"]) canvas:not(.season-sky) { opacity: .65; }
 .has-draft .composer-scene:not([data-season="winter"]) canvas:not(.season-sky) { opacity: .4; }
-/* Once the transcript fills the space above the field, keep the snow below
-   the last reply. Leave stacked controls and status lines entirely clear. */
-.messages-wrap:not(:has(> .messages > .empty-state)) ~ .inputbar .composer-scene[data-season="winter"] canvas,
-.pg-chat-messages:not(.is-empty) ~ .inputbar .composer-scene[data-season="winter"] canvas,
-.node-agent-feed:not(:has(.node-agent-welcome)) ~ .node-agent-input .composer-scene[data-season="winter"] canvas {
-	mask-image: linear-gradient(to top, var(--shadow-color) 28px, transparent 37px);
+/* The winter rim spans the sky and the field. Fade each independently so
+   a long draft, the transcript and stacked controls all stay readable. */
+.composer-scene[data-season="winter"] canvas {
+	mask-image: linear-gradient(to bottom, var(--winter-sky, var(--shadow-color) 0), var(--shadow-color) var(--scene-sky), var(--winter-field, var(--shadow-color) 100%));
 }
-.inputbar:has(> :is(.composer-working:not(:empty), .question-answer-bar, .composer-queue, .wiki-reference-chips:not(:empty), .scroll-bottom)) .composer-scene[data-season="winter"] canvas, :is(.pg-model-help, .pg-chat > [role="alert"], .dialog-inline) ~ .inputbar .composer-scene[data-season="winter"] canvas, .node-agent-dialog + .node-agent-input .composer-scene[data-season="winter"] canvas { display: none; }
+.messages-wrap:not(:has(> .messages > .empty-state)) ~ .inputbar .composer-scene[data-season="winter"],
+.pg-chat-messages:not(.is-empty) ~ .inputbar .composer-scene[data-season="winter"],
+.node-agent-feed:not(:has(.node-agent-welcome)) ~ .node-agent-input .composer-scene[data-season="winter"] {
+	--winter-sky: transparent calc(var(--scene-sky) - 39px), var(--shadow-color) calc(var(--scene-sky) - 29px);
+}
+:is(.has-draft, .node-agent-input:has(> textarea:not(:placeholder-shown))) .composer-scene[data-season="winter"] canvas:not(.season-sky) {
+	--winter-field: transparent calc(var(--scene-sky) + 18px), transparent calc(100% - 38px), var(--shadow-color) calc(100% - 25px);
+}
+.inputbar:has(> :is(.composer-working:not(:empty), .question-answer-bar, .composer-queue, .wiki-reference-chips:not(:empty), .scroll-bottom)) .composer-scene[data-season="winter"] canvas,
+:is(.pg-model-help, .pg-chat > [role="alert"], .dialog-inline) ~ .inputbar .composer-scene[data-season="winter"] canvas,
+.node-agent-dialog + .node-agent-input .composer-scene[data-season="winter"] canvas {
+	--winter-sky: transparent var(--scene-sky);
+	--winter-animation: none;
+}
+.composer-scene[data-season="winter"] .season-sky { display: var(--winter-animation, block); }
 .appearance-follow.season-setting { flex-wrap: wrap; gap: 12px; margin-top: 12px; }
 .season-setting > div:first-child { flex: 1 1 260px; gap: 3px; }
 .season-setting small { line-height: 1.55; color: var(--text-dim); }

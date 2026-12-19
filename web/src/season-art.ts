@@ -21,7 +21,7 @@ function dot(ctx: Pen, x: number, y: number, radius: number) {
 	ctx.fill();
 }
 
-function mist(ctx: Pen, x: number, y: number, radius: number, color: string, intensity: number) {
+export function mist(ctx: Pen, x: number, y: number, radius: number, color: string, intensity: number) {
 	const light = ctx.createRadialGradient(x, y, 0, x, y, radius);
 	light.addColorStop(0, color);
 	// Canvas interpolates unpremultiplied colors. Fade the same hue all the
@@ -109,9 +109,9 @@ function bough(ctx: Pen, season: GardenSeason, color: Palette) {
 
 // Only the shallow strip above the input needs animation. Paint the rim and
 // the two clipped corners once at the current display density.
-export function paintRim(ctx: Pen, season: GardenSeason, width: number, height: number, color: Palette) {
+export function paintCorners(ctx: Pen, width: number, height: number, rise: number, paint: (small: boolean) => void) {
 	ctx.save();
-	ctx.translate(0, SCENE_LIP);
+	ctx.translate(0, rise);
 	ctx.beginPath();
 	ctx.roundRect(0, 0, width, height, 20);
 	ctx.clip();
@@ -120,10 +120,14 @@ export function paintRim(ctx: Pen, season: GardenSeason, width: number, height: 
 		ctx.translate(small ? 0 : width, small ? height : 0);
 		const scale = (small ? .55 : 1) * Math.min(1, width / 440);
 		ctx.scale(small ? scale : -scale, small ? -scale : scale);
-		bough(ctx, season, color);
+		paint(small);
 		ctx.restore();
 	}
 	ctx.restore();
+}
+
+export function paintRim(ctx: Pen, season: GardenSeason, width: number, height: number, color: Palette) {
+	paintCorners(ctx, width, height, SCENE_LIP, () => bough(ctx, season, color));
 }
 
 export function makeDrift(ctx: Pen, season: GardenSeason, width: number, color: Palette) {

@@ -1,8 +1,8 @@
 import { piBlocks } from "./pi-blocks";
-import { randomSequence, SCENE_SKY } from "./season-art";
+import { mist, paintCorners, randomSequence, SCENE_SKY } from "./season-art";
 
 type Pen = CanvasRenderingContext2D;
-type SnowPalette = { ink: string; glow: string; twig: string; powder: string } & Record<keyof typeof piBlocks, string>;
+type SnowPalette = { ink: string; glow: string; twig: string; powder: string; drift: string; frost: string } & Record<keyof typeof piBlocks, string>;
 
 // At fractional display scales, snap shared edges together. Rounding the
 // widths independently leaves hairlines between adjacent opaque blocks.
@@ -50,41 +50,110 @@ const fir = [
 ];
 const snowLine = SCENE_SKY - 5; // top of the composer's outer border
 
+const crystal = [
+	"     *     ",
+	"     *     ",
+	"  * *** *  ",
+	"   * * *   ",
+	"  * *** *  ",
+	"***********",
+	"  * *** *  ",
+	"   * * *   ",
+	"  * *** *  ",
+	"     *     ",
+	"     *     ",
+];
+const glint = [
+	"   *   ",
+	" * * * ",
+	"  ***  ",
+	"*******",
+	"  ***  ",
+	" * * * ",
+	"   *   ",
+];
+
+function frost(ctx: Pen, color: SnowPalette, small: boolean) {
+	const random = randomSequence(small ? 491 : 1221);
+	mist(ctx, 12, 6, 102, color.frost, .15);
+	// Keep the mirrored corners, but stamp whole device pixels so the fine
+	// tips survive the extra scaling on narrow screens and the smaller corner.
+	const { a, d, e, f } = ctx.getTransform();
+	const scale = Math.abs(a);
+	ctx.setTransform(Math.sign(a), 0, 0, Math.sign(d), Math.round(e), Math.round(f));
+	ctx.fillStyle = color.frost;
+	for (let i = 0; i < (small ? 65 : 155); i++) {
+		const x = 144 * random() ** 2, y = 96 * random() ** 2;
+		const edge = 1 - x / 144 - y / 96;
+		if (edge <= 0) continue;
+		const size = Math.max(1, Math.round(scale * (random() < .22 ? 2 : 1)));
+		ctx.globalAlpha = edge * (.12 + random() * .35);
+		ctx.fillRect(Math.round(x * scale), Math.round(y * scale), size, size);
+	}
+	const stamp = (rows: string[], x: number, y: number, size: number, alpha: number) => {
+		const unit = Math.max(1, Math.round(size * scale));
+		const left = Math.round(x * scale - rows.length * unit / 2);
+		const top = Math.round(y * scale - rows.length * unit / 2);
+		ctx.globalAlpha = alpha;
+		for (const [row, cells] of rows.entries()) {
+			for (let col = 0; col < cells.length; col++) {
+				if (cells[col] === "*") ctx.fillRect(left + col * unit, top + row * unit, unit, unit);
+			}
+		}
+	};
+	if (small) {
+		stamp(glint, 31, 21, 2, .36);
+	} else {
+		stamp(crystal, 26, 19, 2, .32);
+		stamp(glint, 11, 45, 1, .26);
+		stamp(glint, 70, 9, 1, .24);
+	}
+}
+
 function landscape(draw: Brush, width: number, color: SnowPalette) {
 	const span = Math.min(10, Math.max(4, Math.floor(width / 78)));
 	const scale = span >= 6 ? 2 : 1;
+	// Low steps of wind-packed snow join the two groups. Sample the same
+	// ridge for each tree and for the Pi landing so nothing floats on resize.
+	const step = scale * 3;
+	const tile = span <= 5 ? 3 : span <= 7 ? 4 : 5;
+	const center = width - 22 - span * 6;
+	const ridge = (x: number) => {
+		if (Math.abs(x - center) <= 2 * tile + step / 2) x = center;
+		const edge = Math.min(x, width - x);
+		const wave = 1.6 * Math.cos(x / 21) + Math.sin(x / 8) + .75 * Math.sin(x / 47);
+		const depth = 3 + 2 * scale + Math.round(wave * scale / 2);
+		return Math.min(Math.ceil((edge - 12) / 2), depth + Math.max(0, 4 - Math.floor(edge / (3 * span))));
+	};
+	const random = randomSequence(231);
+	for (let x = 12; x < width - 12; x += step) {
+		const w = Math.min(step, width - 12 - x);
+		const depth = ridge(x + w / 2);
+		draw(color.glow, x, snowLine - depth, w, depth);
+		if (depth > 2) {
+			const shadow = 1 + Math.floor(random() * 2);
+			draw(color.drift, x, snowLine - depth, w, depth - shadow);
+			draw(color.powder, x, snowLine - depth, w, Math.min(2, depth - shadow));
+		}
+	}
 	const shades: Record<string, string> = { s: color.powder, i: color.glow, t: color.ink, p: color.twig };
 	const tree = (x: number, rows: string[], size: number) => {
+		const base = snowLine - ridge(x) + size;
 		for (const [y, row] of rows.entries()) {
 			for (let col = 0; col < row.length; col++) {
 				const cell = row[col];
 				if (cell === " ") continue;
-				draw(shades[cell], x + (col - Math.floor(row.length / 2)) * size, snowLine - 3 - (rows.length - y) * size, size, size);
+				draw(shades[cell], x + (col - Math.floor(row.length / 2)) * size, base - (rows.length - y) * size, size, size);
 			}
 		}
 	};
 
-	// The middle stays open. The same grid locates the trees and the Pi
-	// landing pad, so their feet stay on the snow as the panel shrinks.
-	const bank = (x: number, direction: number, steps: number[]) => {
-		for (const height of steps) {
-			const left = direction === 1 ? x : x - span;
-			if (height) {
-				draw(color.glow, left, snowLine - height, span, height);
-				draw(color.powder, left, snowLine - height, span, Math.min(height, 2));
-			}
-			x += span * direction;
-		}
-	};
 	tree(22 + span * 2, fir, scale);
 	tree(22 + span * 5, spruce, scale);
 	if (span >= 7) tree(22 + span * 8, spruce, 1);
 	tree(width - 22 - span * 2, scale === 1 ? spruce : fir, scale);
-	bank(22, 1, [2, 4, 6, 6, 8, 8, 6, 4, 4, 6, 4, 4, 2, 2, 0, 2]);
-	bank(width - 22, -1, [2, 4, 6, 4, 6, 6, 6, 6, 4, 4, 2, 2, 0, 2, 0, 0]);
-
-	const tile = span <= 5 ? 3 : span <= 7 ? 4 : 5;
-	return { x: width - 22 - span * 6 - 2 * tile, y: snowLine - 6 - 4 * tile, tile };
+	const base = snowLine - ridge(center);
+	return { x: center - 2 * tile, y: base - 4 * tile, tile };
 }
 
 // Start on a finished mark for still/reduced motion. After the welcome piece
@@ -108,7 +177,7 @@ function snowMark(draw: Brush, mark: ReturnType<typeof landscape>, color: SnowPa
 		for (let i = 0; i < 3; i++) {
 			const dx = Math.round(2 + t * (5 + i * 4));
 			const dy = Math.round(4 * t * (1 - t) * (9 - i * 3));
-			draw(i === 1 ? color.ink : color.glow, foot + side * dx, snowLine - 7 - dy, 2, 2, 1 - t);
+			draw(i === 1 ? color.ink : color.glow, foot + side * dx, y + 4 * tile - 1 - dy, 2, 2, 1 - t);
 		}
 	};
 	piece("blue", 0);
@@ -119,10 +188,11 @@ function snowMark(draw: Brush, mark: ReturnType<typeof landscape>, color: SnowPa
 	draw(color.powder, x + 2, y - 4, tile * 2, 2, cap);
 }
 
-export function makeWinterScene(ground: Pen, ctx: Pen, width: number, color: SnowPalette) {
+export function makeWinterScene(ground: Pen, ctx: Pen, width: number, height: number, color: SnowPalette) {
 	const dpr = ctx.getTransform().a;
 	const snap = (n: number) => Math.round(n * dpr) / dpr;
 	const mark = landscape(pixelBrush(ground, snap), width, color);
+	paintCorners(ground, width, height, SCENE_SKY, small => frost(ground, color, small));
 	const draw = pixelBrush(ctx, snap);
 	const random = randomSequence(1807);
 	const count = Math.max(8, Math.round(width / 21));
@@ -136,7 +206,7 @@ export function makeWinterScene(ground: Pen, ctx: Pen, width: number, color: Sno
 			const t = (seconds * flake.speed + flake.phase) % 1;
 			const wave = t * Math.PI * 2 + flake.sway;
 			const x = snap(flake.x + Math.sin(wave) * 8);
-			const y = snap(t * (snowLine - 4));
+			const y = snap(t * (snowLine - 7));
 			// Let the snow settle on the cap instead of crossing the mark.
 			const distance = Math.max(mark.y - y, mark.x - x, x - mark.x - 4 * mark.tile);
 			if (distance <= 4) continue;

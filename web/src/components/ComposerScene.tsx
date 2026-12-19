@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { APPEARANCE_EVENT, getSceneMode } from "../appearance";
 import { localSeason, untilTomorrow } from "../composer-season";
 import { makeDrift, paintRim, SCENE_LIP, SCENE_SKY } from "../season-art";
@@ -17,6 +17,7 @@ export const ComposerScene = memo(function ComposerScene() {
 	const host = useRef<HTMLDivElement>(null);
 	const [season, setSeason] = useState(() => localSeason(new Date()));
 	const [mode, setMode] = useState(getSceneMode);
+	const rise = season === "winter" ? SCENE_SKY : SCENE_LIP;
 
 	useEffect(() => {
 		const sync = () => setMode(getSceneMode());
@@ -78,13 +79,15 @@ export const ComposerScene = memo(function ComposerScene() {
 				glow: styles.getPropertyValue("--scene-glow").trim(),
 				twig: styles.getPropertyValue("--scene-twig").trim(),
 			};
-			const surface = prepare(rim, width, season === "winter" ? SCENE_SKY : height + SCENE_LIP, dpr);
+			const surface = prepare(rim, width, height + rise, dpr);
 			const air = prepare(sky, width, SCENE_SKY, dpr);
 			if (surface && air) {
 				if (season === "winter") {
-					drift = makeWinterScene(surface, air, width, {
+					drift = makeWinterScene(surface, air, width, height, {
 						...palette,
 						powder: styles.getPropertyValue("--winter-powder").trim(),
+						drift: styles.getPropertyValue("--winter-drift").trim(),
+						frost: styles.getPropertyValue("--winter-frost").trim(),
 						blue: styles.getPropertyValue("--wordmark-blue").trim(),
 						coral: styles.getPropertyValue("--wordmark-coral").trim(),
 						gold: styles.getPropertyValue("--wordmark-gold").trim(),
@@ -114,11 +117,12 @@ export const ComposerScene = memo(function ComposerScene() {
 			window.removeEventListener(THEME_CHANGE_EVENT, draw);
 			view.removeEventListener("resize", draw);
 		};
-	}, [season, mode]);
+	}, [season, mode, rise]);
 
 	const skyStyle = { top: -SCENE_SKY, height: SCENE_SKY };
-	return mode === "off" ? null : <div ref={host} className="composer-scene" data-season={season} data-mode={mode} aria-hidden="true">
-		<canvas style={season === "winter" ? skyStyle : { top: -SCENE_LIP, height: `calc(100% + ${SCENE_LIP}px)` }} />
+	return mode === "off" ? null : <div ref={host} className="composer-scene" data-season={season} data-mode={mode} aria-hidden="true"
+		style={{ "--scene-sky": `${SCENE_SKY}px` } as CSSProperties}>
+		<canvas style={{ top: -rise, height: `calc(100% + ${rise}px)` }} />
 		<canvas className="season-sky" style={skyStyle} />
 	</div>;
 });

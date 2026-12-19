@@ -11,19 +11,34 @@ if (output) await mkdir(output, { recursive: true });
 async function checkWinter(scene) {
 	const art = await scene.evaluate(el => {
 		const [bank, sky] = el.querySelectorAll("canvas");
-		const outside = [bank, sky].every(c => c.getBoundingClientRect().bottom <= el.getBoundingClientRect().top);
-		const { width, height } = bank;
-		const center = bank.getContext("2d").getImageData(width * .4, 0, width * .2, height);
+		const outside = sky.getBoundingClientRect().bottom <= el.getBoundingClientRect().top;
+		const { width, height } = sky;
+		const dpr = height / sky.getBoundingClientRect().height;
+		const ctx = bank.getContext("2d");
+		const alpha = (x, y, w, h) => ctx.getImageData(x, y, w, h).data.filter((_, i) => i % 4 === 3);
+		const snow = alpha(width * .1, height - Math.round(7 * dpr), width * .8, 1);
+		const above = alpha(width * .4, 0, width * .2, height - Math.ceil(20 * dpr));
+		const depth = bank.height - height;
+		const aligned = Math.abs(bank.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom) < 1;
+		const corners = depth > 0 && [0, 1].every(right => {
+			const samples = alpha(right * width * .75, height + (1 - right) * depth / 2, width / 4, depth / 2);
+			return samples.some(a => a > 30) && samples.every(a => a < 160);
+		});
+		const clear = depth > 0 && !alpha(width * .4, height, width * .2, depth).some(Boolean);
 		const pixels = sky.getContext("2d").getImageData(0, 0, width, height).data;
 		const colors = new Set(["blue", "coral", "gold"].map(name =>
 			parseInt(getComputedStyle(el).getPropertyValue("--wordmark-" + name).trim().slice(1), 16)));
 		for (let i = 0; i < pixels.length; i += 4) {
 			if (pixels[i + 3] === 255) colors.delete((pixels[i] << 16) | (pixels[i + 1] << 8) | pixels[i + 2]);
 		}
-		return { outside, open: !center.data.some(Boolean), missing: colors.size };
+		return { outside, continuous: snow.every(a => a === 255), open: !above.some(Boolean), aligned, corners, clear, missing: colors.size };
 	});
-	assert(art.outside, "winter decoration never paints inside the draft");
-	assert(art.open, "the snowbanks leave a clear middle");
+	assert(art.outside, "falling snow stays above the editor");
+	assert(art.continuous, "a continuous strip of snow joins the pines and the Pi mark");
+	assert(art.open, "the sky above the middle of the snowbank stays open");
+	assert(art.aligned, "frost follows the lower rim as the draft grows");
+	assert(art.corners, "subtle ice crystals reach both opposite corners of the field");
+	assert(art.clear, "the middle of the draft stays free of decoration");
 	assert.equal(art.missing, 0, "the still scene contains the complete tricolor Pi mark");
 }
 
@@ -51,7 +66,9 @@ await withSnapshotBrowser([
 		const rim = scene.locator("canvas").first();
 		const alpha = await rim.evaluate(canvas => {
 			const ctx = canvas.getContext("2d");
-			const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data.filter((v, i) => i % 4 === 3 && v > 0);
+			const host = canvas.parentElement;
+			const height = host.dataset.season === "winter" ? host.querySelector(".season-sky").height : canvas.height;
+			const pixels = ctx.getImageData(0, 0, canvas.width, height).data.filter((v, i) => i % 4 === 3 && v > 0);
 			return { count: pixels.length, solid: pixels.every(v => v === 255) };
 		});
 		assert(alpha.count > 400, "the static scenery has visible content");
@@ -82,6 +99,10 @@ await withSnapshotBrowser([
 		}
 	}
 	assert.equal(art.size, 4);
+	await field.fill("多行草稿\n".repeat(5));
+	await paint();
+	assert((await field.boundingBox()).height > before.height);
+	await checkWinter(scene);
 	await field.fill("保留中文草稿 · draft");
 	await field.click();
 	assert(await field.evaluate(el => el === document.activeElement));
@@ -107,6 +128,7 @@ await withSnapshotBrowser([
 	snapshot({ queue: { steering: [], followUp: ["pending"] }, isStreaming: true });
 	await page.locator(".composer-queue").waitFor();
 	await scene.locator(".season-sky").waitFor({ state: "hidden" });
+	assert(await scene.locator("canvas").first().isVisible(), "stacked controls leave the frost inside the field visible");
 	snapshot({ queue: { steering: [], followUp: [] }, isStreaming: false });
 	await scene.locator(".season-sky").waitFor();
 	assert.equal(await field.inputValue(), "保留中文草稿 · draft");
