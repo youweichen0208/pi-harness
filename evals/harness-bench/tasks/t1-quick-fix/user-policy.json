@@ -1,0 +1,6 @@
+{
+	"planProposal": "decline",
+	"planApproval": "execute",
+	"askAnswers": [],
+	"defaultAskAnswer": "Fix both bugs directly in src/kv-line.js and run npm test."
+}

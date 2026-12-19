@@ -1,0 +1,19 @@
+{
+	"planProposal": "accept",
+	"planApproval": "execute",
+	"askAnswers": [
+		{
+			"match": "idempoten|幂等|409|200",
+			"answer": "Same Idempotency-Key with identical title+payload returns 200 with the existing job; same key with different payload returns 409 IDEMPOTENCY_CONFLICT."
+		},
+		{
+			"match": "sse|last-event-id|buffer|事件|缓冲|重连",
+			"answer": "Use monotonic integer IDs starting at 1, in-memory ring buffer of 200 events, and replay strictly newer events (id > lastEventId) on Last-Event-ID."
+		},
+		{
+			"match": "metric|p50|p95|分位|失败率",
+			"answer": "Use nearest-rank percentile on finite durationMs values; failureRate = failed / (completed + failed) or 0 when denominator is 0."
+		}
+	],
+	"defaultAskAnswer": "Follow the exact specification in the prompt, keep existing tests passing, and use clean idiomatic Node.js ESM."
+}
