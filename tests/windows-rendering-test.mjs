@@ -430,7 +430,7 @@ try {
 		await page.screenshot({ path: join(output, `${prefix}-terminal.png`) });
 
 		await page.locator('.unified-nav [data-nav-id=chat]').click();
-		await page.getByRole('button', { name: '小记', exact: true }).click();
+		await openWorkbenchView(page, 'notes');
 		await page.getByRole('button', { name: '新建小记', exact: true }).first().click();
 		const noteEditor = page.locator('.notes-editor .fp-rich-document');
 		await noteEditor.fill(mixed);
@@ -444,7 +444,7 @@ try {
 		await page.locator('.notes-editor [role=status]').filter({ hasText: '已保存' }).waitFor();
 		await page.screenshot({ path: join(output, `${prefix}-notes.png`) });
 
-		await page.getByRole('button', { name: 'Playground', exact: true }).click();
+		await openWorkbenchView(page, 'playground');
 		const editor = page.locator('.scratch-editor-cm .cm-content');
 		await editor.fill(`print("${mixed}")\n# ${mixed}`);
 		const line = '.scratch-editor-cm .cm-line';

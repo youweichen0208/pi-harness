@@ -27,12 +27,12 @@ function bashCommand(argumentsText?: string): string | null {
 	} catch { return null; }
 }
 
-/** `bash_task` controls background commands; present the call as a command line
- * (`bash_task list` / `bash_task read <id>`) so it reads as one row of the command list. */
+/** Prefer the launch command. Older control calls only have an action and ID. */
 export function bashTaskCommand(argumentsText?: string): string {
 	try {
 		const args: unknown = JSON.parse(argumentsText ?? "");
 		if (!args || typeof args !== "object") return "bash_task";
+		if ("command" in args && typeof args.command === "string" && args.command.trim()) return args.command;
 		const { action, id, cursor } = args as { action?: unknown; id?: unknown; cursor?: unknown };
 		const parts = ["bash_task"];
 		if (typeof action === "string" && action) parts.push(action);

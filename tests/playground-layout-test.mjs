@@ -1,4 +1,5 @@
 // Real Python runs and editor interactions; no model calls.
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright-core";
@@ -14,7 +15,7 @@ try {
 	const errors = [];
 	page.on("pageerror", e => errors.push(e.message));
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.getByRole("button", { name: "Playground", exact: true }).click();
+	await openWorkbenchView(page, "playground");
 	const editor = page.locator('.scratch-editor-cm .cm-content');
 	await editor.waitFor();
 	await page.locator('.scratch-minimap').waitFor({ state: 'visible' });
@@ -103,7 +104,7 @@ try {
 	await page.evaluate(() => localStorage.setItem("pi-harness:lang", "en"));
 	await page.setViewportSize({ width: 1600, height: 1000 });
 	await page.reload();
-	await page.getByRole("button", { name: "Playground", exact: true }).click();
+	await openWorkbenchView(page, "playground");
 	await editor.waitFor();
 	await page.evaluate(() => { document.documentElement.setAttribute('data-appearance', 'dark'); window.dispatchEvent(new Event('pi-harness:theme-change')); });
 	await page.setViewportSize({ width: 1600, height: 1000 });

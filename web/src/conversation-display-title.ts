@@ -3,6 +3,11 @@ import type { UiMessage } from "../../server/protocol.js";
 /** A completed greeting deserves a useful localized label, while a manual
  * session name remains authoritative. This also covers old unnamed chats. */
 export function conversationDisplayTitle(title: string, firstMessage: string | undefined, name: string | undefined, messageCount: number, locale: "zh" | "en", messages?: readonly UiMessage[]): string {
+	// Old automatic titles may contain just the opening skill tag, cut off
+	// inside its absolute path. Pi can copy this preview into both session
+	// fields. Keep an independent name and quoted message content intact.
+	const skill = /^<skill name="([^"\r\n]+)" location="(?:\/|[a-z]:[\\/])[^"\r\n]*(?:">)?$/i.exec(title.trim());
+	if (skill && (!name || (name === title && name === firstMessage))) return skill[1];
 	if (name?.trim()) return name;
 	const first = (firstMessage || title).trim();
 	if (messageCount > 1 && /^(?:hi|hello|hey|你好|您好|嗨|哈喽)[\s!！?？.。~～]*$/iu.test(first)) {

@@ -1,3 +1,4 @@
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { PROTOCOL_VERSION } from "../dist/server/protocol-version.js";
 import { profileEnv } from "./lib/pi-profile.mjs";
 import { testEnv } from "./lib/test-env.mjs";
@@ -85,7 +86,7 @@ try {
 		await fetch(`http://127.0.0.1:${harness.port}/api/playground/scratch`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ content: context.code, expectedVersion: 0 }) });
 		await page.addInitScript(() => sessionStorage.setItem("pi-web-client-id", "pg-test"));
 		await page.goto(`http://127.0.0.1:${harness.port}`);
-		await page.getByRole("button", { name: "Playground", exact: true }).click();
+		await openWorkbenchView(page, "playground");
 		await page.getByRole("tab", { name: "AI助手", exact: true }).click();
 		await page.locator(".pg-chat .input-tools .dropdown > button").first().click();
 		await page.locator(".pg-chat .dd-menu").waitFor();

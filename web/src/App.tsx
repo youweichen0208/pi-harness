@@ -968,10 +968,19 @@ export function App() {
 		if (!plugin) setPluginId(undefined);
 		setExpandedTool(false);
 	}, [tool, plugin?.id]);
+	const returnFromTool = useRef<ToolKind | null>(null);
 	const closeTool = useCallback(() => {
+		returnFromTool.current = tool;
 		setDrawer(null);
-		const trigger = document.querySelector<HTMLButtonElement>(`.unified-nav [data-nav-id="${tool}"]`);
-		const restore = trigger?.getClientRects().length ? trigger : document.querySelector<HTMLButtonElement>(".unified-nav .nav-more");
+	}, [tool]);
+	useLayoutEffect(() => {
+		// The titlebar is inert until React commits the overlay's dismissal.
+		const closed = returnFromTool.current;
+		returnFromTool.current = null;
+		if (!closed || tool) return;
+		const trigger = document.querySelector<HTMLButtonElement>(`.unified-nav [data-nav-id="${closed}"]`);
+		const fallback = closed === "requests" ? ".nav-settings" : ".nav-more";
+		const restore = trigger?.getClientRects().length ? trigger : document.querySelector<HTMLButtonElement>(`.unified-nav ${fallback}`);
 		restore?.focus({ preventScroll: true });
 	}, [tool]);
 	const [isMobile, setIsMobile] = useState(

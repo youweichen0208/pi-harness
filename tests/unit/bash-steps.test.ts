@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { bashTaskCommand, parseBashDiagnostics, parseLabeledBashSteps, splitCommandChain } from "../../web/src/bash-steps.js";
 
 test("bash_task calls present as command lines", () => {
+	expect(bashTaskCommand('{"label":"Checks","command":"npm test && npm run build"}')).toBe("npm test && npm run build");
 	expect(bashTaskCommand('{"action":"list"}')).toBe("bash_task list");
 	expect(bashTaskCommand('{"action":"read","id":"toolu_abc","cursor":12}')).toBe("bash_task read toolu_abc --cursor 12");
 	expect(bashTaskCommand('{"action":"stop","id":"toolu_abc"}')).toBe("bash_task stop toolu_abc");

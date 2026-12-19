@@ -1,3 +1,4 @@
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,7 +45,7 @@ try {
 		const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 		page.setDefaultTimeout(12000);
 		await page.goto(`${fixture.base}/?token=${fixture.token}`);
-		await page.getByRole("button", { name: "Playground", exact: true }).click();
+		await openWorkbenchView(page, "playground");
 		await page.locator('.scratch-editor-cm .cm-content').waitFor();
 		assert.equal(await page.locator('.case-detail input[type="checkbox"], .method-expected').count(), 0);
 		assert.equal(await page.locator('.case-detail .playground-hint').count(), 0);
@@ -78,13 +79,13 @@ try {
 		await page.locator('.playground-stream pre').filter({ hasText: 'Python browser works' }).last().waitFor();
 		await page.waitForFunction(() => document.querySelector('.scratch-page')?.dataset.saveState === 'saved');
 		await page.reload();
-		await page.getByRole("button", { name: "Playground", exact: true }).click();
+		await openWorkbenchView(page, "playground");
 		await page.waitForFunction(() => document.querySelector('.scratch-editor-cm .cm-content')?.textContent?.includes('Python browser works'));
 		assert.equal(await page.locator('.scratch-head select').count(), 0, 'run mode is no longer a choice');
 		await page.screenshot({ path: "/tmp/pi-python-playground-desktop.png" });
 		const noteBody = '```python\nprint("note Python")\n```\n\n```java\nSystem.out.println("legacy");\n```';
 		const note = (await (await fetch(`${fixture.base}/api/notes?token=${fixture.token}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: "Python note", body: noteBody, pinned: false }) })).json()).note;
-		await page.getByRole("button", { name: "小记", exact: true }).click();
+		await openWorkbenchView(page, "notes");
 		await page.locator(".note-list-item").first().click();
 		await page.locator("button[data-code-run]").first().waitFor();
 		assert.equal(await page.locator("button[data-code-run]").count(), 1, "only Python has a Run button");
@@ -105,7 +106,7 @@ try {
 		// Leaving the buffer with unsaved edits correctly asks first; this test only
 		// needs the Playground page again, so reload rather than dismiss the guard.
 		await page.reload();
-		await page.getByRole("button", { name: "Playground", exact: true }).click();
+		await openWorkbenchView(page, "playground");
 		await page.locator(".scratch-editor-cm .cm-content").waitFor();
 		await page.setViewportSize({ width: 390, height: 844 });
 		assert(await runButton.isVisible());

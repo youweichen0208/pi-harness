@@ -1,4 +1,4 @@
-import type { ProjectSummary, ProjectWorkspaceCatalog } from "../../server/protocol.js";
+import type { ProjectSummary, ProjectWorkspace, ProjectWorkspaceCatalog } from "../../server/protocol.js";
 
 // Keep this window's selection separate from another tab's localStorage writes.
 let selectedWorkspace: string | undefined;
@@ -13,6 +13,20 @@ export function selectProjectWorkspace(id: string): void {
 	selectedWorkspace = id;
 	try { localStorage.setItem("pi-harness:project-workspace", id); } catch { /* optional preference */ }
 	if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(PROJECT_WORKSPACE_SELECTION_EVENT, { detail: id }));
+}
+
+export function subscribeProjectWorkspace(listener: () => void) {
+	window.addEventListener(PROJECT_WORKSPACE_SELECTION_EVENT, listener);
+	return () => window.removeEventListener(PROJECT_WORKSPACE_SELECTION_EVENT, listener);
+}
+
+/** The sidebar and the titlebar use the same name, including workspace-local aliases. */
+export function projectDisplayName(path: string, group: ProjectWorkspace | undefined, rootLabel: string): string {
+	if (group?.projectNames?.[path]) return group.projectNames[path];
+	const normalized = path.replace(/\\/g, "/").replace(/\/$/, "") || "/";
+	if (normalized === "/" || /^[A-Za-z]:$/.test(normalized)) return rootLabel;
+	if (/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\/Users\/[^/]+)$/.test(normalized)) return "~";
+	return normalized.split("/").at(-1) || normalized;
 }
 
 /** Show the containing folder alongside the project in both navigation trees. */

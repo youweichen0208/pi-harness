@@ -2,7 +2,8 @@ import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useR
 import type { ActivitySection, ActivityTarget } from "../activity-links";
 import { stepStatus } from "../activity-labels";
 import { activityHistory, jobKey, jobLabels, jobTitle } from "../activity-history";
-import { matchToolResults } from "../tool-results";
+import { CommandReader } from "./CommandReader";
+import { matchToolResults, toolArguments } from "../tool-results";
 import { durationText } from "../tool-presentation";
 import { FiCheck, FiChevronDown, FiChevronRight, FiCornerUpRight, FiMinus, FiTrash2, FiX } from "react-icons/fi";
 import { ActivityGroup, activityPreview, activitySections, type ActivityGroups } from "./ActivityGroup";
@@ -86,7 +87,10 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 		returnToAdd.current = true;
 		setAddingTodo(false);
 	}
+	const [log, setLog] = useState<{ key: string; command: string }>();
 	const history = useMemo(() => activityHistory(state.messages, state.isStreaming, a?.agents, a?.jobs), [state.messages, state.isStreaming, a?.agents, a?.jobs]);
+	const logJob = log && history.jobs.find(job => jobKey(job.source, job.id) === log.key);
+	useEffect(() => { if (!active || !logJob) setLog(undefined); }, [active, logJob]);
 	const jump = useCallback((name: ActivitySection, agentId?: string, jobId?: string) => {
 		setOpen(name, true);
 		if (agentId || jobId) setFull(name, true);
@@ -150,6 +154,11 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 	const status = !connected ? "toolLiveDisconnected" : state.runtime?.bashRunning ? "piBashBusy" : a.compacting ? "piCompacting"
 		: a.retrying ? "piRetrying"
 		: a.pending ? "piPending" : state.isStreaming ? "piRunning" : "piSettled";
+	function openLog(source: string, key: string) {
+		const launch = [...matchToolResults(state.messages).values()].find(m => m.result.id === source && m.call.name === "bash_task");
+		const command = toolArguments(launch?.call.argumentsText).command;
+		setLog({ key, command: typeof command === "string" ? command : "" });
+	}
 	function showResult(messageId: string) {
 		onShowChat();
 		close();
@@ -194,6 +203,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 				<FiChevronDown aria-hidden="true" />
 			</label>}
 		</header>
+		{active && log && logJob?.outputUrl && <CommandReader key={logJob.outputUrl} source={{ command: log.command, job: logJob }} close={() => setLog(undefined)} />}
 		<div className="pi-activity" ref={panel}>
 			<ActivityGroup name="todos" groups={groups} count={a.todos.length} meta={!!a.todos.length && <>
 				<span>{completed}/{a.todos.length}</span>
@@ -279,6 +289,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 							<small>{status}{job.exitCode !== undefined && " · exit " + job.exitCode}</small>
 							{job.label && job.label !== title && <p dir="auto">{job.label}</p>}
 							{job.truncated && <small>{t("jobTruncated")}</small>}
+							{job.outputUrl && job.type === "bash_task" && <button type="button" onClick={() => openLog(job.source, key)}>{t("viewCommandLog")}</button>}
 							{job.outputUrl && <a href={job.outputUrl} download>{t("downloadFile")}</a>}
 							{job.outputUrl && job.status === "running" && <button type="button" disabled={!!jobCancelBlocker}
 								onClick={() => send({ type: "job_cancel", conversationId: id, id: job.id })}>{t("stop")}</button>}

@@ -11,6 +11,7 @@ export function numberedOutputLine(raw: string, index: number, searchOutput: boo
 /** Command output combines stdout and stderr, so this is a visual
  * hint for recognizable failures, not a claim about the original stream. */
 export function isLikelyErrorLine(line: string): boolean {
+	if (/^\s*(?:PASS\b|[✓✔])/.test(line)) return false;
 	return /^(?:stderr\b|fatal:|error:|[\w.]*Error(?:\s*\[[^\]]+\])?:|[\w.]*Exception:|Traceback \(most recent call last\):|(?:code:\s*[\'\"])?ERR_[A-Z_]+\b|[^:\n]+:\s.*(?:No such file or directory|Permission denied|command not found|not found|cannot access|failed|error))/i.test(line.trim());
 }
 

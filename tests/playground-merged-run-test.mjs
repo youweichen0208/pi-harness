@@ -1,4 +1,5 @@
 // Current parameters run with the script; output stays compact and errors remain visible.
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
@@ -28,7 +29,7 @@ try {
 	page.on("pageerror", e => errors.push(e.message));
 	page.setDefaultTimeout(10000);
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.getByRole("button", { name: "Playground", exact: true }).click();
+	await openWorkbenchView(page, "playground");
 	await page.locator(".scratch-editor-cm .cm-content").waitFor();
 
 	// The mode dropdown is gone: running is no longer an either/or choice.

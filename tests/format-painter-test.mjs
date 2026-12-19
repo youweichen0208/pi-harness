@@ -1,3 +1,4 @@
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from 'node:assert/strict';
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { mkdtempSync, rmSync, mkdirSync } from 'node:fs';
@@ -27,7 +28,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
 	const errors = []; page.on('pageerror', e => errors.push(e.message));
 	await page.goto(`${base}/?token=${token}`);
-	await page.getByRole('button', { name: '小记', exact: true }).click(); await page.locator('.note-list-item').first().click();
+	await openWorkbenchView(page, 'notes'); await page.locator('.note-list-item').first().click();
 	const editor = page.locator('.notes-editor .fp-rich-document');
 	await editor.waitFor();
 	const tools = page.locator('.rich-format-tools');
@@ -108,7 +109,7 @@ try {
 	assert.equal(await painter.getAttribute('aria-pressed'), 'true', 'double click keeps painter armed after applying');
 	await page.keyboard.press('Escape');
 	await page.reload();
-	await page.getByRole('button', { name: '小记', exact: true }).click(); await page.locator('.note-list-item').first().click();
+	await openWorkbenchView(page, 'notes'); await page.locator('.note-list-item').first().click();
 	await editor.waitFor();
 	assert.equal(await editor.locator('h2,strong,b').count(), 0, 'plain formatting survives reopening');
 

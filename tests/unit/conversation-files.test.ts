@@ -81,6 +81,8 @@ test("bash presentation keeps copy text intact while shortening the displayed ho
 	expect(isLikelyErrorLine("  code: 'ERR_ASSERTION',")).toBe(true);
 	expect(isLikelyErrorLine("  at file:///tmp/test.mjs:91:2")).toBe(false);
 	expect(isLikelyErrorLine("0 errors, 0 warnings")).toBe(false);
+	expect(isLikelyErrorLine("PASS SSH composer: error retention and focus")).toBe(false);
+	expect(isLikelyErrorLine("✓ preserves the error: failed to connect")).toBe(false);
 });
 
 test("hidden folders named by a command remain discoverable in the tree", () => {

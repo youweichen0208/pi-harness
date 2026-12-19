@@ -18,3 +18,14 @@ it("skill invocations are titled by the skill name without the skill: prefix", (
 	expect(conversationDisplayTitle("skill:grill-with-docs · 可以参照这个设计帮我写一下架构吗", undefined, undefined, 3, "zh")).toBe("grill-with-docs · 可以参照这个设计帮我写一下架构吗");
 	expect(conversationDisplayTitle("skill:grill-with-docs · x", undefined, "我的命名", 3, "zh")).toBe("我的命名");
 });
+
+it("shows the skill name for a legacy generated title without relabeling manual names or quoted XML", () => {
+	const header = '<skill name="review" location="/Users/example/work/skills/review/SKILL.md">';
+	expect(conversationDisplayTitle(header, undefined, undefined, 2, "zh")).toBe("review");
+	expect(conversationDisplayTitle(header, header, header, 2, "zh")).toBe("review");
+	expect(conversationDisplayTitle(header, "Original request", header, 2, "zh")).toBe(header);
+	expect(conversationDisplayTitle(header.slice(0, -12), undefined, undefined, 2, "en")).toBe("review");
+	expect(conversationDisplayTitle(header, undefined, "My review", 2, "en")).toBe("My review");
+	const quote = header + "example</skill>";
+	expect(conversationDisplayTitle(quote, undefined, undefined, 2, "en")).toBe(quote);
+});

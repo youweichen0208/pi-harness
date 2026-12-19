@@ -3,6 +3,7 @@
 // (13.5px), and .cm-gutterElement inherited the scroller's line-height ratio,
 // so every gutter row was a hair shorter than its code row and the numbers
 // drifted upward — by line 13 they were a full line off.
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
@@ -20,7 +21,7 @@ try {
 	const errors = [];
 	page.on("pageerror", e => errors.push(e.message));
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.getByRole("button", { name: "Playground", exact: true }).click();
+	await openWorkbenchView(page, "playground");
 	const gutter = page.locator(".scratch-editor-cm .cm-lineNumbers .cm-gutterElement:visible").filter({ hasText: /^\d+$/ });
 	await page.locator(".scratch-editor-cm .cm-line").first().waitFor();
 	await gutter.first().waitFor();

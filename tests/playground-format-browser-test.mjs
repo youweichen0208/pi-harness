@@ -1,4 +1,5 @@
 /** Real Black formatting through CodeMirror; optional existing app tools are read-only. */
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 	page.setDefaultTimeout(12000);
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.getByRole("button", { name: "Playground", exact: true }).click();
+	await openWorkbenchView(page, "playground");
 	const editor = page.locator('.scratch-editor-cm .cm-content');
 	await editor.waitFor();
 	await editor.press("Alt+Shift+f");

@@ -1,3 +1,4 @@
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { testEnv } from "./lib/test-env.mjs";
 // Real packaged macOS applications; only a local fixture model and isolated data.
 import { profileEnv } from "./lib/pi-profile.mjs";
@@ -62,7 +63,7 @@ try {
 	assert.equal(await wiki.evaluate(() => localStorage.getItem("pi-harness:theme")), "mist");
 	assert.equal(await wiki.evaluate(() => localStorage.getItem("pi-harness:bubble-color")), "mint");
 	await wiki.evaluate(() => { window.__libraryMarker = 7; });
-	await main.getByRole("button", { name: "知识库", exact: true }).click();
+	await openWorkbenchView(main, "knowledge");
 	await sleep(500);
 	assert.equal(await wiki.evaluate(() => window.__libraryMarker), 7, "library entry focuses the current document without reload");
 	assert.notEqual(await host.evaluate(({ app }) => app.getPath("userData")), await companion.evaluate(({ app }) => app.getPath("userData")));

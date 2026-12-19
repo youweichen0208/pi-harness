@@ -49,16 +49,14 @@ try {
 	});
 	page.setDefaultTimeout(10000);
 	await page.goto(`http://127.0.0.1:${server.port}`);
-	await page.locator(".project-item.active .project-count", { hasText: "2" }).waitFor();
+	await page.locator(".project-item.active .project-name").waitFor();
 	assert.equal(await page.locator(".project-path:visible").count(), 5);
 	assert.equal(await page.locator('.project-item[title="/"] .project-path').innerText(), "/");
 	assert.equal(await page.locator('.project-item[title="/Users/sidebar-test"] .project-path').innerText(), "/Users/sidebar-test");
-	assert.equal(await page.locator('.project-item[title="/"] .project-count').getAttribute("aria-label"), "1 个对话");
-	assert.equal(await page.locator('.project-item[title="/work/projects/empty"] .project-count').innerText(), "0");
+	assert.equal(await page.locator(".project-item .project-count").count(), 0, "project rows omit chat counts");
 	const archived = page.locator('.project-item[title="/work/projects/archived"]');
 	assert.equal(await archived.locator(".project-name").innerText(), "归档项目");
 	assert.equal(await archived.locator(".project-path").innerText(), "projects/archived");
-	assert.equal(await archived.locator(".project-count").count(), 0, "unknown counts stay distinct from empty projects");
 	assert.equal(await page.locator(".project-name", { hasText: "根目录" }).count(), 1);
 	assert.equal(await page.locator(".project-name", { hasText: "~" }).count(), 1);
 	const activeProject = page.locator(".project-item.active");

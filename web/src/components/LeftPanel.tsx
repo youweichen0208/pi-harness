@@ -23,7 +23,7 @@ import type {
 	ClientMessage,
 	SessionSummary,
 } from "../types";
-import { projectPathHint, workspaceProjects, selectedProjectWorkspace, selectProjectWorkspace, PROJECT_WORKSPACE_SELECTION_EVENT } from "../project-workspaces";
+import { projectDisplayName, projectPathHint, workspaceProjects, selectedProjectWorkspace, selectProjectWorkspace, PROJECT_WORKSPACE_SELECTION_EVENT } from "../project-workspaces";
 import { useDialogFocus } from "../use-dialog-focus";
 import { randomUuid } from "../uuid";
 import { FolderPickerModal } from "./FolderPickerModal";
@@ -324,13 +324,7 @@ export const LeftPanel = memo(function LeftPanel({
 		(conv) => !conv.sessionFile || !sessionPaths.has(conv.sessionFile),
 	);
 
-	const projectName = (path: string): string => {
-		if (selectedGroup?.projectNames?.[path]) return selectedGroup.projectNames[path];
-		const normalized = path.replace(/\\/g, "/").replace(/\/$/, "") || "/";
-		if (normalized === "/" || /^[A-Za-z]:$/.test(normalized)) return t("rootDir");
-		if (/^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\/Users\/[^/]+)$/.test(normalized)) return "~";
-		return normalized.split("/").at(-1) || normalized;
-	};
+	const projectName = (path: string) => projectDisplayName(path, selectedGroup, t("rootDir"));
 	const projectActivity = (project: ProjectSummary) => Math.max(
 		project.lastUsed,
 		project.lastConversationAt ?? 0,
@@ -590,9 +584,6 @@ export const LeftPanel = memo(function LeftPanel({
 						const active = currentCwd === p.path;
 						const pending = pendingCwd === p.path;
 						const expanded = active && !collapsedActive;
-						const count = active ? Math.max(p.conversationCount ?? 0, sessions.length + pendingConvs.length) : p.conversationCount;
-						const countLabel = count === undefined ? undefined : count === 1 ? t("projectSingleChat") : t("projectChatCount", { n: count });
-						const lastActive = projectActivity(p);
 						return (
 							<div
 								className="lp-row project-row"
@@ -621,11 +612,7 @@ export const LeftPanel = memo(function LeftPanel({
 									<ProjectBook />
 									{active && <FiChevronDown className="project-disclosure" aria-hidden="true" />}
 									<span className="project-info">
-										<span className="project-title">
-											<span className="project-name" title={selectedGroup.projectNames?.[p.path]}>{projectName(p.path)}</span>
-											{countLabel && <span className="project-count" aria-label={countLabel}
-												title={lastActive ? `${countLabel} · ${formatModified(lastActive, t("yesterday"))}` : countLabel}>{count}</span>}
-										</span>
+										<span className="project-name" title={selectedGroup.projectNames?.[p.path]}>{projectName(p.path)}</span>
 										<span className="project-path">{projectPathHint(p.path)}</span>
 									</span>
 								</button>

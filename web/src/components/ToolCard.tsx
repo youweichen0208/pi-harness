@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { FiCode, FiDownload, FiEye, FiMaximize2, FiX } from "react-icons/fi";
+import { CommandReader, type CommandSource } from "./CommandReader";
 import { CopyButton } from "./copy-button";
 import { downloadTextOutput, ToolOutputDownload } from "./ToolOutputDownload";
 import { EDIT_WRITE_PREVIEW_LINES } from "../edit-write-presentation";
@@ -41,6 +42,7 @@ interface CardProps {
 	markdown?: boolean;
 	imageOnly?: boolean;
 	defaultWrap?: boolean;
+	commandSource?: CommandSource;
 	children: ReactNode | ((view: CardView) => ReactNode);
 }
 
@@ -64,7 +66,7 @@ export function ToolText({ text, full }: { text: string; full: boolean }) {
 /** The same title bar and fullscreen reader serve live calls and saved outputs.
  * Leave the inline card mounted so opening the reader preserves its scroll and disclosures. */
 export function ToolCard({ name, title, icon, count, output, copyLabel, download, outputUrl, zoomTitle,
-	markdown, imageOnly, defaultWrap = true, children }: CardProps) {
+	markdown, imageOnly, defaultWrap = true, commandSource, children }: CardProps) {
 	const t = useT();
 	const [raw, setRaw] = useState(false);
 	const [wrap, setWrap] = useState(defaultWrap);
@@ -90,11 +92,12 @@ export function ToolCard({ name, title, icon, count, output, copyLabel, download
 				{!imageOnly && (outputUrl ? <ToolOutputDownload url={outputUrl} compact iconOnly /> : !!output && download &&
 					<button type="button" aria-label={t("toolOutputDownload")} title={t("toolOutputDownload")} onClick={() => downloadTextOutput(output, download === "json")}><FiDownload /></button>)}
 				{zoomed ? <button type="button" title={t("closeZoom")} aria-label={t("closeZoom")} onClick={closeReader}><FiX /></button> :
-					<button type="button" className="execution-zoom" title={zoom} aria-label={zoom} onClick={() => setReader(true)}><FiMaximize2 /></button>}
+					<button type="button" className="execution-zoom" title={zoom} aria-label={zoom} onClick={() => setReader(true)}><FiMaximize2 />{commandSource?.job && zoom}</button>}
 			</header>
 			{typeof children === "function" ? children({ zoomed, raw, wrap, closeReader }) : children}
 		</div>;
 	}
-	return <>{panel(false)}{reader && <dialog ref={dialog} className="execution-reader" aria-label={name}
-		onClose={() => setReader(false)}>{panel(true)}</dialog>}</>;
+	return <>{panel(false)}{reader && (commandSource ? <CommandReader key={commandSource.job?.outputUrl ?? outputUrl} source={commandSource}
+		output={output} downloadUrl={outputUrl} close={() => setReader(false)} /> : <dialog ref={dialog} className="execution-reader" aria-label={name}
+		onClose={() => setReader(false)}>{panel(true)}</dialog>)}</>;
 }

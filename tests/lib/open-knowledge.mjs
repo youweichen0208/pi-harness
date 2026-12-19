@@ -1,3 +1,5 @@
+import { openWorkbenchView } from "./workbench-navigation.mjs";
+
 export async function configureKnowledge(page, cwd, path = "README.md") {
 	await page.evaluate(async ({ cwd, path }) => {
 		const post = async body => {
@@ -15,5 +17,5 @@ export async function configureKnowledge(page, cwd, path = "README.md") {
 /** Configure the fixture library, then open it through the public navigation. */
 export async function openKnowledge(page, cwd, path = "README.md") {
 	await configureKnowledge(page, cwd, path);
-	await page.getByRole("button", { name: "知识库", exact: true }).click();
+	await openWorkbenchView(page, "knowledge");
 }

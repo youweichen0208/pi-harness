@@ -8,7 +8,9 @@ import { WorkspacePathContext } from "../workspace-context";
 import { clampDiffPreview, EDIT_WRITE_PREVIEW_LINES } from "../edit-write-presentation";
 import { highlightLine, highlightLines, langFromPath } from "../hljs-lite";
 import { dedentReadPreview, readIndentColumns, splitFrontmatter } from "../read-presentation";
+import { toolArguments } from "../tool-results";
 import { bashTaskCommand } from "../bash-steps";
+import { CommandHeading } from "./CommandReader";
 import { CommandOutput, LiveCommandOutput } from "./CommandOutput";
 import { Markdown } from "./Markdown";
 import { SkillReadPreview } from "./SkillReadPreview";
@@ -99,9 +101,10 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 	const t = useT();
 	const cwd = useContext(WorkspacePathContext);
 	const task = block.name === "bash_task";
-	const bash = block.name === "bash" || task || block.name === "remote_command";
+	const bash = block.name === "bash" || task || block.name === "remote_command" || block.name === "task_output";
 	const [expanded, setExpanded] = useState(false);
 	const { result } = view;
+	const job = task ? (view.jobs ?? result?.jobs)?.find(j => j.type === "bash_task" && j.outputUrl) : undefined;
 	const state = chatToolState(view);
 	const failed = state === "failed";
 	const todo = block.name === "todo" || block.name === "todo_write";
@@ -109,9 +112,15 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 	const target = readTarget(args);
 	const skill = readSkill(block, target.path);
 	const details = result?.details as UiToolDetails | undefined;
-	const output = result ? result.content.map(b => b.type === "text" ? b.text : "").join("") : view.liveOutput ?? "";
+	const resultText = result ? result.content.map(b => b.type === "text" ? b.text : "").join("") : view.liveOutput ?? "";
+	// task_output records a snapshot inside a JSON envelope. Never replace
+	// that historical sample with a later fetch of the running job.
+	const report = block.name === "task_output" ? result?.jobs?.find(j => j.type === "bash_task" && j.id === args.id) : undefined;
+	const recorded = report && !reveal ? toolArguments(resultText) : undefined;
+	const sample = recorded && recorded.id === report?.id ? recorded : undefined;
+	const output = typeof sample?.output === "string" ? sample.output : resultText;
 	const images = result?.content.flatMap(b => b.type === "image" && typeof b.dataUrl === "string" ? [b.dataUrl] : []) ?? [];
-	const truncated = result?.content.some(part => part.type === "text" && part.truncated) || !!details?.truncation;
+	const truncated = report?.truncated || result?.content.some(part => part.type === "text" && part.truncated) || !!details?.truncation;
 	const nested = result?.nestedCalls ?? view.nestedCalls;
 	const liveCommand = bash && !result && (state === "running" || state === "finished");
 	const read = block.name === "read";
@@ -135,7 +144,11 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 		if ((read || write) && (key === "path" || key === "file_path")) return false;
 		return true;
 	});
-	const zoomTitle = t(skill ? "skillOpenReader" : "zoomCode");
+	const commandSource = bash ? {
+		command: code, live: liveCommand, job, background: !!report, exitCode: report?.exitCode ?? details?.exitCode ?? view.status?.exitCode,
+		truncated: report?.truncated || (result?.toolOutputUrl ? !!details?.truncation : truncated),
+	} : undefined;
+	const zoomTitle = t(commandSource ? "viewCommandLog" : skill ? "skillOpenReader" : "zoomCode");
 	// A child can fail after a successful launch. Keep the failing row visible,
 	// without turning Pi's original job instructions into an error report.
 	const launch = tasks && !result?.isError && !details?.isError && tasks.rows.some(row => row.job) &&
@@ -147,6 +160,7 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 		icon={skill ? "puzzle" : imageOnly ? "image" : undefined} count={tasks?.rows.length}
 		output={output} outputUrl={result?.toolOutputUrl} download={result && !truncated ? json ? "json" : "text" : undefined}
 		copyLabel={t(failed && !launch ? "bashCopyError" : skill ? "skillCopyContent" : snapshot && !truncated ? "snapCopyRaw" : "bashCopyOutput")} zoomTitle={zoomTitle}
+		commandSource={commandSource}
 		markdown={!!markdown && !reveal} imageOnly={imageOnly} defaultWrap={!bash}>
 		{({ zoomed, raw, wrap, closeReader }) => {
 			const full = !!reveal || zoomed;
@@ -157,10 +171,10 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 				{expanded ? t("collapseCode") : t("expandAllLines", { n: lines.length })}
 			</button>;
 			return <>
-				{code && <div className="execution-input">
+				{code && (bash && !full && !code.includes("\n") ? <CommandHeading command={code} /> : <div className="execution-input">
 					<CodePreview source={code} language={lang} limit={full ? undefined : EDIT_WRITE_PREVIEW_LINES} />
 					<CopyButton text={code} description={bash ? t("bashCopyCommand") : t("copy")} />
-				</div>}
+				</div>)}
 				{write && !code && files.length > 0 && <p className="trunc-note">{t("emptyFile")}</p>}
 				{tasks && <TaskList tasks={tasks} disclosureId={disclosureId} conversationId={conversationId} onNavigate={zoomed ? closeReader : undefined}
 					resultId={result?.id} streaming={view.streaming} />}
@@ -187,7 +201,7 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 						<pre>{output}</pre>
 					</details> : bash ?
 						<CommandOutput args={block.argumentsText} command={code} output={output} cwd={cwd} wrap={wrap} failed={failed}
-							done={!!result || state === "finished"} exitCode={details?.exitCode ?? view.status?.exitCode} full={zoomed} />
+							done={!!result || state === "finished"} exitCode={details?.exitCode ?? view.status?.exitCode} />
 						: skill && !failed ? <SkillReadPreview path={skill.path} source={output} raw={raw} full={full} />
 						: snapshot ? <BrowserSnapshotCard raw={output} full={full} truncated={truncated} conversationId={conversationId} />
 						: frontmatter ? <div className="execution-markdown">
@@ -201,6 +215,7 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 						: <ToolText text={output} full={full} />)}
 					{!json && !snapshot && more}
 					{!imageOnly && !output && result?.toolOutputUrl && <span>{t("toolOutputFileOnly")}</span>}
+					{typeof sample?.note === "string" && <p className="trunc-note">{sample.note}</p>}
 					{truncated && <p className="trunc-note">{t("toolOutputTruncated")}</p>}
 					{details?.fullOutputError && <p className="trunc-note" role="status">{t("fullOutputSaveFailed")} · {details.fullOutputError}</p>}
 					{images.map((url, i) => <figure key={i} className="execution-image">

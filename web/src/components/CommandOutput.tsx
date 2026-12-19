@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { LogLines } from "./CommandReader";
 import { FiChevronRight } from "react-icons/fi";
 import { executionText, useT } from "../i18n";
 import { gitStatusLine, gitStatusSummary, numberedOutputLine, differentCommandDirectory, searchOutputKind, isLikelyErrorLine, selectVisibleOutputLines } from "../bash-presentation";
@@ -20,19 +21,18 @@ export function LiveCommandOutput({ text, feedback, wrap }: { text: string; feed
 	return <div className="execution-stream">
 		<pre ref={element} tabIndex={0} aria-label={executionText("output")} onScroll={({ currentTarget: el }) => {
 			follow.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 2;
-		}}>{text}</pre>
+		}}><LogLines text={text} /></pre>
 		{(feedback || !text) && <small role="status">{feedback || executionText("waitingOutput")}</small>}
 	</div>;
 }
 
-export function CommandOutput({ args, command, output, cwd, wrap, failed, done, exitCode, full }: {
-	args?: string; command: string; output: string; cwd: string; wrap: boolean; failed: boolean; done: boolean; exitCode?: number; full: boolean;
+export function CommandOutput({ args, command, output, cwd, wrap, failed, done, exitCode }: {
+	args?: string; command: string; output: string; cwd: string; wrap: boolean; failed: boolean; done: boolean; exitCode?: number;
 }) {
 	const t = useT();
 	const [raw, setRaw] = useState(false);
 	const run = parseLabeledBashSteps(args, output, done, failed, exitCode);
 	const diagnostics = failed && !run ? parseBashDiagnostics(output) : [];
-	if (full) return <pre>{output}</pre>;
 	if (diagnostics.length) return <BashFailure diagnostics={diagnostics} output={output} wrap={wrap} />;
 	return <>
 		{run && <button type="button" className="command-output-mode" onClick={() => setRaw(!raw)}>{raw ? t("bashSteps") : t("bashShowRaw")}</button>}

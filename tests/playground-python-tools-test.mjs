@@ -1,4 +1,5 @@
 /** Offline pip wheels exercise the real installer without downloading dependencies. */
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readdirSync, rmSync } from "node:fs";
@@ -76,7 +77,7 @@ for name, source in modules.items():
 		browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true });
 		const page = await browser.newPage();
 		await page.goto(`${fixture.base}/?token=${fixture.token}`);
-		await page.getByRole("button", { name: "Playground", exact: true }).click();
+		await openWorkbenchView(page, "playground");
 		const editor = page.locator(".scratch-editor-cm .cm-content");
 		await editor.fill("value=1");
 		await page.getByRole("button", { name: "安装补全与格式化工具", exact: true }).click();

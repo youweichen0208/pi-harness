@@ -108,13 +108,12 @@ try {
 	assert.equal(composeStyle.background, "rgba(0, 0, 0, 0)");
 	assert.equal(composeStyle.shadow, "none");
 	const project = page.locator(".project-item.active");
-	const otherCount = page.locator(".project-item:not(.active) .project-count");
 	assert(await project.locator(".project-book").isVisible());
 	assert.equal(await project.locator(".project-path").innerText(), "projects/pi-harness");
 	assert.equal(await project.getAttribute("title"), cwd);
-	assert.equal(await project.locator(".project-count").innerText(), "2");
-	assert.equal(await otherCount.innerText(), "4");
-	assert.equal(await otherCount.getAttribute("aria-label"), "4 个对话");
+	assert.deepEqual(await page.locator(".project-item .project-info").allInnerTexts(), [
+		"pi-harness\nprojects/pi-harness", "design-system\nprojects/design-system",
+	], "project rows show only the name and path");
 	await page.locator(".workspace-tasks-toggle").click();
 	const layout = await page.evaluate(() => {
 		const box = selector => document.querySelector(selector).getBoundingClientRect();
@@ -125,7 +124,6 @@ try {
 			header: box(".workspace-projects-bar").toJSON(),
 			projectName: box(".project-item.active .project-name").toJSON(),
 			path: box(".project-item.active .project-path").toJSON(),
-			count: box(".project-item.active .project-count").toJSON(),
 			actions: box(".workspace-actions").toJSON(),
 			newChat: box(".project-item.active + .lp-menu-zone .workspace-new-chat").toJSON(),
 			firstProject: box(".project-item.active").top,
@@ -140,8 +138,7 @@ try {
 	assert(layout.switcher.width === layout.actions.width && layout.switcher.height >= 56);
 	assert(layout.header.bottom <= layout.firstProject, "the header stays above the first project");
 	assert(layout.projectName.bottom <= layout.path.top && layout.projectName.left === layout.path.left, "the path is below the project name");
-	assert(layout.projectName.right < layout.count.left && layout.count.bottom <= layout.path.top, "the count sits beside the project name");
-	assert(layout.path.right < layout.newChat.left && layout.count.right < layout.newChat.left, "the action leaves the path and count unobscured");
+	assert(layout.path.right < layout.newChat.left && layout.projectName.right < layout.newChat.left, "the action leaves the path and project name unobscured");
 	assert.equal(layout.header.right - layout.newChat.right, 6, "compose stays inset from the right edge");
 	assert.equal(layout.newChat.top + layout.newChat.bottom, layout.firstProject + layout.projectBottom, "compose is vertically centered in the project row");
 	assert(await project.locator(".project-path").evaluate(el => el.scrollWidth <= el.clientWidth), "the default width fits the reference path");
@@ -162,7 +159,7 @@ try {
 	await project.locator(".project-disclosure").waitFor();
 	await project.click();
 	assert.equal(await project.getAttribute("aria-expanded"), "false");
-	assert.equal(await project.locator(".project-count").innerText(), "2", "the count survives collapse");
+	assert.equal(await project.locator(".project-info").innerText(), "pi-harness\nprojects/pi-harness");
 	assert(await newChat.isVisible(), "compose stays available when the project is collapsed");
 	assert.equal(await project.locator(".project-path").innerText(), "projects/pi-harness");
 	assert(!await active.isVisible());
@@ -217,7 +214,7 @@ try {
 			document.documentElement.dataset.theme = theme;
 			document.documentElement.dataset.appearance = theme === "graphite" ? "dark" : "light";
 		}, theme);
-		for (const result of await contrastRatios(page, ".session-title, .session-time, .tree-search, .compact-workspace-trigger > span, .compact-workspace-trigger small, .workspace-projects-label, .project-count, .project-path, .project-name, .workspace-tasks .activity-body > .pi-note, .workspace-tasks header [role=status]")) {
+		for (const result of await contrastRatios(page, ".session-title, .session-time, .tree-search, .compact-workspace-trigger > span, .compact-workspace-trigger small, .workspace-projects-label, .project-path, .project-name, .workspace-tasks .activity-body > .pi-note, .workspace-tasks header [role=status]")) {
 			assert(result.ratio >= 4.5, theme + " " + JSON.stringify(result));
 		}
 	}
@@ -283,7 +280,6 @@ try {
 	await english.locator(".compact-workspace-trigger").click();
 	assert(await english.getByRole("button", { name: "Add a project folder", exact: true }).isVisible());
 	await page.keyboard.press("Escape");
-	assert.equal(await otherCount.getAttribute("aria-label"), "4 chats");
 	await page.locator(".resize-left").press("ArrowLeft");
 	assert(await english.locator("button span:visible").evaluateAll(labels => labels.every(label =>
 		label.offsetHeight <= parseFloat(getComputedStyle(label).lineHeight) && label.scrollWidth <= label.clientWidth + 1)),

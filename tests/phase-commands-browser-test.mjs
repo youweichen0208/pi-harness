@@ -18,7 +18,7 @@ try {
 	const call = (id, text) => ({ id, role: 'assistant', model: 'test-model', timestamp: stamp + 1, content: [...(text ? [{ type: 'text', text }] : []), { type: 'toolCall', id, name: 'bash', argumentsText: JSON.stringify({ command: `echo ${id}` }) }] });
 	const result = (id, isError = false) => ({ id: `${id}-result`, role: 'toolResult', toolCallId: id, isError, durationMs: 100, timestamp: stamp + 2, content: [{ type: 'text', text: 'first\nsecond\n' }] });
 	const messages = [{ id: 'system', role: 'system', content: [{ type: 'text', text: 'Fixture system prompt' }], timestamp: stamp }, user, call('a', '实现模型层拦截。'), result('a'), call('b'), result('b'), call('c', '验证合法输入。'), result('c'), call('d', '清理旧测试。'), result('d', true), { id: 'final', role: 'assistant', model: 'test-model', timestamp: stamp + 3, content: [{ type: 'text', text: '旧测试仍需调整，失败信息已保留。' }] }];
-	let base, browserSocket;
+	let base, browserSocket, projectingCommands = false;
 	await page.routeWebSocket(/\/ws(?:\?|$)/, route => {
 		browserSocket = route;
 		const upstream = route.connectToServer();
@@ -26,6 +26,9 @@ try {
 		upstream.onMessage(w => {
 			const m = JSON.parse(String(w));
 			if (m.type === 'snapshot' || m.type === 'snapshot_delta') {
+				// Once the test owns the running turn, a late idle workspace
+				// snapshot must not overwrite its synthetic tool status.
+				if (projectingCommands) return;
 				base = { ...base, ...m.state };
 				route.send(JSON.stringify({ type: 'snapshot', state: { ...base, ...projectedPi(base), isStreaming: false, messages, streamingMessage: null } }));
 			} else route.send(w);
@@ -75,6 +78,7 @@ try {
 	await page.locator(".msg-user").waitFor();
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	await page.setViewportSize({width:1440,height:1000});
+	projectingCommands = true;
 	messages.push(call('running-command', '正在检查排序规则。'));
 	browserSocket.send(JSON.stringify({type:'snapshot',state:{...base,...projectedPi(base),isStreaming:true,messages,streamingMessage:null}}));
 	browserSocket.send(JSON.stringify({type:'tool_status',conversationId:base.conversationId,toolCallId:'running-command',toolName:'bash',running:true,isError:false}));

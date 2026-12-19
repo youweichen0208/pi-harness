@@ -1,9 +1,12 @@
 import { BrandWordmark } from "./BrandWordmark";
 import { openSessionTree } from "../tree-events";
+import { conversationDisplayTitle } from "../conversation-display-title";
+import { projectDisplayName, selectedProjectWorkspace, subscribeProjectWorkspace } from "../project-workspaces";
+import { skillAwarePreview } from "../skill-block";
 
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
-	FiActivity, FiBookOpen, FiCode, FiFeather, FiCpu,
+	FiActivity, FiBookOpen, FiCheck, FiCode, FiFeather, FiCpu,
 	FiSidebar,
 	FiFolder,
 	FiMoreHorizontal,
@@ -11,7 +14,7 @@ import {
 	FiGitBranch,
 	FiGlobe,
 	FiMenu,
-	FiShare2,
+	FiServer,
 	FiMessageSquare,
 	FiSearch,
 	FiPlus,
@@ -33,6 +36,10 @@ import { openActivity } from "../activity-links";
 import { DesktopWindowControls } from "./DesktopWindowControls";
 import type { SoundKind, SoundSettings } from "../sounds";
 import { useI18n, type Locale } from "../i18n";
+
+// Keep the working surface and panel toggles one click away. The other
+// workspaces are always discoverable in More and move into the row when active.
+const secondary = ["knowledge", "notes", "playground", "plugins", "skills"];
 
 interface TopBarProps {
 	contentMode: "workspace" | "notes" | "playground";
@@ -87,7 +94,10 @@ export function TopBar({
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const showFileActions = view !== "nodes";
 	useEffect(() => setSettingsOpen(false), [view, contentMode]);
-	const projectName = chat.state?.cwd?.split(/[\\/]/).filter(Boolean).at(-1);
+	const selected = useSyncExternalStore(subscribeProjectWorkspace, selectedProjectWorkspace);
+	const groups = chat.projectWorkspaces?.workspaces;
+	const group = groups?.find(item => item.id === selected) ?? groups?.[0];
+	const projectName = chat.state?.cwd ? projectDisplayName(chat.state.cwd, group, t("rootDir")) : "";
 	const notGitRepo = chat.gitBranch?.cwd === chat.state?.cwd && !!chat.gitBranch?.notRepo;
 	const LANGUAGES: { value: Locale; label: string }[] = [
 		{ value: "zh", label: t("langZh") },
@@ -102,9 +112,15 @@ export function TopBar({
 	const connClass = chat.ready ? "ok" : "busy";
 
 	const [navOpen, setNavOpen] = useState(false);
-	const [hidden, setHidden] = useState<string[]>([]);
+	const [overflow, setOverflow] = useState<string[]>([]);
 	const navRef = useRef<HTMLElement>(null);
 	const session = chat.state?.conversationId === chat.activeConversationId ? chat.state : null;
+	const live = session && chat.conversations.find(item => item.id === session.conversationId && item.cwd === session.cwd);
+	const saved = session && chat.sessions.find(item => item.path === (session.sessionFile ?? session.conversationId));
+	const preview = saved?.name || (session?.messages.length ? skillAwarePreview(live?.title || saved?.firstMessage || "") : "");
+	const title = preview
+		? conversationDisplayTitle(preview, saved?.firstMessage, saved?.name, live?.messageCount ?? saved?.messageCount ?? 0, locale)
+		: t("currentConversation");
 	const changes = useChanges();
 	const reviewing = !!changes?.open && contentMode === "workspace" && view === "chat" && !browserOpen;
 	const reviewUnavailable = !reviewing && (notGitRepo || !chat.ready || !session);
@@ -127,10 +143,15 @@ export function TopBar({
 			if (view !== "chat" || contentMode !== "workspace" || browserOpen) onViewChange("chat");
 			changes?.set({ open: true, scope: "work", list: false, selected: "" });
 		} },
-		{ id: "nodes", label: t("nodes"), icon: <FiShare2 />, active: contentMode === "workspace" && view === "nodes", action: () => onViewChange("nodes") },
+		{ id: "nodes", label: t("nodes"), icon: <FiServer />, active: contentMode === "workspace" && view === "nodes", action: () => onViewChange("nodes") },
 		...(onBrowser ? [{ id: "browser", label: t("embeddedBrowser"), icon: <FiGlobe />, active: contentMode === "workspace" && browserOpen, action: onBrowser }] : []),
 	];
 	const entries = [...destinations, ...tools];
+	const inMore = (entry: typeof entries[number]) => !entry.active && secondary.includes(entry.id);
+	const menuEntries = [
+		...entries.filter(entry => overflow.includes(entry.id) && !entry.active),
+		...entries.filter(inMore).sort((a, b) => secondary.indexOf(a.id) - secondary.indexOf(b.id)),
+	];
 	useLayoutEffect(() => {
 		const nav = navRef.current;
 		const host = nav?.parentElement;
@@ -138,24 +159,18 @@ export function TopBar({
 		const measure = () => {
 			const available = host.getBoundingClientRect().width;
 			if (!available) return;
-			// Tighten spacing before hiding labels. Only overflow commands once the
-			// icon row no longer fits the actual font, badge and pointer sizes.
+			// Measure the shortcuts against usable space after the breadcrumb,
+			// including the Review count, pointer size and desktop window controls.
 			nav.setAttribute("data-measuring", "");
 			nav.removeAttribute("data-density");
-			const gap = parseFloat(getComputedStyle(nav).columnGap) || 0;
-			const cost = (element: Element) => element.getBoundingClientRect().width + gap;
-			const more = nav.querySelector<HTMLElement>(":scope > .dropdown")!;
-			const moreWidth = cost(more);
+			const more = nav.querySelector<HTMLElement>(".nav-more")!;
+			if (nav.getBoundingClientRect().width > available) nav.dataset.density = "icons";
 			let total = nav.getBoundingClientRect().width;
-			for (const density of ["tight", "icons"]) {
-				if (total - moreWidth <= available) break;
-				nav.dataset.density = density;
-				total = nav.getBoundingClientRect().width;
-			}
 			const removed: string[] = [];
-			if (total - moreWidth > available) {
-				const priority = ["chat", "browser", "terminal", "review", "knowledge", "skills", "plugins", "playground", "notes", "nodes"];
-				const candidates = Array.from(nav.querySelectorAll<HTMLButtonElement>(":scope > [data-nav-id]:not([aria-current], .workspace-tasks-toggle)"));
+			if (total > available) {
+				const gap = parseFloat(getComputedStyle(nav).columnGap) || 0;
+				const priority = ["chat", "terminal", "review", "browser", "nodes"];
+				const candidates = Array.from(nav.querySelectorAll<HTMLButtonElement>(":scope > [data-nav-id]:not([aria-current], [data-secondary], .workspace-tasks-toggle)"));
 				const rank = (button: HTMLButtonElement) => {
 					if (button === document.activeElement) return -1;
 					const index = priority.indexOf(button.dataset.navId!);
@@ -163,20 +178,16 @@ export function TopBar({
 				};
 				for (const button of candidates.sort((a, b) => rank(b) - rank(a))) {
 					if (total <= available) break;
-					total -= cost(button);
+					total -= button.getBoundingClientRect().width + gap;
 					removed.push(button.dataset.navId!);
-					if (button === document.activeElement) more.querySelector("button")?.focus();
+					if (button === document.activeElement) more.focus();
 				}
 			}
-			if (more.contains(document.activeElement)) {
-				// A focused menu item can return to the row before More itself disappears.
-				const focusedId = more.querySelector<HTMLElement>(".dd-item:focus [data-entry]")?.dataset.entry;
-				if (!removed.length) nav.querySelector<HTMLButtonElement>("[aria-current=page]")?.focus();
-				else if (focusedId && !removed.includes(focusedId)) more.querySelector("button")?.focus();
-			}
+			// A keyboard-focused item may move from More back into the row.
+			const focused = nav.querySelector<HTMLElement>(".dd-item:focus [data-entry]")?.dataset.entry;
+			if (focused && !secondary.includes(focused) && !removed.includes(focused)) more.focus();
 			nav.removeAttribute("data-measuring");
-			if (!removed.length) setNavOpen(false);
-			setHidden(previous => previous.length === removed.length && previous.every((id, i) => id === removed[i]) ? previous : removed);
+			setOverflow(previous => previous.length === removed.length && previous.every((id, i) => id === removed[i]) ? previous : removed);
 		};
 		const observer = new ResizeObserver(measure);
 		observer.observe(host);
@@ -186,13 +197,14 @@ export function TopBar({
 			observer.disconnect();
 			document.fonts.removeEventListener("loadingdone", measure);
 		};
-	}, [locale, view, contentMode, gitChangeCount, notGitRepo, hasBrowser, browserOpen, tasksOpen, filesOpen, tool]);
+	}, [locale, view, contentMode, gitChangeCount, notGitRepo, hasBrowser, browserOpen, reviewing, tasksOpen, filesOpen, tool]);
 	const gitCount = !notGitRepo && gitChangeCount > 0 && <em className="tab-change-count" aria-hidden="true">{gitChangeCount}</em>;
 	const navButton = (entry: typeof entries[number]) => (
 		<button
 			key={entry.id}
 			data-nav-id={entry.id}
-			hidden={hidden.includes(entry.id)}
+			data-secondary={inMore(entry) || undefined}
+			hidden={inMore(entry) || (!entry.active && overflow.includes(entry.id))}
 			type="button"
 			aria-label={entry.label}
 			aria-controls={entry.id === tool ? "workspace-tool-panel" : undefined}
@@ -296,14 +308,29 @@ export function TopBar({
 			</div>
 
 			{view !== "nodes" && <button type="button" className="project-panel-toggle" title={t(leftCollapsed ? "expandProjects" : "collapseProjects")} aria-label={t(leftCollapsed ? "expandProjects" : "collapseProjects")} aria-expanded={!leftCollapsed} onClick={() => onOpenPanel("left")}><FiSidebar /></button>}
-			<div className="header-location">{contentMode === "workspace" && view === "chat" ? <button type="button" className="conversation-title-button" title={t("treeTitle")} aria-label={`${t("currentConversation")} · ${t("treeTitle")}`} onClick={() => openSessionTree()}><strong>{t("currentConversation")}</strong><FiChevronDown className="conversation-title-chevron" aria-hidden="true" /></button> : <strong>{entries.find(e => e.active)?.label}</strong>}</div>
+			<button type="button" className="topbar-search" title={t("searchGlobalTip")} aria-label={t("searchGlobal")} onClick={onOpenGlobalSearch}>
+				<FiSearch aria-hidden="true" />
+			</button>
+			<div className="header-location">
+				{projectName && view !== "nodes" && <>
+					<span className="header-project" title={chat.state?.cwd} dir="auto">{projectName}</span>
+					<i className="header-location-separator" aria-hidden="true">/</i>
+				</>}
+				{contentMode === "workspace" && view === "chat" ? (
+					<button type="button" className="conversation-title-button" title={`${title} · ${t("treeTitle")}`}
+						aria-label={`${title} · ${t("treeTitle")}`} onClick={openSessionTree}>
+						<strong dir="auto">{title}</strong>
+						<FiChevronDown className="conversation-title-chevron" aria-hidden="true" />
+					</button>
+				) : <strong>{entries.find(entry => entry.active)?.label}</strong>}
+			</div>
 			<div className="topbar-actions">
 				<div className="panel-tab-bar">
 					<nav
 						className="unified-nav"
 						ref={navRef}
 						aria-label={t("viewSwitch")}
-						data-overflow={hidden.length > 0 || undefined}
+						data-more-active={menuEntries.some(entry => entry.id === tool) || undefined}
 						onBlur={event => {
 							const menu = event.target.closest(".dropdown");
 							if (menu && event.relatedTarget && !menu.contains(event.relatedTarget)) {
@@ -318,10 +345,11 @@ export function TopBar({
 							trigger={<><FiMoreHorizontal aria-hidden="true" /><span className="visually-hidden">{t("more")}</span></>}
 							triggerTitle={t("more")}
 							triggerClassName="nav-more"
+							menuClassName="nav-more-menu"
 							open={navOpen}
 							onOpenChange={setNavOpen}
 						>
-							{entries.filter(entry => hidden.includes(entry.id)).map(entry => (
+							{menuEntries.map(entry => (
 								<DropdownItem
 									key={entry.id}
 									disabled={entry.id === "review" && reviewUnavailable}
@@ -335,6 +363,7 @@ export function TopBar({
 									{entry.icon}
 									<span className="nav-menu-label" data-entry={entry.id}>{entry.label}</span>
 									{entry.id === "review" && gitCount}
+									{entry.id === tool && <FiCheck aria-hidden="true" />}
 								</DropdownItem>
 							))}
 						</Dropdown>

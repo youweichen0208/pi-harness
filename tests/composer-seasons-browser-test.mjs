@@ -42,6 +42,36 @@ async function checkWinter(scene) {
 	assert.equal(art.missing, 0, "the still scene contains the complete tricolor Pi mark");
 }
 
+// Measure the static grove with the last reply's actions in place. Falling
+// snow lives on the other canvas and must not count as branch detail.
+async function checkPines(page, scene, snapshot) {
+	snapshot({ messages: Array.from({ length: 20 }, (_, i) => ({
+		id: String(i), entryId: String(i), role: i % 2 ? "assistant" : "user",
+		content: [{ type: "text", text: i % 2 ? "Yes." : "Snow?" }],
+	})) });
+	const icons = page.locator(".reply-actions.last button svg");
+	await icons.nth(2).waitFor();
+	await page.locator(".messages:visible").first().evaluate(el => { el.scrollTop = el.scrollHeight; });
+	const bottom = await icons.evaluateAll(nodes => Math.max(...nodes.map(node => node.getBoundingClientRect().bottom)));
+	const grove = await scene.evaluate(el => {
+		const [bank, sky] = el.querySelectorAll("canvas");
+		const dpr = sky.height / sky.getBoundingClientRect().height;
+		const stride = Math.round(140 * dpr);
+		const pixels = bank.getContext("2d").getImageData(0, 0, stride, sky.height - Math.round(16 * dpr)).data;
+		const alpha = pixels.filter((_, i) => i % 4 === 3);
+		const first = Math.floor(alpha.findIndex(Boolean) / stride);
+		const top = bank.getBoundingClientRect().top + first / dpr;
+		// At 2x, a scaled-up sprite would repeat both rows of every CSS pixel.
+		let steps = 0;
+		for (let i = 0; i + stride < alpha.length; i += 2 * stride) {
+			if (alpha.subarray(i, i + stride).some((a, x) => a !== alpha[i + stride + x])) steps++;
+		}
+		return { top, dpr, steps };
+	});
+	assert(grove.top > bottom, "pine tips clear the last reply's actions");
+	if (grove.dpr === 2) assert(grove.steps >= 5, `pine branches resolve fine steps at 2x (got ${grove.steps} rows)`);
+}
+
 await withSnapshotBrowser([
 	["darwin", 1440, "zh", "warm", 2], ["win32", 1000, "en", "graphite"],
 	["win32", 1152, "zh", "warm", 1.25], ["web", 320, "zh"],
@@ -99,6 +129,7 @@ await withSnapshotBrowser([
 		}
 	}
 	assert.equal(art.size, 4);
+	await checkPines(page, scene, snapshot);
 	await field.fill("多行草稿\n".repeat(5));
 	await paint();
 	assert((await field.boundingBox()).height > before.height);

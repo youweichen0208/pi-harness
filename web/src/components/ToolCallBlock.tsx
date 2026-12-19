@@ -99,10 +99,10 @@ function ToolRow({ block, view, source, disclosureId, disclosureSlot, conversati
 		: run && state === "failed" && exit !== undefined ? "Ran"
 		: browser || toolAction(name, args.action, executing, success);
 	const rawCommand = name === "bash_task" ? bashTaskCommand(block.argumentsText) : field(args.command, args.code, args.script, block.intent);
-	const description = name === "bash" ? field(args.description) : "";
+	const description = name === "bash" ? field(args.description) : name === "bash_task" ? field(args.label) : "";
 	const caption = skill ? skill.name : read || first ? ""
 		: search ? field(args.pattern, args.query, args.glob, subject)
-		: run ? description || [command ? "" : name === "python" ? "Python" : "Eval", name === "bash_task" ? rawCommand.split(" ").slice(0, 2).join(" ") : compactCommandLabel(commandPreview(rawCommand, cwd))].filter(Boolean).join(" · ")
+		: run ? description || [command ? "" : name === "python" ? "Python" : "Eval", name === "bash_task" && !args.command ? rawCommand.split(" ").slice(0, 2).join(" ") : compactCommandLabel(commandPreview(rawCommand, cwd))].filter(Boolean).join(" · ")
 		: browser ? browserTarget(args.url) : subject;
 	const path = first?.path || (read && !skill ? target.path : "");
 	const changed = first && links?.files.find(file => file.toolIds?.includes(block.id) && file.path === first.path);

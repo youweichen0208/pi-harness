@@ -33,6 +33,13 @@ for (const [lang, width, theme] of [["en", 1450, "warm"], ["zh", 390, "graphite"
 		assert.equal(await active.count(), 1);
 		assert.equal(await active.getAttribute("data-status"), "running");
 		await active.locator("summary").click();
+		await active.getByRole("button", { name: lang === "zh" ? "查看输出" : "View output" }).click();
+		const log = page.locator("dialog.command-reader");
+		await log.locator(".command-log").filter({ hasText: proof }).waitFor();
+		assert.equal(await log.locator(".execution-input code").textContent(), command);
+		await page.keyboard.press("Escape");
+		await log.waitFor({ state: "detached" });
+		assert(await panel.isVisible(), "Escape closes only the job reader");
 		const [download] = await Promise.all([page.waitForEvent("download"), active.locator("a[download]").click()]);
 		assert.match(readFileSync(await download.path(), "utf8"), new RegExp(proof));
 		assert(await panel.evaluate(p => p.scrollWidth <= p.clientWidth + 1));

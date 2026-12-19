@@ -95,11 +95,14 @@ try {
 			assert.equal(await nav.locator('[aria-current="page"]').count(), 1);
 			const visibleLabels = nav.locator('.nav-label:visible');
 			const labelCount = await visibleLabels.count();
-			assert(labelCount === 0 || labelCount === await nav.locator(':scope > button:visible, .nav-settings:visible').count(), 'show or hide all labels together');
+			assert(labelCount === 0 || labelCount === 2, 'tool labels never crowd out the project and session');
 			if (width === 1500) {
-				assert.deepEqual(await visibleLabels.allTextContents(),
-					['对话', '知识库', '插件', 'Skills', 'Playground', '小记', '终端', 'Review', '节点', 'Web', '任务', '文件', '设置']);
-				assert.equal(await nav.locator('.nav-more').isVisible(), false);
+				assert.deepEqual(await visibleLabels.allTextContents(), ['对话', 'Review']);
+				assert.deepEqual(await nav.locator('[data-nav-id]:visible').evaluateAll(buttons => buttons.map(b => b.dataset.navId)),
+					['chat', 'terminal', 'review', 'nodes', 'browser', 'trace']);
+				await nav.locator('.nav-more').click();
+				assert.deepEqual(await nav.locator('.nav-menu-label').allTextContents(), ['知识库', '小记', 'Playground', '插件', 'Skills']);
+				await page.keyboard.press('Escape');
 				assert.equal(await nav.locator('[data-nav-id=review] .tab-change-count:visible').textContent(), String(changeCount));
 				const git = nav.getByRole('button', { name: 'Review', exact: true });
 				assert.equal(await git.evaluate(el => document.getElementById(el.getAttribute('aria-describedby')).textContent), `改动 ${changeCount}`);
@@ -223,7 +226,7 @@ try {
 		}
 		await page.setViewportSize({ width: 1193, height: 850 });
 		assert.equal(await page.locator('.conversation-title-button').innerText(), '当前会话');
-		assert.equal(await page.locator('.header-location > span, .header-location-separator').count(), 0);
+		assert.equal(await page.locator('.header-project').innerText(), data.split(/[\\/]/).at(-1));
 		await page.locator('.topbar').screenshot({ path: `tests/scratch/toolbar-${platform}-crowded.png` });
 		await openPanelShortcut(page, 'tasks');
 		assert(await page.locator('.activity-panel h2').filter({ hasText: '任务' }).isVisible(), 'task progress remains accessible');
@@ -304,15 +307,16 @@ try {
 		await nav.locator('[data-nav-id=chat]').waitFor();
 		await page.evaluate(() => document.fonts.ready);
 		await resize(1600);
-		assert.equal(await nav.locator('.nav-label:visible').count(), 12);
+		assert.deepEqual(await nav.locator('.nav-label:visible').allTextContents(), [lang === 'en' ? 'Chat' : '对话', 'Review']);
 		assert.equal(await nav.locator('.nav-settings .nav-label').innerText(), lang === 'en' ? 'Settings' : '设置');
 		assert.equal(await nav.locator('.workspace-files-toggle, .workspace-tasks-toggle').count(), 2);
-		const spare = await nav.evaluate(el => el.parentElement.getBoundingClientRect().width - el.getBoundingClientRect().width);
-		await resize(1600 - Math.ceil(spare) - 24);
-		assert.equal(await nav.locator('.nav-label:visible').count(), 12, 'tighten spacing before dropping labels');
+		assert(await more.isVisible());
+		assert((await nav.boundingBox()).width < 490, 'compact controls leave titlebar space for long names');
+		await resize(900);
 		await resize(700);
 		assert.equal(await nav.locator('.nav-label:visible').count(), 0);
-		assert.equal(await nav.locator('[data-nav-id]:visible').count(), 10, 'hide labels before hiding any commands');
+		assert.deepEqual(await nav.locator('[data-nav-id]:visible').evaluateAll(items => items.map(item => item.dataset.navId)),
+			['chat', 'terminal', 'review', 'nodes', 'trace'], 'shortcuts survive the loss of their text labels');
 		await resize(390);
 		await resize(320);
 		const tasks = nav.locator('.workspace-tasks-toggle');
@@ -364,9 +368,12 @@ try {
 		await more.press('Enter');
 		await menu.waitFor();
 		await resize(1440);
-		await menu.waitFor({ state: 'hidden' });
-		assert.equal(await nav.locator('.nav-label:visible').count(), 11, 'widening restores labels on every entry');
-		assert(await nav.locator('[aria-current=page]').evaluate(el => el === document.activeElement), 'focus survives removal of More');
+		assert(await menu.isVisible(), 'More remains available on wide screens');
+		assert.deepEqual(await nav.locator('.nav-menu-label').allTextContents(),
+			lang === 'en' ? ['Knowledge library', 'Notes', 'Playground', 'Plugins', 'Skills'] : ['知识库', '小记', 'Playground', '插件', 'Skills']);
+		await page.keyboard.press('Escape');
+		assert(await more.evaluate(el => el === document.activeElement), 'focus returns to More after resizing');
+		assert(await nav.locator('[data-nav-id=nodes][aria-current=page]').isVisible());
 		await page.close();
 	}
 	console.log('PASS Windows/macOS toolbar, browser and touch overflow, settings, focus and drawer buttons at 320–1600px');

@@ -17,37 +17,39 @@ function pixelBrush(ctx: Pen, snap: (value: number) => number) {
 
 type Brush = ReturnType<typeof pixelBrush>;
 
-// Snow, ice and shaded needles. Rows are drawn from the crown down.
-const spruce = [
-	"      i      ",
-	"      s      ",
-	"     isi     ",
-	"     itp     ",
-	"    itttp    ",
-	"   siiiisp   ",
-	"    sitip    ",
-	"    itttp    ",
-	"   ittitpp   ",
-	"  siiissiip  ",
-	"    iitip    ",
-	"   iitittp   ",
-	"  siittiitp  ",
-	" isiisstisip ",
-	"iitttiiptptpp",
-	"      p      ",
-];
-const fir = [
-	"    i    ",
-	"   isi   ",
-	"   itp   ",
-	"  itttp  ",
-	" siiiisp ",
-	"   itp   ",
-	"  itttp  ",
-	" sitsitp ",
-	"iitttitpp",
-	"    p    ",
-];
+// Layer the boughs from the foot up. Work in backing pixels so snow and
+// hanging needles can taper to a single pixel at any display scale.
+function pine(draw: Brush, color: SnowPalette, dpr: number, x: number, base: number, height: number) {
+	const h = Math.round(height * dpr);
+	const cx = Math.round(x * dpr), top = Math.round(base * dpr) - h;
+	const tiers = height > 21 ? 5 : height > 15 ? 4 : 3;
+	const pitch = h * .94 / (tiers + .55);
+	const block = (ink: string, dx: number, y: number, w: number, depth: number) =>
+		draw(ink, (cx + dx) / dpr, (top + y) / dpr, w / dpr, depth / dpr);
+	// Let the trunk sink into a short shadow on the drift.
+	const trunk = Math.max(1, Math.round(h / 12));
+	block(color.glow, -trunk * 2, h - 1, trunk * 5, 1);
+	block(color.twig, -Math.floor(trunk / 2), Math.floor(h / 2), trunk, Math.ceil(h / 2));
+	// Stagger the tips and scallop the snow along each bough.
+	for (let i = tiers - 1; i >= 0; i--) {
+		const spread = h * .42 * ((i + 1) / tiers) ** .85;
+		const left = Math.max(1, Math.round(spread * (i % 2 ? .9 : 1)));
+		const right = Math.max(1, Math.round(spread * (i % 2 ? 1 : .92)));
+		for (let dx = -left; dx <= right; dx++) {
+			const t = Math.abs(dx) / (dx < 0 ? left : right);
+			const tuft = Math.sin(dx * 2.5 / dpr + i * 2);
+			const y = Math.round(pitch * (i + t * 1.12) + tuft * dpr * .26);
+			const bottom = Math.round(pitch * (i + 1.26 + t * .29) + tuft * dpr * .54);
+			const depth = Math.max(1, bottom - y);
+			const snow = Math.round(depth * (dx < 0 ? .56 : .39));
+			block(color.twig, dx, y, 1, depth);
+			block(color.ink, dx, y, 1, Math.round(depth * (dx < 0 ? .82 : .65)));
+			if (snow) block(color.glow, dx, y, 1, snow);
+			if (snow > 1) block(dx < 0 ? color.powder : color.drift, dx, y, 1, Math.round(snow / 2));
+		}
+	}
+}
+
 const snowLine = SCENE_SKY - 5; // top of the composer's outer border
 
 const crystal = [
@@ -110,7 +112,7 @@ function frost(ctx: Pen, color: SnowPalette, small: boolean) {
 	}
 }
 
-function landscape(draw: Brush, width: number, color: SnowPalette) {
+function landscape(draw: Brush, width: number, color: SnowPalette, dpr: number) {
 	const span = Math.min(10, Math.max(4, Math.floor(width / 78)));
 	const scale = span >= 6 ? 2 : 1;
 	// Low steps of wind-packed snow join the two groups. Sample the same
@@ -136,22 +138,15 @@ function landscape(draw: Brush, width: number, color: SnowPalette) {
 			draw(color.powder, x, snowLine - depth, w, Math.min(2, depth - shadow));
 		}
 	}
-	const shades: Record<string, string> = { s: color.powder, i: color.glow, t: color.ink, p: color.twig };
-	const tree = (x: number, rows: string[], size: number) => {
-		const base = snowLine - ridge(x) + size;
-		for (const [y, row] of rows.entries()) {
-			for (let col = 0; col < row.length; col++) {
-				const cell = row[col];
-				if (cell === " ") continue;
-				draw(shades[cell], x + (col - Math.floor(row.length / 2)) * size, base - (rows.length - y) * size, size, size);
-			}
-		}
-	};
-
-	tree(22 + span * 2, fir, scale);
-	tree(22 + span * 5, spruce, scale);
-	if (span >= 7) tree(22 + span * 8, spruce, 1);
-	tree(width - 22 - span * 2, scale === 1 ? spruce : fir, scale);
+	// Leave breathing room below the reply actions and between narrow trees.
+	const height = Math.min(24, 8 + span * 2);
+	const first = 20 + span * 4;
+	const gap = Math.max(20, span * 3);
+	const tree = (x: number, size: number) => pine(draw, color, dpr, x, snowLine - ridge(x) + 2, Math.round(size));
+	tree(first, height * .75);
+	tree(first + gap, height);
+	if (span >= 7) tree(first + 2 * gap, 14);
+	tree(width - 22 - span * 2, height * .8);
 	const base = snowLine - ridge(center);
 	return { x: center - 2 * tile, y: base - 4 * tile, tile };
 }
@@ -191,7 +186,7 @@ function snowMark(draw: Brush, mark: ReturnType<typeof landscape>, color: SnowPa
 export function makeWinterScene(ground: Pen, ctx: Pen, width: number, height: number, color: SnowPalette) {
 	const dpr = ctx.getTransform().a;
 	const snap = (n: number) => Math.round(n * dpr) / dpr;
-	const mark = landscape(pixelBrush(ground, snap), width, color);
+	const mark = landscape(pixelBrush(ground, snap), width, color, dpr);
 	paintCorners(ground, width, height, SCENE_SKY, small => frost(ground, color, small));
 	const draw = pixelBrush(ctx, snap);
 	const random = randomSequence(1807);

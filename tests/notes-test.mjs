@@ -1,3 +1,4 @@
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { profileEnv } from "./lib/pi-profile.mjs";
@@ -47,7 +48,7 @@ try {
 		await page.goto(`${base}/?token=${token}`);
 		const chatInput = page.locator(".inputbox textarea");
 		await chatInput.fill("chat draft survives notes");
-		await page.getByRole("button", { name: "小记", exact: true }).click();
+		await openWorkbenchView(page, "notes");
 		await page.getByRole("button", { name: "新建小记", exact: true }).first().click();
 		await page.getByLabel("小记标题", { exact: true }).fill("Personal");
 		await page.getByRole("button", { name: "Markdown 源码", exact: true }).click();
@@ -74,12 +75,12 @@ try {
 		await until(async () => (await (await api()).json()).notes[0]?.pinned);
 		await page.getByRole("button", { name: "对话", exact: true }).click();
 		assert.equal(await chatInput.inputValue(), "chat draft survives notes");
-		await page.getByRole("button", { name: "小记", exact: true }).click();
+		await openWorkbenchView(page, "notes");
 		if (await page.getByRole("button", { name: "编辑", exact: true }).count()) await page.getByRole("button", { name: "编辑", exact: true }).click();
 		const saved = (await (await api()).json()).notes[0];
 		const second = await context.newPage();
 		await second.goto(`${base}/?token=${token}`);
-		await second.getByRole("button", { name: "小记", exact: true }).click();
+		await openWorkbenchView(second, "notes");
 		await second.locator(".note-list-item").first().click();
 		await second.getByLabel("小记标题", { exact: true }).fill("Remote winner");
 		await until(async () => (await (await api(`/${saved.id}`)).json()).note.title === "Remote winner");
@@ -93,7 +94,7 @@ try {
 		await (await sourceEditor(page)).fill("offline preserved draft");
 		await page.locator(".notes-error").waitFor();
 		await page.getByRole("button", { name: "对话", exact: true }).click();
-		await page.getByRole("button", { name: "小记", exact: true }).click();
+		await openWorkbenchView(page, "notes");
 		assert.equal(await (await sourceEditor(page)).inputValue(), "offline preserved draft");
 		assert.equal(await page.evaluate(() => { const event = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(event); return event.defaultPrevented; }), true);
 		await page.unroute("**/api/notes/*");

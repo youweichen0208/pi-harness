@@ -1,3 +1,4 @@
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
@@ -37,7 +38,7 @@ try {
 	const page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 	page.setDefaultTimeout(12000);
 	await page.goto(`${fixture.base}/?token=${fixture.token}`);
-	await page.getByRole('button', { name: 'Playground', exact: true }).click();
+	await openWorkbenchView(page, 'playground');
 	const editor = page.locator('.scratch-editor-cm .cm-content');
 	await editor.waitFor();
 	const editorText = async () => (await editor.locator('.cm-line').allTextContents()).join('\n');
