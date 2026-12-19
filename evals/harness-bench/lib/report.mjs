@@ -15,8 +15,9 @@ export function renderMarkdownReport({ manifest, summaries }) {
 
 	lines.push("## 1. 总览对比表（Outcome · Performance · Harness Tax）");
 	lines.push("");
-	lines.push("| Model | Task | Arm | Verify | Wall | LLM Reqs (P/S) | Total Tokens | Cache Hit | Avg Tools / Schema | Tool Errs | Extensions / Flags |");
+	lines.push("| Model | Task | Arm | Verify | Wall | LLM Reqs (P/S) | Total Tokens | Cache Hit (Steady) | Avg Tools / Schema | Tool Errs | Extensions / Flags |");
 	lines.push("| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |");
+	let anyInclusive = false;
 	for (const s of summaries) {
 		const verify = s.error ? `FAIL (${s.outcome.passed}/${s.outcome.total})` : `${s.outcome.passed}/${s.outcome.total} ${s.outcome.ok ? "✅" : "❌"}`;
 		const reqs = `${s.requests.total} (${s.requests.parent}/${s.requests.subagent})`;
@@ -29,9 +30,20 @@ export function renderMarkdownReport({ manifest, summaries }) {
 		if (s.extensions.subagents.total) extBits.push(`sub:${s.extensions.subagents.total}(max${s.extensions.subagents.maxConcurrent})`);
 		if (s.extensions.subagents.worktreeCount) extBits.push(`wt:${s.extensions.subagents.worktreeCount}`);
 		if (s.extensions.jobs.total) extBits.push(`bg:${s.extensions.jobs.total}`);
+		if (s.tokens.cacheBustCount > 0) extBits.push(`⚠️busts:${s.tokens.cacheBustCount}`);
 		if (s.harnessTax.overtriggerFlags.length) extBits.push(`⚠️${s.harnessTax.overtriggerFlags.join(",")}`);
-		lines.push(`| ${s.model} | ${s.taskId} | ${s.arm} | ${verify} | ${fmtSec(s.timing.wallMs)} | ${reqs} | ${s.tokens.total.toLocaleString()} | ${fmtPct(s.tokens.cacheHitRate)} | ${tools} | ${errs} | ${extBits.join(" · ") || "—"} |`);
+		const inclusiveMark = s.tokens.usageSemantics === "inclusive-input" ? "†" : "";
+		if (inclusiveMark) anyInclusive = true;
+		const steadyStr = typeof s.tokens.steadyCacheHitRate === "number" ? ` (${fmtPct(s.tokens.steadyCacheHitRate)})` : "";
+		const cacheCol = `${fmtPct(s.tokens.cacheHitRate)}${inclusiveMark}${steadyStr}`;
+		lines.push(`| ${s.model} | ${s.taskId} | ${s.arm} | ${verify} | ${fmtSec(s.timing.wallMs)} | ${reqs} | ${s.tokens.total.toLocaleString()}${inclusiveMark} | ${cacheCol} | ${tools} | ${errs} | ${extBits.join(" · ") || "—"} |`);
 	}
+	lines.push("");
+	const notes = ["`Steady` = 剔除首轮冷启动（`messageCount > 1`）后的稳态缓存命中率；`⚠️busts:N` = 父会话同工具集下的真实前缀缓存回退次数。"];
+	if (anyInclusive) {
+		notes.push("`†` = 上游代理返回的 `input_tokens` 已包含 `cache_read + cache_creation`（inclusive 口径），Total Tokens 与 Cache Hit 已按统一去重口径归一化。");
+	}
+	lines.push(`> ${notes.join(" ")}`);
 	lines.push("");
 
 	// A/B Delta Table
@@ -73,7 +85,18 @@ export function renderMarkdownReport({ manifest, summaries }) {
 		}
 		const toolBreakdown = Object.entries(s.harnessTax.toolCounts).sort((x, y) => y[1] - x[1]).map(([k, v]) => `${k}×${v}`).join(", ");
 		lines.push(`- **Tools Used**: ${toolBreakdown || "(none)"} (errors: ${s.harnessTax.toolErrorCount})`);
-		lines.push(`- **Tokens**: in=${s.tokens.input.toLocaleString()}, out=${s.tokens.output.toLocaleString()}, cacheRead=${s.tokens.cacheRead.toLocaleString()}, cacheWrite=${s.tokens.cacheWrite.toLocaleString()}, hit=${fmtPct(s.tokens.cacheHitRate)}`);
+		const cacheBits = [`hit=${fmtPct(s.tokens.cacheHitRate)}`];
+		if (typeof s.tokens.steadyCacheHitRate === "number") cacheBits.push(`steady=${fmtPct(s.tokens.steadyCacheHitRate)}`);
+		if (typeof s.tokens.parentCacheHitRate === "number" && typeof s.tokens.subagentCacheHitRate === "number") {
+			cacheBits.push(`parent=${fmtPct(s.tokens.parentCacheHitRate)}`, `subagent=${fmtPct(s.tokens.subagentCacheHitRate)}`);
+		}
+		cacheBits.push(`busts=${s.tokens.cacheBustCount ?? 0}`);
+		if (s.tokens.usageSemantics === "inclusive-input") cacheBits.push("semantics=inclusive-input-normalized");
+		lines.push(`- **Tokens**: in=${s.tokens.input.toLocaleString()}, out=${s.tokens.output.toLocaleString()}, cacheRead=${s.tokens.cacheRead.toLocaleString()}, cacheWrite=${s.tokens.cacheWrite.toLocaleString()}, ${cacheBits.join(", ")}`);
+		if (s.tokens.cacheBusts?.length) {
+			const sample = s.tokens.cacheBusts.map(b => `#${b.seq}(${b.prevCached}→${b.actualRead})`).join(", ");
+			lines.push(`- **Cache Busts (${s.tokens.cacheBustCount})**: ${sample}${s.tokens.cacheBustCount > s.tokens.cacheBusts.length ? " …" : ""}`);
+		}
 		if (s.arm === "pi-harness") {
 			lines.push(`- **Plan**: proposed=${s.extensions.plan.proposed}, accepted=${s.extensions.plan.accepted}, ask=${s.extensions.plan.askCount}, submitted=${s.extensions.plan.planSubmitted} (${s.extensions.plan.planLengthChars} chars), blockedWrites=${s.extensions.plan.blockedWriteCallsInPlan}, freshContext=${s.extensions.plan.freshContextUsed}`);
 			lines.push(`- **Subagents**: total=${s.extensions.subagents.total}, maxConcurrent=${s.extensions.subagents.maxConcurrent}, completed=${s.extensions.subagents.completed}, failed=${s.extensions.subagents.failed}, worktrees=${s.extensions.subagents.worktreeCount}`);
@@ -135,10 +158,12 @@ export function renderHtmlReport({ manifest, summaries, tracesByKey }) {
 			return `<div class="lane"><div class="lane-label">${escHtml(lane.label)}</div><div class="lane-track">${bars}</div></div>`;
 		}).join("");
 
+		const steadyMeta = typeof s.tokens.steadyCacheHitRate === "number" ? ` (steady <strong>${fmtPct(s.tokens.steadyCacheHitRate)}</strong>)` : "";
+		const bustMeta = s.tokens.cacheBustCount > 0 ? ` · <span class="badge err">⚠️ ${s.tokens.cacheBustCount} busts</span>` : "";
 		return `<section class="card">
 			<header>
 				<h2>${escHtml(s.model)} · ${escHtml(s.taskId)} · <span class="badge ${s.arm}">${escHtml(s.arm)}</span></h2>
-				<div class="meta">Verify: <strong>${s.outcome.passed}/${s.outcome.total}</strong> · Wall: <strong>${fmtSec(s.timing.wallMs)}</strong> · Reqs: <strong>${s.requests.total}</strong> · Tokens: <strong>${s.tokens.total.toLocaleString()}</strong> · Cache: <strong>${fmtPct(s.tokens.cacheHitRate)}</strong></div>
+				<div class="meta">Verify: <strong>${s.outcome.passed}/${s.outcome.total}</strong> · Wall: <strong>${fmtSec(s.timing.wallMs)}</strong> · Reqs: <strong>${s.requests.total}</strong> · Tokens: <strong>${s.tokens.total.toLocaleString()}</strong> · Cache: <strong>${fmtPct(s.tokens.cacheHitRate)}</strong>${steadyMeta}${bustMeta}</div>
 			</header>
 			<div class="timeline">${laneRows}</div>
 		</section>`;
@@ -163,6 +188,7 @@ export function renderHtmlReport({ manifest, summaries, tracesByKey }) {
 	.badge { padding:2px 8px; border-radius:999px; font-size:11px; font-weight:600; }
 	.badge.native-pi { background:rgba(148,163,184,0.2); }
 	.badge.pi-harness { background:rgba(59,130,246,0.2); color:#60a5fa; }
+	.badge.err { background:rgba(239,68,68,0.2); color:#f87171; }
 	.timeline { display:flex; flex-direction:column; gap:6px; }
 	.lane { display:grid; grid-template-columns:130px 1fr; align-items:center; gap:10px; }
 	.lane-label { font-size:12px; color:var(--muted); text-align:right; }

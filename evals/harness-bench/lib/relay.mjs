@@ -40,8 +40,10 @@ function parseRequestMetrics(payload) {
 }
 
 /** Incrementally parse Anthropic / OpenAI SSE or JSON responses to extract token usage and stop reason. */
-function createUsageTap() {
+export function createUsageTap() {
 	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+	let openaiPromptTokens = 0;
+	let usageSource = "unknown";
 	let stopReason = "";
 	let buffer = "";
 
@@ -49,6 +51,7 @@ function createUsageTap() {
 		if (!obj || typeof obj !== "object") return;
 		// Anthropic SSE events
 		if (obj.type === "message_start" && obj.message?.usage) {
+			usageSource = "anthropic";
 			const u = obj.message.usage;
 			usage.input = Math.max(usage.input, u.input_tokens || 0);
 			usage.output = Math.max(usage.output, u.output_tokens || 0);
@@ -58,6 +61,7 @@ function createUsageTap() {
 		if (obj.type === "message_delta") {
 			if (obj.delta?.stop_reason) stopReason = obj.delta.stop_reason;
 			if (obj.usage) {
+				usageSource = "anthropic";
 				if (typeof obj.usage.input_tokens === "number") usage.input = Math.max(usage.input, obj.usage.input_tokens);
 				if (typeof obj.usage.output_tokens === "number") usage.output = Math.max(usage.output, obj.usage.output_tokens);
 				if (typeof obj.usage.cache_read_input_tokens === "number") usage.cacheRead = Math.max(usage.cacheRead, obj.usage.cache_read_input_tokens);
@@ -66,15 +70,26 @@ function createUsageTap() {
 		}
 		// Non-stream Anthropic JSON or OpenAI Responses/Completions usage
 		const u = obj.usage ?? obj.response?.usage;
-		if (u && typeof u === "object") {
-			if (typeof u.input_tokens === "number") usage.input = Math.max(usage.input, u.input_tokens);
-			if (typeof u.output_tokens === "number") usage.output = Math.max(usage.output, u.output_tokens);
-			if (typeof u.cache_read_input_tokens === "number") usage.cacheRead = Math.max(usage.cacheRead, u.cache_read_input_tokens);
-			if (typeof u.cache_creation_input_tokens === "number") usage.cacheWrite = Math.max(usage.cacheWrite, u.cache_creation_input_tokens);
-			if (typeof u.prompt_tokens === "number") usage.input = Math.max(usage.input, u.prompt_tokens);
-			if (typeof u.completion_tokens === "number") usage.output = Math.max(usage.output, u.completion_tokens);
-			if (typeof u.prompt_tokens_details?.cached_tokens === "number") usage.cacheRead = Math.max(usage.cacheRead, u.prompt_tokens_details.cached_tokens);
-			if (typeof u.input_tokens_details?.cached_tokens === "number") usage.cacheRead = Math.max(usage.cacheRead, u.input_tokens_details.cached_tokens);
+		if (u && typeof u === "object" && obj.type !== "message_delta") {
+			const isOpenAiCompletions = typeof u.prompt_tokens === "number" || typeof u.prompt_tokens_details?.cached_tokens === "number";
+			const isOpenAiResponses = typeof u.input_tokens_details?.cached_tokens === "number" || (obj.response && typeof u.input_tokens === "number" && u.cache_read_input_tokens === undefined && u.cache_creation_input_tokens === undefined);
+			if (isOpenAiCompletions || isOpenAiResponses) {
+				usageSource = "openai";
+				if (typeof u.prompt_tokens === "number") openaiPromptTokens = Math.max(openaiPromptTokens, u.prompt_tokens);
+				if (typeof u.input_tokens === "number") openaiPromptTokens = Math.max(openaiPromptTokens, u.input_tokens);
+				if (typeof u.completion_tokens === "number") usage.output = Math.max(usage.output, u.completion_tokens);
+				if (typeof u.output_tokens === "number") usage.output = Math.max(usage.output, u.output_tokens);
+				if (typeof u.prompt_tokens_details?.cached_tokens === "number") usage.cacheRead = Math.max(usage.cacheRead, u.prompt_tokens_details.cached_tokens);
+				if (typeof u.input_tokens_details?.cached_tokens === "number") usage.cacheRead = Math.max(usage.cacheRead, u.input_tokens_details.cached_tokens);
+			} else {
+				if (typeof u.input_tokens === "number" || typeof u.cache_read_input_tokens === "number" || typeof u.cache_creation_input_tokens === "number") {
+					usageSource = "anthropic";
+				}
+				if (typeof u.input_tokens === "number") usage.input = Math.max(usage.input, u.input_tokens);
+				if (typeof u.output_tokens === "number") usage.output = Math.max(usage.output, u.output_tokens);
+				if (typeof u.cache_read_input_tokens === "number") usage.cacheRead = Math.max(usage.cacheRead, u.cache_read_input_tokens);
+				if (typeof u.cache_creation_input_tokens === "number") usage.cacheWrite = Math.max(usage.cacheWrite, u.cache_creation_input_tokens);
+			}
 		}
 		if (typeof obj.stop_reason === "string") stopReason = obj.stop_reason;
 		if (Array.isArray(obj.choices) && obj.choices[0]?.finish_reason) stopReason = obj.choices[0].finish_reason;
@@ -98,7 +113,11 @@ function createUsageTap() {
 			if (tail.startsWith("{")) {
 				try { absorbJson(JSON.parse(tail)); } catch {}
 			}
-			return { usage, stopReason };
+			// OpenAI prompt_tokens / Responses input_tokens always include cached_tokens; normalize to exclusive uncached input.
+			if (usageSource === "openai") {
+				usage.input = Math.max(0, openaiPromptTokens - usage.cacheRead);
+			}
+			return { usage, usageSource, stopReason };
 		},
 	};
 }
@@ -208,6 +227,7 @@ export async function startEvalRelay({
 				record.status = res.statusCode || 200;
 				const final = tap.finish();
 				record.usage = final.usage;
+				record.usageSource = final.usageSource;
 				record.stopReason = final.stopReason;
 				record.durationMs = Date.now() - startedAt;
 				records.push(record);
@@ -271,6 +291,7 @@ export async function startEvalRelay({
 			if (!res.destroyed && !res.writableEnded) res.end();
 			const final = tap.finish();
 			record.usage = final.usage;
+			record.usageSource = final.usageSource;
 			record.stopReason = final.stopReason;
 			record.durationMs = Date.now() - startedAt;
 			records.push(record);

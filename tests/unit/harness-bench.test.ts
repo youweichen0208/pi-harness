@@ -81,3 +81,110 @@ it("aggregates trace metrics, flags t1 overtriggering, and renders markdown + ht
 	expect(html).toContain("<!doctype html>");
 	expect(html).toContain("test-model");
 });
+
+it("normalizes OpenAI prompt_tokens and Anthropic inclusive-input proxy usage without double counting", async () => {
+	const { createUsageTap } = await loadEvalMod("lib/relay.mjs");
+	const { detectUsageSemantics, reanalyzeSummary, summarizeRun } = await loadEvalMod("lib/trace.mjs");
+	const { renderMarkdownReport } = await loadEvalMod("lib/report.mjs");
+
+	// OpenAI Chat Completions: prompt_tokens includes cached_tokens -> subtract to exclusive uncached input
+	const oaiChat = createUsageTap();
+	oaiChat.push(Buffer.from('data: {"choices":[{"finish_reason":"stop"}],"usage":{"prompt_tokens":4000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":3200}}}\n\n'));
+	const chatRes = oaiChat.finish();
+	expect(chatRes.usageSource).toBe("openai");
+	expect(chatRes.usage).toEqual({ input: 800, output: 200, cacheRead: 3200, cacheWrite: 0 });
+
+	// OpenAI Responses API: input_tokens includes input_tokens_details.cached_tokens
+	const oaiResp = createUsageTap();
+	oaiResp.push(Buffer.from('data: {"response":{"usage":{"input_tokens":5000,"output_tokens":300,"input_tokens_details":{"cached_tokens":4500}}}}\n\n'));
+	const respRes = oaiResp.finish();
+	expect(respRes.usageSource).toBe("openai");
+	expect(respRes.usage).toEqual({ input: 500, output: 300, cacheRead: 4500, cacheWrite: 0 });
+
+	// Anthropic-compatible gateway wrapping Moonshot/Kimi (256-token blocks, input_tokens includes cacheRead + cacheWrite)
+	const kimiRecords = [
+		{ seq: 1, status: 200, durationMs: 1000, actorHint: "parent-normal", toolCount: 4, toolSchemaChars: 2800, messageCount: 1, usageSource: "anthropic", usage: { input: 1513, output: 183, cacheRead: 0, cacheWrite: 1280 } },
+		{ seq: 2, status: 200, durationMs: 1000, actorHint: "parent-normal", toolCount: 4, toolSchemaChars: 2800, messageCount: 3, usageSource: "anthropic", usage: { input: 1954, output: 173, cacheRead: 1280, cacheWrite: 512 } },
+		{ seq: 3, status: 200, durationMs: 1000, actorHint: "parent-normal", toolCount: 4, toolSchemaChars: 2800, messageCount: 5, usageSource: "anthropic", usage: { input: 2916, output: 934, cacheRead: 1792, cacheWrite: 1024 } },
+		{ seq: 4, status: 200, durationMs: 1000, actorHint: "parent-normal", toolCount: 4, toolSchemaChars: 2800, messageCount: 7, usageSource: "anthropic", usage: { input: 5027, output: 239, cacheRead: 4608, cacheWrite: 256 } },
+	];
+	expect(detectUsageSemantics(kimiRecords)).toBe("inclusive-input");
+
+	const summary = summarizeRun({
+		taskId: "t1-quick-fix",
+		arm: "native-pi",
+		modelLabel: "moonshot/kimi-k3.1-pro",
+		wallMs: 4000,
+		relayRecords: kimiRecords,
+		verifyResult: { passed: 8, total: 8, ok: true, checks: [] },
+	});
+	// True prompt tokens = 1513 + 1954 + 2916 + 5027 = 11410; cacheRead = 7680 -> hit = 67.31% (steady = 7680 / 9897 = 77.60%)
+	expect(summary.tokens.usageSemantics).toBe("inclusive-input");
+	expect(summary.tokens.total).toBe(11410 + 183 + 173 + 934 + 239);
+	expect(summary.tokens.cacheHitRate).toBeCloseTo(7680 / 11410, 3);
+	expect(summary.tokens.steadyCacheHitRate).toBeCloseTo(7680 / 9897, 3);
+	expect(summary.tokens.cacheBustCount).toBe(0);
+
+	// Reanalyze preserves outcome/hygiene while recomputing normalized metrics from trace events
+	const traceEvents = kimiRecords.map(r => ({ type: "llm_response", ...r }));
+	const reanalyzed = reanalyzeSummary({ ...summary, tokens: { ...summary.tokens, cacheHitRate: 0.33 } }, traceEvents);
+	expect(reanalyzed.tokens.cacheHitRate).toBeCloseTo(7680 / 11410, 3);
+	expect(reanalyzed.outcome.passed).toBe(8);
+
+	const md = renderMarkdownReport({
+		manifest: { runId: "r2", mode: "live", thinkingLevel: "medium", planTrigger: "natural", gitHead: "abc", startedAt: "2026-01-01", models: ["moonshot/kimi-k3.1-pro"] },
+		summaries: [summary],
+	});
+	expect(md).toContain("†");
+	expect(md).toContain("inclusive-input-normalized");
+});
+
+it("distinguishes short-task cold starts (0 busts) from real mid-stream cache busts and separates parent/subagent rates", async () => {
+	const { summarizeRun } = await loadEvalMod("lib/trace.mjs");
+	const { renderHtmlReport, renderMarkdownReport } = await loadEvalMod("lib/report.mjs");
+
+	// Healthy 4-turn short run + 2-turn subagent: 0 busts
+	const healthy = summarizeRun({
+		taskId: "t2-task-hub",
+		arm: "pi-harness",
+		modelLabel: "qwen4-max",
+		wallMs: 10_000,
+		relayRecords: [
+			{ seq: 1, status: 200, durationMs: 500, actorHint: "parent-normal", toolCount: 13, toolSchemaChars: 7900, messageCount: 1, usage: { input: 6, output: 100, cacheRead: 0, cacheWrite: 5000 } },
+			{ seq: 2, status: 200, durationMs: 500, actorHint: "parent-normal", toolCount: 13, toolSchemaChars: 7900, messageCount: 3, usage: { input: 7, output: 100, cacheRead: 5000, cacheWrite: 500 } },
+			{ seq: 3, status: 200, durationMs: 500, actorHint: "subagent", toolCount: 4, toolSchemaChars: 2800, messageCount: 1, usage: { input: 6, output: 100, cacheRead: 0, cacheWrite: 2000 } },
+			{ seq: 4, status: 200, durationMs: 500, actorHint: "subagent", toolCount: 4, toolSchemaChars: 2800, messageCount: 3, usage: { input: 7, output: 100, cacheRead: 2000, cacheWrite: 500 } },
+			{ seq: 5, status: 200, durationMs: 500, actorHint: "parent-normal", toolCount: 13, toolSchemaChars: 7900, messageCount: 5, usage: { input: 7, output: 100, cacheRead: 5500, cacheWrite: 500 } },
+		],
+		verifyResult: { passed: 11, total: 11, ok: true, checks: [] },
+	});
+	expect(healthy.tokens.cacheBustCount).toBe(0);
+	expect(healthy.tokens.parentCacheHitRate).toBeCloseTo(10500 / 16520, 3);
+	expect(healthy.tokens.subagentCacheHitRate).toBeCloseTo(2000 / 4513, 3);
+	expect(healthy.tokens.steadyCacheHitRate).toBeGreaterThan(0.85);
+
+	// Broken cache run (simulating tail ephemeral injection busting prefix from 10000 -> 7961 -> 3223)
+	const busted = summarizeRun({
+		taskId: "t2-task-hub",
+		arm: "pi-harness",
+		modelLabel: "qwen4-max",
+		wallMs: 12_000,
+		relayRecords: [
+			{ seq: 1, status: 200, durationMs: 500, actorHint: "parent-normal", toolCount: 14, toolSchemaChars: 8100, messageCount: 1, usage: { input: 6, output: 100, cacheRead: 0, cacheWrite: 7961 } },
+			{ seq: 2, status: 200, durationMs: 500, actorHint: "parent-normal", toolCount: 14, toolSchemaChars: 8100, messageCount: 3, usage: { input: 6, output: 100, cacheRead: 7961, cacheWrite: 2194 } },
+			{ seq: 3, status: 200, durationMs: 500, actorHint: "parent-normal", toolCount: 14, toolSchemaChars: 8100, messageCount: 5, usage: { input: 6, output: 100, cacheRead: 7961, cacheWrite: 5635 } },
+			{ seq: 4, status: 200, durationMs: 500, actorHint: "parent-normal", toolCount: 14, toolSchemaChars: 8100, messageCount: 7, usage: { input: 6, output: 100, cacheRead: 3223, cacheWrite: 22093 } },
+		],
+		verifyResult: { passed: 11, total: 11, ok: true, checks: [] },
+	});
+	expect(busted.tokens.cacheBustCount).toBe(2);
+	expect(busted.tokens.cacheBusts[0]).toMatchObject({ seq: 3, prevCached: 10155, actualRead: 7961 });
+	expect(busted.tokens.cacheBusts[1]).toMatchObject({ seq: 4, prevCached: 13596, actualRead: 3223 });
+
+	const manifest = { runId: "r3", mode: "live", thinkingLevel: "medium", planTrigger: "natural", gitHead: "abc", startedAt: "2026-01-01", models: ["qwen4-max"] };
+	const md = renderMarkdownReport({ manifest, summaries: [busted] });
+	expect(md).toContain("⚠️busts:2");
+	expect(md).toContain("Cache Busts (2)");
+	const html = renderHtmlReport({ manifest, summaries: [busted], tracesByKey: new Map() });
+	expect(html).toContain("⚠️ 2 busts");
+});

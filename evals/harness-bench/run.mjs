@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -11,7 +11,7 @@ import { startEvalRelay } from "./lib/relay.mjs";
 import { renderHtmlReport, renderMarkdownReport } from "./lib/report.mjs";
 import { runHarnessArm } from "./lib/runner-harness.mjs";
 import { runNativeArm } from "./lib/runner-native.mjs";
-import { summarizeRun, TraceRecorder } from "./lib/trace.mjs";
+import { reanalyzeSummary, summarizeRun, TraceRecorder } from "./lib/trace.mjs";
 import { cleanupExtraWorktrees, collectHygiene, prepareTaskWorkspace, taskPaths } from "./lib/workspace.mjs";
 
 const BENCH_ROOT = dirname(fileURLToPath(import.meta.url));
@@ -33,6 +33,7 @@ function parseArgs(argv) {
 		anthropicAuthEnv: "ANTHROPIC_AUTH_TOKEN",
 		authStyle: "bearer",
 		outDir: undefined,
+		reanalyzeDir: undefined,
 	};
 	for (let i = 0; i < argv.length; i++) {
 		const a = argv[i];
@@ -42,6 +43,7 @@ function parseArgs(argv) {
 		};
 		if (a === "--dry-run") opts.mode = "dry-run";
 		else if (a === "--live") opts.mode = "live";
+		else if (a === "--reanalyze") { opts.mode = "reanalyze"; opts.reanalyzeDir = resolve(next()); }
 		else if (a === "--model" || a === "--models") opts.models.push(...next().split(",").map(s => s.trim()).filter(Boolean));
 		else if (a === "--thinking") opts.thinkingLevel = next();
 		else if (a === "--max-requests") opts.maxRequests = Number(next());
@@ -71,6 +73,7 @@ function parseArgs(argv) {
 				"  --anthropic-base-url <url>   Direct Anthropic-compatible gateway base URL",
 				"  --anthropic-auth-env <ENV>   Env var holding gateway token (default: ANTHROPIC_AUTH_TOKEN)",
 				"  --auth-style <bearer|x-api-key> Upstream auth header style (default: bearer)",
+				"  --reanalyze <runDir>         Recompute summaries & reports offline from archived traces",
 				"  --out <dir>                  Output directory (default: .scratch/extension-benchmark/runs/<ts>)",
 			].join("\n"));
 			process.exit(0);
@@ -148,8 +151,52 @@ async function resolveLiveModelSetup(modelSpec, opts, sharedRuntimeRef) {
 	};
 }
 
+function runReanalyze(reanalyzeDir, outDir) {
+	const manifestPath = join(reanalyzeDir, "manifest.json");
+	const summariesPath = join(reanalyzeDir, "summaries.json");
+	if (!existsSync(manifestPath) || !existsSync(summariesPath)) {
+		throw Error(`Missing manifest.json or summaries.json in ${reanalyzeDir}`);
+	}
+	const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+	const previousSummaries = JSON.parse(readFileSync(summariesPath, "utf8"));
+	const targetDir = outDir ?? reanalyzeDir;
+	mkdirSync(targetDir, { recursive: true });
+	if (targetDir !== reanalyzeDir) {
+		writeFileSync(join(targetDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
+	}
+	const summaries = [];
+	const tracesByKey = new Map();
+	for (const prev of previousSummaries) {
+		const tracePath = join(reanalyzeDir, sanitizeSlug(prev.model), prev.taskId, prev.arm, "trace.jsonl");
+		const events = existsSync(tracePath)
+			? readFileSync(tracePath, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line))
+			: [];
+		const updated = reanalyzeSummary(prev, events);
+		summaries.push(updated);
+		tracesByKey.set(`${updated.model}::${updated.taskId}::${updated.arm}`, events);
+		const armOut = join(targetDir, sanitizeSlug(updated.model), updated.taskId, updated.arm);
+		mkdirSync(armOut, { recursive: true });
+		writeFileSync(join(armOut, "summary.json"), JSON.stringify(updated, null, 2), "utf8");
+		const steady = typeof updated.tokens.steadyCacheHitRate === "number" ? ` / steady ${(updated.tokens.steadyCacheHitRate * 100).toFixed(1)}%` : "";
+		const mark = updated.tokens.usageSemantics === "inclusive-input" ? "†" : "";
+		console.log(
+			`  ↻ ${updated.model} | ${updated.taskId} | ${updated.arm} | tokens=${updated.tokens.total}${mark}`
+			+ ` | cache=${(updated.tokens.cacheHitRate * 100).toFixed(1)}%${mark}${steady}`
+			+ ` | busts=${updated.tokens.cacheBustCount}`,
+		);
+	}
+	writeFileSync(join(targetDir, "summaries.json"), JSON.stringify(summaries, null, 2), "utf8");
+	writeFileSync(join(targetDir, "report.md"), renderMarkdownReport({ manifest, summaries }), "utf8");
+	writeFileSync(join(targetDir, "report.html"), renderHtmlReport({ manifest, summaries, tracesByKey }), "utf8");
+	console.log(`\nReanalyzed report written to:\n  ${join(targetDir, "report.md")}\n  ${join(targetDir, "report.html")}`);
+}
+
 async function main() {
 	const opts = parseArgs(process.argv.slice(2));
+	if (opts.mode === "reanalyze") {
+		runReanalyze(opts.reanalyzeDir, opts.outDir);
+		return;
+	}
 	const runId = new Date().toISOString().replace(/[:.]/g, "-");
 	const outDir = opts.outDir ?? join(REPO_ROOT, ".scratch", "extension-benchmark", "runs", runId);
 	mkdirSync(outDir, { recursive: true });
@@ -295,10 +342,13 @@ async function main() {
 					writeFileSync(join(outDir, "report.md"), renderMarkdownReport({ manifest, summaries }), "utf8");
 					writeFileSync(join(outDir, "report.html"), renderHtmlReport({ manifest, summaries, tracesByKey }), "utf8");
 
+					const steadyStr = typeof summary.tokens.steadyCacheHitRate === "number" ? `/steady ${(summary.tokens.steadyCacheHitRate * 100).toFixed(0)}%` : "";
+					const bustStr = summary.tokens.cacheBustCount > 0 ? ` | ⚠️busts=${summary.tokens.cacheBustCount}` : "";
 					console.log(
 						`  ${summary.outcome.ok ? "✓" : "✗"} ${label} | verify=${summary.outcome.passed}/${summary.outcome.total}`
 						+ ` | wall=${(summary.timing.wallMs / 1000).toFixed(1)}s | reqs=${summary.requests.total}`
-						+ ` | tokens=${summary.tokens.total} (cache ${(summary.tokens.cacheHitRate * 100).toFixed(0)}%)`
+						+ ` | tokens=${summary.tokens.total} (cache ${(summary.tokens.cacheHitRate * 100).toFixed(0)}%${steadyStr})`
+						+ bustStr
 						+ (summary.error ? ` | err=${summary.error.slice(0, 120)}` : ""),
 					);
 				}
