@@ -9,7 +9,7 @@
  *   - 未写且 apiVersion >= 2             → 默认拒绝（未来语义预演）
  */
 import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginManager, type PluginHost } from "../../server/plugins.js";
@@ -43,16 +43,51 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-describe("tools 能力门控", () => {
+describe("严格权限门控（默认拒绝）", () => {
+	it("未声明 permissions 的插件默认拒绝 fs 与 http 能力", async () => {
+		const h = await activate("legacy-none");
+		await expect(h.fs.read("x")).rejects.toThrow(/"fs"/);
+		await expect(h.fs.write("x", "y")).rejects.toThrow(/"fs"/);
+		await expect(h.fs.list()).rejects.toThrow(/"fs"/);
+		let hit = false;
+		h.route("GET", "/secret", () => { hit = true; });
+		let statusCode = 0;
+		const res = {
+			headersSent: false,
+			status(code: number) { statusCode = code; return this; },
+			end() { return this; },
+		};
+		mgr.handleHttp("legacy-none", "GET", "/secret", {} as never, res as never);
+		expect(statusCode).toBe(404);
+		expect(hit).toBe(false);
+	});
 
-	it("apiVersion 高于宿主 → 拒绝激活（升级提示在 facilities 套件已覆盖）；v2 默认拒绝语义待宿主升 v2 后启用", async () => {
-		// 说明：manifest apiVersion>1 会先被版本协商门拦下（提示升级宿主），
-		// 因此「未声明能力默认拒绝」的 v2 语义当前不可达——已在 can() 中预埋，
-		// 宿主 PLUGIN_API_VERSION 升到 2 时生效。此处仅确认版本门仍优先生效。
-		const list = await mgr
-			.ensureLoaded()
-			.then(() => mgr.list());
-		expect(Array.isArray(list)).toBe(true);
+	it("声明 http 的插件异步路由抛错返回 500 且不触发 unhandledRejection", async () => {
+		const h = await activate("async-http", { permissions: ["http"] });
+		h.route("GET", "/async-boom", async () => {
+			await Promise.resolve();
+			throw new Error("async route failed");
+		});
+		let unhandled = false;
+		const onUnhandled = () => { unhandled = true; };
+		process.once("unhandledRejection", onUnhandled);
+		try {
+			let statusCode = 0;
+			const done = new Promise<void>((resolve) => {
+				const res = {
+					headersSent: false,
+					status(code: number) { statusCode = code; return this; },
+					end() { resolve(); return this; },
+				};
+				mgr.handleHttp("async-http", "GET", "/async-boom", {} as never, res as never);
+			});
+			await done;
+			await new Promise((r) => setTimeout(r, 20));
+			expect(statusCode).toBe(500);
+			expect(unhandled).toBe(false);
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+		}
 	});
 });
 
@@ -86,6 +121,29 @@ describe("host.fs 受限文件访问", () => {
 		await expect(h.fs.read("x")).rejects.toThrow(/"fs"/);
 		await expect(h.fs.write("x", "y")).rejects.toThrow(/"fs"/);
 		await expect(h.fs.list()).rejects.toThrow(/"fs"/);
+	});
+
+	it("禁止删除工作区根目录且阻断符号链接逃逸", async () => {
+		const ws = join(dir, "ws");
+		const outside = join(dir, "outside");
+		mkdirSync(ws, { recursive: true });
+		mkdirSync(outside, { recursive: true });
+		writeFileSync(join(outside, "secret.txt"), "top-secret");
+		mgr.notifyCwd(ws);
+		const h = await activate("fs-safe", { permissions: ["fs"] });
+		await expect(h.fs.remove("")).rejects.toThrow(/根目录|越界/);
+		await expect(h.fs.remove(".")).rejects.toThrow(/根目录|越界/);
+		expect(existsSync(ws)).toBe(true);
+		if (process.platform !== "win32") {
+			symlinkSync(outside, join(ws, "escape-dir"));
+			symlinkSync(join(outside, "secret.txt"), join(ws, "escape-file"));
+			await expect(h.fs.read("escape-file")).rejects.toThrow(/越界/);
+			await expect(h.fs.list("escape-dir")).rejects.toThrow(/越界/);
+			await expect(h.fs.write("escape-dir/pwn.txt", "bad")).rejects.toThrow(/越界/);
+			await expect(h.fs.write("escape-file", "bad")).rejects.toThrow(/越界/);
+			expect(readFileSync(join(outside, "secret.txt"), "utf8")).toBe("top-secret");
+			expect(existsSync(join(outside, "pwn.txt"))).toBe(false);
+		}
 	});
 });
 

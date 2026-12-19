@@ -3,10 +3,10 @@
  * apiVersion 门控 / 斜杠命令注册表。不启 server、不碰网络。
  */
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { PluginSecrets, isDepAvailable } from "../../server/plugin-facilities.js";
+import { delimiter, join } from "node:path";
+import { PluginSecrets, ensurePluginDeps, isDepAvailable } from "../../server/plugin-facilities.js";
 import { PLUGIN_API_VERSION, PluginManager, type PluginHost } from "../../server/plugins.js";
 
 let dir: string;
@@ -96,6 +96,29 @@ describe("deps 探测", () => {
 		const pdir = mkdirSync(join(dir, "plugins", "empty"), { recursive: true });
 		expect(isDepAvailable(pdir ?? dir, "node:path")).toBe(true);
 		expect(isDepAvailable(pdir ?? dir, "definitely-not-a-module-xyz")).toBe(false);
+	});
+
+	it("ensurePluginDeps 异步执行不阻塞主事件循环", async () => {
+		if (process.platform === "win32") return;
+		const pdir = join(dir, "plugins", "async-deps");
+		const binDir = join(dir, "fake-bin");
+		mkdirSync(pdir, { recursive: true });
+		mkdirSync(binDir, { recursive: true });
+		const fakeNpm = join(binDir, "npm");
+		writeFileSync(fakeNpm, "#!/bin/sh\nsleep 0.15\nexit 1\n");
+		chmodSync(fakeNpm, 0o755);
+		const prevPath = process.env.PATH ?? "";
+		process.env.PATH = `${binDir}${delimiter}${prevPath}`;
+		let ticks = 0;
+		const timer = setInterval(() => { ticks++; }, 20);
+		try {
+			const ok = await ensurePluginDeps(pdir, ["definitely-not-a-module-xyz"]);
+			expect(ok).toBe(false);
+			expect(ticks).toBeGreaterThanOrEqual(2);
+		} finally {
+			clearInterval(timer);
+			process.env.PATH = prevPath;
+		}
 	});
 });
 

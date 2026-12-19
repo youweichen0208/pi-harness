@@ -17,11 +17,11 @@
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { writeFileAtomic } from "./private-file.js";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { readFile as fspReadFile, readdir as fspReaddir, rm as fspRm, mkdir as fspMkdir, writeFile as fspWriteFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { createRequire } from "node:module";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 
 /** tmp+rename 原子写（错误由调用方隔离——插件设施的 IO 一律尽力而为）。 */
 function atomicWrite(file: string, data: string, mode?: number): void {
@@ -227,27 +227,51 @@ export function isDepAvailable(pluginDir: string, spec: string): boolean {
 	}
 }
 
-const depInstallLocks = new Map<string, Promise<boolean>>();
+const depInstallQueues = new Map<string, Promise<unknown>>();
 
-/** 确保依赖就绪：先逐个解析，缺了才一次性 `npm install` 补装，装完复查。
- *  返回 true = 全部可用；false = 安装失败或超时。同目录并发调用单飞合并。
- *
- *  这是各插件手搓 ensureXxxMod 的上收——
- *  之前每家都自己拼 spawn 参数、自己处理 win32 的 npm.cmd、自己等 install 完成。 */
+function spawnNpmInstall(pluginDir: string, missing: string[]): Promise<{ ok: boolean; stderr: string; error?: Error }> {
+	return new Promise((done) => {
+		const child = spawn(
+			process.platform === "win32" ? "npm.cmd" : "npm",
+			["install", "--no-audit", "--no-fund", ...missing],
+			{ cwd: pluginDir, shell: process.platform === "win32", windowsHide: true, stdio: ["ignore", "ignore", "pipe"] },
+		);
+		let stderr = "";
+		let settled = false;
+		const finish = (result: { ok: boolean; stderr: string; error?: Error }) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			done(result);
+		};
+		const timer = setTimeout(() => {
+			try { child.kill(); } catch {}
+			finish({ ok: false, stderr, error: new Error(`npm install timed out after ${DEP_TIMEOUT_MS}ms`) });
+		}, DEP_TIMEOUT_MS);
+		timer.unref();
+		child.stderr?.on("data", (chunk: Buffer) => {
+			if (stderr.length < 4096) stderr += chunk.toString("utf8");
+		});
+		child.once("error", (error) => finish({ ok: false, stderr, error }));
+		child.once("close", (code) => finish({ ok: code === 0, stderr }));
+	});
+}
+
+/** 确保依赖就绪：先逐个解析，缺了才一次性异步 `npm install` 补装，装完复查。
+ *  返回 true = 全部可用；false = 安装失败或超时。同插件目录串行排队，不阻塞事件循环。 */
 export function ensurePluginDeps(
 	pluginDir: string,
 	specs: string[],
 	onProgress?: (msg: string) => void,
 ): Promise<boolean> {
 	if (specs.length === 0) return Promise.resolve(true);
-	const missing = specs.filter((s) => !isDepAvailable(pluginDir, s));
-	if (missing.length === 0) return Promise.resolve(true);
+	if (specs.every((s) => isDepAvailable(pluginDir, s))) return Promise.resolve(true);
 
-	const lockKey = join(pluginDir, missing.sort().join("|"));
-	const inflight = depInstallLocks.get(lockKey);
-	if (inflight) return inflight;
-
-	const run = async (): Promise<boolean> => {
+	const lockKey = resolve(pluginDir);
+	const prev = depInstallQueues.get(lockKey) ?? Promise.resolve();
+	const run = prev.catch(() => {}).then(async (): Promise<boolean> => {
+		const missing = specs.filter((s) => !isDepAvailable(pluginDir, s));
+		if (missing.length === 0) return true;
 		// 无 package.json 时 npm 会沿目录树向上找最近一个，可能把依赖装进父目录——
 		// 先落一个最小 package.json 钉住安装位置。
 		if (!existsSync(join(pluginDir, "package.json"))) {
@@ -256,17 +280,11 @@ export function ensurePluginDeps(
 			} catch {}
 		}
 		onProgress?.(`正在安装依赖：${missing.join(", ")}…（首次约需几分钟）`);
-		// win32 的 npm 是 .cmd——spawnSync 直接跑会被 EINVAL 拒绝，必须走 shell；
-		// posix 不用 shell（路径不含空格假设成立，与宿主其它 spawn 一致）。
-		const res = spawnSync(
-			process.platform === "win32" ? "npm.cmd" : "npm",
-			["install", "--no-audit", "--no-fund", ...missing],
-			{ cwd: pluginDir, timeout: DEP_TIMEOUT_MS, shell: process.platform === "win32", encoding: "utf8" },
-		);
-		if (res.error || res.status !== 0) {
+		const res = await spawnNpmInstall(pluginDir, missing);
+		if (!res.ok) {
 			console.error(
 				`[plugin-deps] ${join(pluginDir)} npm install 失败:`,
-				res.error ?? res.stderr?.slice(0, 500),
+				res.error ?? res.stderr.slice(0, 500),
 			);
 			return false;
 		}
@@ -277,17 +295,19 @@ export function ensurePluginDeps(
 		}
 		onProgress?.("依赖安装完成");
 		return true;
-	};
-	const p = run().finally(() => depInstallLocks.delete(lockKey));
-	depInstallLocks.set(lockKey, p);
-	return p;
+	});
+	const tracked = run.finally(() => {
+		if (depInstallQueues.get(lockKey) === tracked) depInstallQueues.delete(lockKey);
+	});
+	depInstallQueues.set(lockKey, tracked);
+	return run;
 }
 
 // ---------------------------------------------------------------------------
 // WorkspaceFS —— 受限工作区文件访问（host.fs，能力 "fs" 门控）
 //
 // 与插件自己 import node:fs 的本质区别：路径解析永远锚定「当前工作区根」
-// （活值，跟随主应用 set_cwd），越界一律拒绝。这是宿主能真正强制执行的那层。
+// （活值，跟随主应用 set_cwd），并校验真实路径防 symlink 越界。
 // ---------------------------------------------------------------------------
 
 /** host.fs.list 返回的目录条目。 */
@@ -296,24 +316,67 @@ export interface WsEntry {
 	type: "file" | "dir";
 }
 
+function insideRoot(rootDir: string, candidate: string): boolean {
+	return candidate === rootDir || candidate.startsWith(rootDir + sepOf());
+}
+
+function canonicalDir(path: string): string {
+	const abs = resolve(path);
+	try { return realpathSync(abs); }
+	catch { return abs; }
+}
+
 export class WorkspaceFS {
 	/** root 是活值 getter（返回当前工作区绝对路径），跟随 set_cwd。 */
 	constructor(private readonly root: () => string) {}
 
-	/** 相对路径 → 活根下的绝对路径；越界抛错。空串 = 根本身。 */
-	private abs(rel: unknown): string {
-		const rootDir = resolve(this.root());
+	/** 相对路径 → 活根下的绝对路径；词法越界或 symlink 逃逸一律抛错。 */
+	private abs(rel: unknown, opts?: { allowRoot?: boolean; followFinal?: boolean }): string {
+		const allowRoot = opts?.allowRoot ?? true;
+		const followFinal = opts?.followFinal ?? true;
+		const rootDir = canonicalDir(this.root());
 		const target = resolve(rootDir, typeof rel === "string" ? rel : "");
-		if (target !== rootDir && !target.startsWith(rootDir + sepOf())) {
+		if (!insideRoot(rootDir, target)) {
 			throw new Error(`路径越界：${String(rel)}`);
+		}
+		if (!allowRoot && target === rootDir) {
+			throw new Error("路径越界：禁止操作工作区根目录");
+		}
+		// 沿祖先链找到最近已存在的节点，解析其真实路径，阻断符号链接逃逸。
+		let probe = followFinal ? target : dirname(target);
+		while (true) {
+			let hasEntry = false;
+			try {
+				lstatSync(probe);
+				hasEntry = true;
+			} catch {
+				hasEntry = false;
+			}
+			if (hasEntry) {
+				let real: string;
+				try {
+					real = realpathSync(probe);
+				} catch {
+					// 悬空符号链接（目标不存在）：同样视为不可信目标拒绝
+					throw new Error(`路径越界：${String(rel)}`);
+				}
+				if (!insideRoot(rootDir, real)) {
+					throw new Error(`路径越界：${String(rel)}`);
+				}
+				break;
+			}
+			const parent = dirname(probe);
+			if (parent === probe) break;
+			probe = parent;
 		}
 		return target;
 	}
 
 	/** 单层目录列表（浅层；深度遍历请插件自行递归）。 */
 	async list(relDir = ""): Promise<WsEntry[]> {
+		const target = this.abs(relDir);
 		try {
-			const dirents = await fspReaddir(this.abs(relDir), { withFileTypes: true });
+			const dirents = await fspReaddir(target, { withFileTypes: true });
 			return dirents
 				.slice(0, 2000)
 				.map((d) => ({ name: d.name, type: d.isDirectory() ? ("dir" as const) : ("file" as const) }));
@@ -336,14 +399,15 @@ export class WorkspaceFS {
 
 	/** 写文件（自动补父目录；注意相对路径锚定当前项目——切换 cwd 后写进新项目）。 */
 	async write(relPath: string, data: string | Uint8Array): Promise<void> {
-		const target = this.abs(relPath);
+		const target = this.abs(relPath, { allowRoot: false });
 		await fspMkdir(dirname(target), { recursive: true });
 		await fspWriteFile(target, data);
 	}
 
-	/** 删除文件/目录（递归；只允许删工作区内的路径）。 */
+	/** 删除文件/目录（递归；禁止删工作区根目录本身及符号链接逃逸路径）。 */
 	async remove(relPath: string): Promise<void> {
-		await fspRm(this.abs(relPath), { recursive: true, force: false });
+		const target = this.abs(relPath, { allowRoot: false, followFinal: false });
+		await fspRm(target, { recursive: true, force: false });
 	}
 }
 

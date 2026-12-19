@@ -21,7 +21,7 @@ const dataDir = mkdtempSync(join(tmpdir(), "pi-web-http-plugin-"));
 
 const plugDir = join(dataDir, "plugins", "api");
 mkdirSync(plugDir, { recursive: true });
-writeFileSync(join(plugDir, "manifest.json"), JSON.stringify({ name: "api", version: "0.1.0" }));
+writeFileSync(join(plugDir, "manifest.json"), JSON.stringify({ name: "api", version: "0.1.0", permissions: ["http"] }));
 writeFileSync(
 	join(plugDir, "index.mjs"),
 	`export default {
@@ -35,8 +35,18 @@ writeFileSync(
 		const off = host.route("GET", "/gone", (_req, res) => res.send("bye"));
 		off(); // 注册即注销 → 应 404
 		host.route("GET", "/boom", () => { throw new Error("炸了"); });
+		host.route("GET", "/async-boom", async () => { await Promise.resolve(); throw new Error("异步炸了"); });
 	},
 };`,
+);
+
+// 未声明 http 权限的插件注册路由应被默认拒绝（返回 404）
+const deniedDir = join(dataDir, "plugins", "no-http");
+mkdirSync(deniedDir, { recursive: true });
+writeFileSync(join(deniedDir, "manifest.json"), JSON.stringify({ name: "no-http", version: "0.1.0" }));
+writeFileSync(
+	join(deniedDir, "index.mjs"),
+	`export default { activate(host) { host.route("GET", "/secret", (_req, res) => res.send("nope")); } };`,
 );
 
 function fail(msg) {
@@ -96,7 +106,11 @@ try {
 	if (r.status !== 404) fail(`未知插件应 404，实际 ${r.status}`);
 	r = await fetch(`${BASE}/plugins-api/api/boom`);
 	if (r.status !== 500) fail(`handler 抛错应 500，实际 ${r.status}`);
-	console.log("✓ 未知插件 → 404；handler 抛错 → 500");
+	r = await fetch(`${BASE}/plugins-api/api/async-boom`);
+	if (r.status !== 500) fail(`async handler 抛错应 500，实际 ${r.status}`);
+	r = await fetch(`${BASE}/plugins-api/no-http/secret`);
+	if (r.status !== 404) fail(`未声明 http 权限的插件路由应 404，实际 ${r.status}`);
+	console.log("✓ 未知插件 → 404；同步/异步 handler 抛错 → 500；未声明 http 权限 → 404");
 
 	sock.close();
 } catch (err) {

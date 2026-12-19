@@ -3,7 +3,7 @@
  * 默认值合并、savePluginSettings 持久化 + 通知、host.getSettings 读取。
  */
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginManager, type PluginHost } from "../../server/plugins.js";
@@ -74,6 +74,9 @@ describe("savePluginSettings", () => {
 		const raw = JSON.parse(readFileSync(join(dir, "plugins", "cfg", "storage.json"), "utf8"));
 		expect(raw.settings).toEqual({ pollSec: 120, notify: false, theme: "light", name: "prod", pass: "s3cret" });
 		expect(raw.custom).toBe(42); // 插件数据不被覆盖
+		if (process.platform !== "win32") {
+			expect(statSync(join(dir, "plugins", "cfg", "storage.json")).mode & 0o777).toBe(0o600);
+		}
 		// 重扫后默认值已被存值覆盖
 		const list = await mgr.list();
 		expect(list.find((x) => x.id === "cfg")?.settingsValues).toEqual({ pollSec: 120, notify: false, theme: "light", name: "prod", pass: "s3cret" });

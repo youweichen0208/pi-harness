@@ -17,11 +17,12 @@
  * - activate 抛错只标记 error 字段并记日志，绝不影响主进程。
  */
 import { readdir, readFile, stat } from "node:fs/promises";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ServerMessage, UiPluginInfo, UiPluginSettingField } from "./protocol.js";
 import { PluginStorage, PluginSecrets, ensurePluginDeps, WorkspaceFS } from "./plugin-facilities.js";
+import { writeFileAtomic } from "./private-file.js";
 import type { Request, Response } from "express";
 import { createHash } from "node:crypto";
 
@@ -58,10 +59,6 @@ export interface PluginHost {
 	onAttach(handler: (clientId: string) => void): () => void;
 	/** 订阅智能体的工具执行事件（bash/读写文件等，start+end 成对）；返回注销函数。 */
 	onToolEvent(handler: (ev: PluginToolEvent) => void): () => void;
-	/** 注册一个供 AI 调用的工具（新对话创建时带上，已有会话动态注入）；
-	 *  返回注销函数——插件可按自己的配置开关随时注册/注销（如邮箱插件的
-	 *  「让 AI 管理邮件」开关）。 */
-
 	/** 插件自己的持久化目录（<dataDir>/plugins/<id>）——凭据等放这里。 */
 	dir: string;
 	/** 全局数据目录（~/.pi-web）。 */
@@ -72,9 +69,6 @@ export interface PluginHost {
 	/** 注册工作区切换回调（主应用 set_cwd 成功后以新绝对路径触发）。
 	 *  返回注销函数。旧版宿主无此方法（可选链兼容）。 */
 	onCwdChange(handler: (cwd: string) => void): () => void;
-	/** 注册一个斜杠命令（/name），出现在输入框命令选择器里，服务端拦截执行。
-	 *  返回注销函数；重名拒绝（内置命令优先，先注册的插件优先）。 */
-
 	/** 插件私有 KV 存储（<pluginDir>/storage.json，原子写、卸载即删除）。 */
 	storage: {
 		get<T>(key: string, fallback?: T): T | undefined;
@@ -100,7 +94,7 @@ export interface PluginHost {
 	route(
 		method: "GET" | "POST" | "PUT" | "DELETE",
 		path: string,
-		handler: (req: Request, res: Response) => void,
+		handler: (req: Request, res: Response) => void | Promise<void>,
 	): () => void;
 	/** 受限工作区文件访问（读/写/列/删）：路径永远锚定「当前工作区根」
 	 *  （活值，跟随 set_cwd），越界拒绝——与插件自己 import node:fs 不同，
@@ -131,18 +125,12 @@ interface LoadedPlugin {
 	attachHandlers: Set<(clientId: string) => void>;
 	/** onCwdChange 钩子（工作区切换时逐个回调）。 */
 	cwdHandlers: Set<(cwd: string) => void>;
-	/** 该插件注册的全部 AI 工具注销函数（反激活时逐个调用）。 */
-
-	/** 该插件注册的全部斜杠命令注销函数。 */
-
 	/** 该插件挂载的 HTTP 路由表："METHOD /path" → handler。 */
-	httpRoutes: Map<string, (req: Request, res: Response) => void>;
-	/** manifest.permissions 原始声明（空/缺省 = 未声明，旧全权模式）。错误路径占位可缺省。 */
+	httpRoutes: Map<string, (req: Request, res: Response) => void | Promise<void>>;
+	/** manifest.permissions 原始声明（缺省或空数组 = 无受控能力）。 */
 	permsDeclared?: string[];
 	/** 声明中的能力族（去冒号前缀）：fs/net/tools/http/terminal… */
 	permFamilies?: Set<string>;
-	/** 旧格式全权模式的「未声明」警告是否已发过（每次激活一次）。 */
-	legacyWarned?: boolean;
 	/** onSettingsChanged 钩子（⚙ 面板保存声明式设置后触发）。 */
 	settingsHandlers: Set<(values: Record<string, unknown>) => void>;
 }
@@ -150,12 +138,6 @@ interface LoadedPlugin {
 /** 宿主提供的插件设施版本——manifest 声明的 apiVersion 高于此值则拒绝激活，
  *  插件能拿到明确的「请升级 pi-harness」而不是在新接口上莫名 undefined。 */
 export const PLUGIN_API_VERSION = 1;
-
-/** 插件通过 host.registerCommand 注册的斜杠命令。run 的返回值若为非空字符串，
- *  会作为系统通知条回显给发起人；需要富展示的视图插件应改用 broadcast/sendTo。
- *  命令是纯配置动作（不消耗 token），与内置命令同级拦截执行。 */
-
-/** 每个插件的 AI 工具注册表（name → 定义）。 */
 
 /** 消息处理器超时：仅作为不再等待的日志阈值（响应由 handler 自己发出）。 */
 const MESSAGE_TIMEOUT_MS = 30_000;
@@ -253,9 +235,7 @@ function saveSettingsValues(
 		} catch {
 			/* 首次 */
 		}
-		const tmp = `${file}.tmp-${process.pid}`;
-		writeFileSync(tmp, JSON.stringify({ ...existing, settings: clean }));
-		renameSync(tmp, file);
+		writeFileAtomic(file, JSON.stringify({ ...existing, settings: clean }), { mode: 0o600 });
 	} catch (err) {
 		console.error(`[plugins] settings persist failed (${dir}):`, err);
 	}
@@ -301,10 +281,6 @@ export class PluginManager {
 	get pluginsDir(): string {
 		return join(this.dataDir, "plugins");
 	}
-
-	/** 全部插件注册的斜杠命令（按插件 id 稳定排序）。 */
-
-	/** 按名查找命令（供 prompt() 拦截执行；找不到返回 null）。 */
 
 	/** 保存某插件的声明式设置（⚙ 面板 → plugin_settings 消息）：按 schema 校验、
 	 *  原子写 storage.json 的 settings 键、通知插件 onSettingsChanged、重推清单
@@ -407,12 +383,16 @@ export class PluginManager {
 			res.status(404).end("not found");
 			return;
 		}
-		try {
-			handler(req, res);
-		} catch (err) {
+		const fail = (err: unknown) => {
 			console.error(`[plugin:${pluginId}] http ${method} ${path} failed:`, err);
 			if (!res.headersSent) res.status(500).end("internal error");
 			else res.end();
+		};
+		try {
+			const ret = handler(req, res) as unknown;
+			if (ret instanceof Promise) ret.catch(fail);
+		} catch (err) {
+			fail(err);
 		}
 	}
 
@@ -618,7 +598,7 @@ export class PluginManager {
 		const toolHandlers = new Set<(ev: PluginToolEvent) => void>();
 		const attachHandlers = new Set<(clientId: string) => void>();
 		const cwdHandlers = new Set<(cwd: string) => void>();
-		const httpRoutes = new Map<string, (req: Request, res: Response) => void>();
+		const httpRoutes = new Map<string, (req: Request, res: Response) => void | Promise<void>>();
 
 		const settingsHandlers = new Set<(values: Record<string, unknown>) => void>();
 		// 宿主 API 版本协商：插件要的比宿主新 → 明确拒绝（而不是让它在运行期
@@ -633,33 +613,20 @@ export class PluginManager {
 			this.loaded.set(info.id, { info: { ...info, error: msg }, toolHandlers, attachHandlers, cwdHandlers, httpRoutes, settingsHandlers: new Set() });
 			return;
 		}
-		// 能力声明：写了 permissions → 严格模式（受控宿主 API 按声明族强制执行）；
-		// 未写且 apiVersion < 2 → 旧全权模式（首次使用受控 API 时警告一次，v2 起默认拒绝）。
+		// 能力声明：默认拒绝——受控宿主 API（fs / http）必须显式在 manifest.permissions 声明。
 		const permsDeclared = (info.permissions ?? []).slice();
-		const strict = permsDeclared.length > 0 || apiVersion >= 2;
 		const permFamilies = new Set(permsDeclared.map((x) => x.split(":")[0]!));
-		const p: LoadedPlugin = { info, toolHandlers, attachHandlers, cwdHandlers,  httpRoutes, settingsHandlers };
+		const p: LoadedPlugin = { info, toolHandlers, attachHandlers, cwdHandlers, httpRoutes, settingsHandlers };
 		p.permsDeclared = permsDeclared;
 		p.permFamilies = permFamilies;
-		p.legacyWarned = false;
-		// 每插件的私有设施：KV 存储 + 加密 secrets + 依赖自动补装（单飞）。
+		// 每插件的私有设施：KV 存储 + 加密 secrets + 依赖自动补装（同目录串行）。
 		const storage = new PluginStorage(join(dir, "storage.json"));
 		const secrets = new PluginSecrets(this.dataDir, dir);
 		// 受限工作区文件访问（能力 "fs" 门控；根随 set_cwd 活值移动）。
 		const workspaceFs = new WorkspaceFS(() => self.cwdValue);
-		/** 能力门控：严格模式下查声明族；旧模式放行但每个激活期只警告一次。
-		 *  返回 false = 已记日志，调用方应拒绝。 */
+		/** 能力门控：按声明族强制执行；未声明一律拒绝。 */
 		const can = (family: string): boolean => {
 			if (permFamilies.has(family)) return true;
-			if (!strict) {
-				if (!p.legacyWarned) {
-					p.legacyWarned = true;
-					console.warn(
-						`[plugin:${info.id}] manifest 未声明 permissions（旧格式全权模式）——已放行 "${family}"；apiVersion 2 起将默认拒绝，请尽快声明`,
-					);
-				}
-				return true;
-			}
 			console.error(`[plugin:${info.id}] 缺少能力声明 "${family}"（manifest.permissions）——请求被拒`);
 			return false;
 		};
@@ -698,8 +665,6 @@ export class PluginManager {
 				httpRoutes.set(`${m} ${path}`, handler);
 				return () => httpRoutes.delete(`${m} ${path}`);
 			},
-			// 包一层：插件反激活时自动注销它注册的全部 AI 工具，不留悬挂项。
-
 			dir,
 			dataDir: this.dataDir,
 			get cwd() {

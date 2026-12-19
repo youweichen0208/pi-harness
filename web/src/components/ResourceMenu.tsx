@@ -33,7 +33,7 @@ export function ResourceMenu({ kind, plugins, commands, onPlugin, pluginsEpoch, 
 	const label = skills ? "Skills" : t("navPlugins");
 	const loading = skills && !commands;
 	const items = useMemo(() => skills && commands ? commands.filter(c => c.source === "skill" && !c.canonical)
-		.map(c => ({ name: c.name.replace(/^skill:/, ""), command: c.name, description: locale === "en" ? c.descriptionEn ?? c.description : c.description }))
+		.map(c => ({ name: c.name.replace(/^skill:/, ""), command: c.name, description: c.description }))
 		.sort((a, b) => a.name.localeCompare(b.name, locale)) : [], [commands, locale, skills]);
 	const term = query.trim().toLowerCase();
 	const results = term ? items.filter(item => [item.command, item.description].some(value => value?.toLowerCase().includes(term))) : items;
