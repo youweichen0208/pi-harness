@@ -31,6 +31,9 @@ export function askPanel(form: QuestionForm) {
 	];
 	return {
 		title: q.title, context: q.context ?? "", steps, index, progress: questions.length > 1 ? { n, total: questions.length } : undefined,
+		answeredCount: n, totalCount: questions.length,
+		currentAnswered: q.selected.length > 0,
+		nonCustomSelected: q.selected.some(i => i < q.options.length),
 		options: q.options.length ? options : [], input, note: editing, actions,
 		noteFor: editing ? q.options[note] ?? q.other : undefined, draftNote: !!form.draftNote,
 	};

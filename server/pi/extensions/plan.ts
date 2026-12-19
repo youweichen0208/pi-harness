@@ -4,7 +4,7 @@ import type { PiInteraction, PiInteractiveState } from "../../protocol.js";
 import { Questions, type Question } from "./questions.js";
 import {
 	canPlan, fromPlanBranch, initialPlan, isPlanning, planEntry, planTools, planView,
-	reviewDraft, submitPlan, updateReview, type PlanRecord, type ReviewAction,
+	reviewDraft, submitPlan, updateReview, type PlanDraft, type PlanRecord, type ReviewAction,
 } from "./plan-state.js";
 
 const prompt = [
@@ -14,6 +14,24 @@ const prompt = [
 ].join(" ");
 
 const textResult = (text: string) => ({ content: [{ type: "text" as const, text }], details: {} });
+
+// The card text and its choices belong to the host. The model only supplies a short reason, and only the
+// exact accept label enters Plan mode.
+const proposal = {
+	title: "Switch to read-only Plan mode?",
+	enter: "Enter Plan mode",
+	skip: "Continue without a plan",
+};
+
+function proposalChoice(raw: string): { kind: "enter" } | { kind: "dismiss" } | { kind: "skip"; typed?: string } {
+	let replies: unknown;
+	try { replies = JSON.parse(raw); } catch { return { kind: "dismiss" }; }
+	const choices = Array.isArray(replies) && replies.length === 1 && record(replies[0]) ? replies[0].choices : undefined;
+	if (!Array.isArray(choices) || choices.length !== 1 || !record(choices[0]) || typeof choices[0].answer !== "string") return { kind: "dismiss" };
+	const answer = choices[0].answer.trim();
+	if (answer === proposal.enter) return { kind: "enter" };
+	return answer === proposal.skip || !answer ? { kind: "skip" } : { kind: "skip", typed: answer.slice(0, 1000) };
+}
 
 // A dynamically registered tool can reach an already assembled provider
 // payload after activation. Filter only the provider tool declaration lists.
@@ -45,7 +63,11 @@ export class PlanExtension {
 	private api!: ExtensionAPI;
 	private state = initialPlan();
 	private original?: string[];
+	private staged?: { draft: PlanDraft; previousTools?: string[] };
 	private questions?: Questions;
+	private askQueue: Promise<void> = Promise.resolve();
+	// One decline or dismissal per conversation. A new extension instance is built for every session.
+	private declined = false;
 
 	constructor(private generation: string, private changed: () => void,
 		private nativeQuestions?: (questions: Question[], ctx: ExtensionContext, signal?: AbortSignal) => Promise<string>,
@@ -71,15 +93,30 @@ export class PlanExtension {
 		return this.api.getAllTools().find(tool => tool.name === name)?.sourceInfo.source === "builtin";
 	}
 
+	private defaultNormalTools() {
+		return this.api.getAllTools()
+			.filter(tool => tool.name !== "submit_plan" && tool.exposure === "direct")
+			.map(tool => tool.name);
+	}
+
 	enforce() {
 		if (this.planning) {
 			const tools = this.api.getActiveTools();
-			this.original ??= tools.filter(name => name !== "submit_plan");
+			if (!this.original) {
+				if (this.state.previousTools?.length) this.original = [...this.state.previousTools];
+				else if (!tools.includes("submit_plan")) this.original = [...tools];
+			}
 			const allowed = planTools.filter(name => this.safeTool(name));
 			if (tools.length !== allowed.length || tools.some(name => !allowed.some(item => item === name))) this.api.setActiveTools(allowed);
-		} else if (this.original) {
-			this.api.setActiveTools(this.original);
-			this.original = undefined;
+		} else {
+			const tools = this.api.getActiveTools();
+			// Only restore tools when leaving an active plan (original captured) or rescuing a
+			// legacy JSONL that still has the plan-only `submit_plan` tool active.
+			const restore = this.original ?? (tools.includes("submit_plan") ? this.defaultNormalTools() : undefined);
+			if (restore) {
+				this.api.setActiveTools(restore);
+				this.original = undefined;
+			}
 		}
 	}
 
@@ -91,7 +128,9 @@ export class PlanExtension {
 	}
 
 	private restore(ctx: ExtensionContext) {
+		this.staged = undefined;
 		this.state = fromPlanBranch(ctx.sessionManager.getBranch());
+		if (this.planning && this.state.previousTools?.length) this.original = [...this.state.previousTools];
 		this.enforce();
 		this.changed();
 	}
@@ -100,7 +139,15 @@ export class PlanExtension {
 		if (!this.canPlanNow()) throw Error("Finish background work before changing plan mode");
 		if (this.asking || this.reviewing) throw Error("Finish the current question or review first");
 		if (enter === this.planning) return;
-		this.persist({ mode: enter ? "planning" : "normal", draft: this.state.mode === "approved" ? undefined : this.state.draft });
+		const draft = this.state.mode === "approved" ? undefined : this.state.draft;
+		if (enter) {
+			const active = this.api.getActiveTools();
+			const previousTools = this.original ?? (active.includes("submit_plan") ? this.defaultNormalTools() : active);
+			this.original = [...previousTools];
+			this.persist({ mode: "planning", draft, ...(previousTools.length ? { previousTools } : {}) });
+		} else {
+			this.persist({ mode: "normal", draft });
+		}
 	}
 
 	inspect(action: ReviewAction) {
@@ -108,15 +155,65 @@ export class PlanExtension {
 		return reviewDraft(this.state, action);
 	}
 
-	approve(action: ReviewAction) {
+	get hasStagedApproval() { return !!this.staged; }
+
+	stageApproval(action: ReviewAction) {
 		const draft = this.inspect(action);
 		if (draft.comments.length) throw Error("Resolve the plan comments first");
+		const previousTools = this.original ? [...this.original] : this.state.previousTools ? [...this.state.previousTools] : undefined;
+		this.staged = { draft, previousTools };
+		this.state = { mode: "approved", draft };
+		this.enforce();
+		return draft;
+	}
+
+	commitApproval() {
+		if (!this.staged) return;
+		const { draft } = this.staged;
+		this.staged = undefined;
 		this.persist({ mode: "approved", draft });
+	}
+
+	bumpReview(reviewId?: string, revision?: number) {
+		const draft = this.state.draft;
+		if (this.state.mode !== "review" || !draft) return;
+		if (reviewId && draft.id !== reviewId) return;
+		if (revision !== undefined && draft.revision !== revision) return;
+		const previousTools = this.original ? [...this.original] : this.state.previousTools ? [...this.state.previousTools] : undefined;
+		this.persist({
+			mode: "review",
+			...(previousTools?.length ? { previousTools } : {}),
+			draft: { ...draft, revision: draft.revision + 1 },
+		});
+	}
+
+	revertApproval(bump = false) {
+		if (!this.staged) return;
+		const { draft, previousTools } = this.staged;
+		this.staged = undefined;
+		this.original = previousTools ? [...previousTools] : undefined;
+		const next: PlanRecord = {
+			mode: "review",
+			...(previousTools?.length ? { previousTools } : {}),
+			draft: bump ? { ...draft, revision: draft.revision + 1 } : draft,
+		};
+		if (bump) {
+			this.persist(next);
+		} else {
+			this.state = next;
+			this.enforce();
+			this.changed();
+		}
+	}
+
+	approve(action: ReviewAction) {
+		this.stageApproval(action);
+		this.commitApproval();
 	}
 
 	edit(action: ReviewAction) {
 		const { state, prompt } = updateReview(this.state, action);
-		this.persist(state);
+		if (state !== this.state) this.persist(state);
 		return prompt;
 	}
 
@@ -126,6 +223,52 @@ export class PlanExtension {
 	}
 
 	cancel() { this.questions?.cancel(); }
+
+	// Questions and reviews share one dialog at a time. Calls wait their turn in arrival order.
+	private async queued<T>(signal: AbortSignal | undefined, aborted: () => T, work: () => Promise<T>): Promise<T> {
+		let release!: () => void;
+		const prev = this.askQueue;
+		const next = new Promise<void>(done => { release = done; });
+		this.askQueue = prev.then(() => next, () => next);
+		try {
+			await prev;
+			if (signal?.aborted) return aborted();
+			if (this.questions || this.reviewing) throw Error("Another question or review is open");
+			return await work();
+		} finally { release(); }
+	}
+
+	private async converse(questions: Question[], ctx: ExtensionContext, signal: AbortSignal | undefined, immediate = false) {
+		if (this.nativeQuestions) return this.nativeQuestions(questions, ctx, signal);
+		this.questions = new Questions(questions, this.changed, { immediate });
+		this.changed();
+		try { return await this.questions.wait(signal); }
+		finally { this.questions = undefined; this.changed(); }
+	}
+
+	private async propose(reason: string, ctx: ExtensionContext, signal?: AbortSignal) {
+		if (this.declined) return textResult("The user already declined Plan mode in this conversation. Continue without it.");
+		if (this.planning) return textResult("Plan mode is already active.");
+		if (!this.canPlanNow()) return textResult("Plan mode cannot start while background commands or subagents are running. Continue without it.");
+		const reply = await this.converse([{ question: proposal.title, context: reason, options: [proposal.enter, proposal.skip] }], ctx, signal, true);
+		const choice = signal?.aborted ? { kind: "dismiss" as const } : proposalChoice(reply);
+		if (choice.kind === "enter") {
+			try { this.mode(true); }
+			catch (error) { return textResult(`Plan mode could not start: ${error instanceof Error ? error.message : String(error)}. Continue without it.`); }
+			return textResult([
+				"The user approved Plan mode. Plan mode is now active: only read, grep, find, ls, ask and submit_plan are available.",
+				"Investigate, then call submit_plan with the complete Markdown plan for the user to review.",
+				"Do not try to edit files or run commands. Nothing is approved for execution until the user approves the plan.",
+			].join(" "));
+		}
+		if (choice.kind === "dismiss") {
+			if (signal?.aborted) return textResult("The Plan mode proposal was aborted.");
+			this.declined = true;
+			return textResult("The user dismissed the Plan mode proposal. Continue with the task directly and do not propose it again.");
+		}
+		this.declined = true;
+		return textResult(`The user declined Plan mode. Continue with the task directly and do not propose Plan mode again.${choice.typed ? ` The user added: ${JSON.stringify(choice.typed)}.` : ""}`);
+	}
 
 	readonly factory: ExtensionFactory = pi => {
 		this.api = pi;
@@ -178,13 +321,17 @@ export class PlanExtension {
 				multi: Type.Optional(Type.Boolean()),
 			}), { minItems: 1, maxItems: 48 }) }),
 			execute: async (_, { questions }, signal, _update, ctx) => {
-				if (this.questions || this.reviewing) throw Error("Another question or review is open");
-				if (this.nativeQuestions) return textResult(await this.nativeQuestions(questions, ctx, signal));
-				this.questions = new Questions(questions, this.changed);
-				this.changed();
-				try { return textResult(await this.questions.wait(signal)); }
-				finally { this.questions = undefined; this.changed(); }
+				const cancelled = "The user cancelled these questions.";
+				return this.queued(signal, () => textResult(cancelled), async () => textResult(await this.converse(questions, ctx, signal)));
 			},
+		});
+		pi.registerTool({
+			name: "request_plan_mode", label: "Request Plan mode", executionMode: "sequential",
+			description: "Propose read-only Plan mode (user confirms in one click). Use only before major multi-file or architectural changes needing review first; skip for routine edits, questions, direct instructions, or after a decline.",
+			parameters: Type.Object({ reason: Type.String({ minLength: 1, maxLength: 1000, description: "Brief reason a plan helps." }) }),
+			execute: async (_, { reason }, signal, _update, ctx) => this.queued(signal,
+				() => textResult("The Plan mode proposal was aborted."),
+				() => this.propose(reason, ctx, signal)),
 		});
 	};
 }

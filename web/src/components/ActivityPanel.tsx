@@ -165,10 +165,10 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 	}
 	// The socket can be connected before Pi can accept edits. Keep the draft
 	// editable during startup, but don't clear it by submitting too early.
-	const todoBlocker = !connected ? t("toolLiveDisconnected")
+	const jobCancelBlocker = !connected ? t("toolLiveDisconnected")
 		: state.runtime?.tui ? t("piReturnWeb")
-		: state.plan ? t("slashLimit_normal")
 		: !state.runtime?.ready ? t(state.runtime?.needsModel ? "piSetupTitle" : "loadingSession") : undefined;
+	const todoBlocker = jobCancelBlocker ?? (state.plan ? t("slashLimit_normal") : undefined);
 	const saveTodos = (next: TodoItem[]) => !todoBlocker && send({ type: "pi_set_todos", conversationId: id, phases: toPhases(next) });
 	// Pi uses "Tasks" for an ungrouped list. Preserve it in writes and in
 	// mixed lists, but don't repeat the section heading for a single default phase.
@@ -261,6 +261,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 				focus={active ? target : undefined} historyAgents={history.agents} streaming={state.isStreaming} />
 			<ActivityGroup name="jobs" groups={groups} count={history.jobs.length} meta={history.jobs.length || undefined}>
 				{!history.jobs.length && <p className="pi-note">{t(a.pending ? "piPending" : "piActivityEmpty")}</p>}
+				{history.jobs.some(j => j.status === "running") && <p className="pi-note">{t("jobHoldsWorker")}</p>}
 				{activityPreview(history.jobs, full.jobs, job => job.status === "running").map(job => {
 					const title = jobTitle(job);
 					const status = t(jobLabels[job.status]);
@@ -279,7 +280,7 @@ export function ActivityPanel({ state, active, title, target, connected, send, c
 							{job.label && job.label !== title && <p dir="auto">{job.label}</p>}
 							{job.truncated && <small>{t("jobTruncated")}</small>}
 							{job.outputUrl && <a href={job.outputUrl} download>{t("downloadFile")}</a>}
-							{job.outputUrl && job.status === "running" && <button type="button" disabled={!!todoBlocker}
+							{job.outputUrl && job.status === "running" && <button type="button" disabled={!!jobCancelBlocker}
 								onClick={() => send({ type: "job_cancel", conversationId: id, id: job.id })}>{t("stop")}</button>}
 							{job.source && <button type="button" onClick={() => showResult(job.delivery ?? job.report ?? job.source)}>
 								<FiCornerUpRight aria-hidden="true" />{t("activityBack")}

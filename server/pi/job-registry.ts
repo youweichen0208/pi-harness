@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import { forgetJobOutput, readJobOutput } from "./job-output.js";
 import { processIsAlive } from "../process-alive.js";
 import { systemProcesses, type ProcessControl, type ProcessIdentity } from "./job-process.js";
@@ -15,7 +16,9 @@ type End = Exclude<Row["status"], "running">;
 /** Only registered job leaders can ever be terminated. A pid from the Web,
  * a persisted session or even a Worker is insufficient authority to kill. */
 export class JobRegistry {
-	constructor(private db: DatabaseSync, private processes: ProcessControl = systemProcesses) {
+	private readonly graceMs: number;
+	constructor(private db: DatabaseSync, private processes: ProcessControl = systemProcesses, options?: { graceMs?: number }) {
+		this.graceMs = options?.graceMs ?? 3000;
 		db.exec("CREATE TABLE IF NOT EXISTS jobs (" +
 			"jobId TEXT PRIMARY KEY, workerRuntimeId TEXT NOT NULL, clientId TEXT NOT NULL, sessionId TEXT NOT NULL, " +
 			"hostPid INTEGER NOT NULL, pid INTEGER NOT NULL, pgid INTEGER NOT NULL, startTime TEXT NOT NULL, " +
@@ -43,21 +46,88 @@ export class JobRegistry {
 		}
 	}
 
+	private verifiedPid(row: Row): number {
+		if (!row.bootId || row.bootId !== this.processes.boot()) throw Error("boot changed or unavailable");
+		const live = this.processes.inspect(row.pid, row.jobId);
+		if (!live?.startTime || live.startTime !== row.startTime || live.pid !== row.pid ||
+			live.pgid !== row.pgid || row.pid !== row.pgid || !Number.isSafeInteger(row.pid) || row.pid <= 1) {
+			throw Error("process identity unavailable or changed");
+		}
+		return live.pid;
+	}
+
 	private stop(row: Row, status: End): End {
 		try {
-			if (!row.bootId || row.bootId !== this.processes.boot()) throw Error("boot changed or unavailable");
-			const live = this.processes.inspect(row.pid, row.jobId);
-			if (!live?.startTime || live.startTime !== row.startTime || live.pid !== row.pid ||
-				live.pgid !== row.pgid || row.pid !== row.pgid || !Number.isSafeInteger(row.pid) || row.pid <= 1) {
-				throw Error("process identity unavailable or changed");
-			}
-			this.processes.terminate(live.pid);
+			const pid = this.verifiedPid(row);
+			this.processes.terminate(pid);
 		} catch {
 			status = "interrupted";
 			console.warn("Could not verify or terminate Pi job, marking interrupted", row.jobId);
 		}
 		this.db.prepare("UPDATE jobs SET status=? WHERE jobId=? AND status='running'").run(status, row.jobId);
 		return status;
+	}
+
+	private async stopGraceful(row: Row, status: End): Promise<End> {
+		try {
+			const pid = this.verifiedPid(row);
+			let signalled = true;
+			try { this.processes.terminateGraceful!(pid); }
+			catch (err) {
+				// An undelivered signal (e.g. Windows taskkill without /F refusing a windowless
+				// process) leaves nothing to wait for. The identity checks below still decide
+				// between a verified forced kill and no kill at all.
+				if ((err as NodeJS.ErrnoException)?.code !== "ESRCH") signalled = false;
+			}
+			const deadline = Date.now() + (signalled ? this.graceMs : 0);
+			let stillRunning = false, leaderGone = false;
+			while (true) {
+				let live: Omit<ProcessIdentity, "bootId"> | undefined;
+				try { live = this.processes.inspect(row.pid, row.jobId); }
+				catch { live = undefined; }
+				if (!live) { stillRunning = false; leaderGone = true; break; }
+				if (live.startTime !== row.startTime || live.pid !== row.pid || live.pgid !== row.pgid) {
+					// PID was reused during the grace window: fail safe and never kill the new process.
+					status = "interrupted";
+					stillRunning = false;
+					break;
+				}
+				stillRunning = true;
+				const remaining = deadline - Date.now();
+				if (remaining <= 0) break;
+				await delay(Math.min(40, remaining), undefined, { ref: false });
+			}
+			if (stillRunning) {
+				const rechecked = this.verifiedPid(row);
+				this.processes.terminate(rechecked);
+			} else if (leaderGone) await this.sweepGroup(row, deadline);
+		} catch {
+			status = "interrupted";
+			console.warn("Could not verify or gracefully terminate Pi job, marking interrupted", row.jobId);
+		}
+		this.db.prepare("UPDATE jobs SET status=? WHERE jobId=? AND status='running'").run(status, row.jobId);
+		return status;
+	}
+
+	/** The runner leaves as soon as its shell does, but a descendant that
+	 * ignores SIGTERM keeps the group alive with no leader left to verify. A
+	 * group id cannot be reused while any member exists, so the group is only
+	 * watched until the first poll that finds it empty and is never signalled
+	 * after that. Platforms that cannot address a leaderless group skip this. */
+	private async sweepGroup(row: Row, deadline: number) {
+		const groupAlive = this.processes.groupAlive?.bind(this.processes);
+		if (!groupAlive) return;
+		while (groupAlive(row.pgid)) {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) {
+				try { this.processes.terminate(row.pgid); }
+				catch (err) {
+					if ((err as NodeJS.ErrnoException)?.code !== "ESRCH") throw err;
+				}
+				return;
+			}
+			await delay(Math.min(40, remaining), undefined, { ref: false });
+		}
 	}
 
 	/** The startup scan must leave other live workbenches sharing the data
@@ -100,6 +170,9 @@ export class JobRegistry {
 				if (!row || row.status !== "running" || row.clientId !== who.clientId || row.sessionId !== who.sessionId ||
 					row.workerRuntimeId !== who.runtimeId || !["completed", "failed", "cancelled", "interrupted"].includes(status))
 					throw Error("Job unavailable");
+				if ((status === "cancelled" || status === "interrupted") && this.processes.terminateGraceful) {
+					return this.stopGraceful(row, status);
+				}
 				return this.stop(row, status);
 			}],
 		]);

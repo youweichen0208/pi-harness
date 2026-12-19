@@ -39,7 +39,7 @@ test("background work can outlive a tool call but a stale start never claims suc
 
 test("a later job with a reused ID cannot overwrite a saved delivery or its agent status", () => {
 	const job: PiJob = { id: "Scout", type: "task", status: "running" };
-	const agent = { id: "Scout", name: "scout", task: "Check data", status: "pending" };
+	const agent = { id: "Scout", name: "scout", task: "Check data", status: "running" as const };
 	const launch = { ...result, agents: [agent], jobs: [job] };
 	const delivery: UiMessage = { id: "d", role: "custom", customType: "async-result", content: [],
 		jobs: [{ ...job, agentId: "Scout", status: "completed", durationMs: 89 }] };
@@ -50,11 +50,11 @@ test("a later job with a reused ID cannot overwrite a saved delivery or its agen
 	expect(second.byResult.get("later")).toMatchObject([{ status: "running" }]);
 	expect(second.agents).toMatchObject([{ status: "running" }]);
 	expect(job.status).toBe("running");
-	expect(agent.status).toBe("pending");
+	expect(agent.status).toBe("running");
 });
 
 test("a settled session and the next prompt cannot revive a launch missing its delivery", () => {
-	const agent = { id: "Probe", name: "scout", task: "Inspect", status: "pending" };
+	const agent = { id: "Probe", name: "scout", task: "Inspect", status: "running" as const };
 	const job: PiJob = { id: "job", type: "task", agentId: "Probe", status: "running" };
 	const launch = { ...result, agents: [agent], jobs: [job] };
 	const current: UiMessage = { id: "next", role: "user", content: [] };
@@ -62,8 +62,8 @@ test("a settled session and the next prompt cannot revive a launch missing its d
 		expect(history.jobs[0].status).toBe("interrupted");
 		expect(history.agents[0].status).toBe("interrupted");
 	}
-	const live = { ...agent, status: "running" };
-	const ended = { ...agent, status: "completed" };
+	const live = { ...agent, status: "running" as const };
+	const ended = { ...agent, status: "completed" as const };
 	expect(visibleAgents([live], [agent], true)).toEqual([live]);
 	expect(visibleAgents([live], [], false)[0].status).toBe("interrupted");
 	expect(visibleAgents([live], [ended], false)).toEqual([ended]);

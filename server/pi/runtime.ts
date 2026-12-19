@@ -14,6 +14,7 @@ import { Subagents } from "./extensions/subagents.js";
 import { PlanExtension } from "./extensions/plan.js";
 import { executionPrompt } from "./extensions/plan-state.js";
 import { ExtensionUI } from "./extension-ui.js";
+import { FirstRequestGate } from "./first-request-gate.js";
 import { SessionEvents } from "./events.js";
 import { collectReloadDiagnostics, collectRuntimeDiagnostics, formatExtensionError } from "./diagnostics.js";
 import { describeError, type PiEvent, type ReloadResult, type Selection, type WorkerAction, type WorkerBoot } from "./ipc.js";
@@ -43,7 +44,7 @@ export class SessionRuntime {
 	private children!: Subagents;
 	private switching?: { key: string; model: Selection; generation: string };
 	private approving = false;
-	private commit?: () => Promise<void>;
+	private gate = new FirstRequestGate();
 	private events!: SessionEvents;
 	private ui?: ExtensionUI;
 	private guard!: ReturnType<typeof guardedSession>;
@@ -60,7 +61,7 @@ export class SessionRuntime {
 	private conflict() {
 		if (this.changed) return;
 		this.changed = true;
-		this.send({ type: "external_change", busy: !this.events?.idle });
+		this.send({ type: "external_change", busy: !this.events?.idle || !!this.tasks?.running || !!this.children?.running });
 		this.events?.publish();
 	}
 
@@ -93,7 +94,8 @@ export class SessionRuntime {
 				});
 				return { ...result, services, diagnostics: collectRuntimeDiagnostics(services, result.modelFallbackMessage, !!result.session.model) };
 			}
-			this.plan = new PlanExtension(switchTo?.generation ?? this.boot.runtimeId, () => this.events?.publish());
+			this.plan = new PlanExtension(switchTo?.generation ?? this.boot.runtimeId, () => this.events?.publish(),
+				undefined, undefined, () => !this.tasks?.running && !this.children?.running);
 			const selection = switchTo?.model ?? model;
 			const modelRuntime = await ModelRuntime.create({
 				modelsPath: piPath(join(agentDir, "models.json"), dataDir),
@@ -117,13 +119,15 @@ export class SessionRuntime {
 						// Pi resolves duplicate extension tools in registration order.
 						// An SDK customTool would instead override the user's extension.
 						{ name: "harness-host", factory: pi => {
-							for (const tool of customTools(hostTools, this.host)) pi.registerTool(tool);
+							const specs = switchTo
+								? hostTools?.map(t => t.name === "remote_exec" ? { ...t, defaultActive: false } : t)
+								: hostTools;
+							for (const tool of customTools(specs, this.host)) pi.registerTool(tool);
 						} },
 						...(hostTools?.some(tool => tool.name === "embedded_browser") ? [{ name: "harness-web", factory: webScreenshot }] : []),
 						pi => {
 							pi.on("before_provider_request", async (_, ctx) => {
-								if (!this.commit) return;
-								try { await this.commit(); }
+								try { await this.gate.pass(); }
 								catch { ctx.abort(); }
 							});
 						},
@@ -212,6 +216,10 @@ export class SessionRuntime {
 		if (this.approving || generation !== this.boot.runtimeId) throw Error("Expired plan request");
 		if (action.kind === "control") return this.plan.answer(action);
 		if (!this.events.idle) throw Error("Wait for the current turn to finish");
+		if (action.kind === "bump") {
+			this.plan.bumpReview(action.reviewId, action.revision);
+			return;
+		}
 		if (action.kind === "mode") {
 			if (action.mode !== "plan" || !["enter", "exit"].includes(action.action)) throw Error("Invalid planning mode");
 			this.plan.mode(action.action === "enter");
@@ -225,9 +233,12 @@ export class SessionRuntime {
 			return;
 		}
 		if (!action.execution || !["execute", "compact", "keep"].includes(action.action)) throw Error("Invalid plan approval");
+		if (draft.comments.length) throw Error("Resolve the plan comments first");
 		const s = this.runtime.session;
 		const model = selected(s.modelRuntime, action.execution);
 		const text = executionPrompt(draft);
+		let committed = false;
+		let startedExecution = false;
 		this.approving = true;
 		try {
 			if (action.action === "compact") {
@@ -237,47 +248,71 @@ export class SessionRuntime {
 			if (action.action !== "execute") {
 				await s.setModel(model);
 				thinking(s, action.execution.thinkingLevel);
-			} else if (!s.sessionFile || !nextRuntimeId) throw Error("Missing plan handoff target");
-			this.plan.approve(action);
-			if (action.action === "execute") {
+				this.plan.stageApproval(action);
+			} else {
+				if (!s.sessionFile || !nextRuntimeId) throw Error("Missing plan handoff target");
 				this.switching = { key, generation: nextRuntimeId!, model: action.execution };
 				const result = await this.runtime.newSession({ parentSession: s.sessionFile });
-				if (result.cancelled) throw Error("New conversation cancelled");
+				if (result.cancelled) {
+					this.switching = undefined;
+					throw Error("New conversation cancelled");
+				}
 				thinking(this.runtime.session, action.execution.thinkingLevel);
 			}
-			await this.execute(key, text);
+			startedExecution = true;
+			await this.execute(key, text, () => {
+				committed = true;
+				if (action.action !== "execute") this.plan.commitApproval();
+			});
+		} catch (error) {
+			this.switching = undefined;
+			if (!committed) {
+				const onOldSession = this.runtime.session.sessionId === this.boot.id;
+				if (onOldSession) {
+					if (this.plan.hasStagedApproval) this.plan.revertApproval(true);
+					else this.plan.bumpReview(draft.id, draft.revision);
+				}
+				if (!startedExecution && onOldSession) {
+					try { await this.host("plan.abort", { key, id: this.boot.id }); } catch {}
+				}
+			}
+			throw error;
 		} finally { this.approving = false; }
 	}
 
 	/** The user message is not durable yet at message_end. This extension hook
 	 * waits for host verification and the index commit before the first HTTP
-	 * request. On failure the SDK must be aborted, not merely notified. */
-	private execute(key: string, text: string) {
+	 * request. On failure the SDK must be aborted, not merely notified. The gate
+	 * is disarmed on every outcome so a failed or skipped check cannot fire
+	 * again on a later request with a stale handoff key. */
+	private async execute(key: string, text: string, onCommit?: () => void) {
 		const session = this.runtime.session;
-		return new Promise<void>((resolve, reject) => {
-			let committed = false;
-			this.commit = async () => {
-				try {
-					if (this.guard.changed() || this.closing) throw Error("The session changed before execution");
-					await this.host("plan.commit", { key, id: session.sessionId });
-					if (this.switching) {
-						this.boot = { ...this.boot, id: session.sessionId, file: session.sessionFile, runtimeId: this.switching.generation };
-						this.switching = undefined;
-						this.publishDiagnostics();
-					}
-					this.commit = undefined;
-					committed = true;
-					this.events.checkpoint(true);
-					resolve();
-				} catch (error) { reject(error); throw error; }
-			};
-			void this.events.admitting(() => session.prompt(text, { expandPromptTemplates: false })).then(() => {
-				if (!committed) reject(Error("Execution stopped before the first request"));
-			}, error => {
-				if (committed) this.send({ type: "error", message: describeError(error) });
-				else reject(error);
+		try {
+			await new Promise<void>((resolve, reject) => {
+				let committed = false;
+				this.gate.arm(async () => {
+					try {
+						if (this.guard.changed() || this.closing) throw Error("The session changed before execution");
+						await this.host("plan.commit", { key, id: session.sessionId });
+						onCommit?.();
+						if (this.switching) {
+							this.boot = { ...this.boot, id: session.sessionId, file: session.sessionFile, runtimeId: this.switching.generation };
+							this.switching = undefined;
+							this.publishDiagnostics();
+						}
+						committed = true;
+						this.events.checkpoint(true);
+						resolve();
+					} catch (error) { reject(error); throw error; }
+				});
+				void this.events.admitting(() => session.prompt(text, { expandPromptTemplates: false })).then(() => {
+					if (!committed) reject(Error("Execution stopped before the first request"));
+				}, error => {
+					if (committed) this.send({ type: "error", message: describeError(error) });
+					else reject(error);
+				});
 			});
-		});
+		} finally { this.gate.disarm(); }
 	}
 
 	async action(action: WorkerAction): Promise<unknown> {
@@ -297,6 +332,7 @@ export class SessionRuntime {
 			this.events.publish();
 			return result;
 		}
+		if (action.kind === "job_cancel") return this.tasks.cancel(action.id);
 		if (this.guard.changed()) this.conflict();
 		if (action.kind === "checkFile") return this.changed;
 		if (this.changed) throw Error("Pi session changed externally. Reload or save a separate branch first.");
@@ -308,9 +344,9 @@ export class SessionRuntime {
 			return this.events.snapshot(true);
 		}
 		if (this.boot.assistant && action.kind === "prompt") return this.prompt(action);
-		if (action.kind === "job_cancel") return this.tasks.cancel(action.id);
 		if (action.kind === "todos") return this.tasks.edit(action.phases);
-		if (this.tasks?.running && (action.kind === "navigate" || action.kind === "reload" || action.kind === "plan" ||
+		if (this.tasks?.running && (action.kind === "navigate" || action.kind === "reload" ||
+			(action.kind === "plan" && action.action.kind !== "control") ||
 			action.kind === "prompt" && /^\s*\/plan(?:-review)?(?:\s|$)/.test(action.text))) throw Error("Finish background commands first");
 		if (action.kind === "child") return this.children.control(action.action, action.id, action.text);
 		if (action.kind === "plan") return this.interact(action);
@@ -376,6 +412,20 @@ export class SessionRuntime {
 					if (!s.sessionManager.getEntry(action.target)) throw Error("Unknown Pi session entry");
 					s.sessionManager.appendLabelChange(action.target, action.label);
 					break;
+				case "remote_tool": {
+					const hostRemote = s.getAllTools().find(t => t.name === "remote_exec" && t.sourceInfo.path === "<inline:harness-host>");
+					if (hostRemote && !this.plan?.planning) {
+						const current = s.getActiveToolNames();
+						const next = action.active
+							? (current.includes("remote_exec") ? current : [...current, "remote_exec"])
+							: current.filter(name => name !== "remote_exec");
+						if (next.length !== current.length) {
+							s.setActiveToolsByName(next);
+							this.events.publish();
+						}
+					}
+					break;
+				}
 				case "export":
 					return action.format === "html" ? s.exportToHtml(action.outputPath) : s.exportToJsonl(action.outputPath);
 				case "reload": {

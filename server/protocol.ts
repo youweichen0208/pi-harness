@@ -254,13 +254,13 @@ export interface UiToolDetails extends UiFileResult {
 export interface PiTodo {
 	phase: string;
 	text: string;
-	status: string;
+	status: "pending" | "in_progress" | "completed" | "abandoned";
 }
 export interface PiAgent {
 	title?: string;
 	id: string;
 	name: string;
-	status: string;
+	status: "running" | "completed" | "failed" | "aborted" | "cancelled" | "interrupted";
 	task: string;
 	parentToolCallId?: string;
 	detached?: boolean;
@@ -334,7 +334,7 @@ export interface PiActivity {
 	retrying: boolean;
 }
 export type PiMode = "plan";
-export type PiPlanChoice = "execute" | "compact" | "keep" | "refine" | "save";
+export type PiPlanChoice = "execute" | "compact" | "keep" | "refine";
 
 export interface ExecutionModel { provider: string; modelId: string; thinkingLevel: string }
 export interface PlanModel { provider: string; modelId: string; name: string; levels: string[] }

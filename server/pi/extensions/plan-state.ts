@@ -7,7 +7,7 @@ export const planTools = ["read", "grep", "find", "ls", "submit_plan", "ask"] as
 export const canPlan = (name: string) => planTools.some(tool => name === tool);
 export type ReviewAction = Extract<PiInteraction, { kind: "review" }>;
 export type PlanDraft = Pick<PiPlanReview, "id" | "revision" | "title" | "text" | "comments">;
-export type PlanRecord = { mode: "normal" | "planning" | "review" | "approved"; draft?: PlanDraft };
+export type PlanRecord = { mode: "normal" | "planning" | "review" | "approved"; draft?: PlanDraft; previousTools?: string[] };
 export const initialPlan = (): PlanRecord => ({ mode: "normal" });
 export const isPlanning = (state: PlanRecord) => state.mode === "planning" || state.mode === "review";
 export const executionPrompt = (draft: PlanDraft) => "Implement the approved plan below.\n\n" + draft.text;
@@ -17,11 +17,23 @@ function required(value: unknown, max = 256000): string {
 	return value;
 }
 
+function storedTools(value: unknown): string[] | undefined {
+	if (value === undefined) return;
+	if (!Array.isArray(value) || value.length > 512) throw Error("Invalid stored planning tools");
+	const unique: string[] = [];
+	for (const item of value) {
+		const name = required(item, 200);
+		if (name !== "submit_plan" && !unique.includes(name)) unique.push(name);
+	}
+	return unique.length ? unique : undefined;
+}
+
 export function fromPlanBranch(branch: readonly SessionEntry[]): PlanRecord {
 	const entry = branch.findLast(e => e.type === "custom" && e.customType === planEntry);
 	if (!entry || entry.type !== "custom") return initialPlan();
-	const { mode, draft } = entry.data as PlanRecord;
+	const { mode, draft, previousTools } = entry.data as PlanRecord;
 	if (!["normal", "planning", "review", "approved"].includes(mode) || mode === "review" && !draft) throw Error("Invalid stored planning mode");
+	const tools = storedTools(previousTools);
 	if (draft) {
 		required(draft.id, 200);
 		required(draft.title, 250);
@@ -36,7 +48,7 @@ export function fromPlanBranch(branch: readonly SessionEntry[]): PlanRecord {
 			if (!Number.isSafeInteger(c.at) || !draft.text.startsWith(c.quote, c.at)) throw Error("Invalid stored plan comment");
 		}
 	}
-	return { mode, draft };
+	return { mode, draft, ...(tools ? { previousTools: tools } : {}) };
 }
 
 export function planView(state: PlanRecord, generation: string): PiInteractiveState | undefined {
@@ -54,7 +66,7 @@ export function planView(state: PlanRecord, generation: string): PiInteractiveSt
 export function submitPlan(state: PlanRecord, text: string, title?: string): PlanRecord {
 	if (state.mode !== "planning") throw Error("Enter plan mode before submitting a plan");
 	const draft = state.draft;
-	return { mode: "review", draft: {
+	return { mode: "review", ...(state.previousTools ? { previousTools: state.previousTools } : {}), draft: {
 		id: draft?.id ?? randomUUID(), revision: (draft?.revision ?? 0) + 1,
 		title: required(title?.trim() || text.split("\n")[0].replace(/^#+\s*/, "").trim().slice(0, 150) || "Plan", 250),
 		text: required(text), comments: [],
@@ -72,6 +84,7 @@ export function reviewDraft(state: PlanRecord, action: ReviewAction) {
 export function updateReview(state: PlanRecord, action: ReviewAction): { state: PlanRecord; prompt?: string } {
 	const previous = reviewDraft(state, action);
 	const draft = { ...previous, revision: previous.revision + 1 };
+	const keepTools = state.previousTools ? { previousTools: state.previousTools } : {};
 	switch (action.action) {
 		case "edit": {
 			draft.text = required(action.text);
@@ -94,16 +107,15 @@ export function updateReview(state: PlanRecord, action: ReviewAction): { state: 
 			draft.comments = previous.comments.filter(c => c.id !== action.commentId);
 			if (draft.comments.length === previous.comments.length) throw Error("Unknown comment");
 			break;
-		case "save": return { state };
-		case "cancel": return { state: { mode: "planning", draft } };
+		case "cancel": return { state: { mode: "planning", ...keepTools, draft } };
 		case "refine": {
 			const notes = draft.comments.map(c => JSON.stringify({ quote: c.quote, comment: c.note }));
 			if (action.text) notes.push(required(action.text, 16000));
 			if (!notes.length) throw Error("Missing feedback");
-			return { state: { mode: "planning", draft },
+			return { state: { mode: "planning", ...keepTools, draft },
 				prompt: "Revise the following plan and submit it again.\n\n" + draft.text + "\n\nFeedback\n" + notes.join("\n") };
 		}
 		default: throw Error("Invalid plan operation");
 	}
-	return { state: { mode: "review", draft } };
+	return { state: { mode: "review", ...keepTools, draft } };
 }

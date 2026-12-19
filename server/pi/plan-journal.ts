@@ -76,6 +76,17 @@ export class PlanJournal {
 		if (!result.changes) throw Error("Plan approval has expired");
 	}
 
+	abortClean(old: ChatIdentity, key: string) {
+		const result = this.index.db.prepare(`UPDATE plan_handoff_intents SET phase='interrupted'
+			WHERE key=? AND owner=? AND old_id=? AND phase='creating'`).run(key, old.owner, old.id);
+		if (!result.changes) throw Error("Plan approval cannot be cleanly aborted");
+	}
+
+	isInterrupted(oldId: string, planId: string, revision: number): boolean {
+		return !!this.index.db.prepare(`SELECT 1 FROM plan_handoff_intents
+			WHERE old_id=? AND plan_id=? AND revision=? AND phase='interrupted' LIMIT 1`).get(oldId, planId, revision);
+	}
+
 	private verified(old: ChatIdentity, intent: Intent) {
 		const { new_id: id, file } = intent;
 		if (intent.phase !== "candidate" || !id || !file || !old.file) throw Error("Missing Pi destination");

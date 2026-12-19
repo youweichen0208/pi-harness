@@ -55,6 +55,12 @@ export class PlanHost {
 			worker.lockCandidate(id);
 			pending.sessionId = id;
 		}],
+		["plan.abort", (args, identity) => {
+			const { pending, old } = this.verify(args, identity);
+			if (pending.sessionId !== undefined) throw Error("Plan destination already created");
+			this.bindings.journal.abortClean(old, pending.key);
+			this.pending = undefined;
+		}],
 		["plan.commit", (args, identity) => {
 			const { worker, pending, old, id } = this.verify(args, identity);
 			if (pending.sessionId === undefined && id === old.id) {
@@ -76,6 +82,8 @@ export class PlanHost {
 		const { action, generation } = message;
 		const { chat } = this;
 		if (this.changing || chat.identity.wiki || chat.state.runtime?.conflict || chat.state.runtime?.tui || !action) throw Error("Plan is unavailable");
+		// "bump" is a host-to-Worker action; the wire type is not validated, so a client must not reach it.
+		if (!["mode", "review", "control"].includes(action.kind)) throw Error("Unknown plan action");
 		const enter = action.kind === "mode" && action.mode === "plan" && action.action === "enter";
 		const cold = !!chat.state.plan?.cold;
 		if (!enter && !(cold && action.kind === "mode") && (!generation || generation !== this.worker()?.runtimeId)) throw Error("This plan is no longer active");
@@ -85,7 +93,15 @@ export class PlanHost {
 			await chat.open();
 			const worker = this.worker();
 			if (!worker || !worker.available || message.conversationId !== chat.identity.id || !chat.selected) throw Error("Conversation changed");
-			if (enter && cold) { await chat.refresh(); return; }
+			if (enter && cold) {
+				const review = chat.state.plan?.review;
+				if (review && this.bindings.journal.isInterrupted(chat.identity.id, review.id, review.revision)) {
+					await worker.request({ kind: "plan", generation: worker.runtimeId,
+						action: { kind: "bump", reviewId: review.id, revision: review.revision } });
+				}
+				await chat.refresh();
+				return;
+			}
 			if (action.kind === "review" && ["execute", "compact", "keep"].includes(action.action)) {
 				if (chat.running || chat.state.queue.steering.length || chat.state.queue.followUp.length) throw Error("Wait for the current turn to finish");
 				const execution = action.execution;
@@ -106,6 +122,8 @@ export class PlanHost {
 				this.bindings.journal.recover(chat.identity.owner);
 				chat.state.runtime!.interrupted = chat.identity.interrupted = true;
 				await chat.view();
+			} else {
+				await chat.refresh().catch(() => {});
 			}
 			throw error;
 		} finally { this.changing = false; }

@@ -34,7 +34,7 @@ async function fixture(t) {
 	const http = await scriptedProvider();
 	t.after(() => http.close());
 	writeProfile(agentDir, http.models);
-	async function open({ tools, customTools, factories = [], dir = sessions, vision = false, credentials, rebind } = {}) {
+	async function open({ tools, customTools, factories = [], dir = sessions, sessionManager: initialSession, vision = false, credentials, rebind } = {}) {
 		const runtime = await createAgentSessionRuntime(async ({ sessionManager, sessionStartEvent }) => {
 			const modelRuntime = await ModelRuntime.create({ allowModelNetwork: false, modelsPath: join(agentDir, "models.json"),
 				...(credentials ? { credentials } : { authPath: join(agentDir, "auth.json") }) });
@@ -44,7 +44,7 @@ async function fixture(t) {
 			assert(model);
 			const result = await createAgentSessionFromServices({ sessionManager, sessionStartEvent, services, model, tools, customTools });
 			return { ...result, services, diagnostics: services.diagnostics };
-		}, { cwd, agentDir, sessionManager: SessionManager.create(cwd, dir) });
+		}, { cwd, agentDir, sessionManager: initialSession ?? SessionManager.create(cwd, dir) });
 		t.after(() => runtime.dispose());
 		const bind = async session => {
 			await session.bindExtensions({});

@@ -99,11 +99,11 @@ export function activityHistory(messages: readonly UiMessage[], streaming = true
 	return { byResult, agentOwners, jobs: jobs.reverse(), agents: [...agents.values()].reverse() };
 }
 
-export function agentSnapshots(agents: PiAgent[], jobs: PiJob[] | undefined, streaming: boolean) {
+export function agentSnapshots(agents: PiAgent[], jobs: PiJob[] | undefined, streaming: boolean): PiAgent[] {
 	return agents.map(agent => {
 		const job = jobs?.find(j => j.type === "task" && (j.agentId ?? j.id) === agent.id);
 		if (job) return { ...agent, status: jobState(job, streaming), durationMs: job.durationMs ?? agent.durationMs };
-		if (!streaming && ["pending", "queued", "started", "running"].includes(agent.status)) return { ...agent, status: "interrupted" };
+		if (!streaming && agent.status === "running") return { ...agent, status: "interrupted" as const };
 		return agent;
 	});
 }

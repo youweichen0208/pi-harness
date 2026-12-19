@@ -2,7 +2,7 @@ import { embeddedBrowser, revokeGlobalBrowserRequests } from "../embedded-browse
 import { desktopControl, desktopGrant, desktopSupported, toggleDesktop } from "../desktop-control.js";
 import { getDocumentSettings, updateDocumentSettings } from "../document-extension-settings.js";
 import { randomUUID } from "node:crypto";
-import { acquireRemoteExecution, registerRemoteContext } from "../remote-context.js";
+import { acquireRemoteExecution, registerRemoteContext, remoteAssociation } from "../remote-context.js";
 import { commandPolicy } from "../node-command-policy.js";
 import { startRemoteExecution } from "../remote-execution.js";
 import type { ServerMessage } from "../protocol.js";
@@ -40,7 +40,7 @@ export class ChatHost implements HostBridge {
 			name: t.name, label: t.label, parameters: { ...t.parameters, additionalProperties: false },
 			description: t === this.browser ? [t.description, ...t.promptGuidelines ?? []].join(" ") : t.description,
 		}] : []);
-		return [remoteExecTool, ...desktop];
+		return [{ ...remoteExecTool, defaultActive: !!remoteAssociation(this.principal) }, ...desktop];
 	}
 	get permissions() {
 		if (!this.browser) return undefined;

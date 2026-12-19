@@ -22,8 +22,20 @@ export function PiAskCard(props: PiControlsProps & { form: AskPanel; revision: n
 	const [draft, setDraft] = useState<string>();
 	const dirty = !!input && draft !== undefined && draft !== input.value;
 	const blocked = busy || dirty || note;
+	const canStepWithDraft = !busy && !note;
+	const effectiveCurrent = dirty && !note ? (!!draft?.trim() || form.nonCustomSelected) : form.currentAnswered;
+	const effectiveAnswered = form.answeredCount - (form.currentAnswered ? 1 : 0) + (effectiveCurrent ? 1 : 0);
 	const other = input?.label === "type your own";
 	const compact = steps.length > 4 || steps.some(step => step.label.length > 28);
+	const isPlanProposal = steps.length === 1 && title === "Switch to read-only Plan mode?";
+	const displayTitle = isPlanProposal ? t("piPlanProposeTitle") : title;
+	const optionText = (raw: string) => {
+		if (isPlanProposal) {
+			if (raw === "Enter Plan mode") return t("piPlanProposeEnter");
+			if (raw === "Continue without a plan") return t("piPlanProposeSkip");
+		}
+		return raw;
+	};
 	useLayoutEffect(() => {
 		const nav = navigation.current;
 		if (!compact || !nav) return;
@@ -60,8 +72,8 @@ export function PiAskCard(props: PiControlsProps & { form: AskPanel; revision: n
 		if (other && body.current) body.current.scrollTop = body.current.scrollHeight;
 		editor.current?.focus();
 	}, [busy, error, other, props.connected, revision]);
-	const send = (control: Control, value?: string) => {
-		if (busy || control.disabled) return;
+	const send = (control: Control, value?: string, allowDirect = false) => {
+		if (busy || (control.disabled && !allowDirect)) return;
 		if (value === undefined) focusAfter.current = revision;
 		act({ kind: "control", revision, id: control.id, value }, () => setDraft(undefined));
 	};
@@ -87,13 +99,13 @@ export function PiAskCard(props: PiControlsProps & { form: AskPanel; revision: n
 			if (cancel) send(cancel);
 		}}>
 		<header className="pi-ask-head">
-			{steps.length === 1 && !compact && <h3 id={heading}><FiHelpCircle aria-hidden="true" />{title}</h3>}
+			{steps.length === 1 && !compact && <h3 id={heading}><FiHelpCircle aria-hidden="true" />{displayTitle}</h3>}
 			{steps.length > 1 && <nav ref={navigation} aria-label={t("questionNavTitle")} className={compact ? "compact" : undefined}>
 				{steps.map(({ label, control }, i) => <button key={i} type="button" className="pi-ask-step"
 					id={control || compact ? undefined : heading} aria-current={control ? undefined : "step"}
 					aria-label={compact ? label : undefined} title={compact ? label : undefined}
-					aria-disabled={!control || blocked || control.disabled} tabIndex={control ? 0 : -1}
-					onClick={() => { if (control && !blocked) send(control); }}>
+					aria-disabled={!control || !canStepWithDraft || control.disabled} tabIndex={control ? 0 : -1}
+					onClick={() => { if (control && canStepWithDraft) send(control, dirty ? draft : undefined); }}>
 					<span aria-hidden="true">{i + 1}</span>{!compact && label}
 				</button>)}
 			</nav>}
@@ -101,13 +113,13 @@ export function PiAskCard(props: PiControlsProps & { form: AskPanel; revision: n
 		</header>
 		{error && <p role="alert" className="pi-native-error">{error}</p>}
 		<div className="pi-ask-body" ref={body} key={form.index}>
-			{compact && <h3 id={heading}>{title}</h3>}
+			{compact && <h3 id={heading}>{displayTitle}</h3>}
 			{context && <p className="pi-ask-context">{context}</p>}
 			{options.length > 0 && <div className="pi-ask-options" role="group" aria-labelledby={heading}>
 				{options.map(c => {
 					const custom = c === options.at(-1) && c.label.startsWith("Other: ");
 					const label = c.label === "Other…" ? t("questionOther") + "…" : custom
-						? t("questionOther") + (other ? "" : " · " + c.label.slice(7)) : c.label;
+						? t("questionOther") + (other ? "" : " · " + c.label.slice(7)) : optionText(c.label);
 					const parts = optionParts.exec(label);
 					const detail = c.value?.replace(/^✎ draft · /, t("piAskDraft") + " · ");
 					return <button type="button" className="pi-ask-option" key={c.id} aria-label={label}
@@ -143,11 +155,15 @@ export function PiAskCard(props: PiControlsProps & { form: AskPanel; revision: n
 			{dirty && <small role="status">{t("piAskEditHint")}</small>}
 		</form>}
 		<footer className="pi-ask-actions">
-			{actions.map(c => {
+			{actions.filter(c => !(isPlanProposal && !input && c.label === "Submit")).map(c => {
 				const primary = c.label === "Submit" || c.label === "Save";
 				const cancel = c.label === "Cancel" || c.label === "Keep";
+				const canDirect = dirty && (c.label === "Save" || c.label === "Submit");
+				const disabled = c.label === "Submit"
+					? (dirty && !note ? effectiveAnswered < form.totalCount : c.disabled)
+					: c.disabled || (dirty && !cancel && !canDirect);
 				return <button type="button" className={`pi-ask-action${primary ? " primary" : cancel ? " cancel" : ""}`} key={c.id}
-					disabled={c.disabled || dirty && !cancel} aria-disabled={busy || c.disabled || dirty && !cancel} onClick={() => send(c)}>
+					disabled={disabled} aria-disabled={busy || disabled} onClick={() => send(c, canDirect ? draft : undefined, canDirect && !disabled)}>
 					{c.label === "Note" && <FiEdit3 aria-hidden="true" />}{primary && <FiCheck aria-hidden="true" />}{actionLabel(c.label)}
 				</button>;
 			})}

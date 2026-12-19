@@ -5,11 +5,11 @@ import type { PiAgent, PiJob, UiMessage } from "../../server/protocol.js";
 import { activityHistory, jobTitle } from "../../web/src/activity-history.js";
 
 const task = (id: string): PiJob => ({ id, type: "task", status: "running" });
-const child = (id: string, status = "pending", parent = "launch"): PiAgent =>
+const child = (id: string, status: PiAgent["status"] = "running", parent = "launch"): PiAgent =>
 	({ id, name: "scout", status, task: "Review the code", parentToolCallId: parent });
 const start = (ids: string[], call = "launch"): UiMessage => ({
 	id: "result-" + call, role: "toolResult", toolName: "task", toolCallId: call, content: [],
-	jobs: ids.map(task), agents: ids.map(id => child(id, "pending", call)),
+	jobs: ids.map(task), agents: ids.map(id => child(id, "running", call)),
 });
 // Pi emits one scoped bash_task summary per result. Never infer a job
 // from markup in an untrusted tool's stdout.

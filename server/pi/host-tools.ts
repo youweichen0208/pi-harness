@@ -12,6 +12,7 @@ export interface HostTool {
 	label: string;
 	description: string;
 	parameters: Record<string, unknown>;
+	defaultActive?: boolean;
 }
 export interface ToolReply {
 	content: (TextContent | ImageContent)[];
@@ -31,7 +32,7 @@ const callId = (value: unknown): value is string => typeof value === "string" &&
 export function bindTools(bridge: HostBridge) {
 	const active = new Map<string, { controller: AbortController; runtimeId: string }>();
 	const operations = new Map<string, HostOperation>();
-	const tools = bridge.tools.map(({ name, description, label, parameters }) => {
+	const tools = bridge.tools.map(({ name, description, label, parameters, defaultActive }) => {
 		const key = "tool." + name;
 		if (!/^[a-z][a-z0-9_]{0,79}$/.test(name) || operations.has(key) || parameters.type !== "object") throw Error("Invalid host tool");
 		const schema = Type.Unsafe<Record<string, unknown>>(parameters);
@@ -49,7 +50,7 @@ export function bindTools(bridge: HostBridge) {
 				return result;
 			} finally { active.delete(input.id); }
 		});
-		return { name, label, description, parameters };
+		return { name, label, description, parameters, ...(defaultActive === false ? { defaultActive: false } : {}) };
 	});
 	operations.set("tool_cancel", (args, who) => {
 		if (typeof args !== "string") throw Error("Invalid tool cancellation");

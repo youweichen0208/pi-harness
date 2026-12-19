@@ -45,8 +45,7 @@ await offlineCase("browser questions, reload, review, execution model and folded
 	await ask.getByText("urgent", { exact: true }).waitFor();
 	await ask.locator(".pi-ask-step").filter({ hasText: "Notes" }).click();
 	await ask.locator("input").fill("check both");
-	await option("Apply").click();
-	await settled();
+	assert.equal(await option("Submit").isDisabled(), false, "free-text draft enables Submit directly");
 	await option("Submit").click();
 	const card = page.locator(".pi-plan-card");
 	await card.getByText(title, { exact: true }).first().waitFor();
@@ -80,5 +79,42 @@ await offlineCase("browser questions, reload, review, execution model and folded
 	await history.locator("summary").click();
 	await history.getByText(privateText, { exact: true }).waitFor();
 	assert.equal(wire.sent.filter(m => m.type === "plan_history").length, 1);
+	assert.equal(c.requests.length, 4);
+}, { browser: true, maxRequests: 4 });
+
+await offlineCase("browser Plan proposal starts read-only planning with one click", async c => {
+	const title = "Proposed " + nonce(), reason = "Cross-cutting " + nonce();
+	c.reply = (_, n) => n === 1 ? call("request_plan_mode", { reason })
+		: n === 2 ? call("submit_plan", { title, text: "# " + title + "\n\nRead the manifest." }) : "Ready for review";
+	const wire = await c.start();
+	const { page } = c.browser;
+	await c.browser.submit("Redesign the wire protocol");
+	const ask = page.locator(".pi-ask-card");
+	await ask.getByText("Switch to read-only Plan mode?").waitFor();
+	await ask.getByText(reason).waitFor();
+	assert.equal(await ask.getByRole("button", { name: "Submit", exact: true }).count(), 0, "one-click proposal hides disabled Submit");
+	assert(!wire.state.plan?.modes.plan, "nothing is read-only before the click");
+	await ask.getByRole("button", { name: "Enter Plan mode", exact: true }).click();
+	await page.locator(".pi-plan-card").getByText(title, { exact: true }).first().waitFor();
+	await ask.waitFor({ state: "hidden" });
+	assert.equal(wire.state.plan.modes.plan, "active");
+	assert.equal(c.requests.length, 3);
+}, { browser: true, maxRequests: 3 });
+
+await offlineCase("browser dismissing a Plan proposal with Escape keeps normal tools and ends proposals", async c => {
+	c.reply = (_, n) => n === 1 || n === 3 ? call("request_plan_mode", { reason: "Large change " + n }) : "Continuing";
+	const wire = await c.start();
+	const { page } = c.browser;
+	await c.browser.submit("Refactor everything");
+	const ask = page.locator(".pi-ask-card");
+	await ask.getByText("Switch to read-only Plan mode?").waitFor();
+	await page.keyboard.press("Escape");
+	await ask.waitFor({ state: "hidden" });
+	await wire.wait(() => !wire.state.isStreaming, "run settled");
+	assert(!wire.state.plan?.modes.plan);
+	assert(wire.state.tools.includes("bash") && !wire.state.tools.includes("submit_plan"));
+	await c.browser.submit("Refactor everything again");
+	await wire.wait(() => c.requests.length === 4 && !wire.state.isStreaming, "second run settled");
+	assert.equal(await ask.count(), 0, "a dismissed proposal never reopens");
 	assert.equal(c.requests.length, 4);
 }, { browser: true, maxRequests: 4 });

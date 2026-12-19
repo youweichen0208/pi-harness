@@ -27,8 +27,8 @@ export function savedAgents(branch: readonly SessionEntry[]) {
 	return [...agents.values()].reverse();
 }
 
-function childFile(dataDir: string, parent: string, id: string, create: boolean) {
-	if (!validSessionId(parent) || !validSessionId(id)) throw Error("Invalid subagent identity");
+function agentDirectory(dataDir: string, parent: string, create: boolean) {
+	if (!validSessionId(parent)) throw Error("Invalid subagent identity");
 	const base = piPath(join(dataDir, "pi"), dataDir);
 	const dir = piPath(join(base, "subagents", parent), dataDir);
 	if (create) {
@@ -40,7 +40,30 @@ function childFile(dataDir: string, parent: string, id: string, create: boolean)
 		}
 	}
 	if (realpathSync.native(dir) !== join(realpathSync.native(base), "subagents", parent)) throw Error("Invalid subagent path");
+	return dir;
+}
+
+function childFile(dataDir: string, parent: string, id: string, create: boolean) {
+	if (!validSessionId(parent) || !validSessionId(id)) throw Error("Invalid subagent identity");
+	const dir = agentDirectory(dataDir, parent, create);
 	return { dir, file: join(dir, id + ".jsonl") };
+}
+
+/**
+ * Where a parent session's isolated subagent worktrees live. The result is a
+ * real path, so it can be compared with what git prints. Without `create` a
+ * session that never used isolation has no such directory and this throws ENOENT.
+ */
+export function worktreeArea(dataDir: string, parent: string, create: boolean) {
+	const dir = agentDirectory(dataDir, parent, create);
+	const area = join(dir, "worktrees");
+	if (create) {
+		try { mkdirSync(area, { mode: 0o700 }); }
+		catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+	}
+	const real = realpathSync.native(area);
+	if (real !== join(realpathSync.native(dir), "worktrees")) throw Error("Unsafe worktree directory");
+	return real;
 }
 
 export function childSession(dataDir: string, parent: string, id: string, cwd: string) {

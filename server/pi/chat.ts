@@ -41,6 +41,11 @@ export class PiChat {
 	get remotePrincipal() {
 		return this.selected && this.state.runtime?.ready && !this.state.runtime.tui && !this.conflict ? this.host?.principal : undefined;
 	}
+	async syncRemoteTool(active: boolean) {
+		if (!this.worker?.available || this.closed || this.wiki || this.conflict || this.state.runtime?.tui || this.running) return;
+		try { await this.worker.request({ kind: "remote_tool", active }); }
+		catch { /* Best effort; next open() reads remoteAssociation() directly. */ }
+	}
 
 	private renewHost() {
 		this.host?.close();
@@ -429,7 +434,7 @@ export class PiChat {
 				if (this.active()) this.emit({ ...event, conversationId, seq: ++this.seq });
 				break;
 			case "external_change":
-				if (!event.busy) {
+				if (!event.busy && !this.running && !this.background) {
 					void this.reload().then(() => this.notifyReload(), error => this.fail(error));
 				} else {
 					this.conflict = this.state.runtime!.conflict = true;

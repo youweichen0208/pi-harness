@@ -158,7 +158,6 @@ const register: ExtensionFactory = async pi => {
 	});
 	pi.on("session_shutdown", async event => {
 		current = undefined;
-		await tasks.shutdown();
 		await modelRuntime.settleCredentialWrites();
 		if (event.reason !== "reload") channel.close();
 	});

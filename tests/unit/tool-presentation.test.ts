@@ -6,7 +6,7 @@ import { workDuration, actionSummary, type Action } from "../../web/src/chat-tra
 import type { UiMessage } from "../../server/protocol.js";
 
 it("pairs renamed children with their actual jobs while keeping requested assignments intact", () => {
-	const agents = ["OceanScout-2", "MeadowScout"].map(id => ({ id, name: "scout", task: "Read " + id, status: "completed" }));
+	const agents = ["OceanScout-2", "MeadowScout"].map(id => ({ id, name: "scout", task: "Read " + id, status: "completed" as const }));
 	const jobs = [
 		{ id: "file-check", type: "bash", status: "completed" as const },
 		{ id: "MeadowScout", type: "task", status: "completed" as const },

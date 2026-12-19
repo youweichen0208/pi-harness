@@ -76,6 +76,7 @@ describe("native transcript", () => {
 			{ id: "user", role: "user", content: [{ type: "text", text: "continue" }] },
 			{ id: "text", role: "assistant", content: [{ type: "text", text: "next" }] },
 			{ id: "ask", role: "assistant", content: [{ type: "toolCall", id: "ask", name: "ask" }] },
+			{ id: "plan", role: "assistant", content: [{ type: "toolCall", id: "plan", name: "request_plan_mode" }] },
 			{ ...call("aborted"), stopReason: "aborted" },
 			{ ...call("err"), stopReason: "error" },
 			{ id: "c", role: "custom", content: [{ type: "text", text: "event" }] },
@@ -154,7 +155,7 @@ describe("native transcript", () => {
 		for (const id of ["ok", "third", "last"]) expect(work(model, id).actions).toHaveLength(1);
 	});
 	it("retains a turn's last committed task snapshot after a later clear", () => {
-		const todos = [{ phase: "build", text: "Run checks", status: "completed" }];
+		const todos = [{ phase: "build", text: "Run checks", status: "completed" as const }];
 		const model = buildTranscript([
 			{ id: "user1", role: "user", content: [] }, call("a"), { ...result("a"), todos },
 			{ id: "user2", role: "user", content: [] }, call("b"), { ...result("b"), todos: [] },

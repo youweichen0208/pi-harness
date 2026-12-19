@@ -11,7 +11,7 @@ export class WorkerCapacityError extends Error {
 	readonly busy: Pick<WorkerOwner, "sessionId" | "entryType">[];
 
 	constructor(readonly limit: number, owner: string, entries: Iterable<WorkerOwner>) {
-		super("All Pi workers are busy. Stop a running conversation and try again.");
+		super("All Pi workers are busy. Stop a running conversation or cancel a running background job, then try again.");
 		this.busy = Array.from(entries).filter(item => item.clientId === owner)
 			.map(({ sessionId, entryType }) => ({ sessionId, entryType }));
 	}

@@ -17,7 +17,7 @@ await withSnapshotBrowser([["web", 1280, "zh"], ["web", 390, "en", "graphite"]],
 		id: "test-plan", revision: 2, title, text, commentable: true, editable: true, comments: [],
 		models: [{ provider: "test", modelId: "Main model", levels: ["off","high"] }],
 		execution: { provider: "test", modelId: "Main model", thinkingLevel: "off" },
-		options: ["execute", "compact", "keep", "refine", "save"].map(id => ({ id, label: id, disabled: false })),
+		options: ["execute", "compact", "keep", "refine"].map(id => ({ id, label: id, disabled: false })),
 	};
 	const changes = () => sent.filter(m => m.type === "pi_interaction");
 	const approval = Promise.withResolvers();
@@ -72,6 +72,11 @@ await withSnapshotBrowser([["web", 1280, "zh"], ["web", 390, "en", "graphite"]],
 	await card.locator("footer button").first().click();
 	assert(await body.evaluate((el, top) => Math.abs(el.scrollTop - top) <= 1, reading.scroll));
 	assert.match(await trigger.innerText(), /Section 5/);
+	const downloadPromise = page.waitForEvent("download");
+	await card.locator(".pi-native-head button").nth(1).click();
+	const download = await downloadPromise;
+	assert.match(download.suggestedFilename(), /\.md$/);
+	assert.equal(changes().length, 0, "exporting plan markdown does not emit a server interaction");
 	await body.evaluate(el => { el.scrollTop = 0; });
 	await page.waitForFunction(() => document.querySelector(".pi-plan-toc .chip")?.textContent.includes("Section 1"));
 	const radios = card.getByRole("radio");

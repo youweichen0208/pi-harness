@@ -4,6 +4,7 @@ import { JobRegistry } from "./job-registry.js";
 import { PlanJournal } from "./plan-journal.js";
 import { DatabaseSync } from "node:sqlite";
 import { officialDirectory, readSession, sameWorkspace, validSessionId } from "./session-file.js";
+import { projectSkillInvocation } from "./presentation.js";
 
 export interface ChatIdentity {
 	id: string;
@@ -128,9 +129,10 @@ export class ConversationIndex {
 				const first = messages.find(e => e.type === "message" && e.message.role === "user");
 				const content = first?.type === "message" && first.message.role === "user" ? first.message.content : undefined;
 				const preview = typeof content === "string" ? content : content?.find(p => p.type === "text")?.text;
+				const displayPreview = preview ? projectSkillInvocation(preview) : undefined;
 				const updated = statSync(path).mtimeMs;
 				result.push({ id, file: path, created: Date.parse(timestamp) || updated, updated, owner, cwd, count: messages.length,
-					title: session.getSessionName() || preview?.trim().split("\n")[0]?.slice(0, 100) });
+					title: session.getSessionName() || displayPreview?.trim().split("\n")[0]?.slice(0, 100) });
 			} catch { /* An invalid, changing or foreign file stays untouched. */ }
 		}
 		return result.sort((a, b) => b.updated - a.updated);

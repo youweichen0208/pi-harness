@@ -50,7 +50,8 @@ function routeInput(chat: PiChat, text: string) {
 	const action = command?.source === "builtin" ? command.name : undefined;
 	if (!command && slash && /^[a-z][\w-]*(?::.*)?$/i.test(slash)) throw Error("Unknown Pi command: /" + slash);
 	if (action && ["tree", "fork", "reload"].includes(action) && args) throw Error("This command does not accept arguments");
-	return { input, command, action, args, template: command?.source === "prompt", retain: !!action || command?.source === "extension" };
+	const planPrompt = command?.name === "plan" && !!args;
+	return { input, command, action, args, planPrompt, template: command?.source === "prompt", retain: !!action || (command?.source === "extension" && !planPrompt) };
 }
 
 export class PiWorkbench {
@@ -413,12 +414,13 @@ export class PiWorkbench {
 			if (this.active !== chat || this.paused() || this.navigating || chat.state.runtime?.tui) throw Error("Conversation changed");
 			if (chat.plans.busy) throw Error("Plan handoff in progress");
 			if (chat.state.runtime?.bashRunning) throw Error("A Bash command is still running");
-			const { input, command, action, template, retain, args } = routeInput(chat, msg.text);
+			const { input, command, action, template, retain, args, planPrompt } = routeInput(chat, msg.text);
 			const pending = retain ? undefined : msg.attachments;
 			validateEditorSnapshots(target.cwd, pending);
 			const attachments = await resolvePiAttachments(chat, pending);
 			const asides = await buildAttachmentMessages({ cwd: target.cwd, clientId: this.clientId, emit: m => this.emit(m) }, attachments);
-			const { message, images } = composePiPrompt(msg.text, asides, template);
+			const withPlanAttachments = planPrompt && !!pending?.length;
+			const { message, images } = composePiPrompt(withPlanAttachments ? args : msg.text, asides, template);
 			check();
 			if (this.active !== chat || this.paused() || this.navigating) throw Error("Conversation changed");
 			let local: boolean;
@@ -446,6 +448,10 @@ export class PiWorkbench {
 				local = true;
 			} else if (action === "tree" || action === "fork") {
 				this.emit({ type: "tree_open", conversationId: chat.identity.id, mode: action }); local = true;
+			} else if (withPlanAttachments) {
+				await chat.request({ kind: "plan", generation: chat.state.runtime?.runtimeId ?? "", action: { kind: "mode", mode: "plan", action: "enter" } });
+				dispatched = true;
+				local = await chat.submit(message, images, !!msg.queue);
 			} else {
 				dispatched = true;
 				local = await chat.submit(message, images, !!msg.queue);
@@ -554,11 +560,12 @@ export class PiWorkbench {
 				case "pi_set_todos":
 				case "job_cancel": {
 					if (msg.conversationId !== this.conversationId || this.navigating || this.paused() || chat.identity.wiki ||
-						chat.state.runtime?.tui || chat.state.plan || chat.plans.busy) throw Error("Tasks unavailable");
+						chat.state.runtime?.tui) throw Error("Tasks unavailable");
 					if (msg.type === "job_cancel") {
 						if (!chat.isOpen || !chat.state.activity?.jobs?.some(j => j.id === msg.id && j.status === "running")) throw Error("Unknown job");
 						await chat.request({ kind: "job_cancel", id: msg.id });
 					} else {
+						if (chat.state.plan || chat.plans.busy) throw Error("Tasks unavailable");
 						await chat.open();
 						if (chat !== this.active || chat.identity.id !== msg.conversationId) throw Error("Conversation changed");
 						await chat.request({ kind: "todos", phases: msg.phases });
@@ -892,6 +899,7 @@ export class PiWorkbench {
 	}
 
 	get remotePrincipal() { return !this.navigating ? this.active.remotePrincipal : undefined; }
+	syncRemoteTool(active: boolean) { return !this.navigating ? this.active.syncRemoteTool(active) : Promise.resolve(); }
 	get hostId() { return this.active.state.runtime?.hostId; }
 	get activeIsWiki() { return !!this.active.identity.wiki; }
 	get activeDocument() { return this.active.identity.documentPath; }

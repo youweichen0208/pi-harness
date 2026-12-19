@@ -44,6 +44,7 @@ await offlineCase("native-remote-progress", async c => {
 			body: JSON.stringify({ clientId: c.clientId, cwd, conversationId, sessionId, hostId: id, action: "associate", nodeId }),
 		});
 		assert.equal((await associate("stale")).status, 409);
+		assert(!wire.state.tools?.includes("remote_exec"), "remote_exec must stay inactive before an SSH node is associated");
 		const association = await associate();
 		assert.equal((await association.json()).nodeId, nodeId);
 		const run = call("remote_exec", { command: "pwd" });

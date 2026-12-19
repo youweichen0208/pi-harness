@@ -3,7 +3,7 @@ import { initialActivity } from "../../server/pi/chat.js";
 import type { PiTodo, UiMessage, UiState } from "../../server/protocol.js";
 import { startsTaskList } from "../../web/src/task-list.js";
 
-const step = (text: string, status = "pending"): PiTodo => ({ phase: "Plan", text, status });
+const step = (text: string, status: PiTodo["status"] = "pending"): PiTodo => ({ phase: "Plan", text, status });
 const plan = [step("Inspect", "in_progress"), step("Verify")];
 const result = (todos: PiTodo[]): UiMessage => ({ id: "todo", role: "toolResult", toolName: "todo", content: [], todos });
 function snapshot(todos: PiTodo[], { ready = true, streaming = true, pending = false, messages = [] as UiMessage[] } = {}) {

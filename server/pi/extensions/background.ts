@@ -12,17 +12,38 @@ function completion() {
 	return { resolve, promise };
 }
 
+export const DEFAULT_JOB_TIMEOUT_MS = 60 * 60 * 1000;
+export const MAX_JOB_TIMEOUT_MS = 4 * 60 * 60 * 1000;
+const MAX_JOBS = 8;
+const MAX_COMMAND_CHARS = 32000;
+const MAX_REMEMBERED_NOTES = 64;
+const duration = (ms: number) => ms % 60000 === 0 ? `${ms / 60000} min` : ms % 1000 === 0 ? `${ms / 1000} s` : `${ms} ms`;
+
 type End = Exclude<PiJob["status"], "running">;
-type Live = { output: JobOutput; finish: (status: End, code?: number) => Promise<void>; done: Promise<void> };
+type Live = { output: JobOutput; finish: (status: End, code?: number, note?: string) => Promise<void>; done: Promise<void> };
 
 export class Background {
 	private live = new Map<string, Live>();
+	private notes = new Map<string, string>();
 	private starting = 0;
 	constructor(private dataDir: string, private host: HostCall, private save: (job: PiJob) => void) {}
 	get running() { return this.live.size + this.starting; }
+	/** Why a job was stopped when its status alone (interrupted) would be ambiguous. */
+	note(id: string) { return this.notes.get(id); }
+	private remember(id: string, note: string) {
+		this.notes.set(id, note);
+		for (const oldest of this.notes.keys()) {
+			if (this.notes.size <= MAX_REMEMBERED_NOTES) break;
+			this.notes.delete(oldest);
+		}
+	}
 
-	async start(cwd: string, command: string, label?: string, signal?: AbortSignal) {
-		if (this.running >= 8 || !command.trim() || command.length > 32000 || command.includes("\0")) throw Error("Cannot start background command");
+	async start(cwd: string, command: string, label?: string, signal?: AbortSignal, timeoutMs = DEFAULT_JOB_TIMEOUT_MS) {
+		if (!command.trim()) throw Error("Background command must not be empty");
+		if (command.length > MAX_COMMAND_CHARS) throw Error(`Background command is too long (max ${MAX_COMMAND_CHARS} characters)`);
+		if (command.includes("\0")) throw Error("Background command must not contain NUL characters");
+		if (this.running >= MAX_JOBS) throw Error(`At most ${MAX_JOBS} background commands can run at once; wait for one to finish or stop one with task_cancel`);
+		const limitMs = Number.isFinite(timeoutMs) ? Math.max(1000, Math.min(MAX_JOB_TIMEOUT_MS, Math.trunc(timeoutMs))) : DEFAULT_JOB_TIMEOUT_MS;
 		const id = randomUUID();
 		const output = new JobOutput(this.dataDir, id);
 		const child = spawn(process.execPath, [fileURLToPath(new URL("../job-runner.js", import.meta.url)), id], {
@@ -36,12 +57,18 @@ export class Background {
 		const ended = completion();
 		const closed = completion();
 		let admitted = false, finishing: Promise<void> | undefined;
-		const finish = (status: End, exitCode?: number) => finishing ??= (async () => {
+		let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
+		const finish = (status: End, exitCode?: number, note?: string) => finishing ??= (async () => {
+			clearTimeout(deadlineTimer);
+			deadlineTimer = undefined;
+			if (note) this.remember(id, note);
 			try {
 				const outcome = await this.host("job.finish", { id, status });
 				if (outcome === "interrupted" || outcome !== status) status = "interrupted";
 				else await Promise.race([closed.promise, delay(3000, undefined, { ref: false })]);
 			} catch { status = "interrupted"; }
+			// Last line of the log, so a later task_output explains the stop even after a restart.
+			if (note) { try { output.append(Buffer.from(`\n[${note}]\n`)); } catch { /* the log is best-effort here; close() below still reports real write failures */ } }
 			try { output.close(); } catch { status = "failed"; }
 			this.live.delete(id);
 			try {
@@ -67,9 +94,12 @@ export class Background {
 			this.live.set(id, { output, finish, done: ended.promise });
 			this.save(job);
 			if (signal?.aborted || !child.connected) throw Error("Job launch interrupted");
+			deadlineTimer = setTimeout(() => { void finish("interrupted", undefined, `Stopped: reached the ${duration(limitMs)} time limit`); }, limitMs);
+			deadlineTimer.unref();
 			child.send(command, error => { if (error) failure(); });
 			return job;
 		} catch (error) {
+			clearTimeout(deadlineTimer);
 			if (admitted) await finish("interrupted");
 			else {
 				if (child.connected) child.disconnect();

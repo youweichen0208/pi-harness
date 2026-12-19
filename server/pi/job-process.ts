@@ -12,6 +12,10 @@ export interface ProcessIdentity {
 export interface ProcessControl {
 	boot(): string;
 	inspect(pid: number, jobId: string): Omit<ProcessIdentity, "bootId"> | undefined;
+	/** Whether any process still belongs to this group. Absent where the
+	 * platform cannot address a group once its leader is gone. */
+	groupAlive?(pgid: number): boolean;
+	terminateGraceful?(pid: number): void;
 	terminate(pid: number): void;
 }
 
@@ -62,6 +66,16 @@ export const systemProcesses: ProcessControl = {
 			}
 		}
 	},
+	terminateGraceful(pid) {
+		if (process.platform === "win32") command(windows("taskkill.exe"), "/PID", String(pid), "/T");
+		else process.kill(-pid, "SIGTERM");
+	},
+	...(process.platform !== "win32" && {
+		groupAlive(pgid: number) {
+			try { process.kill(-pgid, 0); return true; }
+			catch { return false; }
+		},
+	}),
 	terminate(pid) {
 		if (process.platform === "win32") command(windows("taskkill.exe"), "/PID", String(pid), "/T", "/F");
 		else process.kill(-pid, "SIGKILL");

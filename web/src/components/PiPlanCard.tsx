@@ -152,6 +152,19 @@ function PlanContext({ options, choice, choose, busy }: {
 	</fieldset>;
 }
 
+function exportPlanMarkdown(title: string | undefined, text: string) {
+	const safe = (title?.trim() || "plan").replace(/[\\/:*?"<>|\x00-\x1f]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "plan";
+	const blob = new Blob([text], { type: "text/markdown;charset=utf-8" });
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement("a");
+	link.href = url;
+	link.download = `${safe}.md`;
+	document.body.appendChild(link);
+	link.click();
+	link.remove();
+	window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export function PiPlanCard(props: PiControlsProps & { review: PiPlanReview }) {
 	const { review } = props;
 	const t = useT();
@@ -204,7 +217,7 @@ export function PiPlanCard(props: PiControlsProps & { review: PiPlanReview }) {
 					{review.editable && <button type="button" disabled={busy} className="icon-btn" aria-label={t("piEditPlan")} title={t("piEditPlan")}
 						onClick={() => { setDraft({ revision: review.revision, text: review.text }); setSelection(undefined); }}><FiEdit3 aria-hidden="true" /></button>}
 					<button type="button" disabled={busy} className="icon-btn" aria-label={t("piSavePlan")} title={t("piSavePlan")}
-						onClick={() => send("save", {}, () => setSaved(true))}><FiSave aria-hidden="true" /></button>
+						onClick={() => { exportPlanMarkdown(review.title, review.text); setSaved(true); }}><FiSave aria-hidden="true" /></button>
 					<button type="button" disabled={busy} className="icon-btn" aria-label={t("piCloseReview")} title={t("piCloseReview")}
 						onClick={() => send("cancel")}><FiX aria-hidden="true" /></button>
 				</>}

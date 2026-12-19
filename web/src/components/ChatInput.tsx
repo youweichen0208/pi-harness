@@ -451,7 +451,8 @@ export const ChatInput = memo(function ChatInput({
 		const slash = /^\/([^\s]+)/u.exec(trimmed)?.[1];
 		const command = slash ? slashCommands.find(c => c.name === slash)
 			?? slashCommands.find(c => c.source === "builtin" && slash.startsWith(c.name + ":")) : undefined;
-		const retainFiles = !modelState?.wiki && (command?.source === "extension" || command?.source === "builtin"
+		const planWithArgs = command?.name === "plan" && trimmed.slice(command.name.length + 1).trim().length > 0;
+		const retainFiles = !modelState?.wiki && ((command?.source === "extension" && !planWithArgs) || command?.source === "builtin"
 			|| !command && /^\/(?:tree|fork)(?:\s|$)/.test(trimmed));
 		const hasRawAttach = attachments.some((a) => a.imageData || a.fileData || a.uploadPath);
 		if (attachments.some(a => a.pasteState) || pendingSubmit.current || !connected || (!trimmed && !hasRawAttach)) return;

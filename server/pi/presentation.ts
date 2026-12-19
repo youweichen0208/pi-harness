@@ -1,9 +1,17 @@
-import type { SessionEntry, SessionManager } from "@earendil-works/pi-coding-agent";
+import { parseSkillBlock, type SessionEntry, type SessionManager } from "@earendil-works/pi-coding-agent";
 import type { UiContentBlock, UiMessage, UiMessageDiagnostic } from "../protocol.js";
 import { parseDelegateNotification } from "../delegate-notification.js";
 import { parseUserAttachments, visibleUserPrompt } from "../user-attachments.js";
 import { describeError } from "./ipc.js";
 import { projectToolResult } from "./tool-presentation.js";
+
+/** Collapse Pi's expanded `<skill name="..." location="...">` user block back
+ *  to its authored `/skill:<name> <args>` draft while leaving literal XML alone. */
+export function projectSkillInvocation(text: string): string {
+	const skill = parseSkillBlock(text);
+	if (!skill || !skill.content.startsWith("References are relative to ")) return text;
+	return skill.userMessage ? `/skill:${skill.name} ${skill.userMessage}` : `/skill:${skill.name}`;
+}
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === "object" && !Array.isArray(value);
@@ -229,7 +237,7 @@ export function projectMessageWithMap(value: unknown, index: number, entryId?: s
 			out.customType = "acp-delegate";
 		}
 		const parsed = parseUserAttachments(raw);
-		const question = visibleUserPrompt(parsed.text);
+		const question = projectSkillInvocation(visibleUserPrompt(parsed.text));
 		if (question !== raw) out.questionText = question;
 		if (entryId && parsed.attachments.length) out.userAttachments = parsed.attachments.map((attachment, i) => ({ path: attachment.path, mode: attachment.mode,
 			preview: attachment.preview.slice(0, 12000), nativeRef: { entryId, index: i } }));

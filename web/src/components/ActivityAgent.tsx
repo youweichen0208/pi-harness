@@ -16,7 +16,7 @@ type Transcript = Extract<ServerMessage, { type: "pi_subagent_transcript" }>;
 type AgentEvents = NonNullable<PiActivity["agentEvents"]>;
 
 export function runningAgent(agent: PiAgent) {
-	return agent.status === "running" || agent.status === "started";
+	return agent.status === "running";
 }
 
 function statusIcon(status: string) {

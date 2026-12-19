@@ -40,9 +40,10 @@ export type WorkerAction =
 	| { kind: "prompt"; text: string; images?: ImageContent[]; mode?: "steer" | "followUp" }
 	| { kind: "todos"; phases: unknown }
 	| { kind: "job_cancel"; id: string }
+	| { kind: "remote_tool"; active: boolean }
 	| { kind: "child"; action: "steer" | "cancel"; id?: string; text?: string }
 	| { kind: "bash"; command: string; excludeFromContext: boolean }
-	| { kind: "plan"; generation: string; action: import("../protocol.js").PiInteraction; key?: string; nextRuntimeId?: string }
+	| { kind: "plan"; generation: string; action: import("../protocol.js").PiInteraction | { kind: "bump"; reviewId: string; revision: number }; key?: string; nextRuntimeId?: string }
 	| { kind: "name"; name: string }
 	| { kind: "model"; model: Selection }
 	| { kind: "thinking"; level: string }

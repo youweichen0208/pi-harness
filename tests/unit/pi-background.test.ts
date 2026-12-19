@@ -25,3 +25,21 @@ it("keeps the Windows job leader outside the Worker's kill-on-close job and wait
 	expect(leader.send).not.toHaveBeenCalled();
 	expect(leader.disconnect).toHaveBeenCalledOnce();
 });
+
+it("names the reason a background command cannot start", async () => {
+	const leader = Object.assign(new EventEmitter(), {
+		pid: 23456, stdout: new EventEmitter(), stderr: new EventEmitter(),
+		connected: true, send: vi.fn(), disconnect: vi.fn(),
+	});
+	spawn.mockClear();
+	spawn.mockReturnValue(leader);
+	const background = new Background("unused", vi.fn().mockResolvedValue(undefined), vi.fn());
+	await expect(background.start(".", "  \n")).rejects.toThrow("must not be empty");
+	await expect(background.start(".", "echo \0")).rejects.toThrow("NUL");
+	await expect(background.start(".", "x".repeat(32001))).rejects.toThrow("too long");
+	expect(spawn).not.toHaveBeenCalled();
+	for (let i = 0; i < 8; i++) await background.start(".", `sleep ${i}`);
+	await expect(background.start(".", "echo ninth")).rejects.toThrow(/At most 8 .*task_cancel/);
+	expect(spawn).toHaveBeenCalledTimes(8);
+	await background.shutdown();
+});

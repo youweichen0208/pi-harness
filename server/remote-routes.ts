@@ -6,7 +6,7 @@ import { associateRemoteNode, remoteAssociation } from "./remote-context.js";
 
 
 export function installRemoteRoutes(app: Express, service: { get(id: string): PiWorkbench | undefined; quiesceInfo(): { quiesced: boolean } }, nodes: NodeWorkbench, allowed: (req: Request) => boolean) {
-	app.post("/api/remote-node", (req, res) => {
+	app.post("/api/remote-node", async (req, res) => {
 		res.setHeader("Cache-Control", "no-store");
 		if (!allowed(req) || !req.is("application/json")) { res.sendStatus(403); return; }
 		const { clientId, conversationId, sessionId, hostId, cwd, action, nodeId } = req.body ?? {};
@@ -21,6 +21,7 @@ export function installRemoteRoutes(app: Express, service: { get(id: string): Pi
 				if (typeof nodeId !== "string") throw new Error("Invalid saved node");
 				if (cs.running) throw new Error("Finish or stop current tasks before changing the SSH node");
 				associateRemoteNode(session, nodeId || undefined);
+				await cs.syncRemoteTool(!!nodeId);
 			} else if (action !== "state") throw new Error("Unknown remote-node action");
 			const state: RemoteNodeState = { nodes: nodes.remoteNodeChoices(), nodeId: remoteAssociation(session)?.nodeId };
 			res.json(state);

@@ -69,7 +69,7 @@ function boundary(action: Action) {
 	if (block.type !== "toolCall") return;
 	// Keep questions, independent agents/jobs and failures visible even when
 	// a subsequent operation succeeds.
-	if (["ask", "question", "ask_user", "task", "acp_delegate"].includes(block.name) || action.jobs?.length) return "isolate";
+	if (["ask", "question", "ask_user", "request_plan_mode", "task", "acp_delegate"].includes(block.name) || action.jobs?.length) return "isolate";
 	if (!action.result) return;
 	const state = chatToolState({ result: action.result, streaming: false });
 	if (state === "failed") return "failure";
