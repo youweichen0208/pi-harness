@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "src/library.js",
+      "prev?.meta.name ?? basename(path)",
+      "basename(path)"
+    ],
+    [
+      "src/library.js",
+      "all.every(",
+      "all.some("
+    ],
+    [
+      "src/cli.js",
+      "flag: \"wx\"",
+      "flag: \"w\""
+    ]
+  ]
+}

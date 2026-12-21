@@ -5,7 +5,7 @@
  * 顺序执行一组自起 server 的 *-test.mjs 脚本（各自独立端口 + 临时 data-dir，
  * 结束时自行清理）。任何一个失败不中断后续，最后汇总并以非零码退出。
  *
- * 默认清单只使用本地夹具。已迁移扩展的浏览器测试也在清单内。打包应用、需已有服务的脚本与真实模型
+ * 默认清单只使用本地夹具。打包应用、需已有服务的脚本与真实模型
  * 验收分开运行。SDK 公共契约另见 npm run test:pi-contract。
  *
  * 用法：node tests/run-smoke.mjs [name1 name2 …]   # 无参 = 全量
@@ -27,11 +27,7 @@ const ALL = [
 	"pi-tui-test", "pi-tui-trust-test", "pi-tui-browser-test",
 	"pi-restricted-test", "pi-wiki-test", "wiki-assistant-test", "wiki-bootstrap-model-test",
 	"wiki-chat-model-browser-test", "wiki-links-browser-test",
-	"pi-tasks-test", "pi-job-safety-test", "pi-tasks-browser-test",
-	"pi-subagent-test", "pi-task-control-test", "subagent-tabs-browser-test",
-	"pi-plan-extension-test", "pi-plan-journal-test", "pi-plan-test",
-	"pi-plan-browser-test", "pi-long-ask-browser-test", "pi-plan-review-browser-test",
-	"pi-lifecycle-test", "pi-worker-test", "pi-diagnostics-test", "pi-request-monitor-test", "pi-request-monitor-browser-test", "pi-auth-test", "pi-relay-guard-test", "test-env-test",
+	"pi-native-test", "pi-legacy-recovery-test", "pi-native-browser-test", "pi-lifecycle-test", "pi-worker-test", "pi-diagnostics-test", "pi-request-monitor-test", "pi-request-monitor-browser-test", "pi-auth-test", "pi-relay-guard-test", "test-env-test",
 	"test-integrity-test", "smoke-runner-test", "isolated-server-test",
 	"model-config-preservation-test", "model-connectivity-test", "pi-workbench-test", "pi-stream-state-test",
 	"session-export-protocol-test", "settings-test", "context-edit-contract-test",

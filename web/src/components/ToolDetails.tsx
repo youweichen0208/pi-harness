@@ -8,8 +8,6 @@ import { WorkspacePathContext } from "../workspace-context";
 import { clampDiffPreview, EDIT_WRITE_PREVIEW_LINES } from "../edit-write-presentation";
 import { highlightLine, highlightLines, langFromPath } from "../hljs-lite";
 import { dedentReadPreview, readIndentColumns, splitFrontmatter } from "../read-presentation";
-import { toolArguments } from "../tool-results";
-import { bashTaskCommand } from "../bash-steps";
 import { CommandHeading } from "./CommandReader";
 import { CommandOutput, LiveCommandOutput } from "./CommandOutput";
 import { Markdown } from "./Markdown";
@@ -20,10 +18,7 @@ import { ChangeDiff } from "./ChangeDiff";
 import { ChangeCounts } from "./ChangeSummaryCard";
 import { FileName, openToolFile } from "./ChatFile";
 import { ToolCard, ToolText } from "./ToolCard";
-import { JsonOutput, RawParameters, ToolParameters } from "./ToolParameters";
-import { TaskList } from "./TaskAssignments";
-import { ToolSteps } from "./StepProgress";
-import { requestedSteps, type TaskAssignments } from "../task-presentation";
+import { JsonOutput, ToolParameters } from "./ToolParameters";
 
 function MoreLines({ remaining, expanded, toggle }: { remaining: number; expanded: boolean; toggle: () => void }) {
 	const t = useT();
@@ -90,37 +85,26 @@ interface DetailsProps {
 	args: Record<string, unknown>;
 	view: ToolView;
 	files: ToolFile[];
-	tasks?: TaskAssignments;
-	disclosureId: string;
 	conversationId?: string;
 	reveal?: boolean;
 	feedback?: string;
 }
 
-export function ToolDetails({ block, args, view, files, tasks, disclosureId, conversationId, reveal, feedback }: DetailsProps) {
+export function ToolDetails({ block, args, view, files, conversationId, reveal, feedback }: DetailsProps) {
 	const t = useT();
 	const cwd = useContext(WorkspacePathContext);
-	const task = block.name === "bash_task";
-	const bash = block.name === "bash" || task || block.name === "remote_command" || block.name === "task_output";
+	const bash = block.name === "bash" || block.name === "remote_command";
 	const [expanded, setExpanded] = useState(false);
 	const { result } = view;
-	const job = task ? (view.jobs ?? result?.jobs)?.find(j => j.type === "bash_task" && j.outputUrl) : undefined;
 	const state = chatToolState(view);
 	const failed = state === "failed";
-	const todo = block.name === "todo" || block.name === "todo_write";
-	const steps = useMemo(() => todo ? result?.todos ?? requestedSteps(args.phases) : undefined, [todo, result?.todos, args]);
 	const target = readTarget(args);
 	const skill = readSkill(block, target.path);
 	const details = result?.details as UiToolDetails | undefined;
 	const resultText = result ? result.content.map(b => b.type === "text" ? b.text : "").join("") : view.liveOutput ?? "";
-	// task_output records a snapshot inside a JSON envelope. Never replace
-	// that historical sample with a later fetch of the running job.
-	const report = block.name === "task_output" ? result?.jobs?.find(j => j.type === "bash_task" && j.id === args.id) : undefined;
-	const recorded = report && !reveal ? toolArguments(resultText) : undefined;
-	const sample = recorded && recorded.id === report?.id ? recorded : undefined;
-	const output = typeof sample?.output === "string" ? sample.output : resultText;
+	const output = resultText;
 	const images = result?.content.flatMap(b => b.type === "image" && typeof b.dataUrl === "string" ? [b.dataUrl] : []) ?? [];
-	const truncated = report?.truncated || result?.content.some(part => part.type === "text" && part.truncated) || !!details?.truncation;
+	const truncated = result?.content.some(part => part.type === "text" && part.truncated) || !!details?.truncation;
 	const nested = result?.nestedCalls ?? view.nestedCalls;
 	const liveCommand = bash && !result && (state === "running" || state === "finished");
 	const read = block.name === "read";
@@ -131,7 +115,7 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 	const imageOnly = read && images.length > 0 && !failed && !reveal && !truncated &&
 		(!output.trim() || /^Read image file \[image\/[\w.+-]+\](?:\s*\[Image: original [^\]]+\])?$/i.test(output.trim()));
 	const write = block.name === "write" && typeof args.content === "string";
-	const code = task ? bashTaskCommand(block.argumentsText) : bash ? field(args.command, args.script) : write ? String(args.content) : field(args.code, args.script);
+	const code = bash ? field(args.command, args.script) : write ? String(args.content) : field(args.code, args.script);
 	const lang = block.name === "write" ? langFromPath(target.path) : block.name === "python" ? "python" : bash ? "bash" : "javascript";
 	const json = useMemo(() => read || bash || reveal ? undefined : jsonPreview(output), [read, bash, reveal, output]);
 	const preview = json?.text ?? output;
@@ -139,35 +123,30 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 	const lines = useMemo(() => linePreview ? preview.replace(/\n$/, "").split("\n") : [], [linePreview, preview]);
 	const hasArguments = block.argumentsText && block.argumentsText !== "{}";
 	const extra = Object.entries(args).filter(([key]) => {
-		if (task && ["action", "id", "cursor"].includes(key)) return false;
 		if (key === "command" && bash || key === "content" && write || (key === "code" || key === "script") && code) return false;
 		if ((read || write) && (key === "path" || key === "file_path")) return false;
 		return true;
 	});
 	const commandSource = bash ? {
-		command: code, live: liveCommand, job, background: !!report, exitCode: report?.exitCode ?? details?.exitCode ?? view.status?.exitCode,
-		truncated: report?.truncated || (result?.toolOutputUrl ? !!details?.truncation : truncated),
+		command: code, live: liveCommand, exitCode: details?.exitCode ?? view.status?.exitCode,
+		truncated: (result?.toolOutputUrl ? !!details?.truncation : truncated),
 	} : undefined;
 	const zoomTitle = t(commandSource ? "viewCommandLog" : skill ? "skillOpenReader" : "zoomCode");
-	// A child can fail after a successful launch. Keep the failing row visible,
-	// without turning Pi's original job instructions into an error report.
-	const launch = tasks && !result?.isError && !details?.isError && tasks.rows.some(row => row.job) &&
-		/^Spawned\s+\d+\s+background agents?\b/i.test(output);
 	const compact = !!code || !!files.length || read || snapshot;
-	const title = skill?.name || (read ? target.path : todo ? executionText("piTodos") : snapshot ? executionText("browserActionSnapshot") : "");
+	const title = skill?.name || (read ? target.path : snapshot ? executionText("browserActionSnapshot") : "");
 
 	return <ToolCard name={block.name} title={title}
-		icon={skill ? "puzzle" : imageOnly ? "image" : undefined} count={tasks?.rows.length}
+		icon={skill ? "puzzle" : imageOnly ? "image" : undefined}
 		output={output} outputUrl={result?.toolOutputUrl} download={result && !truncated ? json ? "json" : "text" : undefined}
-		copyLabel={t(failed && !launch ? "bashCopyError" : skill ? "skillCopyContent" : snapshot && !truncated ? "snapCopyRaw" : "bashCopyOutput")} zoomTitle={zoomTitle}
+		copyLabel={t(failed ? "bashCopyError" : skill ? "skillCopyContent" : snapshot && !truncated ? "snapCopyRaw" : "bashCopyOutput")} zoomTitle={zoomTitle}
 		commandSource={commandSource}
 		markdown={!!markdown && !reveal} imageOnly={imageOnly} defaultWrap={!bash}>
-		{({ zoomed, raw, wrap, closeReader }) => {
+		{({ zoomed, raw, wrap }) => {
 			const full = !!reveal || zoomed;
 			const limited = lines.length > EDIT_WRITE_PREVIEW_LINES && !full;
 			const visible = limited && !expanded ? lines.slice(0, EDIT_WRITE_PREVIEW_LINES).join("\n") : preview;
 			const frontmatter = markdown && !skill && !raw && !reveal ? splitFrontmatter(visible) : undefined;
-			const more = limited && !launch && <button type="button" aria-expanded={expanded} className="execution-more" onClick={() => setExpanded(!expanded)}>
+			const more = limited && <button type="button" aria-expanded={expanded} className="execution-more" onClick={() => setExpanded(!expanded)}>
 				{expanded ? t("collapseCode") : t("expandAllLines", { n: lines.length })}
 			</button>;
 			return <>
@@ -176,10 +155,7 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 					<CopyButton text={code} description={bash ? t("bashCopyCommand") : t("copy")} />
 				</div>)}
 				{write && !code && files.length > 0 && <p className="trunc-note">{t("emptyFile")}</p>}
-				{tasks && <TaskList tasks={tasks} disclosureId={disclosureId} conversationId={conversationId} onNavigate={zoomed ? closeReader : undefined}
-					resultId={result?.id} streaming={view.streaming} />}
-				{!!steps?.length && <ToolSteps todos={steps} requested={!result?.todos} full={full} />}
-				{hasArguments && (reveal ? <pre>{block.argumentsText}</pre> : tasks || steps?.length ? <RawParameters text={block.argumentsText!} /> :
+				{hasArguments && (reveal ? <pre>{block.argumentsText}</pre> :
 					(!compact || extra.length > 0 || !Object.keys(args).length) &&
 					<ToolParameters text={block.argumentsText!} fields={compact ? Object.fromEntries(extra) : args} compact={compact} />)}
 				{block.argumentsTruncated && <p className="trunc-note">{t("truncated")}</p>}
@@ -193,13 +169,10 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 					</details>)}
 					{result && !nested.complete && <p>{executionText("nestedToolCallsIncomplete")}</p>}
 				</details>}
-				<div className="execution-output" data-msg-id={zoomed ? undefined : result?.id} data-failed={failed && !launch || undefined}>
+				<div className="execution-output" data-msg-id={zoomed ? undefined : result?.id} data-failed={failed || undefined}>
 					{failed && json?.error && <div className="execution-error">{json.error}</div>}
 					{liveCommand && !full ? <LiveCommandOutput text={output} wrap={wrap} feedback={feedback} /> :
-					output && !imageOnly && (reveal ? <pre>{output}</pre> : launch ? <details className="tool-launch">
-						<summary><FiChevronRight aria-hidden="true" />{executionText("toolLaunchOutput")}</summary>
-						<pre>{output}</pre>
-					</details> : bash ?
+					output && !imageOnly && (reveal ? <pre>{output}</pre> : bash ?
 						<CommandOutput args={block.argumentsText} command={code} output={output} cwd={cwd} wrap={wrap} failed={failed}
 							done={!!result || state === "finished"} exitCode={details?.exitCode ?? view.status?.exitCode} />
 						: skill && !failed ? <SkillReadPreview path={skill.path} source={output} raw={raw} full={full} />
@@ -215,7 +188,6 @@ export function ToolDetails({ block, args, view, files, tasks, disclosureId, con
 						: <ToolText text={output} full={full} />)}
 					{!json && !snapshot && more}
 					{!imageOnly && !output && result?.toolOutputUrl && <span>{t("toolOutputFileOnly")}</span>}
-					{typeof sample?.note === "string" && <p className="trunc-note">{sample.note}</p>}
 					{truncated && <p className="trunc-note">{t("toolOutputTruncated")}</p>}
 					{details?.fullOutputError && <p className="trunc-note" role="status">{t("fullOutputSaveFailed")} · {details.fullOutputError}</p>}
 					{images.map((url, i) => <figure key={i} className="execution-image">

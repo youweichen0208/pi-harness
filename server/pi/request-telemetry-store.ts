@@ -1,3 +1,4 @@
+import { runtimeProfile, type RuntimeProfile } from "./runtime-profile.js";
 import {
 	appendFileSync,
 	existsSync,
@@ -61,9 +62,6 @@ export interface HostIngestIdentity {
 	entryType: EntryType;
 }
 
-export interface HostIngestContext {
-	isPlanMode?: boolean;
-}
 
 export interface TelemetrySnapshotOptions {
 	conversationId: string;
@@ -159,7 +157,6 @@ function telemetryFile(dataDir: string, sessionId: string, createDir: boolean): 
 function sanitizeDraft(
 	raw: unknown,
 	identity: HostIngestIdentity,
-	hostContext: HostIngestContext,
 ): RequestRecord | null {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
 	let serialized: string;
@@ -170,21 +167,17 @@ function sanitizeDraft(
 	const d = raw as Record<string, unknown>;
 	if (typeof d.startedAt !== "number" || !Number.isFinite(d.startedAt)) return null;
 
-	// Host-authoritative actor & actorKey resolution (never trust restricted worker or broken plan flag)
+	// Host-authoritative actor & actorKey resolution (never trust restricted worker)
 	let actor: RequestActor;
 	let actorKey: string;
 	if (identity.entryType !== "chat") {
 		actor = identity.entryType;
 		actorKey = `assistant:${identity.entryType}`;
-	} else if (d.actor === "subagent") {
-		actor = "subagent";
-		const agentId = typeof d.agentId === "string" && validSessionId(d.agentId) ? d.agentId : undefined;
-		actorKey = agentId ? `subagent:${agentId}` : "subagent:unknown";
 	} else if (d.actor === "cache-warm") {
 		actor = "cache-warm";
 		actorKey = "parent";
 	} else {
-		actor = hostContext.isPlanMode || d.actor === "parent-plan" ? "parent-plan" : "parent-normal";
+		actor = "parent-normal";
 		actorKey = "parent";
 	}
 
@@ -238,11 +231,6 @@ function sanitizeDraft(
 		source: "hook",
 		actor,
 		actorKey,
-		...(actor === "subagent" && typeof d.agentId === "string" && validSessionId(d.agentId) ? { agentId: d.agentId } : {}),
-		...(actor === "subagent" && str(d.agentName, 100) ? { agentName: str(d.agentName, 100) } : {}),
-		...(actor === "subagent" && str(d.role, 80) ? { role: str(d.role, 80) } : {}),
-		...(actor === "subagent" && d.worktree === true ? { worktree: true } : {}),
-		...(actor === "subagent" && str(d.parentToolCallId, 128) ? { parentToolCallId: str(d.parentToolCallId, 128) } : {}),
 		startedAt: d.startedAt,
 		...(optNum(d.endedAt) !== undefined ? { endedAt: optNum(d.endedAt) } : {}),
 		...(optNum(d.durationMs) !== undefined ? { durationMs: Math.round(optNum(d.durationMs)!) } : {}),
@@ -352,7 +340,8 @@ export class RequestTelemetryStore {
 	private rateLog = new Map<string, number[]>();
 	droppedCount = 0;
 
-	constructor(private dataDir: string, private now: () => number = () => Date.now()) {}
+	constructor(private dataDir: string, private now: () => number = () => Date.now(),
+		private observer: Pick<RuntimeProfile, "finalized" | "dropped"> = runtimeProfile) {}
 
 	private evictBucketCache() {
 		if (this.buckets.size <= MAX_CACHED_BUCKETS) return;
@@ -476,20 +465,23 @@ export class RequestTelemetryStore {
 		} else {
 			this.compactBucket(bucket);
 		}
+		this.observer.finalized?.(rec, bucket.sessionId);
 	}
 
 	/**
 	 * Ingest one telemetry event from a Worker connection.
 	 * Enforces size limits, rate limits, host identity overwrite, monotonic seq, and diff baselines.
 	 */
-	ingest(identity: HostIngestIdentity, rawDraft: unknown, hostContext: HostIngestContext = {}): RequestRecord | null {
+	ingest(identity: HostIngestIdentity, rawDraft: unknown): RequestRecord | null {
 		if (!validSessionId(identity.sessionId)) {
 			this.droppedCount++;
+			this.observer.dropped?.(this.droppedCount);
 			return null;
 		}
-		const clean = sanitizeDraft(rawDraft, identity, hostContext);
+		const clean = sanitizeDraft(rawDraft, identity);
 		if (!clean) {
 			this.droppedCount++;
+			this.observer.dropped?.(this.droppedCount);
 			return null;
 		}
 
@@ -502,6 +494,7 @@ export class RequestTelemetryStore {
 			const count = bucket.updateCounts.get(key) ?? 0;
 			if (count >= MAX_UPDATES_PER_RECORD) {
 				this.droppedCount++;
+				this.observer.dropped?.(this.droppedCount);
 				return null;
 			}
 			bucket.updateCounts.set(key, count + 1);
@@ -510,6 +503,7 @@ export class RequestTelemetryStore {
 		// Rate-limit brand-new records per runtime
 		if (!existingPending && existingFinalIdx < 0 && !this.allowNewRecord(identity.runtimeId)) {
 			this.droppedCount++;
+			this.observer.dropped?.(this.droppedCount);
 			return null;
 		}
 

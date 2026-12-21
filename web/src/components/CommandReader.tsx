@@ -1,8 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { FiArrowDown, FiChevronDown, FiChevronUp, FiDownload, FiX } from "react-icons/fi";
-import type { PiJob } from "../types";
-import { jobLabels } from "../activity-history";
 import { withToken } from "../auth-token";
 import { isLikelyErrorLine } from "../bash-presentation";
 import { highlightLine } from "../hljs-lite";
@@ -13,8 +11,6 @@ import { downloadTextOutput, ToolOutputDownload } from "./ToolOutputDownload";
 
 export interface CommandSource {
 	command: string;
-	job?: PiJob;
-	background?: boolean;
 	live?: boolean;
 	exitCode?: number;
 	truncated?: boolean;
@@ -96,7 +92,7 @@ function useStoredLog(url: string | undefined, running: boolean) {
 
 const pageSize = 4000;
 
-// A stored job can contain millions of short lines. Only mount the tail
+// A stored log can contain millions of short lines. Only mount the tail
 // initially, without splitting the full log into an array of strings.
 function logPage(text: string, limit: number) {
 	let count = text && !text.endsWith("\n") ? 1 : 0;
@@ -111,12 +107,11 @@ export function CommandReader({ source, output = "", downloadUrl, close }: {
 	source: CommandSource; output?: string; downloadUrl?: string; close: () => void;
 }) {
 	const t = useT();
-	const { command, job, background, live, exitCode, truncated } = source;
-	const running = job ? job.status === "running" : !!live;
-	const url = job?.outputUrl?.startsWith("/api/job-output?") ? job.outputUrl : undefined;
+	const { command, live, exitCode, truncated } = source;
+	const running = !!live;
 	const saved = downloadUrl?.startsWith("/api/tool-output?") ? downloadUrl : undefined;
-	const remote = useStoredLog(url ?? saved, !!url && running);
-	const text = remote.text ?? (url ? "" : output);
+	const remote = useStoredLog(saved, false);
+	const text = remote.text ?? output;
 	const [wrap, setWrap] = useState(true);
 	// Pin the visible snapshot when reading history. New lines can shift the
 	// tail window even when scrollTop stays exactly the same.
@@ -130,8 +125,8 @@ export function CommandReader({ source, output = "", downloadUrl, close }: {
 	const scroll = useRef<HTMLPreElement>(null);
 	const follow = useRef(true);
 	const anchor = useRef<number>();
-	const title = t(job || background ? "jobLogTitle" : "bashLogTitle");
-	const exit = job?.exitCode ?? exitCode;
+	const title = t("bashLogTitle");
+	const exit = exitCode;
 	const measure = () => {
 		const el = scroll.current!;
 		setAbove(el.scrollTop > 2);
@@ -166,19 +161,18 @@ export function CommandReader({ source, output = "", downloadUrl, close }: {
 			<header className="execution-controls">
 				<span className="tool-heading">
 					<UiIcon name="squareTerminal" /><strong>{title}</strong>
-					{(job || running) && <small>{t(job && !running ? jobLabels[job.status] : "running")}</small>}
+					{running && <small>{t("running")}</small>}
 					{exit !== undefined && <small data-failed={!!exit}>exit {exit}</small>}
 				</span>
 				<button type="button" className="execution-wrap" aria-label={t("toolWrap")} title={t("toolWrap")} aria-pressed={wrap} onClick={() => setWrap(!wrap)}><UiIcon name="wrap" /></button>
 				<CopyButton text={text} description={t("bashCopyOutput")} />
-				{url ? <a href={url} download title={t("downloadFile")} aria-label={t("downloadFile")}><FiDownload /></a> :
-					saved ? <ToolOutputDownload url={saved} compact iconOnly /> :
+					{saved ? <ToolOutputDownload url={saved} compact iconOnly /> :
 					text && !truncated && <button type="button" aria-label={t("downloadFile")} title={t("downloadFile")} onClick={() => downloadTextOutput(text, false)}><FiDownload /></button>}
 				<button type="button" aria-label={t("closeZoom")} title={t("closeZoom")} onClick={() => dialog.current?.close()}><FiX /></button>
 			</header>
 			{command && <CommandHeading command={command} />}
 			{remote.error && <div role="alert">{t("toolOutputUnavailable")} <button type="button" onClick={remote.retry}>{t("retry")}</button></div>}
-			{!url && truncated && <p className="trunc-note">{t("toolOutputTruncated")}</p>}
+			{truncated && <p className="trunc-note">{t("toolOutputTruncated")}</p>}
 			<div className="command-viewport" data-above={above} data-below={below}>
 				<pre className="command-log" ref={scroll} tabIndex={0} aria-label={t("output")}
 					onScroll={e => {
@@ -193,7 +187,7 @@ export function CommandReader({ source, output = "", downloadUrl, close }: {
 					}}>{t("toolMoreLines", { n: Math.min(hidden, pageSize) })}</button>}
 					<LogLines text={body} first={hidden + 1} />
 				</pre>
-				{!count && !remote.error && <small role="status">{t(running || (url || saved) && remote.text === undefined ? "waitingOutput" : "emptyCommandLog")}</small>}
+				{!count && !remote.error && <small role="status">{t(running || saved && remote.text === undefined ? "waitingOutput" : "emptyCommandLog")}</small>}
 				{below && <button type="button" className="command-bottom" title={t("backToBottom")} aria-label={t("backToBottom")} onClick={bottom}><FiArrowDown /></button>}
 			</div>
 		</div>

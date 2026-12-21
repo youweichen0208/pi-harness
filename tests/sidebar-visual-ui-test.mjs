@@ -114,7 +114,6 @@ try {
 	assert.deepEqual(await page.locator(".project-item .project-info").allInnerTexts(), [
 		"pi-harness\nprojects/pi-harness", "design-system\nprojects/design-system",
 	], "project rows show only the name and path");
-	await page.locator(".workspace-tasks-toggle").click();
 	const layout = await page.evaluate(() => {
 		const box = selector => document.querySelector(selector).getBoundingClientRect();
 		return {
@@ -129,8 +128,6 @@ try {
 			firstProject: box(".project-item.active").top,
 			projectBottom: box(".project-item.active").bottom,
 			projects: box(".project-item:not(.active)").right,
-			taskLeft: box('[data-pane="tasks"]').left,
-			edges: ['[data-pane="tasks"]', ".inputbox"].map(selector => box(selector).bottom),
 		};
 	});
 	assert(layout.switcher.top === layout.actions.top && layout.switcher.bottom < layout.header.top, JSON.stringify(layout));
@@ -143,18 +140,12 @@ try {
 	assert.equal(layout.newChat.top + layout.newChat.bottom, layout.firstProject + layout.projectBottom, "compose is vertically centered in the project row");
 	assert(await project.locator(".project-path").evaluate(el => el.scrollWidth <= el.clientWidth), "the default width fits the reference path");
 	assert(layout.actions.bottom <= layout.firstProject, "quick actions stay above the project list");
-	assert(layout.projects < layout.taskLeft, JSON.stringify(layout));
-	const tasks = page.locator('.workspace-tasks [data-pane="tasks"]');
-	async function checkTaskPosition(expectedTop) {
-		const card = await tasks.boundingBox();
+	const checkPosition = async expectedTop => {
 		const top = (await actions.boundingBox()).y;
-		const body = await page.locator(".layout").boundingBox();
-		assert(Math.abs(card.y + card.height + 16 - body.y - body.height) <= 1, "the task card stays at the bottom");
 		if (expectedTop !== undefined) assert.equal(top, expectedTop, "quick actions stay in place");
 		return top;
-	}
-	const actionsTop = await checkTaskPosition();
-	assert(Math.max(...layout.edges) - Math.min(...layout.edges) <= 2, "tasks and composer share a baseline");
+	};
+	const actionsTop = await checkPosition();
 	await project.hover();
 	await project.locator(".project-disclosure").waitFor();
 	await project.click();
@@ -163,28 +154,9 @@ try {
 	assert(await newChat.isVisible(), "compose stays available when the project is collapsed");
 	assert.equal(await project.locator(".project-path").innerText(), "projects/pi-harness");
 	assert(!await active.isVisible());
-	await checkTaskPosition(actionsTop);
+	await checkPosition(actionsTop);
 	await project.click();
 	await active.waitFor();
-	const extraSections = ["agents", "jobs"].map(section => tasks.locator(`[data-section="${section}"] h3 button`));
-	for (const button of extraSections) {
-		assert.equal(await button.getAttribute("aria-expanded"), "true");
-		await button.click();
-	}
-	await checkTaskPosition(actionsTop);
-	const taskTitle = tasks.getByRole("heading", { level: 2, name: "任务", exact: true });
-	assert.equal(await taskTitle.locator("button, svg, [aria-expanded]").count(), 0, "the task title is static");
-	await taskTitle.click();
-	assert.equal(await tasks.getAttribute("data-view"), "detail");
-	await checkTaskPosition(actionsTop);
-	for (const button of extraSections) await button.click();
-	await tasks.locator('[data-section="todos"]').getByText("暂无任务", { exact: true }).waitFor();
-	assert.equal(await tasks.locator(".activity-new-task").count(), 1, "a manually opened task panel allows the first task");
-	const noteOffsets = await tasks.locator(".activity-body > .pi-note").evaluateAll(notes =>
-		notes.map(note => note.getBoundingClientRect().left + parseFloat(getComputedStyle(note).paddingLeft)));
-	assert.equal(noteOffsets.length, 3);
-	assert.equal(new Set(noteOffsets).size, 1, "all empty messages align");
-	await checkTaskPosition(actionsTop);
 	async function checkAddFolder() {
 		await switcher.press("Enter");
 		const addFolder = actions.getByRole("button", { name: "添加项目文件夹", exact: true });
@@ -241,7 +213,7 @@ try {
 	const switcherCenters = await page.locator(".compact-workspace-trigger > :visible").evaluateAll(items =>
 		items.map(el => el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2));
 	assert(Math.max(...switcherCenters) - Math.min(...switcherCenters) < 1, "the compact workspace name and icons stay centered");
-	const compactTop = await checkTaskPosition();
+	const compactTop = await checkPosition();
 	assert(await page.locator(".projects-scroll").evaluate(el => el.scrollHeight > el.clientHeight), "history can scroll in a short window");
 	const pinned = await header.boundingBox();
 	const rowAction = await newChat.boundingBox();
@@ -249,13 +221,12 @@ try {
 	assert.deepEqual(await header.boundingBox(), pinned, "the project header stays put while history scrolls");
 	assert((await newChat.boundingBox()).y < rowAction.y, "compose scrolls with its project");
 	await page.locator(".projects-scroll").evaluate(el => { el.scrollTop = 0; });
-	await checkTaskPosition(compactTop);
+	await checkPosition(compactTop);
 	await page.evaluate(() => {
 		document.documentElement.classList.remove("pi-desktop", "pi-desktop-darwin");
 		document.documentElement.dataset.theme = "warm";
 		document.documentElement.dataset.appearance = "light";
 	});
-	await page.locator(".workspace-tasks-toggle").click();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.locator(".topbar .brand .panel-toggle").click();
 	await page.waitForFunction(() => !document.querySelector(".drawer-left").inert);

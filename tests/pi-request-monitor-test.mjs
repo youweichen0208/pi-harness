@@ -140,9 +140,15 @@ await offlineCase("request monitor tracks HTTP 429 retry attempts and cleans up 
 
 	const sessionFile = wire.state.sessionFile;
 	assert.ok(sessionFile);
-	wire.send({ type: "delete_session", path: sessionFile });
-	await wire.wait(() => wire.state?.conversationId !== cid);
+	// Switching away from the active conversation emits an earlier snapshot
+	// and catalog while the old worker is still closing. Wait for removal.
+	const listed = e => e.type === "sessions" && e.cwd === wire.state.cwd;
+	const includesSession = e => e.sessions.some(s => s.path === sessionFile);
+	await wire.request({ type: "list_sessions" }, e => listed(e) && includesSession(e), "session before removal");
+	await wire.request({ type: "delete_session", path: sessionFile },
+		e => listed(e) && !includesSession(e) && wire.id !== cid, "catalog after session removal");
 
+	assert.equal(existsSync(sessionFile), false, "conversation file removed on delete_session");
 	assert.equal(existsSync(telemetryFile), false, "telemetry file removed on delete_session");
 	assert.equal(existsSync(childJsonl), false, "subagent .jsonl transcript removed on delete_session");
 	assert.equal(existsSync(wtFile), true, "retained subagent worktree preserved per ADR 002/003");

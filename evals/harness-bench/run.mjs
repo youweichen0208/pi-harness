@@ -1,376 +1,286 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
-import { createDryRunHandler } from "./lib/dry-run-model.mjs";
-import { auditArm, renderAuditMarkdown } from "./lib/monitor-audit.mjs";
-import { startEvalRelay } from "./lib/relay.mjs";
-import { renderHtmlReport, renderMarkdownReport } from "./lib/report.mjs";
-import { runHarnessArm } from "./lib/runner-harness.mjs";
-import { runNativeArm } from "./lib/runner-native.mjs";
-import { reanalyzeSummary, summarizeRun, TraceRecorder } from "./lib/trace.mjs";
-import { cleanupExtraWorktrees, collectHygiene, prepareTaskWorkspace, taskPaths } from "./lib/workspace.mjs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { scratch } from "./lib/build.mjs";
+import { size as designSize, mainTasks, probes, releaseSuites } from "./lib/design.mjs";
+import { parseCli, planned } from "./lib/options.mjs";
+import { readJson, saveJson } from "./lib/evidence.mjs";
+import { localInputs, prepare, prepareCandidate, seal, verifySeal, checkBuild, builtFile } from "./lib/provenance.mjs";
+import { evidencePaths, pricesFor } from "./lib/qualification.mjs";
+import { schedule } from "./lib/schedule.mjs";
+import { gateway, probeMapping, relaySecret } from "./lib/gateway.mjs";
+import { probePollution } from "./lib/pollution.mjs";
+import { taskSpec } from "./lib/catalog.mjs";
+import { calibrate } from "./lib/calibrate.mjs";
+import { parity } from "./lib/parity.mjs";
+import { attachReplays, loadExperiment, rescore } from "./lib/archive.mjs";
+import { candidateBuild, checkCandidate, baselineEvidence, reserveHoldout } from "./lib/release-build.mjs";
+import { writeReports } from "./lib/outputs.mjs";
 
-const BENCH_ROOT = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(BENCH_ROOT, "..", "..");
-
-function parseArgs(argv) {
-	const opts = {
-		mode: "dry-run",
-		models: [],
-		thinkingLevel: "medium",
-		maxRequests: 80,
-		timeoutSec: 600,
-		minIntervalMs: 0,
-		tasks: ["t1-quick-fix", "t2-task-hub"],
-		arms: ["native-pi", "pi-harness"],
-		planTrigger: "natural",
-		lightModel: undefined,
-		anthropicBaseUrl: process.env.ANTHROPIC_BASE_URL,
-		anthropicAuthEnv: "ANTHROPIC_AUTH_TOKEN",
-		authStyle: "bearer",
-		outDir: undefined,
-		reanalyzeDir: undefined,
-	};
-	for (let i = 0; i < argv.length; i++) {
-		const a = argv[i];
-		const next = () => {
-			if (i + 1 >= argv.length) throw Error(`Missing value for ${a}`);
-			return argv[++i];
-		};
-		if (a === "--dry-run") opts.mode = "dry-run";
-		else if (a === "--live") opts.mode = "live";
-		else if (a === "--reanalyze") { opts.mode = "reanalyze"; opts.reanalyzeDir = resolve(next()); }
-		else if (a === "--model" || a === "--models") opts.models.push(...next().split(",").map(s => s.trim()).filter(Boolean));
-		else if (a === "--thinking") opts.thinkingLevel = next();
-		else if (a === "--max-requests") opts.maxRequests = Number(next());
-		else if (a === "--timeout-sec") opts.timeoutSec = Number(next());
-		else if (a === "--min-interval-ms") opts.minIntervalMs = Number(next());
-		else if (a === "--tasks") opts.tasks = next().split(",").map(s => s.trim()).filter(Boolean);
-		else if (a === "--arms") opts.arms = next().split(",").map(s => s.trim()).filter(Boolean);
-		else if (a === "--plan-trigger") opts.planTrigger = next();
-		else if (a === "--light-model") opts.lightModel = next();
-		else if (a === "--anthropic-base-url") opts.anthropicBaseUrl = next();
-		else if (a === "--anthropic-auth-env") opts.anthropicAuthEnv = next();
-		else if (a === "--auth-style") opts.authStyle = next();
-		else if (a === "--out") opts.outDir = resolve(next());
-		else if (a === "--help" || a === "-h") {
-			console.log([
-				"Usage: node evals/harness-bench/run.mjs [--dry-run | --live --model <id>]",
-				"  --dry-run                    Run offline scripted fixture across all arms & tasks",
-				"  --live                       Run real models via budget-guarded relay",
-				"  --models <csv>               Model ID(s) or provider/id specs",
-				"  --thinking <level>           off|minimal|low|medium|high|xhigh|max (default: medium)",
-				"  --max-requests <N>           Max upstream HTTP requests per arm (default: 80)",
-				"  --timeout-sec <N>            Wall timeout per arm in seconds (default: 600)",
-				"  --tasks <csv>                t1-quick-fix,t2-task-hub,t3-ledger",
-				"  --arms <csv>                 native-pi,pi-harness",
-				"  --plan-trigger <mode>        natural|slash (default: natural)",
-				"  --light-model <id>           Optional scout.md lightweight role model for pi-harness",
-				"  --anthropic-base-url <url>   Direct Anthropic-compatible gateway base URL",
-				"  --anthropic-auth-env <ENV>   Env var holding gateway token (default: ANTHROPIC_AUTH_TOKEN)",
-				"  --auth-style <bearer|x-api-key> Upstream auth header style (default: bearer)",
-				"  --reanalyze <runDir>         Recompute summaries & reports offline from archived traces",
-				"  --out <dir>                  Output directory (default: .scratch/extension-benchmark/runs/<ts>)",
-			].join("\n"));
-			process.exit(0);
-		} else {
-			throw Error(`Unknown argument: ${a}`);
+const help = [
+	"npm run eval:harness -- [--dry-run | --live] [options]",
+	"  --plan                                   Print the N/C design without starting Docker or contacting a model",
+	"  --gateway-models original|plain          Use the registered names or omit vendor prefixes on the wire",
+	"  --prepare                                Verify locks, build this checkout, pin images and source trees",
+	"  --suite custom                           Default runs K1,K2,K3 on N,C offline",
+	"  --wave 1 --seed N --out DIR              A new or empty archive directory",
+	"  --tasks CSV --matrix N,C --repeats N  Custom design, --arms is an alias",
+	"  --model ID | --models CSV                Custom model selection, all roles use high",
+	"  --concurrency 1..4 (release 1..6) --upstream-concurrency 1..16 --global-request-budget N",
+	"  --context-window N --reserve-tokens N --keep-recent-tokens N",
+	"  --max-requests N --timeout-sec N --min-interval-ms N",
+	"  --resume DIR                             Resume a sealed experiment, skipping finished cells",
+	"  --progress DIR                           Read request and job counts without computing interim results",
+	"  --reanalyze DIR                          Rebuild reports offline from traces, including historical data",
+	"  --release-report DIR [--study DIR] [--notes FILE]  Release quality, diagnostics and local evidence",
+	"  --paused  Offline --timing-study or --release-report for a paused C3-D only. No release decision.",
+	"  --compare-releases OLD --against NEW     Compare matched archives or two release evidence folders offline",
+	"  --timing-study DIR --evidence DIR         P0 or C3-D paired 40/80-event timing study, offline",
+	"  --rescore DIR [--allow-updated-verifier [--evidence DIR]]  Regrade frozen patches",
+	"  --calibrate [--tasks CSV] | --parity | --gates",
+	"  --live --mapping-probe | --live --recall-probe --mapping FILE | --live --capacity",
+	"  --p0 --evidence DIR --approval FILE      Validate P0 evidence and reviewed mapping",
+	"  --freeze --pilot DIR --evidence DIR      Analyze pilot and freeze the formal design",
+	"  --analyze --evidence DIR                 Analyze archived phases and write local reports",
+	"  --mapping FILE --approval FILE --evidence DIR --pilot DIR",
+	"  --anthropic-base-url URL --anthropic-auth-env NAME | --auth-stdin",
+	"  --auth-style bearer|x-api-key             Secrets stay in the host relay",
+].join("\n");
+const id = () => new Date().toISOString().replace(/[:.]/g, "-") + "-" + randomUUID().slice(0,8);
+const print = data => console.log(JSON.stringify(data,null,2));
+function output(options) {
+	const out = options.out ?? join(scratch,"runs",options.action+"-"+id());
+	if (existsSync(out) && readdirSync(out).length) throw Error("Archive is not empty. Use --resume for an existing experiment.");
+	mkdirSync(out,{recursive:true,mode:0o700});
+	return out;
+}
+async function connect(options, style=options.authStyle) {
+	let key;
+	if (options.authStdin) {
+		key=await relaySecret();
+	} else {
+		key=process.env[options.authEnv];
+		if (key) delete process.env[options.authEnv];
+	}
+	if (!key?.trim()) throw Error("Missing host relay credential");
+	return { ...gateway(options.baseUrl,key.trim(),options.gatewayModels),authStyle:style };
+}
+function mappingFor(options, connection) {
+	const path=options.mapping ?? (options.evidence && join(evidencePaths(options.evidence).mapping,"mapping.json"));
+	if (!path) throw Error("Supply the gateway probe --mapping file");
+	const observed=readJson(path);
+	if (observed.gatewayId!==connection.gatewayId || options.models.some(m=>!observed.mapping[m]?.length)) throw Error("Gateway or model mapping mismatch");
+	return observed;
+}
+async function run(options) {
+	let manifest,connection,out;
+	if (options.action==="resume") {
+		out=options.source;
+		manifest=verifySeal(readJson(join(out,"manifest.json")));
+		if (manifest.provenance?.protocol !== 95) throw Error("Resume historical runs in the frozen v94 checkout");
+		if (manifest.kind==="local-wave") {
+			const { localFull }=await import("./lib/local-wave.mjs");
+			return localFull(options,{output,connect});
 		}
-	}
-	if (opts.mode === "dry-run" && !opts.models.length) opts.models = ["dry-run-model"];
-	if (opts.mode === "live" && !opts.models.length) throw Error("--live requires --model / --models");
-	return opts;
-}
-
-function sanitizeSlug(value) {
-	return value.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 80);
-}
-
-function gitHeadSha() {
-	try { return execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim(); }
-	catch { return "unknown"; }
-}
-
-async function resolveLiveModelSetup(modelSpec, opts, sharedRuntimeRef) {
-	// Path 1: Explicit Anthropic-compatible gateway via ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN
-	if (opts.anthropicBaseUrl) {
-		const token = process.env[opts.anthropicAuthEnv];
-		if (!token) throw Error(`Missing gateway auth token in env var ${opts.anthropicAuthEnv}`);
-		return {
-			api: "anthropic-messages",
-			upstreamUrl: opts.anthropicBaseUrl,
-			authStyle: opts.authStyle,
-			entry: {
-				id: modelSpec,
-				name: modelSpec,
-				reasoning: true,
-				input: ["text", "image"],
-				contextWindow: 262144,
-				maxTokens: 32768,
-			},
-			getUpstreamAuth: async () => ({ apiKey: token, baseUrl: opts.anthropicBaseUrl }),
-		};
-	}
-
-	// Path 2: User's ~/.pi/agent/ via official ModelRuntime (supports API keys & OAuth)
-	if (!sharedRuntimeRef.current) {
-		const agentDir = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
-		sharedRuntimeRef.current = await ModelRuntime.create({
-			authPath: join(agentDir, "auth.json"),
-			modelsPath: join(agentDir, "models.json"),
-			allowModelNetwork: false,
-		});
-	}
-	const runtime = sharedRuntimeRef.current;
-	const slash = modelSpec.indexOf("/");
-	if (slash <= 0) throw Error(`Without --anthropic-base-url, --model must be provider/modelId (got "${modelSpec}")`);
-	const provider = modelSpec.slice(0, slash), id = modelSpec.slice(slash + 1);
-	const model = runtime.getModel(provider, id);
-	if (!model) throw Error(`Model "${modelSpec}" not found in Pi ModelRuntime`);
-	return {
-		api: model.api,
-		upstreamUrl: model.baseUrl,
-		authStyle: model.api === "anthropic-messages" ? "x-api-key" : "bearer",
-		entry: {
-			id: model.id,
-			name: model.name || model.id,
-			reasoning: !!model.reasoning,
-			input: model.input ?? ["text"],
-			contextWindow: model.contextWindow ?? 131072,
-			maxTokens: model.maxTokens ?? 16384,
-		},
-		getUpstreamAuth: async (_m, signal) => {
-			const res = await runtime.getAuth(model, { signal });
-			if (!res?.auth) throw Error(`No credentials available for ${modelSpec}`);
-			return { apiKey: res.auth.apiKey, headers: res.auth.headers, baseUrl: res.auth.baseUrl || model.baseUrl };
-		},
-	};
-}
-
-function runReanalyze(reanalyzeDir, outDir) {
-	const manifestPath = join(reanalyzeDir, "manifest.json");
-	const summariesPath = join(reanalyzeDir, "summaries.json");
-	if (!existsSync(manifestPath) || !existsSync(summariesPath)) {
-		throw Error(`Missing manifest.json or summaries.json in ${reanalyzeDir}`);
-	}
-	const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-	const previousSummaries = JSON.parse(readFileSync(summariesPath, "utf8"));
-	const targetDir = outDir ?? reanalyzeDir;
-	mkdirSync(targetDir, { recursive: true });
-	if (targetDir !== reanalyzeDir) {
-		writeFileSync(join(targetDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
-	}
-	const summaries = [];
-	const tracesByKey = new Map();
-	for (const prev of previousSummaries) {
-		const tracePath = join(reanalyzeDir, sanitizeSlug(prev.model), prev.taskId, prev.arm, "trace.jsonl");
-		const events = existsSync(tracePath)
-			? readFileSync(tracePath, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line))
-			: [];
-		const updated = reanalyzeSummary(prev, events);
-		summaries.push(updated);
-		tracesByKey.set(`${updated.model}::${updated.taskId}::${updated.arm}`, events);
-		const armOut = join(targetDir, sanitizeSlug(updated.model), updated.taskId, updated.arm);
-		mkdirSync(armOut, { recursive: true });
-		writeFileSync(join(armOut, "summary.json"), JSON.stringify(updated, null, 2), "utf8");
-		const steady = typeof updated.tokens.steadyCacheHitRate === "number" ? ` / steady ${(updated.tokens.steadyCacheHitRate * 100).toFixed(1)}%` : "";
-		const mark = updated.tokens.usageSemantics === "inclusive-input" ? "†" : "";
-		console.log(
-			`  ↻ ${updated.model} | ${updated.taskId} | ${updated.arm} | tokens=${updated.tokens.total}${mark}`
-			+ ` | cache=${(updated.tokens.cacheHitRate * 100).toFixed(1)}%${mark}${steady}`
-			+ ` | busts=${updated.tokens.cacheBustCount}`,
-		);
-	}
-	writeFileSync(join(targetDir, "summaries.json"), JSON.stringify(summaries, null, 2), "utf8");
-	writeFileSync(join(targetDir, "report.md"), renderMarkdownReport({ manifest, summaries }), "utf8");
-	writeFileSync(join(targetDir, "report.html"), renderHtmlReport({ manifest, summaries, tracesByKey }), "utf8");
-	console.log(`\nReanalyzed report written to:\n  ${join(targetDir, "report.md")}\n  ${join(targetDir, "report.html")}`);
-}
-
-async function main() {
-	const opts = parseArgs(process.argv.slice(2));
-	if (opts.mode === "reanalyze") {
-		runReanalyze(opts.reanalyzeDir, opts.outDir);
-		return;
-	}
-	const runId = new Date().toISOString().replace(/[:.]/g, "-");
-	const outDir = opts.outDir ?? join(REPO_ROOT, ".scratch", "extension-benchmark", "runs", runId);
-	mkdirSync(outDir, { recursive: true });
-
-	const manifest = {
-		runId,
-		mode: opts.mode,
-		models: opts.models,
-		thinkingLevel: opts.thinkingLevel,
-		maxRequests: opts.maxRequests,
-		timeoutSec: opts.timeoutSec,
-		tasks: opts.tasks,
-		arms: opts.arms,
-		planTrigger: opts.planTrigger,
-		lightModel: opts.lightModel ?? null,
-		gitHead: gitHeadSha(),
-		startedAt: new Date().toISOString(),
-	};
-	writeFileSync(join(outDir, "manifest.json"), JSON.stringify(manifest, null, 2), "utf8");
-
-	const sharedRuntimeRef = { current: undefined };
-	const summaries = [];
-	const tracesByKey = new Map();
-	const audits = [];
-
-	try {
-		for (const modelSpec of opts.models) {
-			const modelConfig = opts.mode === "dry-run"
-				? {
-					api: "anthropic-messages",
-					upstreamUrl: undefined,
-					authStyle: "bearer",
-					entry: { id: modelSpec, name: modelSpec, reasoning: true, input: ["text", "image"], contextWindow: 131072, maxTokens: 16384 },
+		if (manifest.localWave) throw Error("Resume the local wave root, not a single phase");
+		const inputs=localInputs(manifest.blocks.map(b=>b.task),builtFile,{release:releaseSuites.includes(manifest.suite)});
+		checkBuild(manifest.provenance,inputs.provenance);
+		checkBuild(manifest.images,inputs.images);
+		if(manifest.candidate) checkCandidate(manifest.candidate);
+		if (manifest.mode==="live") {
+			connection=await connect(options,manifest.authStyle);
+			if (connection.gatewayId!==manifest.gatewayId) throw Error("Cannot resume with a different gateway");
+		}
+	} else {
+		let {blocks, budget, ...size}=planned(options);
+		const {mode,suite,seed,concurrency,upstreamConcurrency,maxRequests,timeoutMs,minIntervalMs,contextWindow,reserveTokens,
+			keepRecentTokens,authStyle}=options;
+		const release=releaseSuites.includes(suite);
+		const inputs=localInputs(blocks.map(b=>b.task),builtFile,{release});
+		let extra={};
+		if (mode==="dry-run" && options.evidence) {
+			const { thresholdsFor }=await import("./lib/qualification.mjs");
+			extra.thresholds=thresholdsFor(options.evidence,blocks,inputs);
+		}
+		if (options.candidateBuild) extra.candidate=candidateBuild(options.candidateBuild,inputs);
+		if (mode==="live") {
+			connection=await connect(options);
+			if (["custom","P0"].includes(suite) || release) {
+				const observed=mappingFor(options,connection);
+				if(release) {
+					const {readMapping}=await import("./lib/qualification.mjs");
+					const verified=readMapping(evidencePaths(options.evidence).mapping);
+					if(verified.gatewayId!==connection.gatewayId || !isDeepStrictEqual(verified.mapping,observed.mapping)) {
+						throw Error("Live model mapping differs from the verified gateway probe");
+					}
 				}
-				: await resolveLiveModelSetup(modelSpec, opts, sharedRuntimeRef);
-
-			const lightEntry = opts.lightModel ? {
-				id: opts.lightModel,
-				name: opts.lightModel,
-				reasoning: true,
-				input: ["text"],
-				contextWindow: 131072,
-				maxTokens: 16384,
-			} : undefined;
-
-			for (const taskId of opts.tasks) {
-				const paths = taskPaths(BENCH_ROOT, taskId);
-				const promptText = readFileSync(paths.promptFile, "utf8").trim();
-				const userPolicy = JSON.parse(readFileSync(paths.policyFile, "utf8"));
-				const { verify } = await import(pathToFileURL(paths.verifyFile).href);
-
-				for (const arm of opts.arms) {
-					const label = `${modelSpec} | ${taskId} | ${arm}`;
-					console.log(`\n▶ Running ${label} ...`);
-					const artifactDir = join(outDir, sanitizeSlug(modelSpec), taskId, arm);
-					mkdirSync(artifactDir, { recursive: true });
-					const trace = new TraceRecorder(join(artifactDir, "trace.jsonl"));
-
-					const workTemp = await realpath(await mkdtemp(join(tmpdir(), `pi-bench-work-${taskId}-`)));
-					const repoDir = join(workTemp, "repo");
-					const { baseHead } = prepareTaskWorkspace(paths.repoDir, repoDir);
-
-					const relay = await startEvalRelay({
-						mode: opts.mode,
-						upstreamUrl: modelConfig.upstreamUrl,
-						authStyle: modelConfig.authStyle,
-						getUpstreamAuth: modelConfig.getUpstreamAuth,
-						allowedModels: [modelConfig.entry.id, ...(lightEntry ? [lightEntry.id] : [])],
-						maxRequests: opts.maxRequests,
-						timeoutMs: opts.timeoutSec * 1000,
-						minIntervalMs: opts.minIntervalMs,
-						stopOnRefusal: true,
-						arm,
-						dryRunHandler: opts.mode === "dry-run" ? createDryRunHandler({ taskId, arm }) : undefined,
-						onRecord: rec => trace.record("llm_response", rec),
-					});
-
-					let runOutcome, verifyResult, hygiene;
-					try {
-						if (arm === "native-pi") {
-							runOutcome = await runNativeArm({
-								cwd: repoDir,
-								promptText,
-								relay,
-								modelConfig,
-								thinkingLevel: opts.thinkingLevel,
-								timeoutMs: opts.timeoutSec * 1000,
-								trace,
-								artifactDir,
-							});
-						} else if (arm === "pi-harness") {
-							runOutcome = await runHarnessArm({
-								cwd: repoDir,
-								promptText,
-								userPolicy,
-								planTrigger: taskId === "t1-quick-fix" ? "natural" : opts.planTrigger,
-								relay,
-								modelConfig,
-								lightModelEntry: lightEntry,
-								thinkingLevel: opts.thinkingLevel,
-								timeoutMs: opts.timeoutSec * 1000,
-								trace,
-								artifactDir,
-							});
-						} else {
-							throw Error(`Unknown arm: ${arm}`);
-						}
-
-						hygiene = collectHygiene(repoDir, baseHead);
-						writeFileSync(join(artifactDir, "git.diff"), hygiene.diff, "utf8");
-						writeFileSync(join(artifactDir, "hygiene.json"), JSON.stringify({ ...hygiene, diff: undefined }, null, 2), "utf8");
-
-						verifyResult = await verify(repoDir);
-						writeFileSync(join(artifactDir, "verify.json"), JSON.stringify(verifyResult, null, 2), "utf8");
-						trace.record("verify_result", { passed: verifyResult.passed, total: verifyResult.total, ok: verifyResult.ok });
-					} finally {
-						await relay.close();
-						cleanupExtraWorktrees(repoDir);
-						await rm(workTemp, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
-					}
-
-					const summary = summarizeRun({
-						taskId,
-						arm,
-						modelLabel: modelSpec,
-						wallMs: runOutcome.wallMs,
-						events: trace.events,
-						relayRecords: relay.records,
-						relayRejected: relay.rejected,
-						relayExhausted: relay.exhausted,
-						verifyResult,
-						hygiene,
-						planText: runOutcome.planText,
-						subagents: runOutcome.subagents,
-						jobs: runOutcome.jobs,
-						error: runOutcome.error,
-					});
-					writeFileSync(join(artifactDir, "summary.json"), JSON.stringify(summary, null, 2), "utf8");
-					summaries.push(summary);
-					if (arm === "pi-harness") {
-						const audit = auditArm(artifactDir);
-						writeFileSync(join(artifactDir, "monitor-audit.json"), JSON.stringify(audit, null, 2), "utf8");
-						audits.push(renderAuditMarkdown(label, audit));
-						writeFileSync(join(outDir, "monitor-audit.md"), `# Request Monitor vs relay audit\n\n${audits.join("\n")}`, "utf8");
-						console.log(`  ↳ monitor coverage ${audit.matching.coveragePct}% | missed=${audit.matching.missedByMonitor.length} phantom=${audit.matching.phantomInMonitor.length} usageΔ=${audit.accuracy.usageMismatch.length}`);
-					}
-					tracesByKey.set(`${modelSpec}::${taskId}::${arm}`, trace.events);
-
-					// Write incremental reports after every arm so progress is always inspectable
-					writeFileSync(join(outDir, "summaries.json"), JSON.stringify(summaries, null, 2), "utf8");
-					writeFileSync(join(outDir, "report.md"), renderMarkdownReport({ manifest, summaries }), "utf8");
-					writeFileSync(join(outDir, "report.html"), renderHtmlReport({ manifest, summaries, tracesByKey }), "utf8");
-
-					const steadyStr = typeof summary.tokens.steadyCacheHitRate === "number" ? `/steady ${(summary.tokens.steadyCacheHitRate * 100).toFixed(0)}%` : "";
-					const bustStr = summary.tokens.cacheBustCount > 0 ? ` | ⚠️busts=${summary.tokens.cacheBustCount}` : "";
-					console.log(
-						`  ${summary.outcome.ok ? "✓" : "✗"} ${label} | verify=${summary.outcome.passed}/${summary.outcome.total}`
-						+ ` | wall=${(summary.timing.wallMs / 1000).toFixed(1)}s | reqs=${summary.requests.total}`
-						+ ` | tokens=${summary.tokens.total} (cache ${(summary.tokens.cacheHitRate * 100).toFixed(0)}%${steadyStr})`
-						+ bustStr
-						+ (summary.error ? ` | err=${summary.error.slice(0, 120)}` : ""),
-					);
+				extra={...extra,mapping:observed.mapping,observed};
+				if(suite==="VERIFY") extra.baseline=baselineEvidence(loadExperiment(options.baseline,{refresh:true}),inputs,observed);
+				if (options.evidence) {
+					const { thresholdsFor }=await import("./lib/qualification.mjs");
+					extra.thresholds=thresholdsFor(options.evidence,blocks,inputs);
+				} else if (suite!=="custom") throw Error("Supply --evidence with calibrated C3 performance thresholds");
+			} else {
+				const { formalInputs }=await import("./lib/qualification.mjs");
+				extra=formalInputs(options,inputs,connection.gatewayId);
+				if (extra.duration) {
+					const { plannedAfterFreeze }=await import("./lib/pilot.mjs");
+					blocks=plannedAfterFreeze(blocks,extra.duration);
+					const reduced=designSize(blocks);
+					size={...reduced,phases:[{suite,...reduced}]};
+					budget=options.globalBudget ?? reduced.requests;
 				}
 			}
+			const {dockerResources,resourceSlots}=await import("./lib/capacity.mjs");
+			if (concurrency>resourceSlots(dockerResources(),inputs.quota,release?6:4)) throw Error("Agent and scorer quotas exceed Docker resources");
 		}
-	} finally {
-		await sharedRuntimeRef.current?.settleCredentialWrites().catch(() => {});
+		out=output(options);
+		manifest=seal({version:3,experiment:id(),startedAt:new Date().toISOString(),mode,suite,seed,budget,blocks,size,concurrency,
+			upstreamConcurrency,maxRequests,timeoutMs,minIntervalMs,contextWindow,reserveTokens,keepRecentTokens,authStyle,
+			gatewayId:connection?.gatewayId,...inputs,...extra});
+		saveJson(join(out,"manifest.json"),manifest,{exclusive:true});
 	}
-
-	console.log(`\nReport written to:\n  ${join(outDir, "report.md")}\n  ${join(outDir, "report.html")}`);
-	if (opts.mode === "dry-run" && summaries.some(s => !s.outcome.ok)) {
-		process.exitCode = 1;
+	reserveHoldout(scratch,manifest,options.action==="resume");
+	const controller=new AbortController();
+	function cancel() { controller.abort(); }
+	for (const signal of ["SIGINT","SIGTERM"]) process.once(signal,cancel);
+	console.log("Archive",out);
+	try {
+		const interim=manifest.suite==="P3-W1" && manifest.mode==="live"
+			? (await import("./lib/analysis.mjs")).interimFor(out,manifest.analysisImage) : undefined;
+		const result=await schedule(out,{...manifest,connection,interim,signal:controller.signal,
+			onStage:s=>console.log(s.model,s.task,s.label,"r"+s.repeat,"s"+s.stage,"a"+s.attempt,
+				s.failure ?? "passed",s.outcome.passed+"/"+s.outcome.total,"audit",s.audit.matched+"/"+s.audit.total),
+			onFinish:(job,r)=>{ if (r.environmentError) console.error("Environment failure",job.task,job.label,r.environmentError); },
+			onReplace:r=>console.warn("Replacing",r.replacement.id,r.reason),
+		});
+		const loaded=loadExperiment(out);
+		await writeReports(loaded,out);
+		if (releaseSuites.includes(manifest.suite) && !result.interrupted && !result.paused.length && !result.pending &&
+			!existsSync(join(out,"release"))) {
+			const {releaseOutput}=await import("./lib/release-output.mjs");
+			await releaseOutput(loadExperiment(out,{refresh:true}),join(out,"release"));
+		}
+		print(result);
+		if (result.interrupted) process.exitCode=130;
+		else if (result.paused.length || result.pending) process.exitCode=2;
+	} finally {
+		for (const signal of ["SIGINT","SIGTERM"]) process.off(signal,cancel);
 	}
 }
-
-await main();
+async function main() {
+	const options=parseCli(process.argv.slice(2));
+	const {action}=options;
+	if (action==="help") return console.log(help);
+	// Historical archives stay readable. Never label a native build as an extension arm.
+	if (["plan", "run", "parity"].includes(action)) {
+		options.matrix ??= ["N", "C"];
+		if (options.suite !== "custom" || options.planTrigger || options.matrix.some(a => !["N", "C"].includes(a))) {
+			throw Error("Native v95 runs support only --suite custom --matrix N,C. Use the frozen v94 checkout for workflow experiments.");
+		}
+	}
+	if (["local-full", "prepare-candidate", "calibrate-local"].includes(action)) throw Error("Use the frozen v94 checkout for workflow experiments");
+	if (action==="progress") {
+		if (readJson(join(options.source,"manifest.json")).kind==="local-wave") {
+			const { waveProgress }=await import("./lib/local-wave.mjs");
+			return print(waveProgress(options.source));
+		}
+		const {readProgress}=await import("./lib/progress.mjs");
+		return print(readProgress(options.source));
+	}
+	if (action==="local-full") {
+		const { localFull }=await import("./lib/local-wave.mjs");
+		return localFull(options,{output,connect});
+	}
+	if (action==="plan") {
+		const {blocks,...overview}=planned(options);
+		if (options.out) saveJson(join(output(options),"design.json"),{ ...overview,blocks });
+		return print(overview);
+	}
+	if (action==="compare-releases") {
+		const {compareReleases}=await import("./lib/comparison.mjs");
+		const out=output(options);
+		await compareReleases(options.source,options.against,out);
+		return console.log("Release comparison",join(out,"index.html"));
+	}
+	if (action==="release-report") {
+		const {releaseOutput}=await import("./lib/release-output.mjs");
+		const archive=loadExperiment(options.source,{refresh:true});
+		const out=output(options);
+		await releaseOutput(archive,out,options.study,options.notes?readJson(options.notes):undefined,{paused:options.paused});
+		return console.log("Release report",join(out,"index.html"));
+	}
+	if (action==="timing-study") {
+		const {timingStudy}=await import("./lib/stability.mjs");
+		return print(await timingStudy(loadExperiment(options.source,{refresh:true}),evidencePaths(options.evidence).calibrated,output(options),{paused:options.paused}));
+	}
+	if (action==="prepare") {
+		const inputs=await prepare();
+		const {prepareAnalysis}=await import("./lib/analysis.mjs");
+		return print({inputs,analysisImage:prepareAnalysis()});
+	}
+	if (action==="prepare-candidate") return print(await prepareCandidate(output(options)));
+	if (action==="run" || action==="resume") return run(options);
+	if (action==="reanalyze" || action==="rescore") {
+		const prices=options.approval ? pricesFor(readJson(options.approval)) : undefined;
+		const archive=loadExperiment(options.source,{refresh:true,prices});
+		const out=output(options);
+		if (action==="rescore") {
+			if (options.evidence) {
+				const { thresholdsFor }=await import("./lib/qualification.mjs");
+				options.thresholds=thresholdsFor(options.evidence,archive.manifest.blocks);
+			}
+			const {results,...stats}=await rescore(archive,out,options);
+			print(stats);
+			if (stats.count!==stats.identical && !options.allowUpdatedVerifier) process.exitCode=2;
+			attachReplays([archive],[out]);
+		}
+		await writeReports(archive,out);
+		return console.log("Report",out);
+	}
+	if (action==="calibrate" || action==="calibrate-local") {
+		const tasks=options.suite==="C3-D" ? ["C3"] : options.suite==="VERIFY" ? [...probes,"V1"] : options.tasks ?? mainTasks.concat(probes);
+		const inputs=localInputs(tasks,builtFile,{release:action==="calibrate-local" || releaseSuites.includes(options.suite)});
+		const out=output(options);
+		saveJson(join(out,"inputs.json"),seal(inputs));
+		const results=await calibrate({out,tasks,...inputs,quotas:inputs.quota});
+		if (results.some(r=>!r.ok)) process.exitCode=1;
+		return;
+	}
+	if (action==="parity") {
+		const tasks=["C3","A1","B3","B4"];
+		const {images}=localInputs(tasks);
+		const productImage=verifySeal(readJson(builtFile)).images["pi-bench:product-v95"];
+		const out=output(options),all=[];
+		for (const task of tasks) {
+			const image=images[task];
+			const rows=await parity({out:join(out,task),models:options.models,source:taskSpec(task).source,image,productImage});
+			all.push({task,image,productImage,rows});
+			console.log(task,rows.map(r=>r.ok));
+			saveJson(join(out,"platforms.json"),all);
+			if (rows.some(r=>!r.ok)) process.exitCode=1;
+		}
+		return;
+	}
+	if (action==="mapping-probe") {
+		const connection=await connect(options);
+		return print(await probeMapping({outDir:output(options),connection,budget:options.globalBudget ?? 60}));
+	}
+	if (action==="recall-probe") {
+		const connection=await connect(options);
+		const {mapping}=mappingFor(options,connection);
+		if (options.models.length*(options.tasks?.length ?? 3) > (options.globalBudget ?? 9)) throw Error("Insufficient probe budget");
+		const rows=await probePollution({out:output(options),connection,mapping,models:options.models,tasks:options.tasks,maxTokens:options.recallMaxTokens});
+		if (rows.some(r=>!r.ok)) process.exitCode=2;
+		return;
+	}
+	const { operation }=await import("./lib/operations.mjs");
+	await operation(options,{output,connect});
+}
+try { await main(); }
+catch (error) {
+	console.error("Benchmark stopped.",error.message);
+	process.exitCode=1;
+}

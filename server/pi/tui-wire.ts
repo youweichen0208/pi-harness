@@ -1,7 +1,7 @@
 import type { Socket } from "node:net";
 
 /** A PTY also carries untrusted terminal output. Only the private pipe can
- * register a job, request output, or announce an extension binding. */
+ * announce a session binding or request shutdown. */
 export function receiveLines(socket: Socket, receive: (value: unknown) => void) {
 	let buffer = "";
 	socket.setEncoding("utf8");

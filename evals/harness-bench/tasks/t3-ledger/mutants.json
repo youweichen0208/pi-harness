@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "src/money.js",
+      "base % 2 === 0",
+      "base % 2 === 1"
+    ],
+    [
+      "src/ledger.js",
+      "formatAmount(-l.amount",
+      "formatAmount(l.amount"
+    ],
+    [
+      "src/ledger.js",
+      "sum => sum !== 0",
+      "sum => false"
+    ]
+  ]
+}

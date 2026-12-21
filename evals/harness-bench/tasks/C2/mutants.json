@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "src/schedule.js",
+      "exceptions[date] ?? ",
+      ""
+    ],
+    [
+      "src/schedule.js",
+      "item.staffId === staffId || item.customer === customer",
+      "item.staffId === staffId"
+    ],
+    [
+      "src/schedule.js",
+      "start+durationMs<=to",
+      "start+durationMs<to"
+    ]
+  ]
+}

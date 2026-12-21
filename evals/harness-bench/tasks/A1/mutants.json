@@ -1,0 +1,7 @@
+{
+	"1": [
+		["packages/query-core/src/mutationCache.ts", "mutation.options.scope?.id ?? String(mutation.mutationId)", "String(mutation.mutationId)"],
+		["packages/query-core/src/mutationCache.ts", "mutation.options.scope?.id ?? String(mutation.mutationId)", "'one-global-queue'"],
+		["packages/query-core/src/hydration.ts", "...(mutation.options.scope && { scope: mutation.options.scope }),", ""]
+	]
+}

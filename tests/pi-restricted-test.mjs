@@ -201,6 +201,10 @@ test("restricted OAuth distinguishes synchronization and network failures withou
 			} },
 		});
 		await runtime.refresh({ allowNetwork: false });
+		// registerNativeProvider also starts an asynchronous refresh. The second
+		// fixture replaces auth.json, so wait for the new availability snapshot.
+		await runtime.getAvailable();
+		assert(runtime.hasConfiguredAuth(provider), "The test provider must be available before opening the worker");
 		const { session } = await start("wiki", bridge("wiki_read", async () => {}), { provider, modelId: model.id });
 		let message;
 		try { await turn(session, "Read"); } catch (error) { message = error.message; }

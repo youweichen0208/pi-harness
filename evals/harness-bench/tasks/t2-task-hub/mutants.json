@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "src/metrics.js",
+      "byStatus.failed / settled",
+      "byStatus.failed / jobs.length"
+    ],
+    [
+      "src/store.js",
+      "existing.payload_json === canon",
+      "true"
+    ],
+    [
+      "src/server.js",
+      "ev.id > lastId",
+      "ev.id >= lastId"
+    ]
+  ]
+}

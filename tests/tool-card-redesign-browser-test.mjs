@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { leaveTaskPanel } from "./lib/open-task-panel.mjs";
 import { readFileSync } from "node:fs";
 import { captureClipboard, expandWork, openTool } from "./lib/chat-actions.mjs";
 import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
@@ -91,9 +90,33 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["win32", 390, "en", "graphite"]
 	const title = "检查 server/app/services/" + "composition_images_".repeat(8) + ".py 及其测试";
 	show(...pair("todo", "todo", { op: "done", phase: "Review" }, title));
 	const todo = await openTool(page, "todo");
-	assert.equal(await todo.locator(".execution-verb").textContent(), "Updated steps");
+	assert.equal(await todo.locator(".execution-verb").textContent(), "todo");
 	assert.equal(await todo.locator(".execution-output pre").textContent(), title);
 	assert(await todo.locator(".execution-output").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+
+	// A provider can reuse a call ID across assistant messages in the same turn.
+	const completed = "Plan 82ef, revision 1: completed.";
+	const thirdParty = "Third-party plan output";
+	const active = "Plan 82ef, revision 2: active.";
+	const extra = "Extension details";
+	const [legacyCall, legacyResult] = pair("shared", "plan", {}, completed);
+	const [thirdCall, thirdResult] = pair("shared", "plan", {}, thirdParty);
+	const [mixedCall, mixedResult] = pair("mixed", "plan", {}, active);
+	mixedResult.content.push({ type: "text", text: extra });
+	show(legacyCall, legacyResult, { ...thirdCall, id: "a-third" }, { ...thirdResult, id: "r-third" }, mixedCall, mixedResult);
+	await todo.waitFor({ state: "detached" });
+	await expandWork(page);
+	const plans = page.locator('.execution-tool[data-tool-name="plan"]');
+	assert.deepEqual(await plans.evaluateAll(cards => cards.map(card => card.dataset.msgId)), ["a-shared", "a-third", "a-mixed"]);
+	for (const [messageId, expected] of [["a-shared", completed], ["a-third", thirdParty]]) {
+		const plan = row("shared").and(page.locator('[data-msg-id="' + messageId + '"]'));
+		await plan.locator(".execution-disclosure").click();
+		assert.equal(await plan.locator(".execution-output pre").innerText(), expected);
+	}
+	const mixed = await openTool(page, "mixed");
+	const mixedText = await mixed.locator(".execution-output pre").innerText();
+	assert(mixedText.includes(active) && mixedText.includes(extra));
+
 	show(...pair("compress", "compress", {}, output, false, true));
 	const compress = await openTool(page, "compress");
 	assert.equal(await compress.getByRole("button", { name: /下载完整输出|Download full output/ }).count(), 0);
@@ -162,74 +185,6 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["win32", 390, "en", "graphite"]
 await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]], async ({ page, snapshot, sent, lang, respond }) => {
 	const clipboard = await captureClipboard(page);
 	const context = "# Goal\nRead the project without making changes.\n\n# Contract\n- Prioritize evidence\n- Include references";
-	const tasks = ["ServerScout", "WebScout", "DesktopReleaseScout", "TestScout"].map((name, index) => ({
-		agent: "scout", name, solutionSpace: "Read only", tools: ["read", "find"],
-		task: "# Target\n" + "src/components/".repeat(25) + index + "\n\n# Change\n1. Outline the modules\n2. List the tests\n\n# Acceptance\n[Reference](about:blank) ![image](about:blank)",
-	}));
-	const args = { context, tasks };
-	const launch = "Spawned 4 background agents\n\nDetails of all assignments";
-	const [call, result] = pair("batch", "task", args, launch);
-	// Order and role are not identities. A failed child must not hide the launch or attribute failure to its siblings.
-	result.agents = tasks.map(({ name, task }, i) => ({
-		id: name, name: "scout", task, parentToolCallId: "batch", status: i === 2 ? "failed" : "completed",
-	})).reverse();
-	result.jobs = result.agents.map(({ id, status }) => ({ id: "job-" + id, agentId: id, label: id, type: "task", status }));
-	snapshot({ messages: [user, call, result] }, { agents: result.agents, jobs: result.jobs });
-	const card = await openTool(page, "batch");
-	const rows = card.locator(".tool-task");
-	assert.equal(await card.locator(".tool-heading strong").innerText(), "Task assignments");
-	assert.equal(await card.locator(".tool-context strong").innerText(), "Shared context");
-	assert.equal(await card.locator(".tool-raw summary").innerText(), "Raw parameters");
-	assert.equal(await card.locator(".tool-launch summary").innerText(), "Launch details");
-	assert.deepEqual(await rows.locator(".tool-task-toggle strong").allTextContents(), tasks.map(item => item.name));
-	assert.equal(await card.locator(".execution-agent").count(), 4);
-	assert.equal(await card.locator(".execution-job").count(), 4);
-	assert.equal(await rows.nth(2).locator(".execution-agent").getAttribute("data-status"), "failed");
-	assert.equal(await card.locator(".execution-output[data-failed], pre:visible").count(), 0);
-	assert(await card.evaluate(el => el.clientHeight < 480 && el.scrollWidth <= el.clientWidth + 1));
-	const first = rows.first();
-	await first.locator(".tool-task-toggle").press("Enter");
-	assert.equal(await first.locator(".tool-task-body li").count(), 2);
-	assert.equal(await first.locator("img, a").count(), 0);
-	assert.match(await first.innerText(), /Read only[\s\S]*read, find/);
-	await card.locator(".tool-context button").press("Space");
-	assert.equal(await card.locator(".tool-context li").count(), 2);
-	await card.locator(".execution-disclosure").click();
-	assert.equal(await card.locator(".tool-task-shortcut").count(), 4);
-	await openTool(page, "batch");
-	await first.locator(".tool-task-body").waitFor();
-	await card.locator(".execution-zoom").click();
-	await page.locator("dialog.execution-reader .tool-context li").first().waitFor();
-	await page.keyboard.press("Escape");
-	await page.locator("dialog.execution-reader").waitFor({ state: "detached" });
-	await first.locator(".tool-task-body").waitFor();
-	await card.locator(".tool-raw summary").click();
-	assert.equal(await card.locator(".tool-raw pre:visible").textContent(), JSON.stringify(args));
-	await card.getByRole("button", { name: lang === "zh" ? "复制参数" : "Copy args", exact: true }).click();
-	assert.equal(await clipboard(), JSON.stringify(args));
-	await card.locator(".tool-raw summary").click();
-	await card.locator(".tool-launch summary").click();
-	assert.equal(await card.locator(".tool-launch pre:visible").textContent(), launch);
-	await card.locator(".execution-controls > .copy-btn").click();
-	assert.equal(await clipboard(), launch);
-	respond("pi_activity", (message, reply) => {
-		if (message.action === "transcript") reply({
-			type: "pi_subagent_transcript", conversationId: message.conversationId, subagentId: message.id, requestId: message.requestId,
-			messages: [{ role: "assistant", id: "reply-1", content: [{ type: "text", text: "Child response" }] }],
-		});
-	});
-	await first.locator(".execution-agent").click();
-	const childPanel = page.locator(".subagent-conversation[data-agent-id=ServerScout]");
-	await childPanel.waitFor();
-	await childPanel.getByText("Child response", { exact: true }).waitFor();
-	assert.equal(await page.locator(".subagent-dock [role=tab][aria-selected=true]").textContent(), "ServerScout");
-	assert.deepEqual(sent.filter(m => m.type === "pi_activity" && m.action === "transcript").map(m => m.id), ["ServerScout"]);
-	await page.locator(".subagent-close, .drawer-right.open .fluid-drawer-close").click();
-	await childPanel.waitFor({ state: "detached" });
-	await first.locator(".execution-job").click();
-	await page.locator(".activity-job:focus").filter({ hasText: "ServerScout" }).waitFor();
-	await leaveTaskPanel(page);
-
 	const params = { options: { limit: 0, disabled: false, cursor: null, filters: ["one", "two"] }, instructions: context };
 	snapshot({ messages: [user, ...pair("custom", "custom_tool", params, "Result")] });
 	const fields = (await openTool(page, "custom")).locator(".toolcall-parameters");
@@ -253,19 +208,6 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]],
 	await outputPanel.locator(".hljs-attr").first().waitFor();
 	await mcp.locator(".execution-controls .copy-btn").click();
 	assert.equal(await clipboard(), json);
-
-	const items = Array.from({ length: 7 }, (_, i) => ({ content: "Read file " + i, status: "pending" }));
-	const [steps, stepResult] = pair("steps", "todo_write", { phases: [{ name: "Audit", tasks: items }] }, "Updated");
-	snapshot({ messages: [user, steps], isStreaming: true });
-	const checklist = (await openTool(page, "steps")).locator(".tool-steps");
-	assert.equal(await checklist.locator("[data-step]").count(), 5);
-	await checklist.locator(".tool-fields-more").click();
-	assert.equal(await checklist.locator("[data-step]").count(), 7);
-	stepResult.todos = [{ phase: "Revised", text: "Read the index", status: "completed" }];
-	snapshot({ messages: [user, steps, stepResult] });
-	await checklist.locator("[data-step=completed]").waitFor();
-	assert.equal(await checklist.locator("[data-step]").count(), 1, "committed steps replace the request");
-	assert.equal(await checklist.locator("h4").textContent(), "Revised");
 
 	const browserOutput = JSON.stringify({
 		snapshot: "fixture", title: "Documentation", url: "https://example.test/docs", text: "Read this first",
@@ -292,12 +234,6 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 320, "en", "graphite"]],
 	const incomplete = await openTool(page, "partial");
 	await incomplete.locator(".tool-raw summary").click();
 	assert.equal(await incomplete.locator(".tool-raw pre").textContent(), partial.content[0].argumentsText);
-	snapshot({ messages: [user, ...pair("ambiguous", "task", { tasks: [tasks[0], tasks[0]] }, "No result")] });
-	const ambiguous = await openTool(page, "ambiguous");
-	assert.equal(await ambiguous.locator(".tool-task").count(), 0);
-	await ambiguous.locator(".tool-field-toggle").click();
-	assert.equal(await ambiguous.locator("dl dl > div").count(), 2);
-
 	const longText = "abcdef".repeat(300) + " final line";
 	snapshot({ messages: [user,
 		{ id: "provided", role: "assistant", content: [{ type: "serverTool", name: "web_search", preview: JSON.stringify(params) }] },

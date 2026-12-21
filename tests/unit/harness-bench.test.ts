@@ -1,4 +1,4 @@
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -187,4 +187,58 @@ it("distinguishes short-task cold starts (0 busts) from real mid-stream cache bu
 	expect(md).toContain("Cache Busts (2)");
 	const html = renderHtmlReport({ manifest, summaries: [busted], tracesByKey: new Map() });
 	expect(html).toContain("⚠️ 2 busts");
+});
+
+it("retains the actual response model across split SSE frames and plain JSON", async () => {
+	const { createUsageTap } = await loadEvalMod("lib/relay.mjs");
+	const tap = createUsageTap();
+	for (const part of ['data: {"type":"message_start","message":{"mo', 'del":"canonical-v1","usage":{"input_tokens":10}}}\r\n\r\n', 'data: {"type":"message_delta","usage":{"output_tokens":8}}']) {
+		tap.push(Buffer.from(part));
+	}
+	expect(tap.finish()).toMatchObject({ responseModel: "canonical-v1", usage: { input: 10, output: 8 } });
+	const json = createUsageTap();
+	json.push(Buffer.from('{"model":"other","usage":{"output_tokens":4}}'));
+	expect(json.finish().responseModel).toBe("other");
+});
+
+it("both offline runners start ledger work on money.js and reject unknown tasks", async () => {
+	const { createDryRunHandler } = await loadEvalMod("lib/dry-run-model.mjs");
+	for (const arm of ["native-pi", "pi-harness"]) {
+		const handle = createDryRunHandler({ arm, taskId: "t3-ledger" });
+		const frames: string[] = [];
+		await handle({ messages: [] }, { writeHead() {}, write(s: string) { frames.push(s); }, end() {} }, { meta: {} });
+		expect(frames.join("")).toContain("src/money.js");
+		expect(frames.join("")).not.toContain("src/protocol.js");
+		expect(() => createDryRunHandler({ arm, taskId: "missing" })).toThrow(/unknown/i);
+	}
+});
+
+it("restores an unstaged binary and new text files without changing the working index", async () => {
+	const { prepareTaskWorkspace, taskPaths, collectHygiene, runGit } = await loadEvalMod("lib/workspace.mjs");
+	const source = taskPaths(BENCH_ROOT, "t1-quick-fix").repoDir;
+	const root = tempDir("bench-binary-"), repo = join(root, "repo"), restored = join(root, "restored");
+	const { baseHead } = prepareTaskWorkspace(source, repo);
+	const binary = Buffer.from([0, 0, 255, 0, 128, 21]);
+	writeFileSync(join(repo, "picture.bin"), binary);
+	writeFileSync(join(repo, "new file.txt"), "test\n");
+	const status = runGit(repo, ["status", "--porcelain"]);
+	const { diff } = collectHygiene(repo, baseHead);
+	expect(runGit(repo, ["status", "--porcelain"])).toEqual(status);
+	expect(diff).toContain("GIT binary patch");
+	const patch = join(root, "patch");
+	writeFileSync(patch, diff);
+	prepareTaskWorkspace(source, restored);
+	runGit(restored, ["apply", patch]);
+	expect(readFileSync(join(restored, "picture.bin"))).toEqual(binary);
+	expect(readFileSync(join(restored, "new file.txt"), "utf8")).toBe("test\n");
+});
+
+it("a second recorder cannot truncate the archived run and a crash leaves valid events", async () => {
+	const { TraceRecorder } = await loadEvalMod("lib/trace.mjs");
+	const file = join(tempDir("bench-replay-"), "trace.jsonl");
+	const first = new TraceRecorder(file);
+	first.record("run_start");
+	first.record("run_error", { message: "interrupted" });
+	expect(() => new TraceRecorder(file)).toThrow();
+	expect(first.events.map((e: { type: string }) => e.type)).toEqual(["run_start", "run_error"]);
 });

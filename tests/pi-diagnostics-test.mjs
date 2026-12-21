@@ -7,7 +7,7 @@ import { writeProfile } from "./lib/pi-profile.mjs";
 import { call, nonce } from "./lib/pi-case-utils.mjs";
 import { requestToolNames } from "./lib/pi-workbench.mjs";
 
-await offlineCase("built-in codemode and tool-search activate, forward nested tool calls, and obey plan guard", async c => {
+await offlineCase("built-in codemode and tool-search activate, forward nested tool calls", async c => {
 	const secret = nonce();
 	await writeFile(join(c.cwd, "note.txt"), secret);
 	let calls = 0;
@@ -23,20 +23,13 @@ await offlineCase("built-in codemode and tool-search activate, forward nested to
 			assert(JSON.stringify(body.messages).includes(secret));
 			return "codemode-ok";
 		}
-		assert(!names.includes("codemode"), "plan mode must block codemode");
-		assert(!names.includes("tool_search"), "plan mode must block tool_search");
-		return "plan-ok";
 	};
 	const wire = await c.start({ settings: { defaultTools: ["read", "codemode", "tool_search"] } });
 	assert.equal(await wire.turn("Run codemode"), "codemode-ok");
 	const nested = wire.events.filter(e => e.type === "tool_status" && e.toolName === "read" && e.parentToolCallId);
 	assert(nested.length >= 1, "expected nested read tool_status with parentToolCallId");
-	await wire.submit("/plan");
-	assert(!wire.state.tools.includes("codemode"));
-	assert(!wire.state.tools.includes("tool_search"));
-	assert.equal(await wire.turn("Inspect plan"), "plan-ok");
-	assert.equal(calls, 3);
-	c.evidence.push("built-in codemode and tool_search active, nested parentToolCallId forwarded, plan blocked both");
+	assert.equal(calls, 2);
+	c.evidence.push("built-in codemode and tool_search active, nested parentToolCallId forwarded");
 });
 
 await offlineCase("startup, reload, model fallback, and models.json diagnostics are surfaced without being swallowed", async c => {
@@ -179,24 +172,4 @@ await offlineCase("Pi TUI startup failure includes CLI diagnostic output instead
 	);
 	assert.match(tuiError.text, /tui-cli-startup-boom|tui-break\.js/, "expected real CLI startup error in TUI notice, got: " + tuiError.text);
 	c.evidence.push("TUI startup failure preserved CLI stderr output");
-});
-
-await offlineCase("failed subagent persists error reason on PiAgent for UI visibility", async c => {
-	const root = nonce();
-	c.reply = body => {
-		const input = JSON.stringify(body.messages);
-		if (input.includes(root)) {
-			return body.messages.length > 1 ? "parent-handled-child-error"
-				: call("task", { tasks: [{ name: "Failing Child", task: "fail immediately", tools: ["read"] }] });
-		}
-		return { httpError: 400, type: "invalid_request_error", message: "child-provider-error-marker" };
-	};
-	const wire = await c.start({ settings: { retry: { enabled: false } } });
-	assert.equal(await wire.turn(root), "parent-handled-child-error");
-	const failed = wire.activity.agents.find(a => a.title === "Failing Child");
-	assert(failed, "expected failing child agent record");
-	assert.equal(failed.status, "failed");
-	assert(typeof failed.error === "string" && /child-provider-error-marker/.test(failed.error),
-		"expected failed PiAgent.error to carry diagnostic message, got: " + JSON.stringify(failed));
-	c.evidence.push("failed subagent error persisted on PiAgent");
 });

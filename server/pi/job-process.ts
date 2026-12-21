@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isJobId } from "./extensions/task-state.js";
+
+export const isJobId = (id: unknown): id is string => typeof id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
 
 export interface ProcessIdentity {
 	pid: number;
@@ -12,10 +13,6 @@ export interface ProcessIdentity {
 export interface ProcessControl {
 	boot(): string;
 	inspect(pid: number, jobId: string): Omit<ProcessIdentity, "bootId"> | undefined;
-	/** Whether any process still belongs to this group. Absent where the
-	 * platform cannot address a group once its leader is gone. */
-	groupAlive?(pgid: number): boolean;
-	terminateGraceful?(pid: number): void;
 	terminate(pid: number): void;
 }
 
@@ -66,16 +63,6 @@ export const systemProcesses: ProcessControl = {
 			}
 		}
 	},
-	terminateGraceful(pid) {
-		if (process.platform === "win32") command(windows("taskkill.exe"), "/PID", String(pid), "/T");
-		else process.kill(-pid, "SIGTERM");
-	},
-	...(process.platform !== "win32" && {
-		groupAlive(pgid: number) {
-			try { process.kill(-pgid, 0); return true; }
-			catch { return false; }
-		},
-	}),
 	terminate(pid) {
 		if (process.platform === "win32") command(windows("taskkill.exe"), "/PID", String(pid), "/T", "/F");
 		else process.kill(-pid, "SIGKILL");

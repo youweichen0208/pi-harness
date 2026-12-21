@@ -19,7 +19,7 @@ export function PiSessionActions({ state, connected, promptResult, send }: Props
 	const [pending, setPending] = useState<{ id: string; command?: string }>();
 	const [failed, setFailed] = useState(false);
 	const id = state.conversationId, info = state.runtime;
-	const locked = !!state.plan || !connected || !info?.ready || !!info.tui || !!pending || !!info.bashRunning;
+	const locked = !connected || !info?.ready || !!info.tui || !!pending || !!info.bashRunning;
 	const submit = () => {
 		if (locked || !state.sessionId) return;
 		const requestId = randomUuid();

@@ -18,10 +18,8 @@ export interface WorkerBoot {
 	expected?: FileFingerprint;
 	model?: Selection;
 }
-export interface WorkerState extends Pick<UiState, "plan" | "isStreaming" | "stats" | "model" | "thinkingLevel" | "availableThinkingLevels" |
+export interface WorkerState extends Pick<UiState, "isStreaming" | "stats" | "model" | "thinkingLevel" | "availableThinkingLevels" |
 	"runSettings" | "tools" | "queue" | "activeTools" | "streamingMessage"> {
-	tasks: ReturnType<import("./extensions/tasks.js").Tasks["view"]>;
-	children: ReturnType<import("./extensions/subagents.js").Subagents["view"]>;
 	sessionId: string;
 	file: string;
 	stamp?: FileFingerprint;
@@ -38,12 +36,8 @@ export type WorkerAction =
 	| { kind: "start"; boot: WorkerBoot }
 	| { kind: "state" | "refresh" | "prepareTui" | "systemPrompt" | "cycleModel" | "cycleThinking" | "close" | "abort" | "clearQueue" | "reload" | "checkFile" }
 	| { kind: "prompt"; text: string; images?: ImageContent[]; mode?: "steer" | "followUp" }
-	| { kind: "todos"; phases: unknown }
-	| { kind: "job_cancel"; id: string }
 	| { kind: "remote_tool"; active: boolean }
-	| { kind: "child"; action: "steer" | "cancel"; id?: string; text?: string }
 	| { kind: "bash"; command: string; excludeFromContext: boolean }
-	| { kind: "plan"; generation: string; action: import("../protocol.js").PiInteraction | { kind: "bump"; reviewId: string; revision: number }; key?: string; nextRuntimeId?: string }
 	| { kind: "name"; name: string }
 	| { kind: "model"; model: Selection }
 	| { kind: "thinking"; level: string }

@@ -4,13 +4,12 @@ import { readTree } from "./tree.js";
 import { configuredProviders, configurePiModel } from "./model-config.js";
 import { testPiModel } from "./model-test.js";
 import { type ChatModelSource, sharedModels } from "./models.js";
-import { readJobOutput } from "./job-output.js";
 import { PiDownloads, nativeToolText } from "./downloads.js";
 import { ConversationIndex, type ChatIdentity } from "./catalog.js";
 import { RequestRejected } from "./connection.js";
 import { workers } from "./managed-session.js";
 import { WorkerCapacityError } from "./pool.js";
-import { piPath, readSession, sameWorkspace } from "./session-file.js";
+import { piPath, readSession } from "./session-file.js";
 import { describeError } from "./ipc.js";
 import { hasLegacyData } from "./storage-path.js";
 import { randomUUID } from "node:crypto";
@@ -24,13 +23,12 @@ import { isClientEvictable } from "../client-eviction.js";
 import { validateEditorSnapshots } from "../editor-snapshot.js";
 import { CodeSearch } from "../code-search.js";
 import { browseDirs } from "../dir-browser.js";
-import { FilesService, existingConversationFiles } from "../files-service.js";
+import { FilesService } from "../files-service.js";
 import { promptReceiptsFor } from "../prompt-receipts.js";
-import type { ClientMessage, RequestMonitorPlanStage, RequestMonitorSnapshot, ServerMessage, UiState } from "../protocol.js";
+import type { ClientMessage, RequestMonitorSnapshot, ServerMessage, UiState } from "../protocol.js";
 import { projectRootKey, TerminalRegistry } from "../terminal-registry.js";
 import { loadCommands, saveCommandsFile } from "../terminals.js";
 import { composePiPrompt, resolvePiAttachments } from "./attachments.js";
-import { transcript } from "./presentation.js";
 import { wikiResourcePath } from "./wiki.js";
 import { assistantPaths } from "./assistant.js";
 import { PiChat } from "./chat.js";
@@ -53,8 +51,7 @@ function routeInput(chat: PiChat, text: string) {
 	const action = command?.source === "builtin" ? command.name : undefined;
 	if (!command && slash && /^[a-z][\w-]*(?::.*)?$/i.test(slash)) throw Error("Unknown Pi command: /" + slash);
 	if (action && ["tree", "fork", "reload"].includes(action) && args) throw Error("This command does not accept arguments");
-	const planPrompt = command?.name === "plan" && !!args;
-	return { input, command, action, args, planPrompt, template: command?.source === "prompt", retain: !!action || (command?.source === "extension" && !planPrompt) };
+	return { input, command, action, args, template: command?.source === "prompt", retain: !!action || (command?.source === "extension") };
 }
 
 export class PiWorkbench {
@@ -66,13 +63,12 @@ export class PiWorkbench {
 	private chats = new Map<string, PiChat>();
 	private retiring = new Map<string, Promise<void>>();
 	private active!: PiChat;
-	private planStages = new Map<string, RequestMonitorPlanStage>();
 	private disposed = false;
 	private modelTest?: { source: Sink; controller: AbortController };
 	private staleCatalogs = new WeakSet<PiChat>();
 	onSharedModelsSaved?: () => void;
 	private revision = 0;
-	private base?: { plan: boolean; id: string; rev: number; count: number; first?: UiState["messages"][number]; hadError: boolean };
+	private base?: { id: string; rev: number; count: number; first?: UiState["messages"][number]; hadError: boolean };
 	private timer?: ReturnType<typeof setTimeout>;
 	private index: ConversationIndex;
 	private auth?: ProviderAuthService;
@@ -95,7 +91,6 @@ export class PiWorkbench {
 		const dir = piPath(join(store.dataDir, "pi"), store.dataDir);
 		this.telemetry = sharedTelemetry(store.dataDir);
 		this.index = new ConversationIndex(dir);
-		this.index.plans.recover(clientId);
 		this.downloads = new PiDownloads(join(dir, "exports"));
 		for (const item of this.index.list(clientId)) {
 			if (item.activeRun) {
@@ -158,17 +153,7 @@ export class PiWorkbench {
 				this.timer = undefined;
 				this.flushSnapshot();
 			} else this.timer ??= setTimeout(() => { this.timer = undefined; this.flushSnapshot(); }, 60);
-		}, () => this.active === chat, {
-			journal: this.index.plans,
-			replace: (previous, next) => {
-				this.identities.set(previous.id, previous);
-				this.identities.set(next.id, next);
-				this.chats.delete(previous.id);
-				this.chats.set(next.id, chat);
-				this.catalogs();
-				this.flushSnapshot(true);
-			},
-		}, this.index.jobs, this.sharedWiki, this.telemetry);
+		}, () => this.active === chat, this.sharedWiki, this.telemetry);
 		this.chats.set(identity.id, chat);
 		return chat;
 	}
@@ -279,7 +264,6 @@ export class PiWorkbench {
 		const state = this.store.get(this.clientId);
 		const groups = new Map<string, { path: string; lastUsed: number; firstAdded: number; conversationCount: number }>();
 		for (const item of this.identities.values()) {
-			if (item.foldedUnder) continue;
 			const group = groups.get(item.cwd) ?? { path: item.cwd, lastUsed: 0, firstAdded: item.created, conversationCount: 0 };
 			group.lastUsed = Math.max(group.lastUsed, item.updated); group.firstAdded = Math.min(group.firstAdded, item.created); group.conversationCount++;
 			groups.set(item.cwd, group);
@@ -291,14 +275,13 @@ export class PiWorkbench {
 		const rows = new Map<string, ChatIdentity>();
 		this.discovered.clear();
 		if (!this.wikiWindow) for (const entry of this.index.discover(this.clientId, this.cwd)) {
-			if (this.identities.get(entry.id)?.foldedUnder) continue;
 			if (!this.identities.has(entry.id)) this.discovered.set(entry.id, entry);
 			rows.set(entry.id, entry);
 		}
 		for (const saved of this.identities.values()) {
-			if (saved.cwd === this.cwd && !saved.foldedUnder && (!saved.file || existsSync(saved.file))) rows.set(saved.id, saved);
+			if (saved.cwd === this.cwd && (!saved.file || existsSync(saved.file))) rows.set(saved.id, saved);
 		}
-		this.emit({ type: "sessions", cwd: this.cwd, sessions: [...rows.values()].filter(c => c.count && !c.foldedUnder)
+		this.emit({ type: "sessions", cwd: this.cwd, sessions: [...rows.values()].filter(c => c.count)
 			.sort((a,b) => b.created - a.created).map(c => ({
 				path: c.file ?? c.id, name: c.title, firstMessage: c.title ?? "", messageCount: c.count,
 				modified: c.updated, created: c.created, source: this.discovered.has(c.id) ? "tui" : "web",
@@ -306,7 +289,7 @@ export class PiWorkbench {
 	}
 
 	private resolveSession(path: string) {
-		const match = (c: ChatIdentity) => c.cwd === this.cwd && !c.foldedUnder && (c.id === path || c.file === path);
+		const match = (c: ChatIdentity) => c.cwd === this.cwd && (c.id === path || c.file === path);
 		const saved = [...this.identities.values()].find(match);
 		if (saved) return saved;
 		const item = [...this.discovered.values()].find(match);
@@ -322,16 +305,15 @@ export class PiWorkbench {
 		if (this.disposed) return;
 		if (this.dirty) this.save();
 		const state = this.active.state;
-		state.planParent = this.active.identity.planParent;
 		const { messages, ...light } = state;
 		const rev = ++this.revision;
 		const before = this.base;
 		// An omitted optional field survives a delta merge. Clear a previous
 		// provider error with a full frame before streaming the next answer.
-		if (!force && before?.id === this.conversationId && before.plan === !!state.plan && !(before.hadError && !state.errorMessage) && before.first === messages[0] && before.count <= messages.length)
+		if (!force && before?.id === this.conversationId && !(before.hadError && !state.errorMessage) && before.first === messages[0] && before.count <= messages.length)
 			this.emit({ type: "snapshot_delta", conversationId: this.conversationId, rev, baseRev: before.rev, appended: messages.slice(before.count), state: { ...light, rev, version: rev } });
 		else this.emit({ type: "snapshot", state: { ...state, rev, version: rev, messages: [...messages] } });
-		this.base = { plan: !!state.plan, id: this.conversationId, rev, count: messages.length, first: messages[0], hadError: !!state.errorMessage };
+		this.base = { id: this.conversationId, rev, count: messages.length, first: messages[0], hadError: !!state.errorMessage };
 		this.emit({ type: "conversations", activeId: this.conversationId, conversations: [...this.chats.values()].filter(c => c.identity.cwd === this.cwd).map(c => ({
 			id: c.identity.id, cwd: c.identity.cwd, title: c.identity.title ?? "新对话", createdAt: c.identity.created, messageCount: c.identity.count, isStreaming: c.state.isStreaming, sessionFile: c.identity.file,
 		})) });
@@ -342,7 +324,7 @@ export class PiWorkbench {
 		for (const item of manager?.replay() ?? []) this.emit({ type: "terminal_output", workspaceId: key, ...item, reset: true });
 	}
 	private async select(identity: ChatIdentity, openInBackground = false) {
-		if (this.paused() || this.navigating || this.active.plans.busy || identity.foldedUnder) throw Error("Conversation navigation unavailable");
+		if (this.paused() || this.navigating) throw Error("Conversation navigation unavailable");
 		this.navigating = true;
 		this.switchingDir = identity.cwd !== this.active.identity.cwd;
 		try {
@@ -377,8 +359,8 @@ export class PiWorkbench {
 
 	private async forkChat(chat: PiChat, entryId?: string, position?: "at" | "before") {
 		const { destination, editorText } = await chat.fork(entryId, position);
-		const next: ChatIdentity = { ...chat.identity, id: destination.id, file: destination.file, planParent: undefined,
-			foldedUnder: undefined, activeRun: false, interrupted: false, created: Date.now(), updated: Date.now() };
+		const next: ChatIdentity = { ...chat.identity, id: destination.id, file: destination.file,
+			activeRun: false, interrupted: false, created: Date.now(), updated: Date.now() };
 		this.index.claim(next);
 		this.identities.set(next.id, next);
 		if (this.active !== chat) throw Error("Conversation changed");
@@ -418,15 +400,13 @@ export class PiWorkbench {
 			await chat.open();
 			check();
 			if (this.active !== chat || this.paused() || this.navigating || chat.state.runtime?.tui) throw Error("Conversation changed");
-			if (chat.plans.busy) throw Error("Plan handoff in progress");
 			if (chat.state.runtime?.bashRunning) throw Error("A Bash command is still running");
-			const { input, command, action, template, retain, args, planPrompt } = routeInput(chat, msg.text);
+			const { input, command, action, template, retain, args } = routeInput(chat, msg.text);
 			const pending = retain ? undefined : msg.attachments;
 			validateEditorSnapshots(target.cwd, pending);
 			const attachments = await resolvePiAttachments(chat, pending);
 			const asides = await buildAttachmentMessages({ cwd: target.cwd, clientId: this.clientId, emit: m => this.emit(m) }, attachments);
-			const withPlanAttachments = planPrompt && !!pending?.length;
-			const { message, images } = composePiPrompt(withPlanAttachments ? args : msg.text, asides, template);
+			const { message, images } = composePiPrompt(msg.text, asides, template);
 			check();
 			if (this.active !== chat || this.paused() || this.navigating) throw Error("Conversation changed");
 			let local: boolean;
@@ -454,10 +434,6 @@ export class PiWorkbench {
 				local = true;
 			} else if (action === "tree" || action === "fork") {
 				this.emit({ type: "tree_open", conversationId: chat.identity.id, mode: action }); local = true;
-			} else if (withPlanAttachments) {
-				await chat.request({ kind: "plan", generation: chat.state.runtime?.runtimeId ?? "", action: { kind: "mode", mode: "plan", action: "enter" } });
-				dispatched = true;
-				local = await chat.submit(message, images, !!msg.queue);
 			} else {
 				dispatched = true;
 				local = await chat.submit(message, images, !!msg.queue);
@@ -504,39 +480,6 @@ export class PiWorkbench {
 				case "pi_permission":
 					if (msg.conversationId !== this.conversationId || this.paused() || this.navigating) throw Error("Conversation changed");
 					chat.setPermission(msg.key, msg.enabled, msg.version); return;
-				case "pi_interaction": {
-					const result = { type: "pi_interaction_result" as const, requestId: msg.requestId, conversationId: msg.conversationId };
-					const reply = source ?? ((response: ServerMessage) => this.emit(response));
-					try {
-						if (!msg.requestId || this.paused() || this.navigating || msg.conversationId !== this.conversationId) throw Error("Conversation changed");
-						await chat.plans.interact(msg);
-						this.flushSnapshot(true);
-						reply({ ...result, ok: true });
-					} catch (error) {
-						this.flushSnapshot(true);
-						reply({ ...result, ok: false, error: describeError(error) });
-					}
-					return;
-				}
-				case "plan_history": {
-					const result = { type: "plan_history_result" as const, requestId: msg.requestId, conversationId: msg.conversationId };
-					const reply = source ?? ((response: ServerMessage) => this.emit(response));
-					try {
-						if (msg.conversationId !== this.conversationId || this.navigating) throw Error("Conversation changed");
-						const histories: UiState["messages"][] = [];
-						let current = chat.identity;
-						const seen = new Set([current.id]);
-						while (current.planParent) {
-							const old = this.identities.get(current.planParent);
-							if (!old?.file || old.foldedUnder !== current.id || seen.has(old.id) || old.cwd !== chat.identity.cwd) throw Error("Invalid plan history");
-							histories.unshift(transcript(readSession(old.file, old.cwd, old.id)));
-							seen.add(old.id);
-							current = old;
-						}
-						reply({ ...result, messages: histories.flat() });
-					} catch (error) { reply({ ...result, error: describeError(error) }); }
-					return;
-				}
 				case "dialog_response": if (msg.conversationId === chat.identity.id) await chat.answer(msg.id, msg.value); return;
 				case "prompt": await this.prompt(msg); return;
 				case "query_prompt_receipt": this.emit(promptReceiptsFor(join(this.store.dataDir, "pi")).query(this.clientId, msg.requestId)); return;
@@ -563,36 +506,9 @@ export class PiWorkbench {
 						requestId: msg.requestId, recent: 0, total: available.length, rows });
 					return;
 				}
-				case "pi_set_todos":
-				case "job_cancel": {
-					if (msg.conversationId !== this.conversationId || this.navigating || this.paused() || chat.identity.wiki ||
-						chat.state.runtime?.tui) throw Error("Tasks unavailable");
-					if (msg.type === "job_cancel") {
-						if (!chat.isOpen || !chat.state.activity?.jobs?.some(j => j.id === msg.id && j.status === "running")) throw Error("Unknown job");
-						await chat.request({ kind: "job_cancel", id: msg.id });
-					} else {
-						if (chat.state.plan || chat.plans.busy) throw Error("Tasks unavailable");
-						await chat.open();
-						if (chat !== this.active || chat.identity.id !== msg.conversationId) throw Error("Conversation changed");
-						await chat.request({ kind: "todos", phases: msg.phases });
-					}
-					await chat.refresh();
-					return;
-				}
 				case "pi_activity":
 					if (msg.conversationId !== this.conversationId || this.navigating || this.paused()) throw Error("Conversation changed");
-					if (msg.action === "transcript" && msg.id) {
-						const base = { type: "pi_subagent_transcript" as const, conversationId: msg.conversationId, subagentId: msg.id, requestId: msg.requestId };
-						const reply = source ?? ((response: ServerMessage) => this.emit(response));
-						try { reply({ ...base, ...chat.childPage(msg.id, msg.before) }); }
-						catch { reply({ ...base, unavailable: true, messages: [] }); }
-						return;
-					}
-					if (msg.action === "steer" || msg.action === "cancel") {
-						if (!chat.isOpen || !chat.state.activity?.agents.some(agent => agent.status === "running" && (!msg.id || msg.id === agent.id))) throw Error("Unknown subagent");
-						await chat.request({ kind: "child", action: msg.action, id: msg.id, text: msg.text });
-					}
-					else if (msg.action === "compact") await chat.request({ kind: "compact", instructions: msg.text });
+					if (msg.action === "compact") await chat.request({ kind: "compact", instructions: msg.text });
 					else if (msg.action === "abort_retry" || msg.action === "abort_bash") await chat.abort();
 					else if (msg.action !== "refresh") throw Error("Unsupported activity action");
 					await chat.refresh();
@@ -755,9 +671,7 @@ export class PiWorkbench {
 								readSession(target.file, target.cwd, target.id);
 								rmSync(target.file);
 							}
-							const parent = this.index.remove(target);
-							if (parent) this.identities.set(parent.id, parent);
-							this.index.jobs.forget(this.store.dataDir, this.clientId, target.id);
+							this.index.remove(target);
 							cleanupConversationArtifacts(this.store.dataDir, target.id, this.telemetry);
 							this.identities.delete(target.id);
 						} finally { lock.release(); }
@@ -852,7 +766,6 @@ export class PiWorkbench {
 				case "list_files": await this.files.listFiles(msg.path); return;
 				case "read_file": await this.files.readFile(msg.path, msg); return;
 				case "write_file": await this.files.writeFile(msg.path, msg.text, msg); return;
-				case "check_conversation_files": this.emit({ type: "conversation_files_checked", cwd: msg.cwd, reqId: msg.reqId, paths: this.cwd === msg.cwd ? existingConversationFiles(this.cwd, msg.paths) : [] }); return;
 				case "complete_path": await this.files.completePath(msg.path); return;
 				case "get_git_branch": await this.files.gitBranch(); return;
 				case "scm_status": case "scm_history": await this.files.scmQuery(msg.type === "scm_status" ? "status" : "history", msg.reqId); return;
@@ -894,12 +807,6 @@ export class PiWorkbench {
 			}
 		} catch (error) { this.report(chat, error); }
 	}
-	jobOutput(id: string) {
-		if (this.activeIsWiki || !this.active.state.activity?.jobs?.some(job => job.id === id) ||
-			!this.index.jobs.owns(this.clientId, this.conversationId, id)) throw Error("Unknown job");
-		return readJobOutput(this.store.dataDir, id);
-	}
-
 	toolOutput(conversationId: string, toolCallId: string, resultId?: string) {
 		if (conversationId !== this.conversationId) throw Error("Unknown conversation");
 		return nativeToolText(this.active, toolCallId, resultId);
@@ -925,32 +832,7 @@ export class PiWorkbench {
 	}
 
 	requestMonitor(conversationId: string, sinceSeq?: number): RequestMonitorSnapshot {
-		const snapshot = this.telemetry.snapshot({ ...this.monitorOptions(conversationId), sinceSeq });
-		const planChain = this.planChain();
-		return planChain.length ? { ...snapshot, planChain } : snapshot;
-	}
-
-	/** Fresh Context drops the planning requests from this conversation; summarize them from its folded ancestors. */
-	private planChain(): RequestMonitorPlanStage[] {
-		const stages: RequestMonitorPlanStage[] = [];
-		let current = this.active.identity;
-		const seen = new Set([current.id]);
-		while (current.planParent && stages.length < 16) {
-			const old = this.identities.get(current.planParent);
-			if (!old?.file || old.foldedUnder !== current.id || seen.has(old.id) || old.cwd !== this.active.identity.cwd) break;
-			let stage = this.planStages.get(old.id);
-			if (!stage) {
-				const { summary, alerts } = this.telemetry.snapshot({ conversationId: old.id, sessionId: old.id, sessionFile: old.file, cwd: old.cwd });
-				stage = { conversationId: old.id, summary, alertCount: alerts.length };
-				// Folded planning conversations are frozen, so their summary never changes.
-				if (this.planStages.size >= 64) this.planStages.clear();
-				this.planStages.set(old.id, stage);
-			}
-			stages.unshift(stage);
-			seen.add(old.id);
-			current = old;
-		}
-		return stages;
+		return this.telemetry.snapshot({ ...this.monitorOptions(conversationId), sinceSeq });
 	}
 
 	async requestDetail(conversationId: string, seq: number) {

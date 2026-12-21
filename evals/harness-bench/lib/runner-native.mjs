@@ -1,173 +1,117 @@
-import { cpSync, existsSync, mkdirSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import {
-	createAgentSessionFromServices,
-	createAgentSessionRuntime,
-	createAgentSessionServices,
-	createCodemodeExtension,
-	createMcpExtension,
-	createToolSearchExtension,
-	ModelRuntime,
-	SessionManager,
-} from "@earendil-works/pi-coding-agent";
-import { writeProfile } from "../../../tests/lib/pi-profile.mjs";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { Simulator, messageText, checkBudget } from "./simulator.mjs";
+import { endChild } from "./target.mjs";
 
-function toolDetail(result) {
-	if (!result) return "";
-	const content = result.content ?? [];
-	const text = Array.isArray(content)
-		? content.filter(b => b?.type === "text" && typeof b.text === "string").map(b => b.text).join("\n")
-		: typeof content === "string" ? content : "";
-	return text.slice(0, 300);
-}
-
-/**
- * Group A: Official Pi v1.10.0 SDK baseline.
- * Identical Pi built-in extensions (codemode/tool-search/mcp) and default 4 core tools
- * (read/bash/edit/write), WITHOUT harness-plan, harness-subagents, or harness-tasks.
- */
-export async function runNativeArm({
-	cwd,
-	promptText,
-	relay,
-	modelConfig,
-	thinkingLevel = "medium",
-	timeoutMs = 10 * 60 * 1000,
-	trace,
-	artifactDir,
-}) {
-	const root = await realpath(await mkdtemp(join(tmpdir(), "pi-bench-native-")));
-	const home = join(root, "home");
-	const agentDir = join(home, ".pi", "agent");
-	const sessionDir = join(root, "sessions");
-	mkdirSync(sessionDir, { recursive: true, mode: 0o700 });
-
-	const models = {
-		providers: {
-			eval: {
-				api: modelConfig.api,
-				baseUrl: relay.baseUrl,
-				apiKey: relay.leaseToken,
-				models: [modelConfig.entry],
-			},
-		},
-	};
-	writeProfile(agentDir, models, {
-		defaultProvider: "eval",
-		defaultModel: modelConfig.entry.id,
-		retry: { enabled: true, maxRetries: 2 },
-	});
-
-	let runtime, off, timer, error;
-	const activeTools = new Map();
-	const startedAt = Date.now();
-	trace.record("run_start", { arm: "native-pi", model: modelConfig.entry.id, thinkingLevel });
-
-	try {
-		const modelRuntime = await ModelRuntime.create({
-			modelsPath: join(agentDir, "models.json"),
-			authPath: join(agentDir, "auth.json"),
-			allowModelNetwork: false,
-		});
-		const model = modelRuntime.getModel("eval", modelConfig.entry.id);
-		if (!model) throw Error(`Native Pi baseline could not resolve eval/${modelConfig.entry.id}`);
-		const sessionManager = SessionManager.create(cwd, sessionDir);
-
-		runtime = await createAgentSessionRuntime(async ({ sessionManager: sm, sessionStartEvent }) => {
-			const services = await createAgentSessionServices({
-				cwd,
-				agentDir,
-				modelRuntime,
-				resourceLoaderOptions: {
-					noExtensions: true,
-					noSkills: true,
-					noThemes: true,
-					noContextFiles: true,
-					noPromptTemplates: true,
-					extensionFactories: [
-						{ name: "codemode", factory: createCodemodeExtension(), builtin: true, replaceable: true },
-						{ name: "tool-search", factory: createToolSearchExtension(), builtin: true, replaceable: true },
-						{ name: "mcp", factory: createMcpExtension(), builtin: true, replaceable: true },
-					],
-				},
-			});
-			const result = await createAgentSessionFromServices({
-				services,
-				sessionManager: sm,
-				sessionStartEvent,
-				model,
-				thinkingLevel,
-			});
-			return { ...result, services, diagnostics: [] };
-		}, { cwd, agentDir, sessionManager });
-
-		await runtime.session.bindExtensions({
-			mode: "rpc",
-			onError: failure => trace.record("extension_error", { message: String(failure?.error ?? failure).slice(0, 300) }),
-		});
-
-		trace.record("session_ready", {
-			sessionId: runtime.session.sessionId,
-			activeTools: runtime.session.getActiveToolNames(),
-		});
-
-		off = runtime.session.subscribe(event => {
-			if (event.type === "turn_start") {
-				trace.record("turn_start", {});
-			} else if (event.type === "turn_end") {
-				trace.record("turn_end", { toolResults: event.toolResults?.length ?? 0 });
-			} else if (event.type === "tool_execution_start") {
-				activeTools.set(event.toolCallId, Date.now());
-				trace.record("tool_start", { toolCallId: event.toolCallId, toolName: event.toolName });
-			} else if (event.type === "tool_execution_end") {
-				const start = activeTools.get(event.toolCallId);
-				activeTools.delete(event.toolCallId);
-				trace.record("tool_end", {
-					toolCallId: event.toolCallId,
-					toolName: event.toolName,
-					isError: !!event.isError,
-					durationMs: start ? Date.now() - start : undefined,
-					detail: event.isError ? toolDetail(event.result) : undefined,
-				});
-			} else if (event.type === "message_end" && event.message?.role === "assistant" && event.message.stopReason === "error") {
-				trace.record("assistant_error", { message: String(event.message.errorMessage || "assistant error").slice(0, 300) });
+/** Drive the installed official CLI. No benchmark extension runs in N. */
+export async function openNative({ target, relay, trace, boundary = () => {} }) {
+	const child = target.spawnCli();
+	const replies = new Map(), started = new Map();
+	let settled = 0, assistant, tools, failure, diagnostics = "", state;
+	const fail = e => { failure ??= e; };
+	child.on("error", fail);
+	child.stdin.on("error", fail);
+	child.stderr.on("data", chunk => { diagnostics = (diagnostics + chunk).slice(-1200); });
+	child.on("close", code => fail(Error("Pi CLI exited " + code + " " + diagnostics)));
+	const handle = event => {
+		const { type, message, toolName, toolCallId } = event;
+		if (type === "response") { replies.set(event.id, event); return; }
+		if (type === "extension_ui_request") {
+			// There is no operator in the official CLI arm.
+			if (["confirm", "input", "select", "editor"].includes(event.method)) {
+				child.stdin.write(JSON.stringify({ type: "extension_ui_response", id: event.id, cancelled: true }) + "\n");
 			}
-		});
-
-		const abortOnTimeout = () => {
-			error = Error(`native-pi timed out after ${timeoutMs}ms`);
-			void runtime?.session?.abort().catch(() => {});
-		};
-		timer = setTimeout(abortOnTimeout, timeoutMs);
-		timer.unref();
-
-		await runtime.session.prompt(promptText, { expandPromptTemplates: false });
-		if (relay.refusal) throw Error(relay.refusal.message);
-		if (relay.exhausted && !error) throw Error("Evaluation budget exhausted during native-pi run");
-		if (error) throw error;
-
-		const lastAssistant = runtime.session.messages.findLast(m => m.role === "assistant");
-		if (lastAssistant?.stopReason === "error") {
-			throw Error(lastAssistant.errorMessage || "Native Pi ended with error");
+		} else if (type === "tool_execution_start") {
+			started.set(toolCallId, Date.now());
+			tools++;
+			trace.record("tool_start", { toolName, toolCallId });
+		} else if (type === "tool_execution_end") {
+			trace.record("tool_end", { toolName, toolCallId, isError: !!event.isError,
+				durationMs: Date.now() - (started.get(toolCallId) ?? Date.now()),
+				detail: event.isError ? messageText(event.result).slice(0, 300) : undefined });
+			started.delete(toolCallId);
+		} else if (type === "message_end" && message?.role === "assistant") {
+			assistant = message;
+			trace.record("rpc_assistant", { stopReason: message.stopReason, timestamp: message.timestamp,
+				model: message.model, responseId: message.responseId, usage: message.usage });
+		} else if (type === "turn_end" || type === "agent_settled") {
+			trace.record(type, { sessionId: state?.sessionId });
+			boundary(type);
+			if (type === "agent_settled") settled++;
+		} else if (/^(auto_compaction|auto_retry|compaction|branch_summary)_/.test(type)) {
+			trace.record(type, { usage: event.result?.usage ?? event.usage, reason: event.reason, aborted: event.aborted });
 		}
-	} catch (caught) {
-		error = caught;
-		trace.record("run_error", { message: caught instanceof Error ? caught.message : String(caught) });
-	} finally {
-		clearTimeout(timer);
-		off?.();
-		const sessionFile = runtime?.session?.sessionFile;
-		try { await runtime?.dispose(); } catch {}
-		if (sessionFile && existsSync(sessionFile)) {
-			mkdirSync(artifactDir, { recursive: true });
-			cpSync(sessionFile, join(artifactDir, "session.jsonl"));
+	};
+	const lines = createInterface({ input: child.stdout });
+	lines.on("line", line => {
+		try { handle(JSON.parse(line)); } catch (e) { fail(e); }
+	});
+	async function wait(test, timeout = Infinity, watchBudget = true) {
+		const deadline = Date.now() + timeout;
+		while (!test()) {
+			if (failure) throw failure;
+			if (watchBudget) checkBudget(relay);
+			if (Date.now() > deadline) throw Error("Pi RPC command timeout");
+			await delay(10);
 		}
-		await rm(root, { recursive: true, force: true, maxRetries: 5 }).catch(() => {});
 	}
-
-	const wallMs = Date.now() - startedAt;
-	trace.record("run_end", { wallMs, ok: !error });
-	return { wallMs, error, subagents: [], jobs: [], planText: undefined };
+	async function command(type, payload = {}) {
+		const id = randomUUID();
+		child.stdin.write(JSON.stringify({ id, type, ...payload }) + "\n");
+		// Startup queries and abort have their own RPC deadlines. The agent
+		// budget starts at the first prompt, after the CLI is ready.
+		await wait(() => replies.has(id), type === "abort" ? 5000 : 30000, type === "prompt");
+		const result = replies.get(id);
+		replies.delete(id);
+		if (!result.success) throw Error("Pi RPC " + type + " failed " + result.error);
+		return result.data;
+	}
+	const archive = async out => {
+		if (out && state?.sessionFile) await target.saveFile(state.sessionFile, join(out, "session.jsonl"));
+	};
+	try {
+		state = await command("get_state");
+		if (state.model?.id !== target.model || state.model?.provider !== "eval" || state.thinkingLevel !== target.thinkingLevel) {
+			throw Error("Unexpected Pi RPC model or thinking level");
+		}
+		const skills = (await command("get_commands")).commands.filter(c => c.source === "skill").length;
+		trace.record("session_ready", { sessionId: state.sessionId, skills, contextFiles: 0, contextDisabled: true,
+			model: state.model.id, thinkingLevel: state.thinkingLevel });
+		if (skills) throw Error("Unexpected CLI skill");
+	} catch (error) { await endChild(child); throw error; }
+	return {
+		archive,
+		async stage(options) {
+			({ trace, boundary = () => {} } = options);
+			const simulator = new Simulator();
+			let message = options.prompt;
+			try {
+				for (;;) {
+					assistant = undefined;
+					tools = 0;
+					checkBudget(relay);
+					const before = settled;
+					const { disposition } = await command("prompt", { message });
+					trace.record("disposition", { disposition });
+					if (disposition === "handled") return { end: "handled", interactions: simulator.used };
+					await wait(() => settled > before);
+					checkBudget(relay);
+					if (assistant?.stopReason === "error") throw Error(assistant.errorMessage ?? "Pi provider error");
+					const action = simulator.settle(messageText(assistant), tools);
+					if (action.end) return { end: action.end, interactions: simulator.used };
+					trace.record("interaction", { kind: action.kind, number: simulator.used });
+					message = action.text;
+				}
+			} catch (error) {
+				relay.pause();
+				const before = settled;
+				await command("abort").catch(() => {});
+				await wait(() => settled > before, 1500, false).catch(() => {});
+				throw error;
+			}
+		},
+		async close(out) { await endChild(child); await archive(out); },
+	};
 }

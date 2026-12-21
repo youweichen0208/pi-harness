@@ -117,42 +117,5 @@ await withSnapshotBrowser([["web", 1440, "zh"]], async ({ page, base, snapshot, 
 		assert.equal(response.value,{select:'Second',confirm:true,input:'Answer',editor:'Line one\nLine two'}[kind]);
 		assert.equal(response.conversationId,base.conversationId);
 	}
-	// A native form can reach the browser before React has cleared the
-	// submitted prompt. Only a newly edited draft should keep focus.
-	const input = page.locator(".inputbar textarea");
-	// The prompt is simulated here, so defer its receipt lookup too.
-	respond("query_prompt_receipt", () => {});
-	respond("pi_interaction", msg => {
-		emit({ type: "pi_interaction_result", conversationId: base.conversationId, requestId: msg.requestId, ok: true });
-	});
-	for (const editing of [false, true]) {
-		const id = "question-" + editing;
-		const before = sent.length;
-		await input.fill("Collect a choice");
-		await input.press("Enter");
-		const request = sent.slice(before).find(m => m.type === "prompt");
-		assert(request);
-		if (editing) await input.fill("Keep editing this draft");
-		snapshot({ plan: { generation: "fixture", phase: "ready", modes: {}, panel: { revision: 1,
-			form: { id, index: 0, questions: [{ title: "Choice", options: [], notes: {}, selected: [] }] },
-		} } });
-		const field = page.locator(".pi-ask-field input");
-		await field.waitFor();
-		const focused = editing ? input : field;
-		assert(await focused.evaluate(el => el === document.activeElement), "form focus follows unsent edits");
-		emit({ type: "prompt_result", requestId: request.requestId, ok: true });
-		if (!editing) {
-			await page.waitForFunction(() => !document.querySelector(".inputbar textarea").value);
-			assert(await field.evaluate(el => el === document.activeElement));
-			await page.keyboard.press("Escape");
-		} else {
-			assert.equal(await input.inputValue(), "Keep editing this draft");
-			await page.locator(".pi-ask-actions .cancel").click();
-		}
-		await page.waitForFunction(() => document.querySelector('.pi-ask-card[aria-busy="false"]'));
-		assert(sent.some(m => m.type === "pi_interaction" && m.action.id === id + "/cancel"));
-		snapshot({ plan: undefined });
-		await field.waitFor({ state: "detached" });
-	}
 	assert(!sent.some(m => m.type === "abort"));
 });

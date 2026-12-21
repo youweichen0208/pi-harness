@@ -3,7 +3,6 @@ import { historyFixture } from "./lib/pi-history-fixture.mjs";
 import { desktopClientId } from "../electron/client-identity.mjs";
 import { electronWindow, disposeElectronFixture } from "./lib/electron-window.mjs";
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
-import { openTaskPanel } from "./lib/open-task-panel.mjs";
 import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /** Standalone design acceptance: real backend/tree, deterministic model-free transcript. */
@@ -238,11 +237,10 @@ const moreLines = groupedReads.locator('.execution-more').first();
 if (await moreLines.isVisible()) await moreLines.click();
 assert((await groupedReads.locator('.execution-markdown').first().textContent()).includes('Line 14'));
 
-// The shell card retains all Git status lines and the task panel shows Pi todos.
+// The shell card retains all Git status lines.
 const commitCommand=`cd "${cwd}" && git commit -q -m "feat(ledger): wire agent-runtime subprocess boundary for phase1b llm_adjusted"`;
 const gitRows=[' M docs/plan.md', ...Array.from({length:6},(_,i)=>`A  src/new-${i}.ts`), ...Array.from({length:4},(_,i)=>` M src/changed-${i}.ts`)];
-const running = projectedPi(latestState, { todos: [{ phase: 'Implement ledger', text: '提交', status: 'in_progress' }] });
-emit({messages:[messages[0],tool('git',`cd "${cwd}" && git status --short`),result('git',gitRows.join('\n')),tool('commit',commitCommand)],...running,isStreaming:true,streamingMessage:null});
+emit({messages:[messages[0],tool('git',`cd "${cwd}" && git status --short`),result('git',gitRows.join('\n')),tool('commit',commitCommand)],...projectedPi(latestState),isStreaming:true,streamingMessage:null});
 toolStatus('call-commit','bash',true);
 await page.locator('[data-tool-call-id="call-commit"][data-tool-state="running"]').waitFor({state:'attached'});
 const git = await openTool(page,'call-git');
@@ -251,10 +249,6 @@ const status = await git.locator('.bash-output-lines .bash-output-line').evaluat
 	[row.querySelector('.bash-git-status')?.textContent?.trim(),row.querySelector('.bash-line-text')?.textContent].filter(Boolean).join(' ')));
 assert.deepEqual(status, gitRows.map(row => row.trim().replace(/\s+/g, ' ')));
 assert.equal(await git.locator('.bash-output-label [title]').count(),0);
-await openTaskPanel(page, 'zh');
-await page.locator('.pi-todo-list [data-step=in_progress]').filter({ hasText: '提交' }).waitFor();
-assert(await page.locator('.right-files-pane [role=tree]').isHidden(), 'Tasks replaces Files');
-await page.locator('.workspace-files-toggle').click();
 assert.equal(await page.locator('.status-item.working,.agent-working').count(),0);
 await page.locator('.tree-other-directories').waitFor();
 assert.equal(await page.locator('.file-dir-main',{hasText:'src'}).count(),0,'unchanged directories fold during running tasks');
@@ -324,5 +318,5 @@ assert(Math.abs(box.x+box.width-jump.x-jump.width)<2 && jump.y+jump.height<=box.
 	JSON.stringify({width,box,jump}));
 }
 assert.deepEqual(errors,[]);
-console.log('PASS working state, native controls, tool results, task panel, busy layout and scroll alignment');
+console.log('PASS working state, native controls, tool results, busy layout and scroll alignment');
 }finally{await disposeElectronFixture(app);await browser?.close();await server?.stop(); rmSync(root, { recursive: true, force: true, maxRetries: 5 });}

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { detectCacheAnomalies, detectUsageSemantics, normalizeUsage } from "../../../server/pi/usage-semantics.ts";
 
@@ -8,10 +8,11 @@ export class TraceRecorder {
 	constructor(filePath) {
 		this.filePath = filePath;
 		this.startedAt = Date.now();
-		this.events = [];
 		mkdirSync(dirname(filePath), { recursive: true });
-		writeFileSync(filePath, "", "utf8");
+		writeFileSync(filePath, "", { flag: "wx", mode: 0o600 });
 	}
+
+	get events() { return readTrace(this.filePath); }
 
 	record(type, data = {}) {
 		const now = Date.now();
@@ -21,10 +22,15 @@ export class TraceRecorder {
 			type,
 			...data,
 		};
-		this.events.push(entry);
 		appendFileSync(this.filePath, JSON.stringify(entry) + "\n", "utf8");
 		return entry;
 	}
+}
+
+export function readTrace(path) {
+	const contents = readFileSync(path, "utf8");
+	// A killed process may leave one incomplete trailing line. Corrupt committed lines still fail.
+	return contents.slice(0, contents.lastIndexOf("\n") + 1).split("\n").filter(Boolean).map(line => JSON.parse(line));
 }
 
 export function summarizeRun({

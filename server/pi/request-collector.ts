@@ -19,19 +19,9 @@ export type TelemetryDraft = Omit<RequestRecord, "seq">;
 
 export interface RequestCollectorOptions {
 	emit(record: TelemetryDraft): void;
-	isPlanMode?: () => boolean;
-	isAbortedByGate?: () => boolean;
 	getAllTools?: () => ToolInfo[];
 	capturePayloadPreview?: boolean;
 	now?: () => number;
-}
-
-export interface SubagentActorMeta {
-	agentId: string;
-	agentName: string;
-	role?: string;
-	worktree?: boolean;
-	parentToolCallId?: string;
 }
 
 const MAX_TOOL_LIST = 128;
@@ -779,11 +769,8 @@ export class RequestCollector {
 		meta: {
 			model?: Model<Api>;
 			thinkingLevel?: string;
-			subagent?: SubagentActorMeta;
-			skipIfGateAborted?: boolean;
 		},
 	) {
-		if (meta.skipIfGateAborted && this.options.isAbortedByGate?.()) return;
 		const now = this.now();
 		const slot = this.slot(actorKey);
 		const api = meta.model?.api;
@@ -880,13 +867,6 @@ export class RequestCollector {
 			source: "hook",
 			actor,
 			actorKey,
-			...(meta.subagent ? {
-				agentId: meta.subagent.agentId,
-				agentName: meta.subagent.agentName,
-				...(meta.subagent.role ? { role: meta.subagent.role } : {}),
-				...(meta.subagent.worktree ? { worktree: true } : {}),
-				...(meta.subagent.parentToolCallId ? { parentToolCallId: meta.subagent.parentToolCallId } : {}),
-			} : {}),
 			startedAt: now,
 			provider: meta.model?.provider,
 			api,
@@ -1128,7 +1108,6 @@ export class RequestCollector {
 		}
 	}
 
-	/** Bind passive hooks on the parent chat session (MUST be registered AFTER FirstRequestGate). */
 	readonly factory: ExtensionFactory = (pi: ExtensionAPI) => {
 		const safe = <T extends unknown[]>(fn: (...args: T) => void) => (...args: T) => {
 			try { fn(...args); }
@@ -1156,11 +1135,10 @@ export class RequestCollector {
 			this.handleContext("parent", event.messages);
 		}));
 		pi.on("before_provider_request", safe((event, ctx: ExtensionContext) => {
-			const actor: RequestActor = this.options.isPlanMode?.() ? "parent-plan" : "parent-normal";
+			const actor: RequestActor = "parent-normal";
 			this.handleBeforeRequest("parent", actor, event.payload, {
 				model: ctx.model,
 				thinkingLevel: pi.getThinkingLevel(),
-				skipIfGateAborted: true,
 			});
 		}));
 		pi.on("after_provider_response", safe((event) => {
@@ -1182,54 +1160,6 @@ export class RequestCollector {
 			this.handleTurnEnd("parent", event.toolResults.length > 0);
 		}));
 	};
-
-	/** Build a passive hook factory for a single isolated subagent session sharing this Worker. */
-	subagentFactory(meta: SubagentActorMeta, isAborted?: () => boolean): ExtensionFactory {
-		const actorKey = `subagent:${meta.agentId}`;
-		return (pi: ExtensionAPI) => {
-			const safe = <T extends unknown[]>(fn: (...args: T) => void) => (...args: T) => {
-				try { fn(...args); }
-				catch { /* Passive collector never throws. */ }
-			};
-			pi.on("agent_start", safe(() => { this.slot(actorKey).inAgentTurn = true; }));
-			pi.on("agent_end", safe(() => {
-				this.slot(actorKey).inAgentTurn = false;
-				this.sweep(actorKey, "Subagent ended before provider response completed");
-			}));
-			pi.on("session_compact", safe(() => { this.slot(actorKey).pendingPrefixReset = true; }));
-			pi.on("session_shutdown", safe(() => {
-				this.sweep(actorKey, "Subagent shut down mid-request");
-				this.slots.delete(actorKey);
-			}));
-			pi.on("context", safe((event) => { this.handleContext(actorKey, event.messages); }));
-			pi.on("before_provider_request", safe((event, ctx: ExtensionContext) => {
-				if (isAborted?.()) return;
-				this.handleBeforeRequest(actorKey, "subagent", event.payload, {
-					model: ctx.model,
-					thinkingLevel: pi.getThinkingLevel(),
-					subagent: meta,
-				});
-			}));
-			pi.on("after_provider_response", safe((event) => {
-				this.handleAfterResponse(actorKey, event.status, event.headers);
-			}));
-			pi.on("provider_stream_event", safe((event) => {
-				this.handleStreamEvent(actorKey, event.api, event.data);
-			}));
-			pi.on("message_end", safe((event) => {
-				this.handleMessageEnd(actorKey, event.message);
-			}));
-			pi.on("tool_execution_start", safe((event) => {
-				this.handleToolStart(actorKey, event.toolCallId);
-			}));
-			pi.on("tool_execution_end", safe((event) => {
-				this.handleToolEnd(actorKey, event.toolCallId, event.isError, event.result);
-			}));
-			pi.on("turn_end", safe((event) => {
-				this.handleTurnEnd(actorKey, event.toolResults.length > 0);
-			}));
-		};
-	}
 
 	/**
 	 * Direct provider-callback adapter for restricted assistants (Wiki / SSH / Playground).

@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "src/server.js",
+      "expected!==current",
+      "expected>current"
+    ],
+    [
+      "src/server.js",
+      "if (item.name===name && version>item.after)",
+      "if (version>item.after)"
+    ],
+    [
+      "src/server.js",
+      "item.finish(503,{})",
+      "item.finish(204,{})"
+    ]
+  ]
+}

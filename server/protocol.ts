@@ -195,10 +195,6 @@ export interface UiMessage {
 	/** Pi wall-clock completion, in milliseconds since epoch. */
 	completedAt?: number;
 	durationMs?: number;
-	/** Only committed Todo snapshots. An empty list explicitly clears the plan. */
-	todos?: PiTodo[];
-	agents?: PiAgent[];
-	jobs?: PiJob[];
 	toolOutputUrl?: string;
 	isError?: boolean;
 	nestedCalls?: { calls: UiNestedToolCall[]; complete: boolean };
@@ -251,33 +247,6 @@ export interface UiToolDetails extends UiFileResult {
 	durationMs?: number;
 }
 
-export interface PiTodo {
-	phase: string;
-	text: string;
-	status: "pending" | "in_progress" | "completed" | "abandoned";
-}
-export interface PiAgent {
-	title?: string;
-	id: string;
-	name: string;
-	status: "running" | "completed" | "failed" | "aborted" | "cancelled" | "interrupted";
-	task: string;
-	parentToolCallId?: string;
-	detached?: boolean;
-	durationMs?: number;
-	error?: string;
-}
-export interface PiJob {
-	truncated?: boolean;
-	outputUrl?: string;
-	id: string;
-	type: string;
-	status: "running" | "completed" | "failed" | "cancelled" | "interrupted";
-	agentId?: string;
-	label?: string;
-	exitCode?: number;
-	durationMs?: number;
-}
 
 export interface UiModelInfo {
 	id: string;
@@ -324,62 +293,10 @@ export interface PiModelPickerRow {
 	current?: boolean;
 }
 export interface PiActivity {
-	agentEvents?: { id: string; at: number; name: string; detail?: string }[];
 	events: { name: string; at: number; detail?: string }[];
-	todos: PiTodo[];
-	jobs?: PiJob[];
-	agents: PiAgent[];
-	pending: boolean;
 	compacting: boolean;
 	retrying: boolean;
 }
-export type PiMode = "plan";
-export type PiPlanChoice = "execute" | "compact" | "keep" | "refine";
-
-export interface ExecutionModel { provider: string; modelId: string; thinkingLevel: string }
-export interface PlanModel { provider: string; modelId: string; name: string; levels: string[] }
-export interface QuestionForm {
-	id: string;
-	index: number;
-	questions: { title: string; context?: string; multi?: boolean; options: string[]; selected: number[]; notes: Record<number, string>; other?: string }[];
-	note?: number;
-	custom?: boolean;
-	draftNote?: string;
-}
-
-export interface PiPlanReview {
-	models?: PlanModel[];
-	execution?: ExecutionModel;
-	id: string;
-	revision: number;
-	title: string;
-	text: string;
-	editable: boolean;
-	commentable: boolean;
-	comments: { id: string; at?: number; quote: string; note: string }[];
-	options: { id: PiPlanChoice; label: string; disabled: boolean }[];
-}
-
-export interface PiPanel {
-	form: QuestionForm;
-	revision: number;
-}
-
-export interface PiInteractiveState {
-	cold?: boolean;
-	generation: string;
-	phase: "opening" | "ready" | "returning";
-	modes: Partial<Record<PiMode, "active" | "paused">>;
-	review?: PiPlanReview;
-	panel?: PiPanel;
-}
-
-export type PiInteraction =
-	| { kind: "mode"; mode: PiMode; action: "enter" | "exit" }
-	| { kind: "review"; reviewId: string; revision: number; action: PiPlanChoice | "cancel" | "edit" | "comment" | "uncomment";
-		text?: string; quote?: string; at?: number; commentId?: string; execution?: ExecutionModel }
-	| { kind: "control"; revision: number; id: string; value?: string };
-
 export interface PiRuntime {
 	hostId?: string;
 	wikiUsesChatModel?: boolean;
@@ -402,8 +319,6 @@ export interface PiRuntime {
 export interface UiState {
 	runtime?: PiRuntime;
 	activity?: PiActivity;
-	plan?: PiInteractiveState;
-	planParent?: string;
 	/** In-flight native tools, also available to clients reconnecting mid-turn. */
 	activeTools?: { toolCallId: string; toolName: string; startedAt: number }[];
 	tree?: UiTreeState;
@@ -511,7 +426,7 @@ export interface SlashSubcommand {
 	name: string;
 	description?: string;
 	usage?: string;
-	unavailable?: "terminal" | "multiplexer" | "private" | "review" | "inactive" | "settle" | "normal";
+	unavailable?: "terminal" | "multiplexer" | "private" | "review" | "inactive" | "settle";
 }
 
 export interface SlashCommandInfo {
@@ -584,20 +499,6 @@ export interface PromptAttachment {
 
 export type PromptResult = { type: "prompt_result"; requestId: string; ok: boolean; conversationId?: string; sessionId?: string; commandExecuted?: boolean; attachmentsConsumed?: boolean; receipt?: "processing" | "accepted" | "rejected" | "unknown" | "missing" | "expired" | "conflict" };
 
-export interface UiAskQuestion {
-	id: string;
-	question: string;
-	header?: string;
-	options: { label: string; description?: string; preview?: string }[];
-	multi?: boolean;
-	recommended?: number;
-}
-export interface UiAskAnswer {
-	id: string;
-	selectedOptions: string[];
-	customInput?: string;
-}
-
 export type ClientMessage =
 	| { type: "provider_auth_response"; requestId: string; promptId: string; value: string }
 	| { type: "provider_auth_cancel"; requestId: string }
@@ -610,9 +511,7 @@ export type ClientMessage =
 	/** Re-request the slash-command catalog (also pushed on attach / cwd change). */
 	| { type: "get_commands" }
 	| { type: "pi_recheck" }
-	| { type: "pi_activity"; conversationId: string; action: "refresh" | "steer" | "cancel" | "transcript" | "compact" | "abort_retry" | "abort_bash"; id?: string; text?: string; before?: number; requestId?: string }
-	| { type: "job_cancel"; conversationId: string; id: string }
-	| { type: "pi_set_todos"; conversationId: string; phases: { name: string; tasks: { content: string; status: "pending" | "in_progress" | "completed" | "abandoned" }[] }[] }
+	| { type: "pi_activity"; conversationId: string; action: "refresh" | "compact" | "abort_retry" | "abort_bash"; text?: string }
 	| { type: "pi_model_picker"; conversationId: string; requestId: string; query?: string; limit?: number }
 	| { type: "pi_last_assistant"; conversationId: string; requestId: string; target?: "code" | "cmd" | "link" }
 	| { type: "pi_permission"; conversationId: string; key: "browserGlobal" | "desktop"; enabled: boolean; version: string }
@@ -624,8 +523,6 @@ export type ClientMessage =
 		type: "pi_configure_model"; profile?: "all" | "chat" | "wiki" | "ssh" | "playground"; conversationId: string;
 		provider: string; apiKey?: string;
 	} & PiModelEndpoint & ({ modelId: string; modelIds?: never } | { modelIds: string[]; modelId?: never }))
-	| { type: "plan_history"; conversationId: string; requestId: string }
-	| { type: "pi_interaction"; conversationId: string; requestId: string; generation?: string; action: PiInteraction }
 	| { type: "pi_tui"; conversationId: string; generation?: string; action: "open" | "input" | "resize" | "close" | "replay"; data?: string; cols?: number; rows?: number }
 	| { type: "query_prompt_receipt"; requestId: string }
 	| {
@@ -732,7 +629,6 @@ export type ClientMessage =
 	| { type: "project_workspace_action"; requestId: string; revision: number; action: ProjectWorkspaceAction }
 	| { type: "list_files"; path?: string }
 	/** Confirm conversation file candidates against the current workspace. */
-	| { type: "check_conversation_files"; cwd: string; reqId: number; paths: string[] }
 	/** Read a workspace file for the preview panel (size-capped, binary-safe). */
 	| { type: "read_file"; path: string; requestId?: string; cwd?: string; evidenceId?: string; conversationId?: string; line?: number }
 	/** Save text edited in the file preview panel. */
@@ -746,7 +642,7 @@ export type ClientMessage =
 	| { type: "set_run_settings"; conversationId: string; autoCompaction?: boolean; autoRetry?: boolean; steeringMode?: "all" | "one-at-a-time"; followUpMode?: "all" | "one-at-a-time" }
 	| { type: "set_cache_warming"; conversationId?: string; mode: CacheWarmingMode }
 	| { type: "get_cache_warming"; conversationId: string }
-	| { type: "dialog_response"; conversationId: string; id: string; value: string | boolean | UiAskAnswer[] | null }
+	| { type: "dialog_response"; conversationId: string; id: string; value: string | boolean | null }
 	// -- self-update ----------------------------------------------------------
 	/** Check the npm registry for a newer pi-harness version. */
 	| { type: "check_update" }
@@ -1112,10 +1008,7 @@ export interface UiSettingsState {
 export type ServerMessage =
 	| { type: "worker_capacity"; limit: number; busy: { sessionId: string; entryType: string }[] }
 	| { type: "provider_auth"; state: ProviderAuthState | null }
-	| { type: "pi_subagent_transcript"; conversationId: string; unavailable?: boolean; subagentId: string; requestId?: string; before?: number; messages: UiMessage[] }
 	| { type: "pi_last_assistant_result"; conversationId: string; requestId: string; text?: string }
-	| { type: "plan_history_result"; conversationId: string; requestId: string; messages?: UiMessage[]; error?: string }
-	| { type: "pi_interaction_result"; conversationId: string; requestId: string; ok: boolean; error?: string }
 	| { type: "pi_tui_output"; conversationId: string; data: string; reset?: boolean }
 	| { type: "logout_accounts"; conversationId: string; requestId: string; error?: string; provider: string; accounts: { credentialId: number; provider: string; label: string; detail?: string; type: "api_key" | "oauth"; active: boolean }[] }
 	| { type: "pi_model_picker_result"; conversationId: string; error?: string; requestId: string; recent: number; total: number; rows: PiModelPickerRow[] }
@@ -1259,7 +1152,6 @@ export type ServerMessage =
 	| { type: "projects"; projects: ProjectSummary[] }
 	| { type: "project_workspaces"; catalog: ProjectWorkspaceCatalog }
 	| { type: "project_workspace_result"; requestId: string; ok: boolean; error?: string; workspaceId?: string }
-	| { type: "conversation_files_checked"; cwd: string; reqId: number; paths: string[] }
 	| { type: "git_branch"; cwd: string; branch: string | null; detached: boolean; notRepo?: boolean }
 	/** Directory listing for the workspace picker (see `browse_dirs`). */
 	| ({ type: "dir_browse" } & DirBrowse)
@@ -1358,8 +1250,7 @@ export type ServerMessage =
 			conversationId: string;
 			source: string;
 			id: string;
-			kind: "select" | "confirm" | "input" | "editor" | "ask";
-			questions?: UiAskQuestion[];
+			kind: "select" | "confirm" | "input" | "editor";
 			timeoutMs?: number;
 			optionDetails?: { description?: string }[];
 			initialIndex?: number;
@@ -1401,14 +1292,6 @@ export type ServerMessage =
 	 *  Broadcast to every connected socket (plugins have no per-client state
 	 *  in v1); the frontend fans it out to the matching loaded view. */
 	| { type: "plugin_data"; pluginId: string; payload: unknown }
-	// -- background tasks ---------------------------------------------------
-	/** The background-server list (servers the agent left running, detected via
-	 *  listening-port diffs around bash tool runs). Per CLIENT, not per
-	 *  conversation — the list survives conversation switches/ends and only
-	 *  empties when the tasks are stopped (individually or all at once) or the
-	 *  process exits on its own. Pushed on change, on attach and on request. */
-
-/** Node workbench profiles contain metadata only; credentials never enter state snapshots. */
 export type NodePolicy = "readonly" | "confirm" | "auto" | "off";
 export interface NodeProfile {
 	id: string; name: string; group: string; host: string; port: number; username: string;
@@ -1827,8 +1710,6 @@ export type RequestAlertCode =
 	| "CACHE_TTL_EXPIRED"
 	| "INCLUSIVE_INPUT_TOKENS"
 	| "USAGE_MISSING"
-	| "PLAN_MODE_WRITE_TOOL_LEAK"
-	| "SUBAGENT_TOOL_LEAK"
 	| "RESTRICTED_TOOL_LEAK"
 	| "IDLE_HOST_TOOL_EXPOSED"
 	| "HIGH_TOOL_SCHEMA_TAX"
@@ -1837,7 +1718,6 @@ export type RequestAlertCode =
 	| "RETRY_STORM"
 	| "SLOW_TTFT"
 	| "CONTEXT_GROWTH_SPIKE"
-	| "SUBAGENT_TURN_FANOUT"
 	| "SDK_DIAGNOSTIC_EMITTED";
 
 export interface RequestAlert {
@@ -1899,15 +1779,8 @@ export interface RequestMonitorSnapshot {
 	summary: RequestMonitorSummary;
 	alerts: RequestAlert[];
 	records: RequestRecord[];
-	/** Planning conversations this one was executed from with Fresh Context, oldest first. */
-	planChain?: RequestMonitorPlanStage[];
 }
 
-export interface RequestMonitorPlanStage {
-	conversationId: string;
-	summary: RequestMonitorSummary;
-	alertCount: number;
-}
 
 export interface RequestDetailResponse {
 	conversationId: string;

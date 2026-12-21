@@ -46,7 +46,7 @@ try {
 		return { frames, send, wait, ws };
 	}
 	// Deliberate negative clients include the actual v93 missing-version shape.
-	const blocked = await Promise.all([undefined, 93, PROTOCOL_VERSION + 1, String(PROTOCOL_VERSION)].map(protocolVersion =>
+	const blocked = await Promise.all([undefined, 93, 94, PROTOCOL_VERSION + 1, String(PROTOCOL_VERSION)].map(protocolVersion =>
 		socket({ type: "hello", clientId: "legacy-" + String(protocolVersion), protocolVersion })));
 	for (const peer of blocked) {
 		peer.send({ type: "get_state" });

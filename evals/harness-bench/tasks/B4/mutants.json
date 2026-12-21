@@ -1,0 +1,20 @@
+{
+  "1": [
+    [
+      "lib/concurrency.js",
+      "line.shift()?.()",
+      "line.pop()?.()"
+    ],
+    [
+      "lib/concurrency.js",
+      "reply.code(503)",
+      "reply.code(429)"
+    ],
+    [
+      "lib/concurrency.js",
+      "stream.once('finish', release).once('close', release)",
+      "stream.once('finish', release)"
+    ],
+    ["lib/concurrency.js", "module.exports = function install (app) {", "module.exports = function install (app) {\n\tapp.addHook('onClose', async () => { throw Error('cleanup failed') })"]
+  ]
+}

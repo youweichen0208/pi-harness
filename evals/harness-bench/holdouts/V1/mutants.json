@@ -1,0 +1,22 @@
+{
+	"1": [
+		["src/timeline.js","startMs>=end","startMs>=0"],
+		["src/timeline.js","!ids.has(id)","true"],
+		["src/timeline.js","structuredClone(trackFor(present,name))","trackFor(present,name)"]
+	],
+	"2": [
+		["src/timeline.js","const next=structuredClone(present)","const next=present.slice()"],
+		["src/timeline.js","future.length=0;","void 0;"],
+		["src/timeline.js","c.endMs+=op.by;","c.endMs-=op.by;"]
+	],
+	"3": [
+		["src/timeline.js","ms < cue.endMs","ms <= cue.endMs"],
+		["src/timeline.js","!dest.has(pair[1])","true"],
+		["src/timeline.js","{startMs,endMs});","{startMs});"]
+	],
+	"4": [
+		["src/timeline.js","...doc.past,doc.present,...doc.future","...doc.past,doc.present"],
+		["src/timeline.js","stamp(start-from","stamp(start"],
+		["src/timeline.js","doc.past,doc.future);","doc.past,[]);"]
+	]
+}

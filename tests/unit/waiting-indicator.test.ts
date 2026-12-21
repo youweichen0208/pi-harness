@@ -7,16 +7,6 @@ const result: UiMessage = { id: "r", role: "toolResult", toolCallId: "t", toolNa
 
 const empty = new Map();
 const thinking = (key: string) => ({ key, label: "waitThinking", delay: 300 });
-it("shows a background wait only after the parent yields and until it resumes", () => {
-	const activity = { pending: true, events: [{ name: "prompt_result", at: 10 }, { name: "subagent_event", at: 11 }] };
-	const messages = [user, tool, result];
-	expect(conversationWait(messages, empty, undefined, activity)?.label).toBe("piPending");
-	expect(conversationWait(messages, empty, undefined, { pending: true, events: [] })?.label).toBe("piPending");
-	expect(conversationWait([user, tool], empty, undefined, activity)).toBeNull();
-	expect(conversationWait(messages, empty, "a", activity)).toEqual(thinking("r"));
-	activity.events.push({ name: "agent_start", at: 12 });
-	expect(conversationWait(messages, empty, undefined, activity)).toEqual(thinking("r"));
-});
 // Codex-style (remove-wait-status-live-running): running tools are represented by their
 // live streaming row, so tool phases return null; only silent non-tool gaps get Thinking.
 it("fills the just-sent gap with a minimal Thinking stage and ignores old turns", () => {

@@ -36,13 +36,9 @@ await withSnapshotBrowser(layouts, async ({ page, snapshot, pin, respond, platfo
 	};
 	const common = [".topbar", ".project-panel-toggle", ".unified-nav", ".nav-settings", ".inputbox", ".inputbox textarea", ".inputbox .btn.send"];
 	assert(await page.locator(".right-files-pane").isHidden() && await page.locator(".activity-panel").isHidden());
-	await compare("welcome", [...common, ".welcome-motto", ".workspace-files-toggle", ".workspace-tasks-toggle"]);
+	await compare("welcome", [...common, ".welcome-motto", ".workspace-files-toggle"]);
 	await openPanelShortcut(page, "files");
 	await compare("files", [".right-files-pane", ".tree-search", '[data-tree-node="README.md"]']);
-	await page.keyboard.press("Escape");
-	await openPanelShortcut(page, "tasks");
-	await page.locator('.activity-panel [data-section="todos"]:focus').waitFor();
-	await compare("tasks", [".activity-panel", '.activity-panel [role="status"]', '[data-section="todos"] h3']);
 	await page.keyboard.press("Escape");
 	snapshot({ messages: [
 		{ id: "user", role: "user", content: [{ type: "text", text: "比较字号与行距 Typography 123" }] },

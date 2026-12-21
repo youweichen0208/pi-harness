@@ -1,15 +1,13 @@
 import { useContext, useLayoutEffect, useRef, useState } from "react";
 import { FiChevronRight } from "react-icons/fi";
-import type { PiAgent, PiTodo, ToolStatus, UiMessage } from "../types";
+import type { ToolStatus, UiMessage } from "../types";
 import { executionText } from "../i18n";
 import type { LiveToolOutput } from "../live-tool-output";
-import { agentSnapshots, visibleAgents } from "../activity-history";
 import { actionSummary, interrupted, latestCall, workDuration, type Action, type Work } from "../chat-transcript";
 import { activeTool, chatToolState, showToolOutcome, type ToolView } from "../chat-tool-state";
 import { elapsedLabel } from "../bash-presentation";
 import { durationText } from "../tool-presentation";
 import { ChatDisclosure, ChatFollowing, disclosureChoice, SearchReveal, useDisclosure } from "./ChatDisclosure";
-import { StepProgress } from "./StepProgress";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolCallBlock } from "./ToolCallBlock";
 
@@ -19,9 +17,6 @@ export interface ExecutionProps {
 	toolStatuses: ReadonlyMap<string, ToolStatus>;
 	liveOutputs: ReadonlyMap<string, LiveToolOutput>;
 	callOccurrences?: ReadonlyMap<string, number>;
-	agents?: PiAgent[];
-	agentOwners?: ReadonlyMap<string, string>;
-	todos?: PiTodo[];
 	currentTurn?: boolean;
 	turnId?: string;
 	latestWork?: string;
@@ -41,23 +36,13 @@ function nestedCalls(parentId: string, statuses: ExecutionProps["toolStatuses"])
 }
 
 function evidence(action: Action, props: ExecutionProps): ToolView | undefined {
-	const { block, source, result, jobs, retried } = action;
+	const { block, source, result, retried } = action;
 	if (block.type !== "toolCall") return;
 	const latest = latestCall(action, props.callOccurrences);
 	const status = latest ? props.toolStatuses.get(block.id) : undefined;
 	const output = latest ? props.liveOutputs.get(block.id) : undefined;
-	const live = props.agents?.filter(agent => {
-		if (agent.parentToolCallId !== block.id) return false;
-		// Pi keeps completed agents in its roster. A saved child ID pins
-		// that agent to the launch result even if the parent ID repeats.
-		const owner = props.agentOwners?.get(agent.id);
-		return owner ? owner === result?.id : latest;
-	});
-	const saved = result?.agents && agentSnapshots(result.agents, jobs, props.streaming);
-	const agents = live?.length ? visibleAgents(live, saved ?? [], props.streaming) : saved;
 	return {
-		status, result, jobs, retried,
-		agents,
+		status, result, retried,
 		nestedCalls: latest && !result && props.toolStatuses.size ? nestedCalls(block.id, props.toolStatuses) : undefined,
 		liveOutput: output?.text, lastOutputAt: output?.lastOutputAt,
 		connected: props.connected, generating: block.generating, streaming: props.streaming && (latest || !!result || !!action.live), abandoned: interrupted(source),
@@ -137,8 +122,6 @@ export function ExecutionGroup({ work, ...props }: ExecutionProps & { work: Work
 	const duration = ready ? workDuration(actions, props.toolStatuses, props.callOccurrences) : undefined;
 	const { root, grouped: group, folding } = useWorkFold(ready, duration === undefined ? list : open);
 	const label = duration === undefined ? "" : "Worked for " + (duration < 1000 ? durationText(duration) : elapsedLabel(duration / 1000));
-	const progress = props.latestWork === work.key && !!props.todos?.length &&
-		<StepProgress id={props.turnId ?? work.key} todos={props.todos} conversationId={props.currentTurn ? props.conversationId : undefined} />;
 	// Bound long runs without losing an in-flight call, an explicit disclosure
 	// or a search hit. Keep the same window through the reading pause and exit.
 	// A long error loop can contain dozens of open output cards. Keep the
@@ -164,12 +147,10 @@ export function ExecutionGroup({ work, ...props }: ExecutionProps & { work: Work
 	return <section ref={root} className="execution" data-work={work.key} data-live={active || undefined} data-continuing={continuing || undefined} data-folding={folding || undefined}>
 		{group && <div className="execution-head">
 			{label ? <Summary text={label} open={open} toggle={toggle} /> : <Summary text={actionSummary(actions)} open={list} toggle={toggleList} />}
-			{progress}
 		</div>}
 		{(!group || folding || (label ? open : list)) && <div className={folding ? "execution-outgoing" : group ? "execution-branch" : undefined}>
 			{group && !folding && label && <Summary text={actionSummary(actions)} open={list} toggle={toggleList} />}
 			{(!group || folding || list) && details}
 		</div>}
-		{!group && progress && <div className="execution-head">{progress}</div>}
 	</section>;
 }

@@ -10,7 +10,7 @@ import { randomUuid } from "../uuid";
 
 type Preview = Extract<ServerMessage, { type: "pi_last_assistant_result" }>;
 type Dialog = "resume" | "hotkeys" | "login" | "link";
-type Props = Pick<ChatInputProps, "activeConversationId" | "accounts" | "sessions" | "sessionFile" | "interactive" |
+type Props = Pick<ChatInputProps, "activeConversationId" | "accounts" | "sessions" | "sessionFile" |
 	"streaming" | "slashCommands" | "send" | "onManageModels" | "onRuntimeSettings" | "onNotice" | "ready" |
 	"onShowRequests" | "onExportRequests">;
 
@@ -22,7 +22,6 @@ const clientCommands = {
 	settings: "settings", hotkeys: "piKeys", open: "piOpenLink",
 	requests: "requestMonitorTitle", "trace-export": "rmExportJson",
 } as const;
-const normalOnly = new Set(["tree", "fork", "setup", "login", "logout", "export", "reload"]);
 const noArgs = new Set(["new", "resume", "tree", "fork", "hotkeys", "git", "settings", "reload", "requests", "trace-export"]);
 const title = { resume: "piResume", hotkeys: "piKeys", login: "piChooseProvider", link: "piOpenLink" } as const;
 
@@ -31,7 +30,7 @@ export function privateCommand(text: string) {
 }
 
 export function useWorkbenchCommands(props: Props) {
-	const { activeConversationId: conversationId, interactive, streaming, slashCommands, accounts, send, ready, onNotice } = props;
+	const { activeConversationId: conversationId, streaming, slashCommands, accounts, send, ready, onNotice } = props;
 	const t = useT();
 	const changes = useChanges();
 	const [dialog, setDialog] = useState<Dialog>();
@@ -46,11 +45,10 @@ export function useWorkbenchCommands(props: Props) {
 		return catalog.map(c => {
 			if (c.source !== "builtin") return c;
 			let unavailable: SlashSubcommand["unavailable"] = c.unavailable;
-			if (interactive && normalOnly.has(c.name)) unavailable = "normal";
-			else if (streaming && ["login", "logout", "reload"].includes(c.name)) unavailable = "settle";
+			if (streaming && ["login", "logout", "reload"].includes(c.name)) unavailable = "settle";
 			return unavailable ? { ...c, unavailable } : c;
 		});
-	}, [slashCommands, interactive, streaming, t]);
+	}, [slashCommands, streaming, t]);
 	useEffect(() => {
 		setDialog(undefined);
 		setPreview(undefined);

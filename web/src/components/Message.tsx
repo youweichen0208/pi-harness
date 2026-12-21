@@ -13,7 +13,7 @@ import { interrupted, type TranscriptPart } from "../chat-transcript";
 import { DelegateNotification } from "./DelegateNotification";
 import { ReportConclusion } from "./Markdown";
 import { SummaryFilesCard } from "./SummaryFilesCard";
-import { AttachmentCard, BackgroundResult, MessageBody } from "./MessageBody";
+import { AttachmentCard, MessageBody } from "./MessageBody";
 import { ExecutionGroup, type ExecutionProps } from "./ExecutionGroup";
 import { UserMessage, type UserProps } from "./UserMessage";
 
@@ -42,9 +42,6 @@ export const Message = memo(function Message(props: MessageProps) {
 	}, [questionsActive, conversationId, answerKey, replyQuestions]);
 
 	if (message.role === "system" || message.role === "toolResult") return null;
-	if (message.role === "custom" && message.customType === "async-result" && message.jobs?.length) {
-		return <BackgroundResult message={message} wrap={props.toolsWrap} />;
-	}
 	if (!message.content.length && !keepsEmptyContentRow(message)) return null;
 	if (message.role === "custom" && message.customType === "acp-delegate") return <DelegateNotification message={message} />;
 	const isFileAttachment = message.role === "custom" && message.customType === "file";

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./chrome.mjs";
-import { openTaskPanel } from "./open-task-panel.mjs";
 import { observeWorkbench } from "./pi-workbench.mjs";
 
 // Observe the actual UI socket. All user actions below go through the DOM.
@@ -45,16 +44,7 @@ export async function openBrowser(url, options, lang = "en") {
 				await input.press("Enter");
 				return wire.wait(() => wire.sent.slice(after).find(m => m.type === "prompt" && m.text === text), "browser prompt");
 			},
-			async transcript(agent) {
-				await openTaskPanel(page, "en");
-				const panel = page.locator(".activity-panel:visible");
-				const article = panel.locator(".activity-child").filter({ hasText: agent.id });
-				await article.filter({ hasText: agent.name }).filter({ hasText: "Completed" }).waitFor();
-				await article.locator(".agent-toggle").click();
-				await article.getByRole("button", { name: "View transcript" }).click();
-			},
 			async answerVisible(code, promptCount = 1) {
-				// Child transcripts reuse the message renderer and can stay mounted after Escape.
 				await page.locator(".messages .msg-assistant .msg-text").filter({ hasText: code }).last().waitFor();
 				assert.equal(wire.sent.filter(m => m.type === "prompt").length, promptCount);
 			},

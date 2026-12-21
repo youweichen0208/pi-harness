@@ -149,16 +149,10 @@ try {
 		assert.equal(outgoing.filter((m) => m.type === "new_chat").length, newChatCount + 1);
 		assert.equal(switches(), before, "new chat does not switch cwd when the current project is outside the selected Workspace");
 		assert.equal(await current(), "Work");
-		const taskPanel = page.locator(".workspace-tasks");
-		await openPanelShortcut(page, "tasks");
-		await taskPanel.waitFor();
 		const projectRow = await page.locator(".project-item").last().boundingBox();
-		const tasks = await taskPanel.boundingBox();
 		const actions = await page.locator(".workspace-actions").boundingBox();
-		assert(tasks.x >= projectRow.x + projectRow.width, "tasks do not cover projects");
 		assert(actions.y + actions.height <= projectRow.y, "workspace actions stay above the project list");
 		await openPanelShortcut(page, "files");
-		assert(await taskPanel.isHidden());
 		// A stored value from the removed vertical splitter has no effect.
 		await page.evaluate(() => localStorage.setItem("pi-harness:files-share", "25"));
 		const fileHeight = () => page.locator(".drawer-right .right-files-pane").evaluate(el => el.clientHeight);
@@ -166,7 +160,6 @@ try {
 		assert(fullHeight >= (await page.locator(".drawer-right").boundingBox()).height - 30);
 		await page.reload();
 		await page.locator(".conn-dot.ok").first().waitFor({ state: "attached" });
-		assert(await taskPanel.isHidden());
 		await openPanelShortcut(page, "files");
 		assert.equal(await fileHeight(), fullHeight, "file tree fills the column after a reload");
 		await page.locator(`.project-item[title="${projects[1]}"]`).waitFor();
@@ -185,20 +178,12 @@ try {
 		await page.getByRole("dialog").getByRole("button", { name: "重命名", exact: true }).click();
 		await currentIs("Engineering");
 		await page.locator(".workspace-name-dialog").waitFor({state:"detached"});
-		await openPanelShortcut(page, "tasks");
-		await page.locator(".activity-new-task").click();
-		const taskDraft = page.locator('.activity-panel input[maxlength="2000"]');
-		await taskDraft.fill("Only for the original project");
 		await page.locator(`.project-item[title="${projects[1]}"]`).click();
 		await page.locator(`.project-item.active[title="${projects[1]}"]`).waitFor();
 		assert.equal(await chatDirectory.count(), 0, "an active project already identifies the destination");
 		await openPanelShortcut(page, "files");
 		await page.locator(`.workspace-file-panel .tree-root[title="${projects[1]}"]`).waitFor();
 		assert.equal(await fileHeight(), fullHeight);
-		await openPanelShortcut(page, "tasks");
-		await page.locator(".activity-panel [data-section=todos]").waitFor();
-		assert(await taskPanel.isVisible());
-		assert.equal(await taskDraft.inputValue(), "", "the new project must not inherit a task draft");
 		assert.equal(switches(), before + 1);
 		await page.locator(`.project-item.active[title="${projects[1]}"]`).click({ button: "right" });
 		assert.equal(await page.getByRole("menuitem", {name:"新对话", exact:true}).count(), 1);
@@ -213,6 +198,7 @@ try {
 
 		assert(existsSync(projects[1]));
 		assert.equal(await page.locator(".project-item, .session-item, .panel-projects").count(), 0, "deleting the last workspace does not expose recent projects");
+		if (await page.locator(".workspace-files-toggle").getAttribute("aria-expanded") === "true") await page.locator(".workspace-files-toggle").click();
 		// Manage a group on a narrow viewport without closing the drawer.
 		await page.setViewportSize({ width: 390, height: 844 });
 		await page.keyboard.press("Escape");

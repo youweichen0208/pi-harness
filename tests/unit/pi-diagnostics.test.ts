@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { projectMessage } from "../../server/pi/presentation.js";
 import { projectToolResult } from "../../server/pi/tool-presentation.js";
-import { agentIndex } from "../../server/pi/extensions/agent-history.js";
 import type { UiMessage } from "../../server/protocol.js";
 
 describe("Pi diagnostic projections", () => {
@@ -73,17 +72,5 @@ describe("Pi diagnostic projections", () => {
 			outputBytes: 50000,
 		});
 		expect(JSON.stringify(details)).not.toContain("secret-local-path");
-	});
-
-	it("retains bounded error detail on PiAgent index entries", () => {
-		const agent = agentIndex({
-			id: "child-1",
-			name: "scout",
-			status: "failed",
-			task: "inspect repo",
-			parentToolCallId: "call_1",
-			error: "Provider rejected request: invalid schema",
-		});
-		expect(agent?.error).toBe("Provider rejected request: invalid schema");
 	});
 });

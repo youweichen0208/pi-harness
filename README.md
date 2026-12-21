@@ -2,7 +2,7 @@
 
 [English](#english) · [架构决策](docs/adr/001-product.md) · [许可协议](LICENSE)
 
-pi-harness 是官方 Pi 的 Web 与 Electron 工作台。你可以在同一窗口规划和执行任务、检查文件改动、运行项目终端、连接 SSH 节点，或在独立的 Wiki 对话中整理文档。普通对话与官方 Pi CLI 共用模型配置和对话格式。
+pi-harness 是官方 Pi 的 Web 与 Electron 工作台。你可以在同一窗口使用原生 Pi 处理任务、检查文件改动、运行项目终端、连接 SSH 节点，或在独立的 Wiki 对话中整理文档。普通对话与官方 Pi CLI 共用模型配置和对话格式。
 
 从 2.x 升级前请先看[旧数据与回退](#旧数据与回退)和 [3.0.0 变更说明](.github/release-notes/v3.0.0.md)。桌面安装包自带运行环境、Pi SDK 1.10.0 和 Pi TUI，首次启动无需另装 Node.js 或 Pi。
 
@@ -23,12 +23,11 @@ npm start
 
 1. 打开 **设置 → 模型配置**，选择协议并填写服务商、Base URL、API 密钥和模型 ID。已有 Pi 配置会由工作台直接读取。需要账号授权时可在普通对话输入 `/login`，按提示登录支持的服务商。
 2. 在侧栏新建 Workspace，点 **添加项目文件夹** 打开第一个项目。之后点工作区名称，从下拉菜单添加更多项目。输入框支持附件、编辑器草稿、追加消息及停止。模型、思考档位、工具和可用命令取自当前 Pi 对话。
-3. 右栏默认收起。点顶栏的 **插件**、**Skills**、**终端**、**任务** 或 **文件**，右栏就会切换到对应工具。再点一次即可收起。窄屏下可以从 **更多** 打开工具。
+3. 右栏默认收起。点顶栏的 **插件**、**Skills**、**终端** 或 **文件**，右栏就会切换到对应工具。再点一次即可收起。窄屏下可以从 **更多** 打开工具。
    - 在 **插件** 列表中打开界面插件，点左上角的返回箭头回到列表。点底部的 **重新加载插件** 刷新列表。
    - 在 **Skills** 中按名称或说明搜索技能。选中后，技能命令会插入聊天草稿，原有正文保留，确认后再发送。
    - **终端** 使用左侧选中的项目。点标签栏的 **+** 新建终端，双击标签或按 F2 重命名。收起右栏或切换工具时，命令继续运行。点标签上的 **×** 关闭该终端。
-4. 列出新任务时，右栏会自动展开 **任务**。正在终端输入时，任务清单不会打断操作。手动收起后，同一清单的进度更新不会重复打开面板。点击子代理可查看记录、发送指引或停止执行。关闭详情标签不影响子代理运行。后台任务的输出与项目终端分开保存。
-5. 刷新或断线后，工作台先按原请求 ID 查询发送回执。结果未知时保留草稿。先核对对话，再决定是否重发。新建空对话时，Pi 可能要等到发送第一条消息才创建历史文件。
+4. 刷新或断线后，工作台先按原请求 ID 查询发送回执。结果未知时保留草稿。先核对对话，再决定是否重发。新建空对话时，Pi 可能要等到发送第一条消息才创建历史文件。
 
 ### 添加兼容 Anthropic 或 OpenAI 的模型
 
@@ -48,19 +47,11 @@ npm start
 
 未配置模型仍可查看文件、编辑文档和使用项目终端。切换对话时，终端跟随项目。删除对话不会自动终止先前启动的项目终端。
 
-## 先规划，再执行
+## 原生 Pi 对话
 
-在输入框的模式菜单选 **Plan**，或发送 `/plan 任务描述`。规划时允许读取和查找文件、提问、提交计划。写文件、运行命令和调用外部工具要等到规划结束。多步提问卡可逐步作答。用 `/plan-review` 再次打开当前待审计划。
+普通对话使用 Pi 的工具和系统提示词。你可以在 Pi 中配置工具、Skills、MCP 和自己的扩展。工作台不再内置规划审批、问卷、任务清单、后台作业或子代理。需要持续运行命令时，可使用项目终端。
 
-检查计划正文，按需批注或编辑。确认使用的模型和思考档位后，选择一种执行方式。
-
-| 选择 | 执行时使用的内容 |
-| --- | --- |
-| 仅使用计划 | 新对话从获批计划开始。原规划对话折叠显示，可展开查看 |
-| 压缩上下文 | 先压缩原对话，再按计划继续 |
-| 保留上下文 | 在当前对话中继续使用已有上下文 |
-
-同一修订只能批准一次。进程中断后先检查对话与项目中的文件。工作台会恢复已写盘的记录，不会自动再次执行计划。
+升级后，之前折叠的规划与执行记录会分开显示。每份对话沿用 Pi 保存的工具选择，包括只读配置。旧的待审批计划和后台作业不会自动执行。
 
 ## 常用命令与 Pi TUI
 
@@ -72,7 +63,7 @@ npm start
 | 打开设置、模型配置或登录 | `/settings`、`/setup`、`/login`、`/logout` |
 | 查看改动、刷新扩展或导出 | `/git`、`/reload`、`/export` |
 
-主对话空闲时点顶栏 **Pi TUI**。先处理待答问题和审批，等待正在执行的子代理与后台任务结束。内置终端使用随包的官方 CLI，和 Web 交替接管同一份对话。退出后工作台会重新读取记录。SSH 关联、浏览器访问和桌面授权需要在当前运行实例中重新确认。
+主对话空闲时点顶栏 **Pi TUI**。请先处理未关闭的扩展弹窗。内置终端使用随包的官方 CLI，和 Web 交替接管同一份对话。退出后工作台会重新读取记录。SSH 关联、浏览器访问和桌面授权需要在当前运行实例中重新确认。
 
 如果另一个 Pi CLI 修改了对话，空闲时会自动重载。生成期间发现冲突后，先检查外部改动，再选择重载或另存分支。
 
@@ -124,7 +115,7 @@ npm start
 | Playground | 运行 Python 脚本及用例，在隔离的助手会话中生成代码修改建议 |
 | 项目工具 | 文件树与预览、工作区终端、Review（Git 改动、提交和 GitHub PR）、独立小记和 Harness 界面插件 |
 
-普通对话以当前系统用户的权限运行。只在可信项目中启用第三方扩展。同一进程中的子代理有独立工具清单，不能提供操作系统级的磁盘隔离。Wiki、SSH 与 Playground 助手在独立进程中运行，工具请求还要经过宿主校验。
+普通对话以当前系统用户的权限运行。只在可信项目中启用第三方扩展。Wiki、SSH 与 Playground 助手在独立进程中运行，工具请求还要经过宿主校验。
 
 ## 旧数据与回退
 
@@ -132,10 +123,10 @@ npm start
 | --- | --- |
 | `~/.pi/agent` | 官方 Pi 模型配置、登录信息与默认项目对话目录。可用 `PI_CODING_AGENT_DIR` 指定 |
 | `~/.pi-web`、`~/.pi-web-desktop` | Web 与桌面版各自的工作台数据。可用 `PI_WEB_DATA_DIR` 指定 |
-| `<数据目录>/pi/` | 3.x 工作台索引、发送回执、审批意图、受限助手历史、子代理与后台输出 |
+| `<数据目录>/pi/` | 3.x 工作台索引、发送回执、受限助手历史与请求监控 |
 | `~/.omp`、`<数据目录>/omp/` | 2.x 数据。3.x 仅检查目录是否存在，不导入、重写或删除其中的文件 |
 
-升级前先停止旧服务并备份工作台数据和模型目录。切换版本后刷新已打开的浏览器页面。v93 与 v94 使用不同协议，旧页面无法操作新服务。若页面提示版本不符，先保留未发送的文字，再点刷新。
+升级前先停止旧服务并备份工作台数据和模型目录。切换版本后刷新已打开的浏览器页面。当前协议为 v95，旧页面无法操作新服务。若页面提示版本不符，先保留未发送的文字，再点刷新。
 
 要查看旧对话，先退出 3.x 并停止后台服务，再使用原 2.13.2 安装包和原来的数据目录。2.x 看不到新建的 Pi 对话。返回 3.x 时再次停止旧服务，使用相同的 Pi 配置和工作台数据路径即可。不要把新配置路径指向旧目录。
 
@@ -187,11 +178,11 @@ Search **Models** by provider or model name. Select a configured model to load i
 
 Click **Test** next to a saved or unsaved model ID to send one short request. This may incur a small charge. The result shows latency or an error, with a 15-second timeout. Testing leaves the conversation and saved configuration untouched. Saving never triggers a test. For login, environment or command-based credentials, enter a direct API key to test.
 
-### Plans and tasks
+### Native Pi sessions
 
-Choose **Plan** or type `/plan` followed by a task. Pi can inspect files and ask questions while you review the proposed steps. Choose the execution model and decide whether to start with only the approved plan, compact the existing conversation, or keep the current context. Starting with the plan creates a separate conversation with the planning history folded underneath. Approvals and interrupted requests are never automatically replayed.
+Pi manages tool selection, skills, MCP and user extensions. The workbench no longer adds its own plans, questionnaires, task lists, background jobs or subagents. Previously folded planning and execution sessions appear separately. Pi restores each session’s saved tools, including read-only selections.
 
-Use **Tasks** to inspect subagents and background commands. Project terminals keep running when you switch chats. To continue in **Pi TUI**, finish pending questions, approvals and running tasks first. The web interface rereads the transcript on return. Reconnect any SSH node and review desktop permissions for the new runtime.
+Project terminals keep running when you switch chats. To continue in **Pi TUI**, wait for the current turn to finish and dismiss open dialogs. The web interface rereads the transcript on return. Reconnect any SSH node and review desktop permissions for the new runtime.
 
 In **Settings → All settings → Appearance**, you can let the composer follow the local season, keep the artwork still or turn it off. Automatic mode respects the system preference for reduced motion.
 
@@ -207,7 +198,7 @@ Set `PI_WEB_PRESERVE_PATH=1` to keep the supplied `PATH` and skip platform-speci
 
 ### Upgrading from 2.x
 
-Read the [3.0.0 breaking changes](.github/release-notes/v3.0.0.md). Stop the running service and back up your profiles before switching. The browser protocol changes from v93 to v94. Keep any unsent text and refresh open tabs. Pi reads `~/.pi/agent` by default. Web and desktop use `~/.pi-web` and `~/.pi-web-desktop` respectively. Set `PI_CODING_AGENT_DIR` and `PI_WEB_DATA_DIR` to choose other locations. Workbench records for 3.x live under `<dataDir>/pi/`.
+Read the [3.0.0 breaking changes](.github/release-notes/v3.0.0.md). Stop the running service and back up your profiles before switching. The browser now uses protocol v95. Keep any unsent text and refresh open tabs. Pi reads `~/.pi/agent` by default. Web and desktop use `~/.pi-web` and `~/.pi-web-desktop` respectively. Set `PI_CODING_AGENT_DIR` and `PI_WEB_DATA_DIR` to choose other locations. Workbench records for 3.x live under `<dataDir>/pi/`.
 
 The app checks only whether `~/.omp` or `<dataDir>/omp/` exists. To read your original conversations, stop 3.x and reopen 2.13.2 with its original data directory. Keep the new Pi profile separate. Reopen 3.x with the same Pi and workbench paths to resume your new conversations.
 

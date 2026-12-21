@@ -4,7 +4,6 @@ import { ComposerScene } from "./ComposerScene";
 import { useComposerChoices } from "./ComposerChoices";
 import { RemoteNodePicker } from "./RemoteNodePicker";
 import { privateCommand, useWorkbenchCommands } from "./WorkbenchCommands";
-import { PiModePicker } from "./PiModePicker";
 import { PiComposerTools } from "./PiComposerTools";
 import { copyText } from "../clipboard";
 import { getClientId } from "../use-chat";
@@ -39,7 +38,6 @@ export interface ChatInputProps {
 	bashRunning?: boolean;
 	piReady?: boolean;
 	wikiNeedsModel?: boolean;
-	interactive?: UiState["plan"];
 	tokensPerSecond?: number | null;
 	remoteNode?: { revision?: number; onOpenWorkbench: () => void };
 	coordinator?: WikiCoordinator;
@@ -140,7 +138,7 @@ export const ChatInput = memo(function ChatInput({
 	skillInputRef,
 	browserInputRef, hostId,
 	wikiNeedsModel,
-	remoteNode, bashRunning, piReady, interactive, tokensPerSecond, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, draftOnly, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
+	remoteNode, bashRunning, piReady, tokensPerSecond, active = true, coordinator, sessionId, cwd, referenceRequest, beforeSend, draftOnly, wikiReferences, wikiProject, onRemoveWikiProject, onCurrentFileIncluded, onRemoveWikiReference, draftStorageKey,
 	currentFile, contextReader, contextSaver,
 	stats,
 	usageMessages,
@@ -324,7 +322,7 @@ export const ChatInput = memo(function ChatInput({
 		pendingCaret.current = undefined;
 		if (caret?.value === text) taRef.current?.setSelectionRange(caret.position, caret.position);
 	}, [text]);
-	const workbench = useWorkbenchCommands({ sessions, sessionFile, interactive, slashCommands: catalog, activeConversationId,
+	const workbench = useWorkbenchCommands({ sessions, sessionFile, slashCommands: catalog, activeConversationId,
 		ready, streaming, accounts, send, onNotice, onManageModels, onRuntimeSettings, onShowRequests, onExportRequests });
 	const slashCommands = ordinaryChat ? workbench.commands : catalog;
 	const picker = useComposerChoices({
@@ -418,7 +416,7 @@ export const ChatInput = memo(function ChatInput({
 	useImperativeHandle(browserInputRef, () => (owner: string, screenshot?: File) => {
 		const input = taRef.current;
 		if (!ordinaryChat || !active || !ready || !sessionId || !hostId || owner !== activeConversationId + "/" + hostId ||
-			!input || input.disabled || pendingSubmit.current || verifying || interactive?.panel || interactive?.review ||
+			!input || input.disabled || pendingSubmit.current || verifying ||
 			answering || privateCommand(input.value) || /^\s*[!/]/.test(input.value)) return false;
 		if (screenshot) {
 			if (!modelState?.model?.vision) return false;
@@ -437,7 +435,7 @@ export const ChatInput = memo(function ChatInput({
 		const input = taRef.current;
 		const isSkill = (name: string) => catalog.some(c => c.source === "skill" && c.name === name);
 		if (!ordinaryChat || !ready || !activeConversationId || !input || input.disabled || pendingSubmit.current || verifying ||
-			interactive?.panel || interactive?.review || answering || privateCommand(input.value) || !isSkill(command)) return false;
+			answering || privateCommand(input.value) || !isSkill(command)) return false;
 		const prefix = input.value.match(/^\/(\S+)(?:[ \t]|$)/);
 		const draft = prefix && isSkill(prefix[1]) ? input.value.slice(prefix[0].length) : input.value;
 		insertDraft(`/${command} ${draft}`, 0, input.value.length);
@@ -462,8 +460,7 @@ export const ChatInput = memo(function ChatInput({
 		const slash = /^\/([^\s]+)/u.exec(trimmed)?.[1];
 		const command = slash ? slashCommands.find(c => c.name === slash)
 			?? slashCommands.find(c => c.source === "builtin" && slash.startsWith(c.name + ":")) : undefined;
-		const planWithArgs = command?.name === "plan" && trimmed.slice(command.name.length + 1).trim().length > 0;
-		const retainFiles = !modelState?.wiki && ((command?.source === "extension" && !planWithArgs) || command?.source === "builtin"
+		const retainFiles = !modelState?.wiki && ((command?.source === "extension") || command?.source === "builtin"
 			|| !command && /^\/(?:tree|fork)(?:\s|$)/.test(trimmed));
 		const hasRawAttach = attachments.some((a) => a.imageData || a.fileData || a.uploadPath);
 		if (attachments.some(a => a.pasteState) || pendingSubmit.current || !connected || (!trimmed && !hasRawAttach)) return;
@@ -494,13 +491,6 @@ export const ChatInput = memo(function ChatInput({
 			}
 			setText("");
 			taRef.current?.focus();
-			return;
-		}
-		if (interactive && (interactive.phase !== "ready" || interactive.panel || interactive.review)) {
-			if (interactive.review && command?.name === "plan-review") {
-				document.querySelector(".pi-plan-card")?.scrollIntoView({ block: "nearest" });
-				setText("");
-			} else onNotice("info", t(interactive.phase !== "ready" ? "piSwitchingMode" : interactive.review ? "piReviewHint" : "piPanelHint"));
 			return;
 		}
 		// Enter steers and Alt+Enter follows up.
@@ -663,13 +653,11 @@ export const ChatInput = memo(function ChatInput({
 					state={modelState}
 					separateEffort={ordinaryChat && !!piReady && connected}
 					models={models}
-					accounts={interactive ? undefined : accounts} modelsLoading={modelsLoading}
+					accounts={accounts} modelsLoading={modelsLoading}
 					send={send}
 					onManageModels={onManageModels}
 					compact
 				/>
-				{ordinaryChat && piReady && <PiModePicker key={activeConversationId} connected={connected} session={interactive} send={send}
-					streaming={streaming} conversationId={activeConversationId} notify={onNotice} />}
 			</div>
 			<div className="input-tools-right">
 				<UsagePopover stats={stats} messages={usageMessages} conversationId={activeConversationId} tokensPerSecond={tokensPerSecond} send={send} requestMonitor={requestMonitor} onOpenRequests={onOpenRequests} />
@@ -678,7 +666,7 @@ export const ChatInput = memo(function ChatInput({
 		</div>
 	);
 	const renderTools = (onAssociate?: () => void) => (
-		<PiComposerTools ready={!!piReady && connected && !interactive}
+		<PiComposerTools ready={!!piReady && connected}
 			renderDraftBar={draftMode ? renderDraftBar : undefined}
 			toolbar={piReady ? toolbar : () => toolbar()} onModeChange={toggleMode}
 			onUpload={upload} onAssociate={onAssociate}
@@ -760,7 +748,7 @@ export const ChatInput = memo(function ChatInput({
 						onSelect={e => picker.setCursor(e.currentTarget.selectionStart)}
 						value={text}
 						rows={1}
-						placeholder={t(!connected && !draftOnly ? "placeholderConnecting" : interactive?.panel ? "piPanelHint" : interactive?.review ? "piReviewHint" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : draftMode ? "composerDraftPlaceholder" : ordinaryChat ? "composerPlaceholder" : "composerWikiPlaceholder")}
+						placeholder={t(!connected && !draftOnly ? "placeholderConnecting" : streaming && silentActivity ? "placeholderModelSilent" : !streaming && answering ? "questionPlaceholder" : draftMode ? "composerDraftPlaceholder" : ordinaryChat ? "composerPlaceholder" : "composerWikiPlaceholder")}
 						disabled={!connected && !draftOnly}
 						onChange={e => {
 							setText(e.currentTarget.value);

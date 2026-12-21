@@ -1,5 +1,3 @@
-import { PlanHistory } from "./PlanHistory";
-import { PiInteractive } from "./PiInteractive";
 import { ChatDisclosure, ChatFollowing, SearchReveal } from "./ChatDisclosure";
 import { TurnLinks, useReviewTurns } from "../changes-context";
 import { buildTranscript, streamTranscript } from "../chat-transcript";
@@ -16,7 +14,6 @@ import { UiIcon } from "./UiIcon";
 import { ReplyActions } from "./ReplyActions";
 import { turnChangeSummaries } from "../changes";
 import { ChangeSummaryCard } from "./ChangeSummaryCard";
-import { withoutRetiredPlans } from "../retired-plan";
 import { ConversationWorkingStatus } from "./WorkingStatus";
 import { FiArrowDown } from "react-icons/fi";
 import type {
@@ -108,8 +105,6 @@ export const MessageList = memo(function MessageList(props: MessageListProps) {
 
 function Conversation({ state, welcomeKey, connected = true, silenceNotified = false, liveOutputs, toolStatuses, onEdit, onStop, thinkingWrap, toolsWrap, pendingEcho, reloadEvents = NO_RELOADS }: MessageListProps) {
 	const t = useT();
-	const projectedMessages = useMemo(() => withoutRetiredPlans(state.messages), [state.messages]);
-	state = { ...state, messages: projectedMessages };
 	const timeline = useMemo(() => {
 		const events = [
 			...reloadEvents.filter((event) => event.conversationId === state.conversationId).map((event) => ({ kind: "reload" as const, event })),
@@ -141,8 +136,8 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 	const history = useMemo(() => {
 		const barriers = new Set(timeGaps.keys());
 		for (const [i, item] of timeline.entries()) if (item.kind === "message" && timeline[i - 1]?.kind !== "message") barriers.add(item.index);
-		return buildTranscript(state.messages, barriers, state.activity?.agents, state.activity?.jobs);
-	}, [state.messages, timeGaps, timeline, state.activity?.agents, state.activity?.jobs]);
+		return buildTranscript(state.messages, barriers);
+	}, [state.messages, timeGaps, timeline]);
 	const model = useMemo(() => streamTranscript(history, state.streamingMessage), [history, state.streamingMessage]);
 	const turns = useReviewTurns();
 	const turnById = useMemo(() => new Map(turns.map(turn => [turn.id, turn])), [turns]);
@@ -156,11 +151,10 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 	const current = model.current;
 	// A completed tool does not end the run. Only the unbroken tail can still
 	// absorb the next thought or call, even when its owner is an older message.
-	const interaction = state.plan;
-	const continuing = state.isStreaming && !interaction?.review && !interaction?.panel ? model.tail : undefined;
+	const continuing = state.isStreaming ? model.tail : undefined;
 	const lastId = current.lastReply?.id;
 	const lastOwner = lastId && (model.owners.get(lastId) ?? repeatedErrors.hidden.get(lastId) ?? lastId);
-	const interactive = !state.isStreaming && !state.plan && connected && !state.tree?.verifying && !state.tree?.busy && !state.tree?.externallyModified;
+	const interactive = !state.isStreaming && connected && !state.tree?.verifying && !state.tree?.busy && !state.tree?.externallyModified;
 	const visibleTimeline = state.streamingMessage?.content.length && !history.parts.has(state.streamingMessage.id)
 		? [...timeline, { kind: "message" as const, message: state.streamingMessage, index: state.messages.length }] : timeline;
 	// All user questions of the current conversation — the source for the
@@ -193,8 +187,7 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 		<ChatDisclosure.Provider value={choices}><SearchReveal.Provider value={reveal}><ChatFollowing.Provider value={following}>
 		<div className="messages-wrap">
 			<div className="messages normal-chat-tools" ref={scrollRef} onScroll={onScroll} onWheelCapture={onWheelCapture} onPointerDown={onPointerDown} onTouchStart={onTouchStart} onTouchMove={onTouchMove}>
-				{state.planParent && <PlanHistory key={state.conversationId} connected={connected} conversationId={state.conversationId} />}
-				{timeline.length === 0 && !state.streamingMessage && !state.plan && <ChatWelcome key={welcomeKey} />}
+				{timeline.length === 0 && !state.streamingMessage && <ChatWelcome key={welcomeKey} />}
 				{visibleTimeline.map((item) => {
 					if (item.kind === "reload") return <ReloadEvent key={`reload-${item.event.requestId}`} event={item.event} />;
 					if (item.kind === "cwd") return <div key={`cwd-${item.event.timestamp}`} className="cwd-event" role="status"><UiIcon name="turn" /><span>{t("cwdSwitchEvent", { path: item.event.cwd.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~") })}</span></div>;
@@ -229,9 +222,6 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 								<Message message={m} parts={parts} live={live} connected={connected}
 									turnId={user?.id} latestWork={turn?.lastWork} currentTurn={currentTurn && !state.wiki}
 									continuingWork={continuing?.owner === m.id ? continuing.key : undefined}
-									todos={currentTurn ? state.activity?.todos ?? turn?.todos : turn?.todos}
-									agents={currentTurn ? state.activity?.agents : undefined}
-									agentOwners={currentTurn ? model.agentOwners : undefined}
 									callOccurrences={currentTurn ? model.callOccurrences : undefined}
 									qnIndex={qIdx} qnActive={qIdx !== undefined ? qIdx === activeIdx : undefined} onJump={jumpTo}
 									liveOutputs={currentTurn ? liveOutputs : EMPTY_LIVE} toolStatuses={currentTurn ? toolStatuses : EMPTY_STATUSES}
@@ -264,7 +254,6 @@ function Conversation({ state, welcomeKey, connected = true, silenceNotified = f
 						<span className="pending-echo-tag" role="status">{t("sending")}</span>
 					</div>
 				)}
-				{state.plan && !state.wiki && <PiInteractive session={state.plan} conversationId={state.conversationId} connected={connected} />}
 				{/* 贴底跟随的探测哨兵：被挤出视口即内容变高（见 IntersectionObserver）。 */}
 				<div className="messages-end" ref={endRef} aria-hidden="true" />
 

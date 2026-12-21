@@ -6,7 +6,7 @@ import { assistantModel, isolateAssistant } from "./assistant.js";
 import { bindTools, type HostBridge } from "./host-tools.js";
 import { NativeTui, type TuiOptions } from "./tui.js";
 import { WorkerConnection } from "./connection.js";
-import { RebindHost, type EntryType, type HostIdentity, type HostOperation } from "./identity.js";
+import { type EntryType, type HostIdentity, type HostOperation } from "./identity.js";
 import type { PiEvent, Selection, WorkerAction, WorkerState } from "./ipc.js";
 import { acquireSessionOwnership } from "./ownership.js";
 import { WorkerPool, type WorkerLease } from "./pool.js";
@@ -21,7 +21,7 @@ export interface ManagedOptions {
 	model?: Selection;
 	file?: string;
 	bridge?: HostBridge;
-	operations?: ReadonlyMap<string, HostOperation>;
+
 	onEvent(event: PiEvent): void;
 	onExit(error?: Error): void;
 }
@@ -40,28 +40,7 @@ export class ManagedSession {
 	private idle = false;
 	private pinned = false;
 	private generation: string = randomUUID();
-	private candidate?: { id: string; lock: ReturnType<typeof acquireSessionOwnership> };
 	get runtimeId() { return this.generation; }
-
-	lockCandidate(id: string) {
-		if (!this.available || !this.pid || this.candidate) throw Error("Invalid Pi session transition");
-		const lock = acquireSessionOwnership(join(this.options.dataDir, "pi"), id);
-		try { lock.bind(this.pid); }
-		catch (error) { lock.release(); throw error; }
-		this.candidate = { id, lock };
-	}
-
-	transfer(id: string, runtimeId: string, model?: Selection) {
-		if (!this.candidate || this.candidate.id !== id || !this.available) throw Error("Pi ownership changed");
-		const previous = this.lock;
-		this.lock = this.candidate.lock;
-		this.candidate = undefined;
-		this.generation = runtimeId;
-		this.options = { ...this.options, id, model };
-		this.lease?.rebind(id);
-		previous?.release();
-		return new RebindHost(id, runtimeId, model);
-	}
 
 	private constructor(private options: ManagedOptions) {}
 
@@ -88,7 +67,7 @@ export class ManagedSession {
 		const { bridge } = this.options;
 		const scoped = entry === "chat" ? undefined : isolateAssistant(dataDir, entry, clientId, id);
 		const granted = bridge && bindTools(bridge);
-		const operations = new Map<string, HostOperation>(entry === "chat" ? this.options.operations : undefined);
+		const operations = new Map<string, HostOperation>();
 		const assistant = scoped && await assistantModel(model, bridge?.instructions ?? "");
 		if (assistant) {
 			const permitted = {
@@ -137,7 +116,7 @@ export class ManagedSession {
 		} finally { this.calls--; this.updateLease(); }
 	}
 
-	/** Keep approval, extension UI, in-flight jobs and TUI handoffs alive
+	/** Keep extension UI and TUI handoffs alive
 	 * independently of the main model's agent_settled event. */
 	pin(value: boolean) {
 		this.pinned = value;
@@ -163,8 +142,8 @@ export class ManagedSession {
 
 	handoff(options: TuiOptions) {
 		const previous = this.child;
-		if (!this.available || !previous || !this.idle || this.calls || this.pinned || this.options.entry !== "chat" || this.candidate)
-			throw Error("Finish the active task or review before opening Pi TUI");
+		if (!this.available || !previous || !this.idle || this.calls || this.pinned || this.options.entry !== "chat")
+			throw Error("Finish the current turn and dialogs before opening Pi TUI");
 		this.transition = this.exchange(previous, options).finally(() => {
 			this.transition = undefined;
 			this.terminal = undefined;
@@ -185,14 +164,13 @@ export class ManagedSession {
 		const terminal = this.terminal = new NativeTui(options);
 		await previous.close();
 		if (this.closing) throw Error("Pi session closed");
-		const operations = new Map([...this.options.operations ?? []].filter(([name]) => name.startsWith("job.")));
 		const model = state.model ? { provider: state.model.provider, modelId: state.model.id, thinkingLevel: state.thinkingLevel } : undefined;
 		let failure: Error | undefined;
 		this.generation = randomUUID();
 		try {
 			await terminal.run({
-				owner: { entryType: "chat", sessionId: id, clientId, workspace: cwd, runtimeId: this.generation, allowedTools: new Set(operations.keys()) },
-				bind: pid => this.lock!.bind(pid), operations, model, file: state.file, expected: state.stamp, dataDir,
+				owner: { entryType: "chat", sessionId: id, clientId, workspace: cwd, runtimeId: this.generation, allowedTools: new Set() },
+				bind: pid => this.lock!.bind(pid), model, file: state.file, expected: state.stamp, dataDir,
 			});
 		} catch (error) { failure = error as Error; }
 		if (this.closing) throw Error("Pi session closed");
@@ -215,8 +193,7 @@ export class ManagedSession {
 		if (this.spent) return;
 		this.spent = true;
 		try {
-			try { this.lock?.release(); }
-			finally { this.candidate?.lock.release(); }
+			this.lock?.release();
 		}
 		finally {
 			this.lease?.release();

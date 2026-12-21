@@ -1,114 +1,41 @@
 import { randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
-import { startIsolatedHarness } from "../../../tests/lib/isolated-server.mjs";
-import { profileEnv } from "../../../tests/lib/pi-profile.mjs";
 import { connectWorkbench } from "../../../tests/lib/pi-workbench.mjs";
-import { testEnv } from "../../../tests/lib/test-env.mjs";
+import { Simulator, messageText, checkBudget } from "./simulator.mjs";
 
-function pickAskAnswer(question, policy) {
-	const haystack = `${question.title || ""} ${question.context || ""}`;
-	for (const rule of policy.askAnswers ?? []) {
-		try {
-			if (new RegExp(rule.match, "i").test(haystack)) return rule.answer;
-		} catch {}
-	}
-	return policy.defaultAskAnswer || "Proceed with the exact prompt specification and minimal idiomatic changes.";
-}
-
-function findMatchingOptionIndex(options, answer) {
-	if (!Array.isArray(options) || !options.length) return -1;
-	const tokens = answer.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
-	let bestIdx = -1, bestScore = 0;
-	for (let i = 0; i < options.length; i++) {
-		const lower = String(options[i]).toLowerCase();
-		const score = tokens.reduce((sum, tok) => sum + (lower.includes(tok) ? 1 : 0), 0);
-		if (score > bestScore) { bestScore = score; bestIdx = i; }
-	}
-	return bestScore >= 2 ? bestIdx : -1;
-}
-
-/**
- * Group B: Production pi-harness server + WS v94 + 3 built-in extensions
- * (plan, subagents, tasks) + deterministic UserSimulator for interactive cards.
- */
-export async function runHarnessArm({
-	cwd,
-	promptText,
-	userPolicy,
-	planTrigger = "natural", // "natural" | "slash"
-	relay,
-	modelConfig,
-	lightModelEntry,
-	thinkingLevel = "medium",
-	timeoutMs = 10 * 60 * 1000,
-	trace,
-	artifactDir,
-}) {
-	const root = await realpath(await mkdtemp(join(tmpdir(), "pi-bench-harness-")));
-	const dataDir = join(root, "data");
-	const home = join(root, "home");
+export async function openHarness({ target, relay, trace, boundary = () => {} }) {
+	const { model, thinkingLevel } = target;
 	const clientId = randomUUID();
-
-	const providerModels = [modelConfig.entry, ...(lightModelEntry ? [lightModelEntry] : [])];
-	const models = {
-		providers: {
-			eval: {
-				api: modelConfig.api,
-				baseUrl: relay.baseUrl,
-				apiKey: relay.leaseToken,
-				models: providerModels,
-			},
-		},
-	};
-	const env = testEnv({
-		...profileEnv(dataDir, {
-			models,
-			home,
-			settings: {
-				defaultProvider: "eval",
-				defaultModel: modelConfig.entry.id,
-				defaultThinkingLevel: thinkingLevel,
-				retry: { enabled: true, maxRetries: 2 },
-			},
-		}),
-		PI_WEB_CWD: cwd,
-	});
-
-	if (lightModelEntry) {
-		const rolesDir = join(home, ".pi", "agent", "agents");
-		mkdirSync(rolesDir, { recursive: true, mode: 0o700 });
-		writeFileSync(join(rolesDir, "scout.md"), [
-			"---",
-			"description: Fast read-only codebase explorer",
-			`model: eval/${lightModelEntry.id}`,
-			"thinking: low",
-			"tools: [read, grep, find, ls]",
-			"---",
-			"Explore files concisely and report concrete facts with file paths.",
-			"",
-		].join("\n"), "utf8");
-	}
-
-	let server, wire, error, planText;
+	const lastActivity = new Map(), processed = new Map();
+	let settled = 0, wire, failure, checking = false;
+	const control = await target.startHarness();
 	const seenToolResults = new Set();
 	const seenToolStarts = new Set();
 	const seenAgentDiagnostics = new Set();
-	const observedSessions = new Set();
+	const observedSessions = new Map();
 	const subagentRecords = new Map();
 	const jobRecords = new Map();
 	let lastActiveSubagentCount = 0;
 
-	const startedAt = Date.now();
-	trace.record("run_start", { arm: "pi-harness", model: modelConfig.entry.id, thinkingLevel, planTrigger });
 
 	const observeSnapshot = state => {
 		if (!state) return;
-		if (state.sessionFile) observedSessions.add(state.sessionFile);
-		for (const msg of state.messages ?? []) {
+		if (state.sessionFile && state.sessionId) observedSessions.set(state.sessionId, state.sessionFile);
+		for (const e of state.activity?.events ?? []) {
+			if (e.at <= (lastActivity.get(state.sessionId) ?? 0)) continue;
+			lastActivity.set(state.sessionId, e.at);
+			trace.record(e.name, { at: e.at, sessionId: state.sessionId, detail: e.detail });
+			if (e.name === "agent_settled") {
+				settled++;
+				boundary(e.name);
+			}
+		}
+		const messages = state.messages ?? [];
+		const previous = processed.get(state.sessionId);
+		const start = previous && messages[previous.size - 1] === previous.last ? previous.size : 0;
+		processed.set(state.sessionId, { size: messages.length, last: messages.at(-1) });
+		for (const msg of messages.slice(start)) {
 			if (msg.role === "assistant" && Array.isArray(msg.content)) {
 				for (const block of msg.content) {
 					if (block.type === "toolCall" && block.id && !seenToolStarts.has(block.id)) {
@@ -160,225 +87,169 @@ export async function runHarnessArm({
 			}
 		}
 	};
-
+	const stopWatch = target.watch(event => {
+		if (event.type === "archive_error") { failure = Error(event.error); return; }
+		trace.record(event.type, event);
+		if (event.type === "turn_end") boundary(event.type);
+	});
 	try {
-		server = await startIsolatedHarness({ env });
-		wire = await connectWorkbench(server.port, {
-			clientId,
-			timeout: timeoutMs,
-			observe: (_msg, state) => observeSnapshot(state),
-			// Full snapshots carry the whole transcript; keeping every frame exhausted the heap on long t3 runs.
-			retain: msg => msg.type === "snapshot" || msg.type === "snapshot_delta" ? { type: msg.type, rev: msg.state?.rev } : msg,
+		wire = await connectWorkbench(control.port, {
+			socketPath: control.socketPath, clientId, timeout: 30000,
+			check() {
+				if (failure) throw failure;
+				if (checking) checkBudget(relay);
+			},
+			observe(msg, state) {
+				if (msg.type !== "snapshot" && msg.type !== "snapshot_delta") return;
+				try { observeSnapshot(state); } catch (error) { failure = error; }
+			},
+			retain: msg => ["snapshot", "snapshot_delta"].includes(msg.type) ? { type: msg.type, rev: msg.state?.rev } : msg,
 		});
-		await wire.ready();
+		await wire.ready(model);
+		if (wire.state.thinkingLevel !== thinkingLevel) throw Error("Unexpected Harness thinking level " + wire.state.thinkingLevel);
+		trace.record("session_ready", { conversationId: wire.id, sessionId: wire.state.sessionId, model, thinkingLevel });
+	} catch (error) { stopWatch(); wire?.close(); throw error; }
 
-		// Ensure requested thinking level is set on the active session
-		if (wire.state.thinkingLevel !== thinkingLevel) {
-			const reqId = randomUUID();
-			wire.send({ type: "set_thinking_level", level: thinkingLevel, requestId: reqId });
-			await delay(100);
-		}
-
-		trace.record("session_ready", {
-			conversationId: wire.id,
-			activeTools: wire.state.tools ?? [],
-			thinkingLevel: wire.state.thinkingLevel,
-		});
-
-		const initialText = planTrigger === "slash" ? `/plan ${promptText}` : promptText;
-		const handledForms = new Set();
-		const handledReviews = new Set();
-		let lastApprovedAt = 0;
-
-		const sendInteraction = async (action, generation) => {
-			const requestId = randomUUID();
-			const res = await wire.request(
-				{ type: "pi_interaction", requestId, conversationId: wire.id, generation, action },
-				m => m.type === "pi_interaction_result" && m.requestId === requestId,
-				"pi_interaction_result",
-			);
-			if (!res.ok) throw Error(`pi_interaction failed: ${res.error || "unknown error"}`);
-			return res;
-		};
-
-		const handleOpenPanel = async () => {
-			const plan = wire.state?.plan;
-			const panel = plan?.panel;
-			if (!panel?.form) return false;
-			const formKey = `${panel.form.id}@${panel.revision}`;
-			if (handledForms.has(formKey)) return false;
-			handledForms.add(formKey);
-
-			const { form } = panel;
-			const firstQ = form.questions[0];
-			if (form.questions.length === 1 && firstQ?.title === "Switch to read-only Plan mode?") {
-				const decision = userPolicy.planProposal === "accept" ? "accept" : "decline";
-				const cmd = decision === "accept" ? "option:0" : "option:1";
-				trace.record("plan_proposal", { decision, reason: (firstQ.context || "").slice(0, 300) });
-				await sendInteraction({ kind: "control", revision: panel.revision, id: `${form.id}/${cmd}` }, plan.generation);
-				return true;
-			}
-
-			// Regular ask card: answer each question sequentially
-			let currentPanel = panel;
-			for (let idx = 0; idx < form.questions.length; idx++) {
-				const q = form.questions[idx];
-				const answer = pickAskAnswer(q, userPolicy);
-				const isLast = idx === form.questions.length - 1;
-				if (q.options?.length > 0) {
-					const matchedIdx = findMatchingOptionIndex(q.options, answer);
-					if (matchedIdx >= 0) {
-						await sendInteraction({ kind: "control", revision: currentPanel.revision, id: `${form.id}/option:${matchedIdx}` }, plan.generation);
-						await wire.wait(() => !wire.state.plan?.panel || wire.state.plan.panel.revision > currentPanel.revision, "ask option revision", 10000);
-						currentPanel = wire.state.plan?.panel;
-						if (!currentPanel) break;
-						const nextCmd = isLast ? "submit" : `step:${idx + 1}`;
-						await sendInteraction({ kind: "control", revision: currentPanel.revision, id: `${form.id}/${nextCmd}` }, plan.generation);
-					} else {
-						// Select "Other…" then submit/step directly with answer text
-						await sendInteraction({ kind: "control", revision: currentPanel.revision, id: `${form.id}/option:${q.options.length}` }, plan.generation);
-						await wire.wait(() => !wire.state.plan?.panel || wire.state.plan.panel.revision > currentPanel.revision, "ask other revision", 10000);
-						currentPanel = wire.state.plan?.panel;
-						if (!currentPanel) break;
-						const nextCmd = isLast ? "submit" : `step:${idx + 1}`;
-						await sendInteraction({ kind: "control", revision: currentPanel.revision, id: `${form.id}/${nextCmd}`, value: answer }, plan.generation);
-					}
-				} else {
-					const nextCmd = isLast ? "submit" : `step:${idx + 1}`;
-					await sendInteraction({ kind: "control", revision: currentPanel.revision, id: `${form.id}/${nextCmd}`, value: answer }, plan.generation);
-				}
-				if (!isLast) {
-					await wire.wait(() => wire.state.plan?.panel && wire.state.plan.panel.revision > currentPanel.revision, "ask next step", 10000);
-					currentPanel = wire.state.plan.panel;
-				}
-			}
-			trace.record("ask_answered", { count: form.questions.length, titles: form.questions.map(q => q.title.slice(0, 120)) });
-			return true;
-		};
-
-		const handleOpenReview = async () => {
-			const plan = wire.state?.plan;
-			const review = plan?.review;
-			if (!review || wire.state.isStreaming || wire.state.activity?.pending) return false;
-			const reviewKey = `${review.id}@${review.revision}`;
-			if (handledReviews.has(reviewKey)) return false;
-			handledReviews.add(reviewKey);
-
-			planText = review.text;
-			mkdirSync(artifactDir, { recursive: true });
-			writeFileSync(join(artifactDir, "plan.md"), planText, "utf8");
-			trace.record("plan_submitted", { title: review.title, chars: planText.length, reviewId: review.id, revision: review.revision });
-
-			const action = userPolicy.planApproval || "execute";
-			const fromConv = wire.id;
-			lastApprovedAt = Date.now();
-			await sendInteraction({
-				kind: "review",
-				action,
-				reviewId: review.id,
-				revision: review.revision,
-				execution: { provider: "eval", modelId: modelConfig.entry.id, thinkingLevel },
-			}, plan.generation);
-			trace.record("plan_approved", { action, fromConversationId: fromConv, toConversationId: wire.id });
-			return true;
-		};
-
-		const priorSettledAt = wire.activity?.events?.findLast(e => e.name === "agent_settled")?.at ?? 0;
-		await wire.submit(initialText);
-
-		const deadline = Date.now() + timeoutMs;
-		let idleSince = 0;
-		while (Date.now() < deadline) {
-			if (relay.refusal) throw Error(relay.refusal.message);
-			if (relay.exhausted) throw Error("Evaluation budget exhausted during pi-harness run");
-
-			// 1. Handle interactive cards first
-			if (wire.state?.plan?.panel) {
-				idleSince = 0;
-				await handleOpenPanel();
-				await delay(50);
-				continue;
-			}
-			if (wire.state?.plan?.review && !wire.state.isStreaming && !wire.state.activity?.pending) {
-				idleSince = 0;
-				await handleOpenReview();
-				await delay(100);
-				continue;
-			}
-
-			// 2. Check completion condition
-			const settleFloor = Math.max(priorSettledAt, lastApprovedAt);
-			const settledEvents = wire.state?.activity?.events?.filter(e => e.name === "agent_settled" && e.at > settleFloor) ?? [];
-			const hasAssistant = (wire.state?.messages ?? []).some(m => m.role === "assistant");
-			const runningAgents = (wire.state?.activity?.agents ?? []).some(a => a.status === "running");
-			const isSettled = !wire.state?.isStreaming
-				&& !wire.state?.activity?.pending
-				&& !runningAgents
-				&& !wire.state?.plan?.panel
-				&& !wire.state?.plan?.review
-				&& hasAssistant
-				&& settledEvents.length > 0;
-
-			if (isSettled) {
-				if (!idleSince) idleSince = Date.now();
-				if (Date.now() - idleSince >= 500) break;
-			} else {
-				idleSince = 0;
-			}
-			await delay(50);
-		}
-		if (Date.now() >= deadline) throw Error(`pi-harness timed out after ${timeoutMs}ms`);
-		if (wire.state?.errorMessage) throw Error(`pi-harness ended with error: ${wire.state.errorMessage}`);
-	} catch (caught) {
-		error = caught;
-		trace.record("run_error", { message: caught instanceof Error ? caught.message : String(caught) });
-	} finally {
-		mkdirSync(artifactDir, { recursive: true });
-		// Capture the Request Monitor view of the final conversation while the host is still alive.
-		if (server && wire?.id) {
-			const query = `clientId=${encodeURIComponent(clientId)}&conversationId=${encodeURIComponent(wire.id)}`;
-			for (const [route, file] of [["/api/requests", "monitor-snapshot.json"], ["/api/request-export", "monitor-export.json"]]) {
-				try {
-					const res = await fetch(`http://127.0.0.1:${server.port}${route}?${query}`);
-					writeFileSync(join(artifactDir, file), res.ok ? await res.text() : JSON.stringify({ httpStatus: res.status }), "utf8");
-				} catch (e) {
-					writeFileSync(join(artifactDir, file), JSON.stringify({ error: String(e) }), "utf8");
-				}
-			}
-		}
-		try { wire?.close(); } catch {}
-		try { await server?.stop(); } catch {}
-
-		// Archive persisted session JSONLs, subagent transcripts, job logs, and host telemetry
-		const telemetryDir = join(dataDir, "pi", "telemetry");
-		if (existsSync(telemetryDir)) cpSync(telemetryDir, join(artifactDir, "telemetry"), { recursive: true });
-		const sessionsOut = join(artifactDir, "sessions");
-		mkdirSync(sessionsOut, { recursive: true });
-		let sIdx = 0;
-		for (const file of observedSessions) {
-			if (existsSync(file)) cpSync(file, join(sessionsOut, `session-${++sIdx}.jsonl`));
-		}
-		const subagentsDir = join(dataDir, "pi", "subagents");
-		if (existsSync(subagentsDir)) {
-			// Copy only JSONL transcripts (never copy giant retained worktree checkouts into .scratch)
-			cpSync(subagentsDir, join(artifactDir, "subagents"), {
-				recursive: true,
-				filter: src => !src.includes("/worktrees") && !src.includes("\\worktrees"),
-			});
-		}
-		const jobsDir = join(dataDir, "pi", "jobs");
-		if (existsSync(jobsDir)) cpSync(jobsDir, join(artifactDir, "jobs"), { recursive: true });
-
-		await rm(root, { recursive: true, force: true, maxRetries: 8 }).catch(() => {});
+	async function interact(action, generation) {
+		const requestId = randomUUID();
+		const reply = await wire.request({ type: "pi_interaction", requestId, conversationId: wire.id, generation, action },
+			m => m.type === "pi_interaction_result" && m.requestId === requestId);
+		if (!reply.ok) throw Error("Failed Pi interaction " + reply.error);
 	}
-
-	const wallMs = Date.now() - startedAt;
-	trace.record("run_end", { wallMs, ok: !error });
+	async function respond(panel, plan, simulator, decision) {
+		const { form } = panel;
+		const select = async (command, value, more) => {
+			const revision = wire.state.plan.panel.revision;
+			await interact({ kind: "control", revision, id: form.id + "/" + command, value }, plan.generation);
+			if (more) await wire.wait(() => wire.state.plan?.panel?.revision > revision, "question revision");
+		};
+		if (form.questions.length === 1 && form.questions[0].title === "Switch to read-only Plan mode?" &&
+			[...wire.messages].reverse().find(m => m.role === "assistant")?.content.some(b => b.name === "request_plan_mode")) {
+			const finish = relay.clock.begin("approval");
+			try {
+				trace.record("plan_proposal", { decision });
+				await select(decision === "accept" ? "option:0" : "option:1");
+			} finally { finish(); }
+			return;
+		}
+		const action = simulator.ask();
+		if (action.abort) return action;
+		for (const [i, q] of form.questions.entries()) {
+			if (q.options?.length) await select("option:" + q.options.length, undefined, true);
+			const next = i + 1 < form.questions.length;
+			await select(next ? "step:" + (i + 1) : "submit", action.text, next);
+		}
+		trace.record("ask_answered", { count: form.questions.length, number: simulator.used });
+	}
+	async function monitor(out) {
+		mkdirSync(out, { recursive: true });
+		const query = new URLSearchParams({ clientId, conversationId: wire.id });
+		for (const [route, file] of [["requests", "monitor-snapshot.json"], ["request-export", "monitor-export.json"]]) {
+			try { writeFileSync(join(out, file), await control.read("/api/" + route + "?" + query)); }
+			catch (error) { trace.record("monitor_error", { route, message: error.message }); }
+		}
+	}
+	async function archive(out) {
+		if (!out) return;
+		await monitor(out);
+		for (const [id, file] of observedSessions) {
+			if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw Error("Invalid session id");
+			const dest = join(out, "sessions", id + ".jsonl");
+			if (await target.saveFile(file, dest) && id === wire.state.sessionId) copyFileSync(dest, join(out, "session.jsonl"));
+		}
+		await target.archive(out);
+	}
+	async function abort() {
+		checking = false;
+		relay.pause();
+		const before = settled;
+		wire.send({ type: "abort" });
+		await wire.wait(() => settled > before && !wire.state.isStreaming && !wire.state.plan?.panel, "abort settlement", 10000);
+	}
 	return {
-		wallMs,
-		error,
-		subagents: [...subagentRecords.values()],
-		jobs: [...jobRecords.values()],
-		planText,
+		archive,
+		async cancelJobs() {
+			const jobs = wire.activity?.jobs?.filter(j => j.status === "running") ?? [];
+			for (const job of jobs) wire.send({ type: "job_cancel", conversationId: wire.id, id: job.id });
+			if (jobs.length) await wire.wait(() => !wire.activity?.jobs?.some(j => j.status === "running"), "background cleanup", 10000);
+		},
+		async stage(options) {
+			({ trace, boundary = () => {} } = options);
+			const { prompt, artifactDir, planTrigger, decision = "accept", approval = "execute" } = options;
+			const priorAgents = new Set(subagentRecords.keys()), priorJobs = new Set(jobRecords.keys());
+			const simulator = new Simulator();
+			let planText;
+			const finished = end => ({ end, interactions: simulator.used, planText,
+				subagents: [...subagentRecords.values()].filter(a => !priorAgents.has(a.id)),
+				jobs: [...jobRecords.values()].filter(j => !priorJobs.has(j.id)) });
+			try {
+				checking = true;
+				let next = planTrigger === "slash" ? "/plan " + prompt : prompt;
+				let before = settled, offset = wire.messages.length;
+				const forms = new Set(), reviews = new Set();
+				for (;;) {
+					if (next) {
+						before = settled;
+						offset = wire.messages.length;
+						const request = await wire.submit(next);
+						const receipt = wire.events.findLast(e => e.type === "prompt_result" && e.requestId === request.requestId);
+						const handled = receipt?.commandExecuted && !next.startsWith("/plan ");
+						trace.record("disposition", { disposition: handled ? "handled" : "started" });
+						if (handled) return finished("handled");
+						next = undefined;
+					}
+					await wire.wait(() => {
+						const { plan, isStreaming, activity } = wire.state;
+						return plan?.panel?.form && !forms.has(plan.panel.form.id) ||
+							!isStreaming && !activity?.pending && (plan?.review && !reviews.has(plan.review.id) ||
+								!plan?.panel && !plan?.review && !activity?.agents?.some(a => a.status === "running") && settled > before);
+					}, "agent_settled or interactive card", Number.MAX_SAFE_INTEGER);
+					const plan = wire.state.plan, panel = plan?.panel, review = plan?.review;
+					if (panel?.form) {
+						forms.add(panel.form.id);
+						const result = await respond(panel, plan, simulator, decision);
+						if (result?.abort) {
+							trace.record("ask_aborted", { number: simulator.used + 1 });
+							await abort();
+							return finished(result.end);
+						}
+						continue;
+					}
+					if (review) {
+						const done = relay.clock.begin("approval");
+						try {
+							reviews.add(review.id);
+							planText = review.text;
+							const from = wire.state.sessionId;
+							trace.record("plan_submitted", { reviewId: review.id, revision: review.revision, chars: planText.length });
+							if (artifactDir) {
+								writeFileSync(join(artifactDir, "plan.md"), planText);
+								await monitor(join(artifactDir, "planning-" + reviews.size));
+							}
+							before = settled;
+							offset = approval === "execute" ? 0 : wire.messages.length;
+							await interact({ kind: "review", action: approval, reviewId: review.id, revision: review.revision,
+								execution: { provider: "eval", modelId: model, thinkingLevel } }, plan.generation);
+							if (approval === "execute") await wire.wait(() => wire.state.sessionId && wire.state.sessionId !== from, "Fresh Context");
+							trace.record("plan_approved", { action: approval, from, to: wire.state.sessionId });
+						} finally { done(); }
+						continue;
+					}
+					const messages = wire.messages.slice(offset);
+					const assistant = messages.findLast(m => m.role === "assistant");
+					if (wire.state.errorMessage || assistant?.stopReason === "error") throw Error(wire.state.errorMessage || assistant.errorMessage || "Harness provider error");
+					const action = simulator.settle(messageText(assistant), messages.some(m => m.role === "toolResult"));
+					if (action.end) return finished(action.end);
+					trace.record("interaction", { kind: action.kind, number: simulator.used });
+					next = action.text;
+				}
+			} catch (error) {
+				if (wire.state.isStreaming || wire.state.plan?.panel || wire.activity?.pending) await abort().catch(() => {});
+				throw error;
+			} finally { checking = false; }
+		},
+		async close(out) {
+			try { await archive(out); } finally { stopWatch(); wire.close(); }
+		},
 	};
 }

@@ -80,7 +80,6 @@ export async function openWorkbenchView(page, id) {
 	const nav = page.locator(".unified-nav");
 	// ResizeObserver may move a command out of More on the next paint.
 	await nav.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
-	if (id === "trace") return openPanelShortcut(page, "tasks");
 	const button = nav.locator('[data-nav-id="' + id + '"]');
 	await button.waitFor({ state: "attached" });
 	if (await button.isVisible()) await button.click();

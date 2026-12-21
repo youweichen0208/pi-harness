@@ -1,0 +1,7 @@
+{
+	"1": [
+		["src/_pytest/subtests.py", "failed_subtests[self.request.node.nodeid] += 1", "failed_subtests[self.request.node.nodeid] += 0"],
+		["src/_pytest/subtests.py", "quiet = config.get_verbosity(Config.VERBOSITY_SUBTESTS) == 0", "quiet = False"],
+		["src/_pytest/subtests.py", "report.context = SubtestContext._from_json(reportdict[\"_subtest.context\"])", "report.context = SubtestContext(msg=None, kwargs={})"]
+	]
+}

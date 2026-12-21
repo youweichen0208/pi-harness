@@ -71,26 +71,18 @@ describe("native transcript", () => {
 		expect(replacement.disclosureSlot).not.toBe(live[0].disclosureSlot);
 		expect(replacement.disclosureId).not.toBe(live[0].disclosureId);
 	});
-	it("respects user, prose, question, error, history and event boundaries", () => {
+	it("respects user, prose, error, history and event boundaries", () => {
 		for (const separator of [
 			{ id: "user", role: "user", content: [{ type: "text", text: "continue" }] },
 			{ id: "text", role: "assistant", content: [{ type: "text", text: "next" }] },
-			{ id: "ask", role: "assistant", content: [{ type: "toolCall", id: "ask", name: "ask" }] },
-			{ id: "plan", role: "assistant", content: [{ type: "toolCall", id: "plan", name: "request_plan_mode" }] },
 			{ ...call("aborted"), stopReason: "aborted" },
 			{ ...call("err"), stopReason: "error" },
 			{ id: "c", role: "custom", content: [{ type: "text", text: "event" }] },
 		] as UiMessage[]) expect(buildTranscript([call("a"), separator, call("b")]).owners.has("b")).toBe(false);
 		expect(buildTranscript([call("a"), call("b")], new Set([1])).owners.size).toBe(0);
 	});
-	it("closes planning work at a proposal or the end of the archived context", () => {
-		const proposal = { ...call("p"), content: [{ ...call("p").content[0], name: "propose" }] };
-		const planning = [call("a"), result("a"), proposal, result("p")];
-		const review = buildTranscript(planning);
-		expect(review.tail).toBeUndefined();
-		expect(work(review, "a").actions).toHaveLength(2);
-		expect(streamTranscript(review, call("after")).owners.has("after")).toBe(false);
-		const archived = planning.slice(0, 2).map(m => ({ ...m, archived: true }));
+	it("closes work at the end of an archived context", () => {
+		const archived = [call("a"), result("a")].map(m => ({ ...m, archived: true }));
 		expect(buildTranscript(archived).tail).toBeUndefined();
 		expect(buildTranscript([...archived, call("execution")]).owners.has("execution")).toBe(false);
 	});
@@ -153,15 +145,6 @@ describe("native transcript", () => {
 		expect(work(model, "first").actions.map(a => a.source.id)).toEqual(["first", "next"]);
 		expect(model.owners.get("next")).toBe("first");
 		for (const id of ["ok", "third", "last"]) expect(work(model, id).actions).toHaveLength(1);
-	});
-	it("retains a turn's last committed task snapshot after a later clear", () => {
-		const todos = [{ phase: "build", text: "Run checks", status: "completed" as const }];
-		const model = buildTranscript([
-			{ id: "user1", role: "user", content: [] }, call("a"), { ...result("a"), todos },
-			{ id: "user2", role: "user", content: [] }, call("b"), { ...result("b"), todos: [] },
-		]);
-		expect(model.turns.get("a")?.todos).toEqual(todos);
-		expect(model.current.todos).toEqual([]);
 	});
 	it("shortens path interiors and multiline headers while preserving executable and leaf", () => {
 		expect(compactCommandLabel("cat /Users/alice/projects/app/config.json")).toBe("cat …/config.json");

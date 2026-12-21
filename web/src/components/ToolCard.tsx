@@ -4,15 +4,13 @@ import { CommandReader, type CommandSource } from "./CommandReader";
 import { CopyButton } from "./copy-button";
 import { downloadTextOutput, ToolOutputDownload } from "./ToolOutputDownload";
 import { EDIT_WRITE_PREVIEW_LINES } from "../edit-write-presentation";
-import { executionText, useT } from "../i18n";
+import { useT } from "../i18n";
 import { streamPrefix } from "../stream-markdown";
 import { UiIcon, type UiIconName } from "./UiIcon";
 
 function toolIcon(name: string): UiIconName {
 	switch (name) {
-		case "task": case "acp_delegate": return "fork";
-		case "todo": case "todo_write": return "checklist";
-		case "bash": case "bash_task": case "python": case "eval": case "remote_command": return "squareTerminal";
+		case "bash": case "python": case "eval": case "remote_command": return "squareTerminal";
 		case "read": return "file";
 		case "write": return "squarePlus";
 		case "edit": case "ast_edit": case "apply_patch": return "edit";
@@ -26,7 +24,6 @@ interface CardView {
 	zoomed: boolean;
 	raw: boolean;
 	wrap: boolean;
-	closeReader: () => void;
 }
 
 interface CardProps {
@@ -46,7 +43,7 @@ interface CardProps {
 	children: ReactNode | ((view: CardView) => ReactNode);
 }
 
-/** Saved commands and background jobs can contain very long unbroken lines.
+/** Saved commands can contain very long unbroken lines.
  * Bound the inline view only. Search, the reader, copy and download use the source. */
 export function ToolText({ text, full }: { text: string; full: boolean }) {
 	const t = useT();
@@ -74,7 +71,7 @@ export function ToolCard({ name, title, icon, count, output, copyLabel, download
 	const dialog = useRef<HTMLDialogElement>(null);
 	useLayoutEffect(() => { if (reader) dialog.current?.showModal(); }, [reader]);
 	const closeReader = () => dialog.current?.close();
-	const label = title || (name === "task" ? executionText("toolAssignments") : name);
+	const label = title || name;
 	const sourceTitle = t(raw ? "showMarkdownPreview" : "readRaw");
 	const zoom = zoomTitle ?? t("zoomCode");
 	function panel(zoomed: boolean) {
@@ -92,12 +89,12 @@ export function ToolCard({ name, title, icon, count, output, copyLabel, download
 				{!imageOnly && (outputUrl ? <ToolOutputDownload url={outputUrl} compact iconOnly /> : !!output && download &&
 					<button type="button" aria-label={t("toolOutputDownload")} title={t("toolOutputDownload")} onClick={() => downloadTextOutput(output, download === "json")}><FiDownload /></button>)}
 				{zoomed ? <button type="button" title={t("closeZoom")} aria-label={t("closeZoom")} onClick={closeReader}><FiX /></button> :
-					<button type="button" className="execution-zoom" title={zoom} aria-label={zoom} onClick={() => setReader(true)}><FiMaximize2 />{commandSource?.job && zoom}</button>}
+					<button type="button" className="execution-zoom" title={zoom} aria-label={zoom} onClick={() => setReader(true)}><FiMaximize2 /></button>}
 			</header>
-			{typeof children === "function" ? children({ zoomed, raw, wrap, closeReader }) : children}
+			{typeof children === "function" ? children({ zoomed, raw, wrap }) : children}
 		</div>;
 	}
-	return <>{panel(false)}{reader && (commandSource ? <CommandReader key={commandSource.job?.outputUrl ?? outputUrl} source={commandSource}
+	return <>{panel(false)}{reader && (commandSource ? <CommandReader key={outputUrl} source={commandSource}
 		output={output} downloadUrl={outputUrl} close={() => setReader(false)} /> : <dialog ref={dialog} className="execution-reader" aria-label={name}
 		onClose={() => setReader(false)}>{panel(true)}</dialog>)}</>;
 }

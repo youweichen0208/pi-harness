@@ -1,7 +1,6 @@
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { profileEnv } from "./lib/pi-profile.mjs";
 import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
-import { openTaskPanel } from "./lib/open-task-panel.mjs";
 /** Classic v1.3.1 layout with the current document workbench. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -50,7 +49,7 @@ try {
 	assert.deepEqual(tokens, {'--bg':'#ffffff','--accent':'#008ac4','--r-sm':'6px','--r-md':'8px','--r-lg':'12px'});
 	assert(await page.locator('.statusbar').isVisible());
 	assert.equal(Math.round((await page.locator('.statusbar').boundingBox()).height), 26);
-	assert.deepEqual(await page.locator('.unified-nav [data-nav-id]').evaluateAll(items => items.map(el => el.dataset.navId)), ['chat','knowledge','plugins','skills','playground','notes','terminal','review','nodes','trace']);
+	assert.deepEqual(await page.locator('.unified-nav [data-nav-id]').evaluateAll(items => items.map(el => el.dataset.navId)), ['chat','knowledge','plugins','skills','playground','notes','terminal','review','nodes']);
 	assert((await page.locator('body').evaluate(el => getComputedStyle(el).fontFamily)).includes('Inter'));
 	assert.equal(await page.locator('.panel-left').evaluate(el => getComputedStyle(el).borderTopLeftRadius), '0px');
 	assert.equal(Math.round((await page.locator('.drawer-left').boundingBox()).x), 0);
@@ -93,19 +92,12 @@ try {
 		{id:'home-bash-result',role:'toolResult',toolCallId:'home-bash-call',toolName:'bash',content:[{type:'text',text:cwd}]},
 		{id:'home-answer',role:'assistant',content:[{type:'text',text:'The workspace is ready for review.'}]},
 	];
-	// Hold the task fixture stable across refreshes triggered by the drawer.
 	projected = true;
-	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,isStreaming:false,streamingMessage:null,messages:processMessages,...projectedPi(baseState, { todos: [
-		{ phase: 'Review', text: 'Read the project', status: 'completed' }, { phase: 'Review', text: 'Review the workspace', status: 'completed' },
-	] })}}));
+	socket.send(JSON.stringify({type:'snapshot',state:{...baseState,isStreaming:false,streamingMessage:null,messages:processMessages,...projectedPi(baseState)}}));
 	await page.getByText('The workspace is ready for review.',{exact:true}).waitFor();
 	await page.getByText('Inspecting the project.',{exact:true}).first().waitFor();
 	assert.equal(await page.locator('.execution-summary').innerText(), 'Explored files, ran commands');
-	assert.equal(await page.locator('.execution-progress').innerText(), '2/2 steps');
 	await page.screenshot({path:'tests/scratch/classic-conversation.png'});
-	await openTaskPanel(page, 'zh');
-	await page.locator('.activity-panel .pi-todo-list li[data-step=completed]').filter({ hasText: 'Review the workspace' }).waitFor();
-	assert(await page.locator('.right-files-pane [role=tree]').isHidden(), 'Tasks replaces Files');
 	await page.locator('.workspace-files-toggle').click();
 	await page.locator('.tree-root').waitFor();
 	assert.equal(await page.locator('.inputbar textarea').inputValue(),'Review this workspace');

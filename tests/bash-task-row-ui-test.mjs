@@ -1,7 +1,7 @@
 /** Keep legacy bash_task records readable without invoking any shell. */
 import assert from "node:assert/strict";
 import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
-import { captureClipboard, expandWork, jumpToTool, openTool } from "./lib/chat-actions.mjs";
+import { expandWork, jumpToTool, openTool } from "./lib/chat-actions.mjs";
 
 const time = Date.now();
 const bash = (id, command, description) => ({ type: 'toolCall', id, name: 'bash', argumentsText: JSON.stringify({ command, description }) });
@@ -13,43 +13,17 @@ const listCall = task('t0', { action: 'list' });
 const listOutput = JSON.stringify([{ id: 'toolu_x', state: 'done' }], null, 2);
 
 await withSnapshotBrowser([["web", 1440, "zh"], ["web", 375, "en", "graphite"]], async ({ page, snapshot }) => {
-	const clipboard = await captureClipboard(page);
 	const send = messages => snapshot({ messages });
 	const run = bash("b0", "echo hi");
 	const group = [user("u0", "后台工作"), assistant("a0", run, listCall), result(run, "hi"), result(listCall, listOutput)];
 	send(group);
 	const summary = page.locator(".execution-summary");
 	await summary.waitFor();
-	assert.equal(await summary.innerText(), "Ran commands");
 	assert.equal(await page.locator(".execution-tool").count(), 0);
 	await summary.click();
 	assert.equal(await page.locator('.execution-tool[data-tool-state="success"]').count(), 2);
 	const list = await openTool(page, "t0");
-	assert.equal(await list.locator(".execution-command").innerText(), "bash_task list");
-	assert.equal(await list.locator(".execution-input code").textContent(), "bash_task list");
-	assert.equal(await list.locator(".toolcall-parameters").count(), 0);
-	assert.match(await list.locator(".execution-output").innerText(), /toolu_x/);
-	await list.locator(".execution-input .copy-btn").click();
-	assert.equal(await clipboard(), "bash_task list");
-	await list.locator(".execution-controls .copy-btn").click();
-	assert.equal(await clipboard(), listOutput);
-	const read = task("t1", { action: "read", id: "toolu_x", cursor: 12 });
-	const stop = task("t2", { action: "stop", id: "toolu_x" });
-	send([user("u-rs", "读取并停止"), assistant("a-t1", read), result(read, "output"), assistant("a-t2", stop), result(stop, "stopped")]);
-	await page.locator('.execution[data-work="tool:a-t1:t1"] .execution-summary').waitFor();
-	await expandWork(page);
-	for (const [id, action, args] of [["t1", "read", "toolu_x --cursor 12"], ["t2", "stop", "toolu_x"]]) {
-		const row = await openTool(page, id);
-		assert.equal(await row.locator(".execution-command").textContent(), "bash_task " + action);
-		assert.equal(await row.locator(".execution-input code").textContent(), "bash_task " + action + " " + args);
-	}
-	const single = task("only", { action: "list" });
-	send([user("single", "列出任务"), assistant("a-single", single), result(single, listOutput)]);
-	await page.locator('[data-tool-call-id="only"]').waitFor();
-	assert.equal(await summary.count(), 0);
-	assert.equal(await page.locator(".execution-command").innerText(), "bash_task list");
-	assert.equal(await page.locator(".execution-disclosure").getAttribute("aria-expanded"), "false");
-
+	assert.equal(await list.locator(".execution-verb").textContent(), "bash_task");
 	send(group);
 	await page.locator('.execution[data-work="tool:a0:b0"]').waitFor();
 	if (await summary.getAttribute("aria-expanded") === "true") await summary.click();

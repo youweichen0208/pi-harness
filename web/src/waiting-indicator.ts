@@ -1,5 +1,5 @@
 import { hasThought } from "./assistant-content.js";
-import type { PiActivity, UiMessage, UiToolCallBlock } from "../../server/protocol.js";
+import type { UiMessage, UiToolCallBlock } from "../../server/protocol.js";
 
 export function activeTurnTool(messages: readonly UiMessage[], completed: ReadonlyMap<string, unknown>): UiToolCallBlock | undefined {
 	const results = new Set<string>();
@@ -17,30 +17,23 @@ export function activeTurnTool(messages: readonly UiMessage[], completed: Readon
 	}
 }
 
-export type WaitLabel = "waitThinking" | "waitDiagnosing" | "piPending";
+export type WaitLabel = "waitThinking" | "waitDiagnosing";
 export interface WaitStage { key: string; label: WaitLabel; delay: number }
 
 /** A live tool or thought owns its progress indicator. Only fill the
  * quiet gaps while Pi still marks the session as unsettled. */
-export function conversationWait(messages: readonly UiMessage[], completed: ReadonlyMap<string, unknown>, liveId?: string,
-	activity?: Pick<PiActivity, "pending" | "events">): WaitStage | null {
+export function conversationWait(messages: readonly UiMessage[], completed: ReadonlyMap<string, unknown>, liveId?: string): WaitStage | null {
 	const userIndex = messages.findLastIndex(m => m.role === "user");
 	const turn = messages.slice(userIndex + 1);
 	// A running tool owns the running state through its live row.
 	if (activeTurnTool(turn, completed)) return null;
-	// A yielded prompt remains unsettled until the job wakes the parent.
-	// A subsequent agent_start takes precedence even before get_state catches up.
-	if (!liveId && activity?.pending) {
-		const parent = activity.events.findLast(e => e.name === "agent_start" || e.name === "agent_end" || e.name === "prompt_result");
-		if (parent?.name !== "agent_start") return { key: messages[userIndex]?.id ?? "pending", label: "piPending", delay: 300 };
-	}
 	const thinking = (key: string): WaitStage => ({ key, label: "waitThinking", delay: 300 });
 	for (let i = turn.length - 1; i >= 0; i--) {
 		const message = turn[i];
 		if (message.role === "toolResult") {
 			// Only label a diagnostic gap when a command or code check actually
 			// failed. A slow command, cancelled form or ordinary tool is not one.
-			if (message.isError && ["bash", "bash_task", "python", "lsp", "diagnostics"].includes(message.toolName ?? "")) {
+			if (message.isError && ["bash", "python", "lsp", "diagnostics"].includes(message.toolName ?? "")) {
 				return { key: message.id, label: "waitDiagnosing", delay: 300 };
 			}
 			return thinking(message.id);

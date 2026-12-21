@@ -15,9 +15,7 @@ import { ChangesPanel } from "./components/ChangesPanel";
 import { randomUuid } from "./uuid";
 import { PROJECT_WORKSPACE_SELECTION_EVENT } from "./project-workspaces";
 import { SessionTreeWorkbench } from "./components/SessionTreeWorkbench";
-import { openActivity, type ActivityTarget } from "./activity-links";
-import { startsTaskList } from "./task-list";
-import { activityStatus } from "./activity-labels";
+import { type ActivityTarget } from "./activity-links";
 import { LinkedText } from "./components/LinkedText";
 import { WikiWorkbench } from "./components/WikiWorkbench";
 import { useWikiWindowSession } from "./use-wiki-window-session";
@@ -59,11 +57,8 @@ import { PlaygroundScratch } from "./components/PlaygroundScratch";
 import { PaneErrorBoundary } from "./components/PaneErrorBoundary";
 import { LeftPanel } from "./components/LeftPanel";
 import { RightPanel } from "./components/RightPanel";
-import { TaskOverview } from "./components/WorkspaceOverview";
-import { SubagentPanel } from "./components/SubagentPanel";
-import { useSubagentTabs } from "./use-subagents";
 import { ActivityDialog, type ActivityControl } from "./components/ActivityDialog";
-import { usePanelHost, useWorkspacePane, WorkspaceTasks } from "./components/WorkspacePanes";
+import { usePanelHost, useWorkspacePane } from "./components/WorkspacePanes";
 import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
 import type { CurrentFileContext, ReadCurrentFile, SaveCurrentFile } from "./current-file";
@@ -213,14 +208,12 @@ const LEFT_PANEL_MIN = 220;
 const PANEL_MAX = 520;
 const PANEL_DEFAULT = 232;
 const FILE_PANEL_DEFAULT = 340;
-const AGENT_PANEL_MIN = 300;
-const AGENT_PANEL_MAX = 760;
 // Keep the file tree docked on compact desktop windows (e.g. 960px).
 const MIN_WORKSPACE_CHAT_WIDTH = 360;
 const browserDefaultWidth = () => Math.round(Math.min(720, Math.max(320, window.innerWidth * 0.38)));
 const TOOL_PANEL_MIN = 320;
 const CATALOG_MIN = 280;
-type PanelSide = "browser" | "left" | "right" | "editor" | "agent" | "tools";
+type PanelSide = "browser" | "left" | "right" | "editor" | "tools";
 const panelWidthKey = (side: PanelSide) => `pi-harness:${side}-panel-width`;
 
 // CSS zoom can change layout width without a window resize. Read the latest
@@ -242,7 +235,6 @@ function readPanelWidth(side: PanelSide): number {
 		localStorage.setItem("pi-harness:balanced-sidebar-width-v1", "1");
 	}
 	if (side === "left" && Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX) return Math.max(LEFT_PANEL_MIN, v);
-	if (side === "agent") return v >= AGENT_PANEL_MIN && v <= AGENT_PANEL_MAX ? v : 0;
 	if (side === "tools") return Number.isFinite(v) && v >= TOOL_PANEL_MIN ? v : 0;
 	if (side === "browser") return Number.isFinite(v) && v >= PANEL_MIN ? v : browserDefaultWidth();
 	return Number.isFinite(v) && v >= PANEL_MIN && v <= PANEL_MAX ? v : side === "editor" ? 480 : side === "right" ? FILE_PANEL_DEFAULT : PANEL_DEFAULT;
@@ -263,7 +255,7 @@ function ResizeHandle({
 	onReset?: () => void;
 }) {
 	const t = useT();
-	const minimum = minWidth ?? (side === "left" ? LEFT_PANEL_MIN : side === "agent" ? AGENT_PANEL_MIN : side === "tools" ? TOOL_PANEL_MIN : PANEL_MIN);
+	const minimum = minWidth ?? (side === "left" ? LEFT_PANEL_MIN : side === "tools" ? TOOL_PANEL_MIN : PANEL_MIN);
 	const cleanup = useRef<() => void>(() => {});
 	useEffect(() => () => cleanup.current(), []);
 	function dimensions(handle: HTMLDivElement) {
@@ -275,7 +267,6 @@ function ResizeHandle({
 		}
 		if (side === "browser") return { current, maximum: Math.floor((handle.parentElement?.clientWidth ?? window.innerWidth) * 0.85) };
 		if (side === "tools") return { current, maximum: Math.max(minimum, (handle.parentElement?.clientWidth ?? window.innerWidth) - MIN_WORKSPACE_CHAT_WIDTH - 12) };
-		if (side === "agent") return { current, maximum: Math.min(AGENT_PANEL_MAX, Math.max(minimum, (handle.parentElement?.clientWidth ?? window.innerWidth) - MIN_WORKSPACE_CHAT_WIDTH - 12)) };
 		return { current, maximum: PANEL_MAX };
 	}
 	const onPointerDown = useCallback(
@@ -317,7 +308,7 @@ function ResizeHandle({
 	);
 	return (
 		<div
-			className={`resize-handle resize-${side === "editor" || side === "agent" || side === "tools" ? "right" : side}`}
+			className={`resize-handle resize-${side === "editor" || side === "tools" ? "right" : side}`}
 			title={t("dragToResize")}
 			role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t("dragToResize")}
 			aria-valuenow={width} aria-valuemin={minimum}
@@ -332,7 +323,7 @@ function ResizeHandle({
 			onPointerDown={onPointerDown}
 			onDoubleClick={() => {
 				if (onReset) { onReset(); return; }
-				const value = side === "browser" ? browserDefaultWidth() : side === "agent" || side === "tools" ? 0 : side === "editor" ? 480 : side === "right" ? FILE_PANEL_DEFAULT : PANEL_DEFAULT;
+				const value = side === "browser" ? browserDefaultWidth() : side === "tools" ? 0 : side === "editor" ? 480 : side === "right" ? FILE_PANEL_DEFAULT : PANEL_DEFAULT;
 				onResize(value);
 				localStorage.setItem(panelWidthKey(side), String(value));
 			}}
@@ -342,7 +333,7 @@ function ResizeHandle({
 
 
 type ViewName = "chat" | "wiki" | "nodes";
-type Drawer = "left" | "files" | "tasks" | "agent" | ToolKind | null;
+type Drawer = "left" | "files" | ToolKind | null;
 
 /** Wiki 聊天展开状态（随标签页）。 */
 const WIKI_CHAT_KEY = "pi-wiki-chat-open";
@@ -1007,37 +998,27 @@ export function App() {
 	}, []);
 	// Preserve readable navigation; the file column becomes an overlay when space runs out.
 	const visibleLeftWidth = leftWidth;
-	const roster = useSubagentTabs(conversationState);
-	const [agentWidth, setAgentWidth] = useState(() => readPanelWidth("agent"));
-	const showAgentTabs = !!roster.tabs.length && view === "chat" && !notesOpen && !scratchOpen && !browserOpen;
-	const agentHere = showAgentTabs && !!roster.selected && drawer !== "tasks" && !tool;
 	const workspaceWidth = viewportWidth - (leftCollapsed ? 56 : visibleLeftWidth);
 	const dockSpace = workspaceWidth - MIN_WORKSPACE_CHAT_WIDTH;
-	const agentOverlay = isNarrow || dockSpace < AGENT_PANEL_MIN + 12;
 	const nodesOpen = view === "nodes";
 	const modelProfile = nodesOpen ? "ssh" : scratchOpen ? "playground" : undefined;
 	const compactRight = !inlinePreview && !isNarrow;
 	const treeWidth = compactRight ? Math.min(rightWidth, Math.max(220, viewportWidth * 0.25)) : rightWidth;
-	const visibleRightWidth = agentHere ? Math.min(agentWidth || Math.round(workspaceWidth * .46),
-		AGENT_PANEL_MAX, Math.max(AGENT_PANEL_MIN, dockSpace - 12)) : treeWidth;
 	const panelOverlay = isNarrow || dockSpace <= treeWidth;
-	// A preview or agent tab owns its own space and never implicitly opens Files.
-	const inlinePreviewHere = inlinePreview && view === "chat" && !agentHere && !changesOpen;
-	const filesOverlay = !nodesOpen && !inlinePreviewHere && (agentHere ? agentOverlay : panelOverlay);
+	const inlinePreviewHere = inlinePreview && view === "chat" && !changesOpen;
+	const filesOverlay = !nodesOpen && !inlinePreviewHere && panelOverlay;
 	type PanelTarget = ActivityTarget | { conversationId: string; section: "files" };
 	const [panelTarget, setPanelTarget] = useState<PanelTarget>();
 	const [control, setControl] = useState<ActivityControl>();
-	const filesPane = useWorkspacePane("files");
-	const tasksPane = useWorkspacePane("tasks", () => setPanelTarget(current => current?.section === "files" ? current : undefined));
-	const showFiles = filesPane.show, showTasks = tasksPane.show;
+	const filesPane = useWorkspacePane();
+	const showFiles = filesPane.show;
 	const activityId = conversationState?.conversationId;
-	const activeTask = panelTarget?.conversationId === activityId && panelTarget?.section !== "files" && !panelTarget?.agentId ? panelTarget : undefined;
-	const panelVisible = drawer === "files" && !nodesOpen && !agentHere && !notesOpen && !scratchOpen && !browserOpen && !inlinePreviewHere && !changesOpen;
-	const rightOpen = agentHere ? !agentOverlay || drawer === "agent" : inlinePreviewHere || panelVisible;
+	const panelVisible = drawer === "files" && !nodesOpen && !notesOpen && !scratchOpen && !browserOpen && !inlinePreviewHere && !changesOpen;
+	const rightOpen = inlinePreviewHere || panelVisible;
 	const panelHost = usePanelHost();
-	const tasksOverlay = panelOverlay || nodesOpen || notesOpen || scratchOpen || browserOpen || inlinePreviewHere;
+	const panelOverlaySlot = panelOverlay || nodesOpen || notesOpen || scratchOpen || browserOpen || inlinePreviewHere;
 	const minToolWidth = largeTool ? TOOL_PANEL_MIN : CATALOG_MIN;
-	const toolsOverlay = !!tool && (tasksOverlay || changesOpen || dockSpace < minToolWidth + 12);
+	const toolsOverlay = !!tool && (panelOverlaySlot || changesOpen || dockSpace < minToolWidth + 12);
 	const toolExpanded = largeTool && expandedTool && !toolsOverlay;
 	const chatPane = useRef<HTMLDivElement>(null);
 	useLayoutEffect(() => {
@@ -1045,51 +1026,16 @@ export function App() {
 	}, [toolExpanded]);
 	const preferredToolWidth = largeTool ? toolWidth || Math.round(workspaceWidth * 0.5) : rightWidth;
 	const visibleToolWidth = Math.max(minToolWidth, Math.min(preferredToolWidth, dockSpace - 12));
-	const tasksVisible = drawer === "tasks";
-	const closeTasks = useCallback(() => {
-		setPanelTarget(current => current?.section === "files" ? current : undefined);
-		setDrawer(current => current === "tasks" ? null : current);
-	}, []);
-	useLayoutEffect(() => {
-		if (agentHere && agentOverlay) setDrawer("agent");
-		else if (!agentHere) setDrawer(current => current === "agent" ? null : current);
-	}, [agentHere, agentOverlay]);
 	useEffect(() => {
 		setPanelTarget(undefined);
 		setControl(undefined);
 	}, [activityId]);
-	const closeAgent = (id: string) => {
-		roster.close(id);
-		if (roster.tabs.length === 1) {
-			const returnToTasks = roster.tabs[0].opener?.closest('[data-pane="tasks"]');
-			setDrawer(returnToTasks ? "tasks" : null);
-		}
-	};
 	const visitPanel = useCallback((target: PanelTarget) => {
 		if (target.section === "session") {
 			setControl(target.section);
 			return;
 		}
-		if (target.section === "agents" && target.agentId) {
-			const agent = roster.byId.get(target.agentId);
-			if (!agent) return;
-			setContentMode("workspace");
-			setView("chat");
-			setBrowserOwner(undefined);
-			setPanelTarget(target);
-			setDrawer("agent");
-			roster.open(agent);
-			return;
-		}
-		if (target.section !== "files") {
-			// A task visit must not navigate away from the file currently being edited.
-			showTasks();
-			setDrawer("tasks");
-			setPanelTarget(target);
-			return;
-		}
 		const show = () => {
-			roster.select(undefined);
 			setContentMode("workspace");
 			setBrowserOwner(undefined);
 			if (view === "chat") setPreviewFile(null);
@@ -1099,13 +1045,13 @@ export function App() {
 		};
 		if (view === "chat" && fileGuard.current) fileGuard.current(show);
 		else show();
-	}, [showFiles, showTasks, view, roster.open, roster.select, roster.byId]);
+	}, [showFiles, view]);
 	useEffect(() => {
 		if (switching || !activityId || conversationState?.wiki || isWikiWindow || view === "wiki") return;
 		const showActivity = (event: Event) => {
 			const target = (event as CustomEvent<ActivityTarget>).detail;
 			if (target?.conversationId && target.conversationId !== activityId) return;
-			visitPanel({ conversationId: activityId, section: target?.section ?? "session", agentId: target?.agentId, jobId: target?.jobId });
+			visitPanel({ conversationId: activityId, section: target?.section ?? "session" });
 		};
 		window.addEventListener("pi_activity_open", showActivity);
 		return () => window.removeEventListener("pi_activity_open", showActivity);
@@ -1146,7 +1092,6 @@ export function App() {
 		if (switching || !chat.state?.cwd) return;
 		const cwd = chat.state.cwd;
 		const open = () => {
-			roster.select(undefined);
 			setBrowserOwner(undefined);
 			if (/\.(md|markdown)$/i.test(path)) {
 				// Wiki 内部切文档；普通模式使用单文件弹窗和原聊天。
@@ -1170,7 +1115,7 @@ export function App() {
 			setView("chat");
 			fileGuard.current(open);
 		} else open();
-	}, [switching, chat.state?.cwd, chat.state?.model?.provider, chat.state?.model?.id, chat.state?.thinkingLevel, view, openWikiDocument, roster.select]);
+	}, [switching, chat.state?.cwd, chat.state?.model?.provider, chat.state?.model?.id, chat.state?.thinkingLevel, view, openWikiDocument]);
 	useEffect(() => {
 		const onEvidence = (event: Event) => {
 			const { id, line } = (event as CustomEvent<{ id?: unknown; line?: unknown }>).detail ?? {};
@@ -1232,24 +1177,9 @@ export function App() {
 	// Settings panel (system prompt / skills / extensions / presets).
 	const [settingsOpen, setSettingsOpen] = useState(false);
 	const [settingsInitialTab, setSettingsInitialTab] = useState<"prompt" | "runtime" | "appearance">("runtime");
-	// Background-task panel (AI-started servers — stop individually or all).
 	// Global search panel (sessions / projects / workspace files).
 	const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 	const [globalSearchFilesOnly, setGlobalSearchFilesOnly] = useState(false);
-	// Seed from the first snapshot after navigation or reconnect. A live plan
-	// gets one reveal, without moving focus from the prompt or the terminal.
-	const previousTasks = useRef<typeof conversationState>(null);
-	useEffect(() => {
-		const current = chat.ready && !switching && !conversationState?.wiki ? conversationState : null;
-		const previous = previousTasks.current;
-		previousTasks.current = current;
-		if (!current || !previous || !startsTaskList(previous, current)) return;
-		if (view !== "chat" || notesOpen || scratchOpen || browserOpen || agentHere || previewFile || changesOpen) return;
-		if ((drawer && drawer !== "files" && drawer !== "terminal") || settingsOpen || globalSearchOpen) return;
-		if (drawer === "terminal" && document.querySelector(".terminal-view:focus-within")) return;
-		if (drawer === "files" && document.querySelector(".file-list-host :is(.create-file-form, .tree-controls-menu)")) return;
-		visitPanel({ conversationId: current.conversationId, section: "todos", revealOnly: true });
-	}, [chat.ready, switching, conversationState, view, notesOpen, scratchOpen, browserOpen, agentHere, previewFile, changesOpen, drawer, settingsOpen, globalSearchOpen, visitPanel]);
 	const openGlobalSearch = useCallback(() => { setGlobalSearchFilesOnly(false); setGlobalSearchOpen(true); }, []);
 	const openFileSearch = useCallback(() => { setGlobalSearchFilesOnly(true); setGlobalSearchOpen(true); }, []);
 
@@ -1420,7 +1350,7 @@ export function App() {
 
 	useEffect(() => {
 		const onNewChat = (event: KeyboardEvent) => {
-			if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open], [aria-modal=true][role=dialog]")) return;
+			if (event.defaultPrevented || event.isComposing || document.querySelector("dialog[open], [aria-modal=true][role=dialog]:not(.drawer-left)")) return;
 			if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === "n") {
 				event.preventDefault();
 				if (isWikiWindow || wikiRequestRef.current) { wikiAction.current("chat-new"); return; }
@@ -1627,13 +1557,6 @@ export function App() {
 		setDrawer(null);
 	};
 
-	const overviewReady = tasksVisible && chat.ready && !switching && !conversationState?.wiki;
-	const showTaskChat = () => { if (view !== "chat") changeWorkspaceView("chat"); };
-	const taskOverview = <TaskOverview key={roster.scope} roster={roster}
-		state={conversationState} send={send} checked={chat.conversationFilesChecked} changed={chat.fileChanged}
-		active={overviewReady && tasksPane.mode === "overview"}
-		onShowChat={showTaskChat}
-		onTask={visitPanel} onPreview={openPreview} />;
 
 	const filePreview = previewFile && <FilePreviewContent autoSave={documentPreview}
 		dialog={documentPreview}
@@ -1693,7 +1616,7 @@ export function App() {
 		// composer) call stopPropagation and keep priority.
 		<ChangesProvider panelTarget={panelTarget} conversationId={conversationState?.conversationId ?? ""} turns={turns} active={view === "chat" && contentMode === "workspace" && !browserOpen} onOpenChange={onChangesOpen}><PlaygroundProvider value={playgroundHost}><div
 			className={`app design-workspace dual-navigation ${notesOpen || scratchOpen ? "notes-open" : ""} ${view === "wiki" ? "wiki-mode" : ""} ${isWikiWindow ? "is-wiki-window" : ""} ${nodesOpen ? "nodes-open" : ""} ${changesOpen && view === "chat" ? "changes-open" : ""} ${leftCollapsed ? "left-collapsed" : ""} ${inlinePreviewHere ? "document-open" : ""}`}
-			style={{ "--left-w": `${visibleLeftWidth}px`, "--right-w": `${visibleRightWidth}px` } as CSSProperties}
+			style={{ "--left-w": `${visibleLeftWidth}px`, "--right-w": `${treeWidth}px` } as CSSProperties}
 			onDragOver={(e) => {
 				if (notesOpen || scratchOpen) { e.preventDefault(); return; }
 				if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
@@ -1742,13 +1665,8 @@ export function App() {
 					if (view !== "chat" || contentMode !== "workspace") changeWorkspaceView("chat");
 				}} />
 			{view !== "wiki" && <>
-				{tasksOverlay && panelHost.slot}
+				{panelOverlaySlot && panelHost.slot}
 				{tool && toolsOverlay && <div className="drawer-backdrop tool-backdrop" onClick={closeTool} />}
-				{isNarrow && tasksVisible && <div className="drawer-backdrop task-backdrop" onClick={closeTasks} />}
-				<WorkspaceTasks host={panelHost.host} pane={tasksPane} overview={taskOverview}
-					overlay={tasksOverlay} open={tasksVisible} active={tasksVisible && !switching}
-					connected={chat.ready && !switching} state={conversationState} target={activeTask}
-					send={send} close={closeTasks} onShowChat={showTaskChat} />
 				{conversationState && !conversationState.wiki && <ActivityDialog key={conversationState.conversationId + ":" + conversationState.sessionId}
 					state={conversationState} section={control} select={setControl} connected={chat.ready && !switching}
 					promptResult={chat.promptResult} send={send} />}
@@ -1784,7 +1702,7 @@ export function App() {
 				<ResizeHandle side="left" width={visibleLeftWidth} onResize={resizeLeft} />
 			)}
 
-			<div className="workspace-column" {...(((isNarrow && drawer === "left") || (tasksOverlay && (tasksVisible || toolsOverlay))) ? { inert: "" } as Record<string, string> : {})}>
+			<div className="workspace-column" {...(((isNarrow && drawer === "left") || (panelOverlaySlot && toolsOverlay)) ? { inert: "" } as Record<string, string> : {})}>
 				{view !== "wiki" && <TopBar
 					contentMode={contentMode}
 					onNavigate={target => { if (target === "knowledge") { enterWikiMode(); return; } setContentMode(target); setView("chat"); setLeftCollapsed(false); setDrawer(null); }}
@@ -1806,7 +1724,6 @@ export function App() {
 					leftCollapsed={leftCollapsed}
 					browserOpen={browserOpen}
 					filesOpen={panelVisible}
-					tasksOpen={tasksVisible}
 					gitChangeCount={workspaceScm.files.length}
 					chat={chat}
 					send={send}
@@ -1814,11 +1731,6 @@ export function App() {
 					tool={tool}
 					onViewChange={changeWorkspaceView}
 					onOpenPanel={(side, action) => {
-						if (side === "tasks") {
-							if (tasksVisible && action !== "open") closeTasks();
-							else visitPanel({ conversationId: activityId ?? "", section: "todos" });
-							return;
-						}
 						if (side === "right") {
 							if (panelVisible && action !== "open") setDrawer(null);
 							else visitPanel({ conversationId: activityId ?? "", section: "files" });
@@ -1858,7 +1770,7 @@ export function App() {
 				{scratchOpen && <PaneErrorBoundary name="Playground"><PlaygroundScratch /></PaneErrorBoundary>}
 				<div
 					className={`layout ${notesOpen || scratchOpen ? "notes-chat-hidden" : ""}`}
-					style={{ "--left-w": `${visibleLeftWidth}px`, "--right-w": `${visibleRightWidth}px`, "--browser-w": `${browserWidth}px`, "--editor-share": editorShare } as CSSProperties}
+					style={{ "--left-w": `${visibleLeftWidth}px`, "--right-w": `${treeWidth}px`, "--browser-w": `${browserWidth}px`, "--editor-share": editorShare } as CSSProperties}
 				>
 					{drawer && ((drawer === "left" && (isNarrow || !!previewFile)) || (rightOpen && filesOverlay)) && (
 						<div className="drawer-backdrop" onClick={() => setDrawer(null)} />
@@ -1902,13 +1814,12 @@ export function App() {
 								hostId={conversationState?.runtime?.hostId}
 								sessions={chat.sessions}
 								sessionFile={conversationState?.sessionFile}
-								interactive={conversationState?.plan}
 								bashRunning={conversationState?.runtime?.bashRunning}
 								piReady={!!conversationState?.runtime?.ready && !conversationState.runtime.tui && !switching}
 								wikiNeedsModel={!!conversationState?.wiki && !!conversationState.runtime?.needsModel}
 								tokensPerSecond={conversationState?.runtime?.tokensPerSecond}
 								remoteNode={view === "chat" && !switching && !wikiFileRequest && !chat.state?.wiki
-									&& chat.state?.runtime?.ready && !chat.state.runtime.tui && !chat.state.plan && chat.state.conversationId === chat.activeConversationId
+									&& chat.state?.runtime?.ready && !chat.state.runtime.tui && chat.state.conversationId === chat.activeConversationId
 									&& conversationState?.sessionId === chat.state.sessionId ? {
 										revision: chat.reloadEvents.findLast(event => event.conversationId === chat.activeConversationId)?.timestamp,
 										onOpenWorkbench: () => changeWorkspaceView("nodes"),
@@ -2010,32 +1921,26 @@ export function App() {
 					{/* Keep the tree and editor mounted while Nodes or Review hides the column
 					    so expanded folders, draft text, selection and undo history survive. */}
 					{view !== "wiki" && !(browserOpen && browserOwner) && <>
-						{!isMobile && !filesOverlay && (rightOpen || (tasksVisible && !tasksOverlay)) && (
-							<ResizeHandle side={agentHere ? "agent" : inlinePreviewHere ? "editor" : "right"} width={inlinePreviewHere ? 480 : visibleRightWidth} onResize={agentHere ? setAgentWidth : inlinePreviewHere ? resizeEditor : resizeRight} onReset={inlinePreviewHere ? () => { setEditorShare(0.45); localStorage.setItem("pi-harness:editor-share", "0.45"); } : undefined} />
+						{!isMobile && !filesOverlay && rightOpen && (
+							<ResizeHandle side={inlinePreviewHere ? "editor" : "right"} width={inlinePreviewHere ? 480 : treeWidth} onResize={inlinePreviewHere ? resizeEditor : resizeRight} onReset={inlinePreviewHere ? () => { setEditorShare(0.45); localStorage.setItem("pi-harness:editor-share", "0.45"); } : undefined} />
 						)}
 						{tool && !toolsOverlay && !toolExpanded && <ResizeHandle side={largeTool ? "tools" : "right"}
 							width={visibleToolWidth} minWidth={minToolWidth} onResize={largeTool ? setToolWidth : setRightWidth} />}
-						{!tasksOverlay && panelHost.slot}
-						<FluidDrawer side="right" onOpen={() => setDrawer(agentHere ? "agent" : "files")} open={rightOpen} overlay={filesOverlay} label={t(agentHere ? "agentTabs" : "workspaceFiles")}
+						{!panelOverlaySlot && panelHost.slot}
+						<FluidDrawer side="right" onOpen={() => setDrawer("files")} open={rightOpen} overlay={filesOverlay} label={t("workspaceFiles")}
 							onClose={() => {
-								if (agentHere && roster.selected && roster.tabs.length === 1) return closeAgent(roster.selected);
-								roster.select(undefined);
 								setDrawer(null);
 							}}
-							className={`panel-drawer drawer-right ${showAgentTabs ? "has-agent-tabs" : ""} ${agentHere ? "has-agent" : ""} ${!filesOverlay && !inlinePreviewHere && !agentHere ? "has-file-tree" : ""} ${inlinePreviewHere ? "preview-open" : ""} ${rightOpen ? "open" : ""}`}
+							className={`panel-drawer drawer-right ${!filesOverlay && !inlinePreviewHere ? "has-file-tree" : ""} ${inlinePreviewHere ? "preview-open" : ""} ${rightOpen ? "open" : ""}`}
 						>
-							{!!roster.tabs.length && conversationState && <SubagentPanel key={roster.scope} roster={roster} overlay={filesOverlay}
-								state={conversationState} send={send} connected={chat.ready && !switching && !conversationState.runtime?.tui}
-								visible={agentHere && !changesOpen && !codePreview && !documentPreview && rightOpen}
-								onFiles={() => visitPanel({ conversationId: activityId ?? "", section: "files" })} onClose={closeAgent} />}
-							<div className="file-list-host" id="agent-files-pane" hidden={inlinePreviewHere || agentHere}
+							<div className="file-list-host" id="agent-files-pane" hidden={inlinePreviewHere}
 								onKeyDown={event => {
 									if (filesOverlay || event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
 									if (event.currentTarget.querySelector(".tree-controls-menu, .create-file-form")) return;
 									setDrawer(null);
 									document.querySelector<HTMLButtonElement>(".workspace-files-toggle")?.focus({ preventScroll: true });
 								}}
-								role={showAgentTabs ? "tabpanel" : undefined} aria-labelledby={showAgentTabs ? "agent-files-tab" : undefined}>
+								>
 								<RightPanel
 									inlineFilePaths={inlineFilePaths}
 									onRemoveInlineFiles={removeInlineFiles}

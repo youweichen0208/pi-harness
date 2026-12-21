@@ -86,7 +86,7 @@ try {
 			assert.equal(await page.locator('.inputbox').evaluate(el => getComputedStyle(el).boxShadow), restingShadow, 'focus must not add a glow');
 			await input.fill('');
 			await page.keyboard.press('Escape');
-			assert.equal(await page.locator('.header-task-progress').count(), 0, 'task progress stays in the task panel');
+			assert.equal(await page.locator('.header-task-progress').count(), 0, 'no workflow progress');
 			const nav = page.locator('.unified-nav');
 			assert.deepEqual(await nav.evaluate(el => {
 				const style = getComputedStyle(el);
@@ -99,7 +99,7 @@ try {
 			if (width === 1500) {
 				assert.deepEqual(await visibleLabels.allTextContents(), ['对话', 'Review']);
 				assert.deepEqual(await nav.locator('[data-nav-id]:visible').evaluateAll(buttons => buttons.map(b => b.dataset.navId)),
-					['chat', 'terminal', 'review', 'nodes', 'browser', 'trace']);
+					['chat', 'terminal', 'review', 'nodes', 'browser']);
 				await nav.locator('.nav-more').click();
 				assert.deepEqual(await nav.locator('.nav-menu-label').allTextContents(), ['知识库', '小记', 'Playground', '插件', 'Skills']);
 				await page.keyboard.press('Escape');
@@ -152,14 +152,10 @@ try {
 			}
 			await page.locator('.unified-nav [data-nav-id=chat]').click();
 			await page.locator('.unified-nav button.active').waitFor();
-			const tasks = nav.locator('.workspace-tasks-toggle');
-			assert.equal(await tasks.getAttribute('aria-label'), '任务');
-			assert.equal(await tasks.getAttribute('aria-expanded'), 'false');
 			assert.equal(await nav.locator('.workspace-files-toggle').getAttribute('aria-expanded'), 'false');
 			assert.equal(await page.locator('.right-panel-tabs, .drawer-right .activity-panel').count(), 0);
 			assert(await page.locator('.activity-panel').isHidden());
 			const filesOverlay = await page.locator('.drawer-right[data-fluid-drawer=overlay]').count();
-			const docked = !filesOverlay;
 			await nav.locator('.workspace-files-toggle').click();
 			await page.locator('.panel-right .tree-root').waitFor();
 			const fileHeader = page.locator('.right-files-pane:visible > .panel-title');
@@ -178,14 +174,8 @@ try {
 			if (platform === 'darwin') macFileHeaders.set(width, geometry);
 			else assert.deepEqual(geometry, macFileHeaders.get(width), `file header matches macOS at ${width}px`);
 			if (filesOverlay) await page.locator('.drawer-right.open .fluid-drawer-close').click();
-			await tasks.click();
-			await page.locator('.activity-panel:visible').waitFor();
-			if (docked) assert.equal(await page.locator('.workspace-tasks .pane-toggle').count(), 0);
-			else assert.equal(await tasks.getAttribute('aria-expanded'), 'true');
-			assert.equal(await page.locator('.pi-todo-list [data-step]').count(), 5);
-			assert(await page.locator(docked ? '.workspace-tasks .activity-panel' : '.drawer-tasks.open .activity-panel').isVisible());
+			else await nav.locator('.workspace-files-toggle').click();
 			await page.locator('.right-files-pane [role=tree]').waitFor({ state: 'hidden' });
-			if (!docked) await page.locator('.drawer-tasks.open .fluid-drawer-close').click();
 			assert.equal(await page.locator('.tree-filter, .tree-modified-count').count(), 0);
 			if (width === 1500) {
 				const files = page.locator('.workspace-file-panel .pane-toggle');
@@ -193,7 +183,6 @@ try {
 				assert.equal(await nav.locator('.workspace-files-toggle').getAttribute('aria-expanded'), 'false');
 				await openPanelShortcut(page, 'files');
 				await page.locator('.tree-root:focus').waitFor();
-				assert(await page.locator('.pi-todo-list').isHidden());
 				changeCount++;
 				socket.send(JSON.stringify({ type: 'scm_changed' }));
 				await page.locator('.tab-change-count', { hasText: String(changeCount) }).waitFor();
@@ -211,15 +200,8 @@ try {
 				assert.equal(brandBox.y, navBox.y, 'brand drag region includes top padding');
 				assert.equal(brandBox.x, navBox.x, 'brand drag region includes side padding');
 				assert(brandBox.width >= navBox.width - 1, 'brand drag region spans sidebar width');
-				// Tasks still open independently when project navigation is folded.
 				if (await page.locator('.project-panel-toggle').getAttribute('aria-expanded') === 'false') {
-					await tasks.click();
-					await page.locator('.workspace-tasks.open [data-section=todos]:focus').waitFor();
-					assert(await page.locator('.drawer-right .tree-root').isHidden());
-					await page.keyboard.press('Escape');
-					await page.locator('.workspace-tasks-toggle:focus').waitFor();
 					await page.locator('.project-panel-toggle').click();
-					assert(await page.locator('.activity-panel').isHidden());
 				}
 				await page.screenshot({ path: `tests/scratch/toolbar-${platform}-expanded.png` });
 			}
@@ -228,9 +210,6 @@ try {
 		assert.equal(await page.locator('.conversation-title-button').innerText(), '当前会话');
 		assert.equal(await page.locator('.header-project').innerText(), data.split(/[\\/]/).at(-1));
 		await page.locator('.topbar').screenshot({ path: `tests/scratch/toolbar-${platform}-crowded.png` });
-		await openPanelShortcut(page, 'tasks');
-		assert(await page.locator('.activity-panel h2').filter({ hasText: '任务' }).isVisible(), 'task progress remains accessible');
-		await page.locator('.workspace-tasks-toggle').click();
 		await page.locator('.topbar-more .chip').click();
 		await page.locator('.workspace-settings-menu').screenshot({ path: `tests/scratch/settings-menu-${platform}.png` });
 		await page.locator('.sound-menu-summary').click();
@@ -249,12 +228,6 @@ try {
 		await page.locator('.settings-modal').waitFor({ state: 'detached' });
 		for (const width of [1500, 800]) {
 			await page.setViewportSize({ width, height: 850 });
-			if (width === 800) {
-				await page.locator('.workspace-tasks-toggle').click();
-				await page.locator('.drawer-tasks.open .activity-panel').waitFor();
-				await page.locator('.drawer-tasks.open .fluid-drawer-close').click();
-				await page.locator('.drawer-backdrop').waitFor({ state: 'detached' });
-			}
 			await openWorkbenchView(page, 'browser');
 			assert.deepEqual(await page.locator('.unified-nav [aria-current=page]').evaluateAll(items => items.map(item => item.dataset.navId)), ['browser']);
 			const panel = page.locator('.embedded-browser');
@@ -309,18 +282,16 @@ try {
 		await resize(1600);
 		assert.deepEqual(await nav.locator('.nav-label:visible').allTextContents(), [lang === 'en' ? 'Chat' : '对话', 'Review']);
 		assert.equal(await nav.locator('.nav-settings .nav-label').innerText(), lang === 'en' ? 'Settings' : '设置');
-		assert.equal(await nav.locator('.workspace-files-toggle, .workspace-tasks-toggle').count(), 2);
+		assert.equal(await nav.locator('.workspace-files-toggle, .workspace-tasks-toggle').count(), 1);
 		assert(await more.isVisible());
 		assert((await nav.boundingBox()).width < 490, 'compact controls leave titlebar space for long names');
 		await resize(900);
 		await resize(700);
 		assert.equal(await nav.locator('.nav-label:visible').count(), 0);
 		assert.deepEqual(await nav.locator('[data-nav-id]:visible').evaluateAll(items => items.map(item => item.dataset.navId)),
-			['chat', 'terminal', 'review', 'nodes', 'trace'], 'shortcuts survive the loss of their text labels');
+			['chat', 'terminal', 'review', 'nodes'], 'shortcuts survive the loss of their text labels');
 		await resize(390);
 		await resize(320);
-		const tasks = nav.locator('.workspace-tasks-toggle');
-		await tasks.click({ trial: true });
 		await files.click({ trial: true });
 		const settings = nav.getByRole('button', { name: lang === 'en' ? 'Settings' : '设置', exact: true });
 		await settings.press('ArrowDown');
@@ -331,7 +302,6 @@ try {
 		assert(await settings.evaluate(el => document.activeElement === el), 'Escape returns to Settings');
 		assert.equal(await page.locator('.topbar :is(.panel-toggle, .project-panel-toggle):visible').count(), 1);
 		assert.equal(await files.getAttribute('aria-label'), lang === 'en' ? 'Files' : '文件');
-		assert.equal(await tasks.getAttribute('aria-label'), lang === 'en' ? 'Tasks' : '任务');
 		await more.press('Enter');
 		await menu.waitFor();
 		const bounds = await menu.boundingBox();
@@ -351,15 +321,16 @@ try {
 		await page.keyboard.press('End');
 		await page.keyboard.press('Tab');
 		await menu.waitFor({ state: 'hidden' });
-		assert(await tasks.evaluate(el => el === document.activeElement), 'Tab exits the menu to the pinned task button');
-		await page.keyboard.press('Tab');
-		assert(await files.evaluate(el => el === document.activeElement), 'Tab reaches the pinned file button');
+		assert(await files.evaluate(el => el === document.activeElement), 'Tab exits the menu to the pinned files button');
 		await more.press('Enter');
 		await menu.waitFor();
 		const focusedId = await menu.locator('button:focus .nav-menu-label').getAttribute('data-entry');
 		await resize(hasTouch ? 480 : 390);
-		assert(await nav.locator(`[data-nav-id="${focusedId}"]`).isVisible());
-		assert(await more.evaluate(el => el === document.activeElement), 'when a focused item leaves the menu, More keeps keyboard focus');
+		if (await nav.locator(`[data-nav-id="${focusedId}"]`).isVisible()) {
+			assert(await more.evaluate(el => el === document.activeElement), 'when a focused item leaves the menu, More keeps keyboard focus');
+		} else {
+			assert.equal(await menu.locator('button:focus .nav-menu-label').getAttribute('data-entry'), focusedId);
+		}
 		await page.keyboard.press('Escape');
 		await resize(320);
 		await openWorkbenchView(page, 'nodes');

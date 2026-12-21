@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { JobRegistry } from "./job-registry.js";
-import { PlanJournal } from "./plan-journal.js";
+import { recoverLegacy } from "./legacy-recovery.js";
 import { DatabaseSync } from "node:sqlite";
 import { officialDirectory, readSession, sameWorkspace, validSessionId } from "./session-file.js";
 import { projectSkillInvocation } from "./presentation.js";
@@ -21,8 +20,6 @@ export interface ChatIdentity {
 	wikiUsesChatModel?: boolean;
 	interrupted?: boolean;
 	activeRun?: boolean;
-	planParent?: string;
-	foldedUnder?: string;
 	model?: { provider: string; modelId: string; thinkingLevel?: string };
 }
 
@@ -30,6 +27,9 @@ function fromRow(row: Record<string, unknown>): ChatIdentity {
 	const item = JSON.parse(String(row.metadata)) as ChatIdentity;
 	if (!validSessionId(item.id) || item.id !== row.id || item.owner !== row.owner ||
 		typeof item.cwd !== "string" || item.cwd !== row.cwd) throw Error("Invalid Pi conversation index");
+	// Folded v94 conversations stand on their own from now on.
+	Reflect.deleteProperty(item, "planParent");
+	Reflect.deleteProperty(item, "foldedUnder");
 	return item;
 }
 
@@ -37,9 +37,7 @@ function fromRow(row: Record<string, unknown>): ChatIdentity {
  * contents and model choices. The index and any handoff share one database. */
 export class ConversationIndex {
 	readonly db: DatabaseSync;
-	readonly plans: PlanJournal;
-	readonly jobs: JobRegistry;
-	constructor(dir: string) {
+	constructor(private dir: string) {
 		mkdirSync(dir, { recursive: true, mode: 0o700 });
 		this.db = new DatabaseSync(join(dir, "workbench.sqlite"), { allowExtension: false, timeout: 2000 });
 		this.db.exec(`
@@ -53,9 +51,8 @@ export class ConversationIndex {
 				owner TEXT NOT NULL, cwd TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (owner, cwd)
 			);
 		`);
-		this.plans = new PlanJournal(this, dir);
-		this.jobs = new JobRegistry(this.db);
 	}
+	recoverLegacy() { recoverLegacy(this, this.dir); }
 	noteLegacy(owner: string) {
 		return this.db.prepare("INSERT OR IGNORE INTO legacy_notice(owner) VALUES (?)").run(owner).changes === 1;
 	}
@@ -102,12 +99,6 @@ export class ConversationIndex {
 		return this.transaction(() => {
 			this.db.prepare("DELETE FROM selections WHERE owner=? AND id=?").run(item.owner, item.id);
 			this.db.prepare("DELETE FROM conversations WHERE owner=? AND id=?").run(item.owner, item.id);
-			if (!item.planParent) return;
-			const parent = this.list(item.owner).find(entry => entry.id === item.planParent && entry.foldedUnder === item.id && entry.cwd === item.cwd);
-			if (!parent) return;
-			delete parent.foldedUnder;
-			this.save(parent);
-			return parent;
 		});
 	}
 	/** List official CLI files without claiming them until the user opens one.
@@ -116,7 +107,8 @@ export class ConversationIndex {
 		const dir = officialDirectory(cwd);
 		if (!existsSync(dir)) return [];
 		const foreign = this.db.prepare("SELECT 1 FROM conversations WHERE id=? AND owner<>? LIMIT 1");
-		const pending = this.db.prepare("SELECT 1 FROM plan_handoff_intents WHERE new_id=? AND phase='candidate'");
+		const pending = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='plan_handoff_intents'").get()
+			? this.db.prepare("SELECT 1 FROM plan_handoff_intents WHERE new_id=? AND phase='candidate'") : undefined;
 		const result: ChatIdentity[] = [];
 		for (const file of readdirSync(dir, { withFileTypes: true })) {
 			if (!file.isFile() || !file.name.endsWith(".jsonl")) continue;
@@ -124,7 +116,7 @@ export class ConversationIndex {
 			try {
 				const session = readSession(path, cwd, undefined, dir);
 				const { id, timestamp } = session.getHeader()!;
-				if (pending.get(id) || foreign.get(id, owner)) continue;
+				if (pending?.get(id) || foreign.get(id, owner)) continue;
 				const messages = session.getBranch().filter(e => e.type === "message" && e.message.role !== "system");
 				const first = messages.find(e => e.type === "message" && e.message.role === "user");
 				const content = first?.type === "message" && first.message.role === "user" ? first.message.content : undefined;

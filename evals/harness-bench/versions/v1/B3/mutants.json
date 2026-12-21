@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "httpx/cache.py",
+      "req.headers.get(\"accept-language\")",
+      "None"
+    ],
+    [
+      "httpx/cache.py",
+      "old.deadline > self.clock()",
+      "old.deadline >= self.clock()"
+    ],
+    [
+      "httpx/cache.py",
+      "return old, self.flights[key], False",
+      "return old, concurrent.futures.Future(), True"
+    ]
+  ]
+}

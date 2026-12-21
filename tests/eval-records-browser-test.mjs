@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { openTaskPanel } from "./lib/open-task-panel.mjs";
 import { shells, withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 
 await withSnapshotBrowser(shells.slice(0, 3), async ({ page, lang, snapshot, base, emit }) => {
@@ -10,11 +9,6 @@ await withSnapshotBrowser(shells.slice(0, 3), async ({ page, lang, snapshot, bas
 	snapshot({ messages, isStreaming: true });
 	const status = running => emit({ type: "tool_status", conversationId: base.conversationId, toolCallId: "js", toolName: "eval", running, isError: false });
 	status(true);
-	await openTaskPanel(page, lang);
-	const panel = page.locator(".activity-panel:visible [data-section=todos]");
-	const empty = panel.getByText(lang === "zh" ? "暂无任务" : "No tasks to show", { exact: true });
-	await empty.waitFor();
-	await panel.locator("h3 > button").press("Escape");
 	const card = page.locator('[data-tool-call-id="js"][data-tool-state]');
 	const toggle = card.locator("button[aria-expanded]").first();
 	await page.locator('[data-tool-call-id="js"][data-tool-state="running"]').waitFor();
@@ -30,8 +24,5 @@ await withSnapshotBrowser(shells.slice(0, 3), async ({ page, lang, snapshot, bas
 	await page.locator('[data-tool-call-id="js"][data-tool-state="success"]').waitFor();
 	if (await toggle.getAttribute("aria-expanded") === "false") await toggle.press("Enter");
 	await card.getByText("eval-result-42", { exact: false }).first().waitFor();
-	await openTaskPanel(page, lang);
-	await empty.waitFor();
-	assert.equal(await panel.locator("li").count(), 0);
 });
 console.log("PASS live and completed Eval records stay in chat and expand by keyboard across three shells");

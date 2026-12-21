@@ -55,7 +55,8 @@ try {
 	chat = await connectWorkbench(server.port, { clientId, timeout: 45000 });
 	await chat.ready("fixture-chat");
 	const id = chat.id;
-	for (const name of ["read", "task", "todo", "bash_task", "ask"]) assert(chat.state.tools.includes(name), name);
+	assert(chat.state.tools.includes("read"));
+	for (const name of ["task", "todo", "bash_task", "ask", "request_plan_mode"]) assert(!chat.state.tools.includes(name), name);
 	fixture.reply = () => "desktop-answer";
 	assert.equal(await chat.turn("Hello from Web"), "desktop-answer");
 	assert.equal(fixture.requests.length, 1);

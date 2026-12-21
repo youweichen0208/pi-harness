@@ -3,7 +3,6 @@ import { FiChevronRight, FiCode, FiList } from "react-icons/fi";
 import { executionText, useT } from "../i18n";
 import { toolArguments } from "../tool-results";
 import { field } from "../tool-presentation";
-import { taskPreview } from "../task-presentation";
 import { CopyButton } from "./copy-button";
 
 const FIELD_LIMIT = 8;
@@ -16,7 +15,7 @@ function FieldValue({ value }: { value: unknown }) {
 	if (!group && text.length <= 120 && !/[\n\r]/.test(text)) return <>{text || '""'}</>;
 	const count = Array.isArray(value) ? value.length : group ? Object.keys(value).length : 0;
 	const item = group ? value as Record<string, unknown> : undefined;
-	const preview = !group ? taskPreview(text) : Array.isArray(value)
+	const preview = !group ? text.split(/\r?\n/, 1)[0] : Array.isArray(value)
 		? t(count === 1 ? "toolOneItem" : "toolItems", { count })
 		: field(item?.title, item?.name, item?.path, item?.label) || t(count === 1 ? "toolOneField" : "toolFields", { count });
 	if (group && !count) return <>{Array.isArray(value) ? "[]" : "{}"}</>;

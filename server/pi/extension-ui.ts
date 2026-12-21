@@ -17,7 +17,7 @@ export class ExtensionUI {
 
 	constructor(private conversationId: string, private emit: (frame: UiFrame) => void) {}
 
-	private request<T>(fields: Pick<Dialog, "kind" | "title" | "args" | "questions">, parse: (answer: unknown) => T, opts?: ExtensionUIDialogOptions): Promise<T> {
+	private request<T>(fields: Pick<Dialog, "kind" | "title" | "args">, parse: (answer: unknown) => T, opts?: ExtensionUIDialogOptions): Promise<T> {
 		const { signal, timeout } = opts ?? {};
 		if (signal?.aborted) return Promise.resolve(parse(undefined));
 		const id = randomUUID(), conversationId = this.conversationId;

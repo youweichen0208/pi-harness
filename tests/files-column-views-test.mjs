@@ -1,10 +1,10 @@
 import { startIsolatedHarness } from "./lib/isolated-server.mjs";
 import { profileEnv } from "./lib/pi-profile.mjs";
-import { openPanelShortcut, openWorkbenchView } from "./lib/workbench-navigation.mjs";
+import { openWorkbenchView } from "./lib/workbench-navigation.mjs";
 import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 /**
- * Chat and Terminal start with a clear work area. Files and Tasks share an
- * optional column without discarding expanded directories or task drafts.
+ * Chat and Terminal start with a clear work area. The optional Files
+ * column preserves expanded directories across views.
  */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -56,12 +56,10 @@ try {
 	// The column is owned by the workbench, not by a view pane.
 	assert.equal(await drawer.count(), 1, 'file column renders as a layout-row child');
 	assert.equal(await page.locator('.view-pane .drawer-right').count(), 0, 'file column is not nested in a view pane');
-	const tasks = page.locator('.workspace-tasks-toggle');
 	const activity = page.locator('.activity-panel');
 	const handle = page.locator('.layout > .resize-right');
 	const closed = async () => {
 		assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-		assert.equal(await tasks.getAttribute('aria-expanded'), 'false');
 		assert(await drawer.isHidden() && await activity.isHidden() && await handle.isHidden());
 		assert(await page.locator('.layout').evaluate(el => {
 			const view = el.querySelector('.view-pane:not(.hidden)');
@@ -90,25 +88,10 @@ try {
 	await nestedFile.waitFor();
 	assert.deepEqual(await state(), chat, 'Files replaces Terminal with the previously expanded tree');
 	assert(await handle.isVisible());
-	await tasks.click();
-	await activity.locator('[data-section=todos]:focus').waitFor();
-	assert(await drawer.isHidden());
-	assert.equal(await tasks.getAttribute('aria-expanded'), 'true');
-	assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-	assert.equal(await page.locator('.task-backdrop').count(), 0);
-	assert.equal((await page.locator('.workspace-tasks').boundingBox()).width, chat.width);
 	assert(await page.locator('[data-nav-id=terminal][aria-expanded=false]').isVisible());
 	assert(await page.locator('[data-nav-id=chat][aria-current=page]').isVisible());
 	assert(await terminal.isHidden());
-	await activity.locator('.activity-new-task').click();
-	const draft = activity.locator('.pi-inline-form input').first();
-	await draft.fill('Keep my local draft');
 	await toggle.click();
-	assert(await activity.isHidden() && await nestedFile.isVisible());
-	await tasks.click();
-	await draft.waitFor();
-	assert.equal(await draft.inputValue(), 'Keep my local draft');
-	await tasks.click();
 	await closed();
 	await toggle.click();
 	await toggle.click();
@@ -125,13 +108,8 @@ try {
 	assert.equal(await page.locator('.layout > .resize-right').isVisible(), false, 'Nodes hides the resize handle');
 	assert.equal(await toggle.count(), 0, 'Nodes has no file drawer shortcut');
 	await page.locator('.unified-nav .nav-settings').click();
-	await page.locator('.workspace-settings-menu [data-action="tasks"]').waitFor();
 	assert.equal(await page.locator('.workspace-settings-menu [data-action="files"]').count(), 0, 'Nodes omits the file action from Settings');
 	await page.keyboard.press('Escape');
-	await openPanelShortcut(page, 'tasks');
-	await page.locator('.drawer-tasks.open .activity-panel').waitFor();
-	assert(await page.locator('.node-workbench').isVisible());
-	assert.equal(await drawer.isVisible(), false, 'opening tasks in Nodes does not restore files');
 
 	await openWorkbenchView(page, 'chat');
 	await closed();
@@ -157,7 +135,7 @@ try {
 	await nestedFile.waitFor();
 
 	assert.deepEqual(errors, []);
-	console.log('PASS optional Files and Tasks switch independently of views, keep drafts and leave no empty column');
+	console.log('PASS Files switches independently of views, keep drafts and leave no empty column');
 } finally {
 	await browser?.close().catch(() => {});
 	await server?.stop();

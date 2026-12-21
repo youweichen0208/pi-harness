@@ -1,6 +1,5 @@
-import { activityHistory } from "./activity-history.js";
 import { hasAssistantText, hasThought, isEmptyReply } from "./assistant-content.js";
-import type { PiAgent, PiJob, PiTodo, UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../../server/protocol.js";
+import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../../server/protocol.js";
 import { matchToolResults, toolKey, type ToolMatch } from "./tool-results.js";
 import { retriedEditIds } from "./edit-write-presentation.js";
 import { hasFileOutcome } from "./task-outputs.js";
@@ -20,7 +19,6 @@ export interface Action {
 	index: number;
 	block: UiThinkingBlock | UiToolCallBlock;
 	result?: UiMessage;
-	jobs?: PiJob[];
 	retried?: boolean;
 	live?: boolean;
 }
@@ -40,7 +38,6 @@ interface Turn {
 	user?: UiMessage;
 	lastWork?: string;
 	lastReply?: UiMessage;
-	todos?: PiTodo[];
 }
 interface Transcript {
 	/** Every native block belongs to exactly one visible row. */
@@ -53,8 +50,6 @@ interface Transcript {
 	turns: Map<string, Turn>;
 	results: Map<string, ToolMatch>;
 	retried: Set<string>;
-	jobs: Map<string, PiJob[]>;
-	agentOwners: Map<string, string>;
 	current: Turn;
 	tail?: Work;
 	anchor?: string;
@@ -67,9 +62,6 @@ export function interrupted(message: UiMessage) {
 function boundary(action: Action) {
 	const block = action.block;
 	if (block.type !== "toolCall") return;
-	// Keep questions, independent agents/jobs and failures visible even when
-	// a subsequent operation succeeds.
-	if (["ask", "question", "ask_user", "request_plan_mode", "task", "acp_delegate"].includes(block.name) || action.jobs?.length) return "isolate";
 	if (!action.result) return;
 	const state = chatToolState({ result: action.result, streaming: false });
 	if (state === "failed") return "failure";
@@ -86,7 +78,6 @@ function append(state: Transcript, message: UiMessage, live = false) {
 		state.callOccurrences.clear();
 	}
 	state.turns.set(message.id, state.current);
-	if (message.todos) state.current.todos = message.todos;
 	if (message.role === "toolResult") return;
 	if (message.role !== "assistant") { state.tail = undefined; state.anchor = message.id; return; }
 
@@ -118,7 +109,6 @@ function append(state: Transcript, message: UiMessage, live = false) {
 		const action: Action = {
 			key, source: message, index, block: item, result, live,
 			retried: state.retried.has(key),
-			jobs: result && state.jobs.get(result.id),
 		};
 		if (item.type === "toolCall") {
 			// Results and search use the saved source. ID-only live events
@@ -145,9 +135,7 @@ function append(state: Transcript, message: UiMessage, live = false) {
 		state.current.lastWork = work.key;
 		if (item.type === "toolCall") state.toolOwners.set(key, work.owner);
 		if (work.owner !== message.id) donor = work.owner;
-		// A native proposal belongs to preparation. Approval can resume Pi
-		// without another user message, including in a fresh execution context.
-		if (separate === "isolate" || item.type === "toolCall" && item.name === "propose") state.tail = undefined;
+		if (separate === "isolate") state.tail = undefined;
 	}
 	if (stopped) state.tail = undefined;
 	if (!parts.length && donor) state.owners.set(message.id, donor);
@@ -155,12 +143,11 @@ function append(state: Transcript, message: UiMessage, live = false) {
 	state.parts.set(message.id, parts);
 }
 
-export function buildTranscript(messages: readonly UiMessage[], barriers = new Set<number>(), roster?: readonly PiAgent[], jobs?: readonly PiJob[]): Transcript {
+export function buildTranscript(messages: readonly UiMessage[], barriers = new Set<number>()): Transcript {
 	const results = matchToolResults(messages);
-	const { byResult, agentOwners } = activityHistory(messages, true, roster, jobs);
 	const state: Transcript = {
 		parts: new Map(), owners: new Map(), toolOwners: new Map(), turns: new Map(), callOccurrences: new Map(),
-		results, retried: retriedEditIds(results), jobs: byResult, agentOwners, current: {},
+		results, retried: retriedEditIds(results), current: {},
 	};
 	for (const [index, message] of messages.entries()) {
 		if (barriers.has(index)) { state.tail = undefined; state.anchor = undefined; }
@@ -235,10 +222,7 @@ export function actionSummary(actions: readonly Action[]) {
 		else if (!result) labels.add("tool calls");
 		else if (block.skill) labels.add("used skills");
 		else if (["read", "grep", "ast_grep", "find", "glob", "ls"].includes(name)) labels.add("explored files");
-		else if (["bash", "bash_task", "python", "eval", "remote_command", "remote_exec"].includes(name)) labels.add("ran commands");
-		else if (name === "todo" || name === "todo_write") labels.add("updated tasks");
-		else if (name === "task") labels.add("delegated tasks");
-		else if (name === "propose") labels.add("proposed plan");
+		else if (["bash", "python", "eval", "remote_command", "remote_exec"].includes(name)) labels.add("ran commands");
 		else if (name === "lsp" || name === "diagnostics") labels.add("inspected code");
 		else if (name === "embedded_browser") labels.add("used browser");
 		else if (name === "desktop_window") labels.add("used desktop");

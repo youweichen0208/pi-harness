@@ -18,14 +18,14 @@
 			"kind": "code",
 			"root": "../..",
 			"vikingUri": "viking://resources/context-eval/harness",
-			"files": ["server/pi/workbench.ts", "server/wiki-service.ts", "server/wiki-routes.ts", "server/wiki-links.ts", "server/pi/managed-session.ts", "server/pi/attachments.ts", "tests/pi-plan-test.mjs", "tests/pi-restricted-test.mjs", "server/user-attachments.ts", "server/plugins.ts", "tests/pi-contract-test.mjs"]
+			"files": ["server/pi/workbench.ts", "server/wiki-service.ts", "server/wiki-routes.ts", "server/wiki-links.ts", "server/pi/managed-session.ts", "server/pi/attachments.ts", "tests/pi-native-test.mjs", "tests/pi-restricted-test.mjs", "server/user-attachments.ts", "server/plugins.ts", "tests/pi-contract-test.mjs"]
 		},
 		{
 			"id": "pi",
 			"kind": "code",
 			"root": "../../server/pi",
 			"vikingUri": "viking://resources/context-eval/pi",
-			"files": ["events.ts", "catalog.ts", "pool.ts", "extensions/plan.ts", "assistant.ts", "assistant-runtime.ts"]
+			"files": ["events.ts", "catalog.ts", "pool.ts", "runtime.ts", "assistant.ts", "assistant-runtime.ts"]
 		},
 		{
 			"id": "project",
@@ -46,7 +46,7 @@
 		{"id": "lifecycle", "prompt": "结合工作台与 Pi 事件处理代码，任务结束应监听 agent_end 还是 agent_settled？解释区别并各引用一处代码。", "expectedEvidence": [{"sourceId": "harness", "path": "server/pi/workbench.ts"}, {"sourceId": "pi", "path": "events.ts"}]},
 		{"id": "parallel_projects", "prompt": "切换当前项目时，另一个项目正在执行的会话如何保持归属？结合工作台实现与会话索引查证。", "expectedEvidence": [{"sourceId": "harness", "path": "server/pi/workbench.ts"}, {"sourceId": "pi", "path": "catalog.ts"}]},
 		{"id": "worker_budget", "prompt": "并发 Worker 达到上限时如何选择回收对象？是否会中断运行中的会话？", "expectedEvidence": [{"sourceId": "pi", "path": "pool.ts"}, {"sourceId": "harness", "path": "server/pi/managed-session.ts"}]},
-		{"id": "plan_policy", "prompt": "Plan 审批前如何阻止模型调用写入工具？核对工具列表与执行时检查。", "expectedEvidence": [{"sourceId": "pi", "path": "extensions/plan.ts"}, {"sourceId": "harness", "path": "tests/pi-plan-test.mjs"}]},
+		{"id": "native_tools", "prompt": "普通对话怎样加载 Pi 原生工具和用户扩展？核对实际请求中的工具列表和同名命令。", "expectedEvidence": [{"sourceId": "pi", "path": "runtime.ts"}, {"sourceId": "harness", "path": "tests/pi-native-test.mjs"}]},
 		{"id": "assistant_paths", "prompt": "Wiki、SSH 和 Playground 如何隔离工作目录与模型配置？", "expectedEvidence": [{"sourceId": "pi", "path": "assistant.ts"}, {"sourceId": "pi", "path": "assistant-runtime.ts"}]},
 		{"id": "assistant_tools", "prompt": "如何验证受限 Pi 会话只看得到已授权工具？", "expectedEvidence": [{"sourceId": "pi", "path": "assistant-runtime.ts"}, {"sourceId": "harness", "path": "tests/pi-restricted-test.mjs"}]},
 		{"id": "wiki_symlink", "prompt": "Wiki 能否通过指向工作区外的符号链接打开另一仓库文档？引用路径检查实现。", "expectedEvidence": [{"sourceId": "harness", "path": "server/wiki-service.ts"}]},

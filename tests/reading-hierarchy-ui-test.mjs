@@ -2,7 +2,6 @@ import { openPanelShortcut } from "./lib/workbench-navigation.mjs";
 import assert from "node:assert/strict";
 import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { expandWork, openTool } from "./lib/chat-actions.mjs";
-import { openTaskPanel } from "./lib/open-task-panel.mjs";
 
 const user = { id: "u", role: "user", content: [{ type: "text", text: "Check the source" }] };
 const call = (id, command) => ({ id: "call-" + id, role: "assistant", content: [
@@ -36,8 +35,6 @@ await withSnapshotBrowser([["web", 1440, "en"]], async ({ page, snapshot, sent }
 	await openTool(page, "attempt-2");
 	assert.equal(await retry.locator(".bash-line-text").innerText(), "mapping result");
 	assert.deepEqual(await page.locator(".execution-tool .execution-time").allInnerTexts(), ["35ms", "35ms", "35ms"]);
-	await openTaskPanel(page, "en");
-	await page.locator(".activity-panel:visible").getByText("No tasks to show").waitFor();
 	await page.setViewportSize({ width: 390, height: 900 });
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	await page.setViewportSize({ width: 1440, height: 1000 });

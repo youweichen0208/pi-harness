@@ -1,0 +1,7 @@
+{
+	"1": [
+		["fastapi/sse.py", "for line in data_str.splitlines():", "for line in [data_str]:"],
+		["fastapi/routing.py", "response.headers[\"X-Accel-Buffering\"] = \"no\"", "response.headers[\"X-Accel-Buffering\"] = \"yes\""],
+		["fastapi/openapi/utils.py", "sse_content[\"itemSchema\"] = item_schema", "sse_content[\"schema\"] = item_schema"]
+	]
+}

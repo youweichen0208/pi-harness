@@ -64,12 +64,9 @@ try {
 	await page.locator(".project-item.active").waitFor();
 	assert.equal(await page.locator('.unified-nav [data-nav-id=chat]').getAttribute('aria-current'), 'page');
 	const toggle = page.locator(".workspace-files-toggle");
-	const tasks = page.locator(".workspace-tasks .activity-panel");
 	assert.equal(await toggle.getAttribute("aria-expanded"), "false");
-	assert(await tasks.isHidden());
 	await openPanelShortcut(page, "files");
 	await page.locator(".tree-root:focus").waitFor();
-	assert(await tasks.isHidden(), "opening Files leaves Tasks closed");
 	await page.locator(".panel-right").waitFor();
 	const drawerWidth = Math.round((await page.locator(".drawer-right").boundingBox()).width);
 	await page.locator(".file-dir-main", { hasText: "sub" }).click();
@@ -100,13 +97,6 @@ try {
 	await page.setViewportSize({ width: 1440, height: 950 });
 	const editor = page.locator(".fp-editor");
 	await editor.fill("# Draft preview\n");
-	assert(await tasks.isHidden(), "the editor does not open Tasks");
-	await openPanelShortcut(page, "tasks");
-	await page.locator(".drawer-tasks.open .activity-panel [data-section=todos]:focus").waitFor();
-	assert.equal(await editor.inputValue(), "# Draft preview\n", "opening tasks never leaves a dirty file");
-	assert(!await page.locator(".fp-leave").isVisible(), "a task visit does not trigger the file navigation guard");
-	await page.keyboard.press("Escape");
-	await page.locator(".drawer-tasks").waitFor({ state: "hidden" });
 
 	assert.equal(readFileSync(join(cwd, "sub/note.txt"), "utf8"), "# Original\n");
 
@@ -135,7 +125,6 @@ try {
 	await page.locator(".fp-back").click();
 	await openPanelShortcut(page, "files");
 	await page.locator(".file-name", { hasText: "note.txt" }).waitFor();
-	assert(await tasks.isHidden());
 	assert.equal(await page.locator(".file-dir-main", { hasText: "sub" }).evaluate((node) => node.closest('[role="treeitem"]').getAttribute("aria-expanded")), "true");
 
 	console.log("✓ conflict, failed save retains draft, cancel departure, explicit overwrite, directory restoration");
@@ -192,7 +181,7 @@ try {
 		return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
 			?.closest('.workspace-tools[data-fluid-drawer="overlay"]');
 	}, element);
-	await openWorkbenchView(page, "terminal");
+	await page.locator(".workspace-tools .fluid-drawer-close").click();
 	await page.locator(".workspace-tools").waitFor({ state: "hidden" });
 	assert.equal(await editor.inputValue(), "protected draft");
 	assert(await element.evaluate(node => node.isConnected && node.selectionStart === 3));
@@ -281,9 +270,9 @@ try {
 	await page.locator(".attach-chip.reference").waitFor();
 	await editor.fill("search departure draft");
 	await openWorkbenchView(page, "terminal");
-	// Once mounted, the terminal takes focus and handles Ctrl+K itself.
-	// Invoke the workspace shortcut from the active toolbar button.
 	await terminalFocus.waitFor({ state: "attached" });
+	await page.locator(".workspace-tools .fluid-drawer-close").click();
+	await page.locator(".workspace-tools").waitFor({ state: "hidden" });
 	await page.locator('.unified-nav [data-nav-id="terminal"]').press("Control+k");
 	await page.locator(".gs-input-row input").fill("second");
 	await page.locator(".gs-item", { hasText: "second.txt" }).click();

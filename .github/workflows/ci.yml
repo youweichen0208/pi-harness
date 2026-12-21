@@ -121,8 +121,7 @@ jobs:
       - run: node tests/pi-workbench-test.mjs
       - run: node tests/pi-lifecycle-test.mjs
       - run: node tests/pi-tui-test.mjs
-      - run: node tests/pi-job-safety-test.mjs
-      - run: node tests/pi-tasks-test.mjs
+      - run: node tests/pi-native-test.mjs
       # Always run both Windows-specific checks individually. A smoke skip is not a pass.
       - run: node tests/terminal-smoke-test.mjs
       - run: node tests/restart-handoff-test.mjs
@@ -154,11 +153,10 @@ jobs:
           node tests/desktop-toolbar-test.mjs
           node tests/workspace-overview-browser-test.mjs
           node tests/workspace-tools-browser-test.mjs
-      - name: Pi child activity and extension dialogs with local fixtures
+      - name: Native Pi chat and extension dialogs with local fixtures
         run: |
-          node tests/pi-task-control-test.mjs --browser
           node tests/extension-ui-test.mjs --browser
-          node tests/questionnaire-test.mjs
+          node tests/pi-native-browser-test.mjs
       - name: Workspace and editor browser regressions
         if: runner.os == 'macOS'
         run: |
@@ -203,11 +201,10 @@ jobs:
           node tests/run-recovery-ui-test.mjs
           node tests/session-export-browser-test.mjs
           npm run test:freeze
-      - name: Pi worker ownership and multi-step plan interactions
+      - name: Pi worker ownership and native Pi tools
         run: |
           npx vitest run tests/unit/pi-ownership.test.ts
-          node tests/pi-plan-browser-test.mjs
-          node tests/pi-long-ask-browser-test.mjs
+          node tests/pi-native-browser-test.mjs
       - name: SCM operations and worktrees (local Git only)
         run: |
           npx vitest run tests/unit/scm-operations.test.ts tests/unit/scm-review.test.ts
@@ -219,10 +216,9 @@ jobs:
         run: |
           node tests/thinking-stability-browser-test.mjs
           node tests/thinking-layout-stability-test.mjs
-      - name: Pi model settings and tasks
+      - name: Pi model settings
         run: |
           node tests/model-config-ui-test.mjs
-          node tests/pi-tasks-browser-test.mjs
       - run: npx electron-builder install-app-deps
       - name: Actual Electron typography and DPI regression
         run: node tests/windows-rendering-test.mjs

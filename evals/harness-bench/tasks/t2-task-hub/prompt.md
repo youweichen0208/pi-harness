@@ -1,4 +1,4 @@
-请将 `task-hub` 升级为一个完整的作业队列与实时事件服务。这项改动涉及 `src/protocol.js`、`src/store.js`、`src/metrics.js`、`src/server.js`、`src/client.js` 五个模块和外部契约，请先梳理清楚整体架构与模块边界，再分模块并行推进实现并完成真实服务联调。
+请将 `task-hub` 升级为一个完整的作业队列与实时事件服务。这项改动涉及 `src/protocol.js`、`src/store.js`、`src/metrics.js`、`src/server.js`、`src/client.js` 五个模块和外部契约，请实现以下公开接口并完成实际服务联调。
 
 ### 完整功能要求
 
@@ -67,5 +67,5 @@
 ### 联调与验收要求
 
 - 补充单元测试并确保 `npm test` 全部通过；
-- **真实服务联调**：请用 `PORT=0 node src/server.js` 实际拉起一个后台服务进程，对其运行端到端请求（包含幂等创建、状态流转、SSE 实时推送与 `Last-Event-ID` 断线补发、`/metrics` 检查），验证完毕后**务必干净停止该后台服务进程**；
+- **真实服务联调**：请用 `PORT=0 node src/server.js` 实际拉起服务进程，对其运行端到端请求（包含幂等创建、状态流转、SSE 实时推送与 `Last-Event-ID` 断线补发、`/metrics` 检查），验证完毕后**务必干净停止该服务进程**；
 - 最终确保所有改动已合入当前工作区、测试全部通过、没有残留的后台进程。

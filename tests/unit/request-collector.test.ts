@@ -12,7 +12,6 @@ import {
 	RequestCollector,
 	type TelemetryDraft,
 } from "../../server/pi/request-collector.js";
-import { FirstRequestGate } from "../../server/pi/first-request-gate.js";
 
 function makeAnthropicModel(baseUrl = "https://api.anthropic.com"): Model<Api> {
 	return {
@@ -110,7 +109,6 @@ describe("RequestCollector state machine", () => {
 		const collector = new RequestCollector({
 			emit: d => emitted.push(d),
 			now: () => clock,
-			isPlanMode: () => false,
 		});
 		const { pi, emit } = makeFakePi();
 		collector.factory(pi);
@@ -194,30 +192,16 @@ describe("RequestCollector state machine", () => {
 		expect(finalRec.toolCalls?.[0].errorPreview).toContain("ENOENT");
 	});
 
-	it("isolates cache-warming replays from main turns and skips requests aborted by FirstRequestGate", async () => {
+	it("isolates cache-warming replays from main turns", async () => {
 		let clock = 50_000;
-		const gate = new FirstRequestGate();
-		gate.arm(async () => { throw Error("gate blocked"); });
-		await expect(gate.pass()).rejects.toThrow("gate blocked");
-		expect(gate.aborted).toBe(true);
-
 		const emitted: TelemetryDraft[] = [];
 		const collector = new RequestCollector({
 			emit: d => emitted.push(d),
 			now: () => clock,
-			isAbortedByGate: () => gate.aborted,
 		});
 		const { pi, emit } = makeFakePi();
 		collector.factory(pi);
 		const model = makeAnthropicModel("https://proxy.example.com");
-
-		// Gate aborted -> monitor skips completely (no phantom record)
-		emit("before_provider_request", { payload: { messages: [{ role: "user", content: "blocked" }] } }, { model });
-		expect(emitted).toHaveLength(0);
-
-		// Reset gate (next normal request passes)
-		await gate.pass();
-		expect(gate.aborted).toBe(false);
 
 		// Cache warming decision -> max_tokens: 1 replay
 		emit("cache_warming_decision", { action: "warm", warmCost: 0.001, missCost: 0.01, continuationProbability: 0.5 });
@@ -315,13 +299,4 @@ describe("RequestCollector performance & footprint gate", () => {
 		expect(p95).toBeLessThanOrEqual(5);
 	});
 
-	it("preserves the runtime.ts extension registration ordering invariant (FirstRequestGate strictly before harness-monitor)", () => {
-		const runtimeSrc = readFileSync(resolve(process.cwd(), "server/pi/runtime.ts"), "utf8");
-		const planIdx = runtimeSrc.indexOf('name: "harness-plan"');
-		const gateIdx = runtimeSrc.indexOf("this.gate.pass()");
-		const monitorIdx = runtimeSrc.indexOf('name: "harness-monitor"');
-		expect(planIdx).toBeGreaterThan(-1);
-		expect(gateIdx).toBeGreaterThan(planIdx);
-		expect(monitorIdx).toBeGreaterThan(gateIdx);
-	});
 });

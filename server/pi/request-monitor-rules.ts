@@ -5,8 +5,6 @@ import type {
 	RequestMonitorSummary,
 	RequestRecord,
 } from "../protocol.js";
-import { planTools } from "./extensions/plan-state.js";
-import { childTools } from "./extensions/subagents.js";
 import {
 	aggregateUsageTurns,
 	detectCacheAnomalies,
@@ -26,17 +24,13 @@ export interface MonitorPolicyContext {
 	browserAllowed?: boolean;
 	/** Whether desktop control permission is granted. */
 	desktopAllowed?: boolean;
-	/** Calibrated built-in tool baseline for normal chat (default 13 tools / ~8.1 KB). */
+	/** Calibrated built-in tool baseline for normal chat (default 4 core tools). */
 	baselineToolsCount?: number;
 	baselineToolSchemaChars?: number;
-	/** Configured subagent max turns (for fanout threshold calibration). */
-	subagentMaxTurns?: number;
 }
 
-const PLAN_ALLOWLIST = new Set<string>(planTools);
-const SUBAGENT_ALLOWLIST = new Set<string>(childTools);
-const DEFAULT_BASELINE_TOOLS = 13;
-const DEFAULT_BASELINE_SCHEMA_CHARS = 8_500;
+const DEFAULT_BASELINE_TOOLS = 4;
+const DEFAULT_BASELINE_SCHEMA_CHARS = 4_000;
 const SEVERITY_ORDER: Record<RequestAlertSeverity, number> = { error: 0, warn: 1, info: 2 };
 
 function slowTtftThresholdMs(thinkingLevel?: string): number {
@@ -159,10 +153,6 @@ export function analyzeRequestRecords(
 	const systemDriftSeqs: number[] = [];
 	const toolsMutationSeqs: number[] = [];
 	const usageMissingSeqs: number[] = [];
-	const planLeakSeqs: number[] = [];
-	const planLeakNames = new Set<string>();
-	const subagentLeakSeqs: number[] = [];
-	const subagentLeakNames = new Set<string>();
 	const restrictedLeakSeqs: number[] = [];
 	const restrictedLeakNames = new Set<string>();
 	const idleHostSeqs: number[] = [];
@@ -303,19 +293,7 @@ export function analyzeRequestRecords(
 			// Tool list leak & tax checks
 			const toolNames = rec.tools?.map(t => t.name) ?? [];
 			if (toolNames.length) {
-				if (rec.actor === "parent-plan") {
-					const leaked = toolNames.filter(n => !PLAN_ALLOWLIST.has(n));
-					if (leaked.length) {
-						planLeakSeqs.push(rec.seq);
-						for (const n of leaked) planLeakNames.add(n);
-					}
-				} else if (rec.actor === "subagent") {
-					const leaked = toolNames.filter(n => !SUBAGENT_ALLOWLIST.has(n));
-					if (leaked.length) {
-						subagentLeakSeqs.push(rec.seq);
-						for (const n of leaked) subagentLeakNames.add(n);
-					}
-				} else if (rec.actor === "wiki" || rec.actor === "ssh" || rec.actor === "playground") {
+				if (rec.actor === "wiki" || rec.actor === "ssh" || rec.actor === "playground") {
 					if (policy.restrictedAllowedTools) {
 						const leaked = toolNames.filter(n => !policy.restrictedAllowedTools!.has(n));
 						if (leaked.length) {
@@ -394,14 +372,6 @@ export function analyzeRequestRecords(
 	}
 	// 8. USAGE_MISSING
 	pushAlert(alerts, "USAGE_MISSING", "warn", usageMissingSeqs);
-	// 9. PLAN_MODE_WRITE_TOOL_LEAK
-	pushAlert(alerts, "PLAN_MODE_WRITE_TOOL_LEAK", "error", planLeakSeqs, {
-		tools: [...planLeakNames].slice(0, 8).join(", "),
-	});
-	// 10. SUBAGENT_TOOL_LEAK
-	pushAlert(alerts, "SUBAGENT_TOOL_LEAK", "error", subagentLeakSeqs, {
-		tools: [...subagentLeakNames].slice(0, 8).join(", "),
-	});
 	// 11. RESTRICTED_TOOL_LEAK
 	pushAlert(alerts, "RESTRICTED_TOOL_LEAK", "error", restrictedLeakSeqs, {
 		tools: [...restrictedLeakNames].slice(0, 8).join(", "),
@@ -443,15 +413,6 @@ export function analyzeRequestRecords(
 	pushAlert(alerts, "SLOW_TTFT", "warn", slowTtftSeqs, { maxTtftMs: Math.round(maxTtft) });
 	// 18. CONTEXT_GROWTH_SPIKE
 	pushAlert(alerts, "CONTEXT_GROWTH_SPIKE", "warn", contextSpikeSeqs, { maxJumpTokens: maxContextJump });
-	// 19. SUBAGENT_TURN_FANOUT
-	const fanoutFloor = Math.max(25, Math.round((policy.subagentMaxTurns ?? 40) * 0.6));
-	if (subagentRequests > fanoutFloor && parentRequests > 0 && subagentRequests > parentRequests * 3) {
-		const subSeqs = records.filter(r => r.actor === "subagent").map(r => r.seq);
-		pushAlert(alerts, "SUBAGENT_TURN_FANOUT", "warn", subSeqs, {
-			subagentRequests,
-			parentRequests,
-		});
-	}
 	// 20. SDK_DIAGNOSTIC_EMITTED
 	pushAlert(alerts, "SDK_DIAGNOSTIC_EMITTED", "info", sdkDiagSeqs, {
 		types: [...sdkDiagTypes].slice(0, 6).join(", "),

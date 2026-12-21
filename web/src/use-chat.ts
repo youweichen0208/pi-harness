@@ -99,7 +99,6 @@ export interface ChatState {
 	dirBrowse: DirBrowse | null;
 	/** Workspace file listing for the right panel. */
 	files: FileListing | null;
-	conversationFilesChecked: Extract<ServerMessage, { type: "conversation_files_checked" }> | null;
 	gitBranch: Extract<ServerMessage, { type: "git_branch" }> | null;
 	/** Latest file content fetched for the preview panel (request-matched in the file editor). */
 	fileContent: FileContent | null;
@@ -209,7 +208,6 @@ type Action =
 	| Extract<ServerMessage, { type: "project_workspaces" | "project_workspace_result" }>
 	| { type: "dir_browse"; dirBrowse: DirBrowse }
 	| { type: "files"; files: FileListing }
-	| { type: "conversation_files_checked"; result: Extract<ServerMessage, { type: "conversation_files_checked" }> }
 	| { type: "git_branch"; data: Extract<ServerMessage, { type: "git_branch" }> }
 
 	| { type: "file_changed"; path: string }
@@ -364,7 +362,7 @@ function reducer(state: ChatState, action: Action): ChatState {
 				// one project keeps them, switching projects clears them before the new
 				// workspace's terminal_list arrives after this snapshot.
 				...(state.state?.workspaceId !== action.state.workspaceId ? { terminals: [] } : {}),
-				...(state.state?.cwd !== action.state.cwd ? { sessions: [], files: null, conversationFilesChecked: null, fileContent: null, scmData: null, scmPanelResults: {}, scmDiffData: null } : {}),
+				...(state.state?.cwd !== action.state.cwd ? { sessions: [], files: null, fileContent: null, scmData: null, scmPanelResults: {}, scmDiffData: null } : {}),
 				activeConversationId: action.state.conversationId,
 				...currentToolActivity(state, action.state),
 				// A full resync always reflects reality as of now — whatever we
@@ -473,8 +471,6 @@ function reducer(state: ChatState, action: Action): ChatState {
 			return { ...state, gitBranch: action.data };
 		case "files":
 			return { ...state, files: action.files };
-		case "conversation_files_checked":
-			return { ...state, conversationFilesChecked: action.result };
 		case "file_changed":
 			return { ...state, fileChanged: { path: action.path } };
 		case "prompt_result":
@@ -581,7 +577,6 @@ export function useChat() {
 		projectWorkspaceResult: null,
 		dirBrowse: null,
 		files: null,
-		conversationFilesChecked: null,
 		gitBranch: null,
 
 		fileChanged: null,
@@ -805,7 +800,7 @@ export function useChat() {
 				case "playground_chat_state": case "playground_chat_result": case "playground_chat_error":
 					playgroundChatEvent(msg); break;
 				case "pi_model_catalog_result": case "pi_test_model_result":
-				case "plan_history_result": case "pi_interaction_result": case "pi_subagent_transcript": case "pi_last_assistant_result": case "logout_accounts": case "pi_model_picker_result":
+				case "pi_last_assistant_result": case "logout_accounts": case "pi_model_picker_result":
 					window.dispatchEvent(new CustomEvent(msg.type, { detail: msg })); break;
 				case "pi_tui_output": window.dispatchEvent(new CustomEvent("pi-tui-output", { detail: msg })); break;
 				case "provider_auth": dispatch(msg); break;
@@ -971,10 +966,6 @@ export function useChat() {
 				case "files":
 					if (msg.cwd !== confirmedCwd.current) break;
 					dispatch({ type: "files", files: msg });
-					break;
-				case "conversation_files_checked":
-					if (msg.cwd !== confirmedCwd.current) break;
-					dispatch({ type: "conversation_files_checked", result: msg });
 					break;
 				case "file_changed":
 					dispatch({ type: "file_changed", path: msg.path });

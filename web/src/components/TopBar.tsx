@@ -21,7 +21,6 @@ import {
 	FiSettings,
 	FiSliders,
 	FiTerminal,
-	FiCheckSquare,
 } from "react-icons/fi";
 import { useChanges } from "../changes-context";
 import { LuFileDiff, LuPuzzle, LuSparkles } from "react-icons/lu";
@@ -48,14 +47,13 @@ interface TopBarProps {
 	browserOpen?: boolean;
 	leftCollapsed?: boolean;
 	filesOpen: boolean;
-	tasksOpen: boolean;
 	gitChangeCount: number;
 	chat: ChatState;
 	send: (msg: ClientMessage) => boolean;
 	view: "chat" | "wiki" | "nodes";
 	onViewChange: (view: "chat" | "wiki" | "nodes") => void;
 	tool: ToolKind | null;
-	onOpenPanel: (side: "left" | "right" | "tasks" | ToolKind, action?: "open") => void;
+	onOpenPanel: (side: "left" | "right" | ToolKind, action?: "open") => void;
 	/** Open the custom model config panel. */
 	onManageModels: () => void;
 	/** Open the settings panel (system prompt / skills / extensions / presets). */
@@ -74,7 +72,6 @@ export function TopBar({
 	browserOpen = false,
 	leftCollapsed = false,
 	filesOpen,
-	tasksOpen,
 	gitChangeCount,
 	chat,
 	send,
@@ -170,7 +167,7 @@ export function TopBar({
 			if (total > available) {
 				const gap = parseFloat(getComputedStyle(nav).columnGap) || 0;
 				const priority = ["chat", "terminal", "review", "browser", "nodes"];
-				const candidates = Array.from(nav.querySelectorAll<HTMLButtonElement>(":scope > [data-nav-id]:not([aria-current], [data-secondary], .workspace-tasks-toggle)"));
+				const candidates = Array.from(nav.querySelectorAll<HTMLButtonElement>(":scope > [data-nav-id]:not([aria-current], [data-secondary])"));
 				const rank = (button: HTMLButtonElement) => {
 					if (button === document.activeElement) return -1;
 					const index = priority.indexOf(button.dataset.navId!);
@@ -197,7 +194,7 @@ export function TopBar({
 			observer.disconnect();
 			document.fonts.removeEventListener("loadingdone", measure);
 		};
-	}, [locale, view, contentMode, gitChangeCount, notGitRepo, hasBrowser, browserOpen, reviewing, tasksOpen, filesOpen, tool]);
+	}, [locale, view, contentMode, gitChangeCount, notGitRepo, hasBrowser, browserOpen, reviewing, filesOpen, tool]);
 	const gitCount = !notGitRepo && gitChangeCount > 0 && <em className="tab-change-count" aria-hidden="true">{gitChangeCount}</em>;
 	const navButton = (entry: typeof entries[number]) => (
 		<button
@@ -257,7 +254,6 @@ export function TopBar({
 				{chat.ready && session && <DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("requests", "open"); }}>
 					<FiActivity aria-hidden="true" /><span className="workspace-menu-label" data-action="requests">{t("requestMonitorTitle")}</span>
 				</DropdownItem>}
-				<DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("tasks", "open"); }}><FiCheckSquare aria-hidden="true" /><span className="workspace-menu-label" data-action="tasks">{t("openTasks")}</span></DropdownItem>
 				{showFileActions && <DropdownItem onClick={() => { setSettingsOpen(false); onOpenPanel("right", "open"); }}><FiFolder aria-hidden="true" /><span className="workspace-menu-label" data-action="files">{t("openFiles")}</span></DropdownItem>}
 				<DropdownItem onClick={() => { setSettingsOpen(false); openSessionTree(); }}><FiGitBranch aria-hidden="true" /><span className="workspace-menu-label">{t("treeTitle")}</span></DropdownItem>
 				<DropdownItem
@@ -367,10 +363,6 @@ export function TopBar({
 								</DropdownItem>
 							))}
 						</Dropdown>
-						<button type="button" className="workspace-tasks-toggle" data-nav-id="trace" aria-label={t("workspaceTasks")} data-tip={t("workspaceTasks")} aria-controls="workspace-task-details" aria-expanded={tasksOpen} onClick={() => onOpenPanel("tasks")}>
-							<FiCheckSquare aria-hidden="true" />
-							<span className="nav-label">{t("workspaceTasks")}</span>
-						</button>
 						{showFileActions && <button type="button" className="workspace-files-toggle" aria-label={t("workspaceFiles")} data-tip={t("workspaceFiles")} aria-controls="agent-files-pane" aria-expanded={filesOpen} onClick={() => onOpenPanel("right")}>
 							<FiFolder aria-hidden="true" />
 							<span className="nav-label">{t("workspaceFiles")}</span>

@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { getAgentDir, SessionManager, VERSION } from "@earendil-works/pi-coding-agent";
@@ -11,23 +10,19 @@ import { assistantPaths } from "./assistant.js";
 import { ChatHost } from "./remote.js";
 import { WikiCapabilities } from "./wiki.js";
 import type { WikiService } from "../wiki-service.js";
-import { savedTasks } from "./extensions/task-state.js";
-import type { JobRegistry } from "./job-registry.js";
-import { childHistory, savedAgents } from "./extensions/agent-history.js";
-import { PlanHost, type PlanBindings } from "./plan-host.js";
 import { RequestRejected } from "./connection.js";
 import { describeError, type PiEvent, type ReloadResult, type WorkerAction, type WorkerState } from "./ipc.js";
 import { ManagedSession } from "./managed-session.js";
 import { loadModels } from "./models.js";
 import { acquireSessionOwnership } from "./ownership.js";
 import { transcript } from "./presentation.js";
-import { fingerprint, officialDirectory, piPath, readSession, sameFingerprint, saveBranch, watchSession } from "./session-file.js";
+import { fingerprint, piPath, readSession, sameFingerprint, saveBranch, watchSession } from "./session-file.js";
 import { messageText } from "./session-preview.js";
 import { readTree } from "./tree.js";
 import type { RequestTelemetryStore } from "./request-telemetry-store.js";
 
 type Emit = (message: ServerMessage) => void;
-export const initialActivity = (): PiActivity => ({ events: [], todos: [], agents: [], pending: false, compacting: false, retrying: false });
+export const initialActivity = (): PiActivity => ({ events: [], compacting: false, retrying: false });
 
 const builtins: SlashCommandInfo[] = ["tree", "fork", "compact", "export", "reload", "queue"].map(name => ({
 	name, source: "builtin", route: "workbench",
@@ -35,7 +30,6 @@ const builtins: SlashCommandInfo[] = ["tree", "fork", "compact", "export", "relo
 
 export class PiChat {
 	readonly state: UiState;
-	readonly plans: PlanHost;
 	readonly wiki?: WikiCapabilities;
 	private registeredSource = false;
 	private host?: ChatHost;
@@ -56,7 +50,7 @@ export class PiChat {
 			const { owner, id } = this.identity;
 			this.host = new ChatHost(owner, id, event => this.ui(event), () => this.selected,
 				() => this.state.model?.vision === true,
-				who => !!this.worker?.available && !this.closed && !this.conflict && !runtime.tui && !this.state.plan &&
+				who => !!this.worker?.available && !this.closed && !this.conflict && !runtime.tui &&
 					this.running && who.runtimeId === this.worker.runtimeId && who.workspace === this.identity.cwd,
 				(toolCallId, delta) => this.event({ type: "tool_delta", toolName: "remote_exec", toolCallId, delta, replace: true }));
 		}
@@ -72,31 +66,8 @@ export class PiChat {
 	}
 	get selected() { return this.active() && !this.closed; }
 
-	replaceSession(next: ChatIdentity, runtimeId: string) {
-		this.epoch++;
-		this.identity = next;
-		this.renewHost();
-		this.dialogs.clear();
-		this.surfaces.clear();
-		this.stamp = undefined;
-		Object.assign(this.state, { conversationId: next.id, sessionId: next.id, sessionFile: next.file, messages: [],
-			plan: undefined, activity: initialActivity(), tree: undefined, errorMessage: undefined, activeTools: [], isStreaming: true });
-		Object.assign(this.state.runtime!, { runtimeId, interrupted: false });
-	}
-
-	get background() { return this.state.activity?.jobs?.some(job => job.status === "running") ?? false; }
-
-	private showTasks(tasks: ReturnType<typeof savedTasks>) {
-		const { id: conversationId, owner: clientId } = this.identity;
-		this.state.activity!.todos = tasks.todos;
-		this.state.activity!.jobs = tasks.jobs.slice(0, 256).map(job => {
-			const query = new URLSearchParams({ conversationId, clientId, jobId: job.id });
-			return { ...job, outputUrl: "/api/job-output?" + query };
-		});
-	}
-
 	private pin() {
-		this.worker?.pin(this.background || this.conflict || !!this.dialogs.size || !!this.state.plan?.review || !!this.state.plan?.panel || !!this.state.activity?.pending);
+		this.worker?.pin(this.conflict || !!this.dialogs.size);
 	}
 	models: Awaited<ReturnType<typeof loadModels>>["models"] = [];
 	accounts: ModelAccount[] = [];
@@ -142,11 +113,10 @@ export class PiChat {
 	}
 
 	constructor(public identity: ChatIdentity, private dataDir: string, private emit: Emit,
-		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, plans: PlanBindings, private jobs: JobRegistry, wiki: WikiService,
+		private update: (save?: boolean, checkpoint?: boolean) => void, private active: () => boolean, wiki: WikiService,
 		private telemetry?: RequestTelemetryStore) {
 		if (identity.wiki) this.wiki = new WikiCapabilities(wiki, identity,
 			generation => this.selected && this.running && !!this.worker?.available && generation === this.worker.runtimeId);
-		this.plans = new PlanHost(this, () => this.worker, plans);
 		const { id, cwd, owner } = identity;
 		this.state = {
 			clientId: owner, cwd, workspaceId: projectRootKey(cwd) ?? cwd, conversationId: id, sessionId: id,
@@ -161,7 +131,7 @@ export class PiChat {
 	}
 
 	get running() { return this.admissions > 0 || this.state.isStreaming; }
-	get busy() { return !!this.state.runtime?.tui || this.running || !!this.state.activity?.pending || this.background || this.plans.busy || !!this.state.plan?.review && !!this.worker || !!this.opening || this.conflict || this.dialogs.size > 0; }
+	get busy() { return !!this.state.runtime?.tui || this.running || !!this.opening || this.conflict || this.dialogs.size > 0; }
 	get initializing() { return this.opening ?? this.viewing; }
 	get isOpen() { return !!this.worker?.available; }
 	get reusableBlank() { return !this.identity.wiki && !this.busy && !this.identity.count && !this.identity.file; }
@@ -243,9 +213,6 @@ export class PiChat {
 		this.display(transcript(source));
 		this.topology(source);
 		await this.refreshModels();
-		if (!this.wiki) this.plans.cold();
-		this.state.activity!.agents = savedAgents(source.getBranch());
-		this.showTasks(savedTasks(source.getBranch()));
 		if (this.closed || this.worker) return;
 		Object.assign(this.state.runtime!, { ready: true, readOnly: true, runtimeId: undefined });
 		this.stamp = stamp;
@@ -312,18 +279,13 @@ export class PiChat {
 			id, cwd, file, clientId: owner, dataDir: this.dataDir, entry: this.identity.wiki ? "wiki" : "chat",
 			bridge: this.wiki ?? {
 				tools: this.host!.tools,
-				// Fresh Context replaces authorization without replacing the IPC channel.
 				execute: (...args) => {
 					if (!this.host) throw Error("Chat permission expired");
 					return this.host.execute(...args);
 				},
 			},
 			model: this.wiki && this.state.model ? { provider: this.state.model.provider, modelId: this.state.model.id,
-				thinkingLevel: this.state.thinkingLevel } : file ? undefined : model, operations: this.identity.wiki ? undefined : new Map([
-				...this.plans.operations,
-				...this.jobs.operations(who => who.sessionId === this.identity.id && who.runtimeId === this.worker?.runtimeId &&
-					who.clientId === this.identity.owner && who.workspace === this.identity.cwd, this.dataDir),
-			]),
+				thinkingLevel: this.state.thinkingLevel } : file ? undefined : model,
 			onEvent: event => this.event(event), onExit: error => this.exited(error),
 		});
 		if (this.closed) { await session.close(); throw Error("Conversation closed"); }
@@ -342,7 +304,6 @@ export class PiChat {
 	private exited(error?: Error) {
 		this.wiki?.revokeSource();
 		if (this.worker) {
-			this.jobs.recover(this.worker.runtimeId);
 			this.telemetry?.markOrphaned(this.identity.id, this.worker.runtimeId, error ? describeError(error) : "Pi worker exited mid-request");
 		}
 		this.worker = undefined;
@@ -352,16 +313,8 @@ export class PiChat {
 		const runtime = this.state.runtime!;
 		runtime.runtimeId = undefined;
 		runtime.readOnly = true;
-		try { if (!this.wiki) this.plans.cold(); }
-		catch (planError) {
-			this.state.plan = undefined;
-			this.emit({ type: "notice", conversationId: this.identity.id, level: "warning", text: `Could not restore plan state: ${describeError(planError)}` });
-		}
 		runtime.bashRunning = false;
 		this.state.activeTools = [];
-		this.state.activity!.pending = false;
-		this.state.activity!.jobs = this.state.activity!.jobs?.map(j => j.status === "running" ? { ...j, status: "interrupted" } : j);
-		this.state.activity!.agents = this.state.activity!.agents.map(a => a.status === "running" ? { ...a, status: "interrupted" } : a);
 		this.state.queue = { steering: [], followUp: [] };
 		this.state.streamingMessage = null;
 		this.state.isStreaming = false;
@@ -444,12 +397,11 @@ export class PiChat {
 				this.telemetry.ingest(
 					{ sessionId: this.identity.id, runtimeId, entryType: this.identity.wiki ? "wiki" : "chat" },
 					event.record,
-					{ isPlanMode: this.state.plan?.modes?.plan === "active" },
 				);
 				break;
 			}
 			case "external_change":
-				if (!event.busy && !this.running && !this.background) {
+				if (!event.busy && !this.running) {
 					void this.reload().then(() => this.notifyReload(), error => this.fail(error));
 				} else {
 					this.conflict = this.state.runtime!.conflict = true;
@@ -479,13 +431,8 @@ export class PiChat {
 		for (const key of ["isStreaming", "model", "stats", "thinkingLevel", "availableThinkingLevels", "tools", "runSettings",
 			"queue", "streamingMessage", "activeTools"] as const) Object.assign(state, { [key]: data[key] });
 		state.thinkingStatus = { mode: "level", level: data.thinkingLevel };
-		this.plans.view(data.plan);
 		Object.assign(state.runtime!, { bashRunning: data.bashRunning, needsModel: !data.model });
-		this.showTasks(data.tasks);
-		Object.assign(state.activity!, data.children, {
-			pending: data.children.agents.some(a => a.status === "running"),
-			stream: { subagents: "events", messageUpdates: "delta", omitted: [] },
-			compacting: data.isCompacting, retrying: data.isRetrying });
+		Object.assign(state.activity!, { compacting: data.isCompacting, retrying: data.isRetrying });
 		this.pin();
 		if (data.messages) {
 			this.display(data.messages);
@@ -517,19 +464,6 @@ export class PiChat {
 		} catch {
 			return undefined;
 		}
-	}
-
-	childPage(id: string, before?: number) {
-		if (this.identity.wiki || !this.state.activity?.agents.some(agent => agent.id === id)) throw Error("Unknown subagent");
-		const manager = childHistory(this.dataDir, this.identity.id, id, this.identity.cwd);
-		const messages = transcript(manager);
-		const end = before ?? messages.length;
-		if (!Number.isSafeInteger(end) || end < 1 || end > messages.length) {
-			if (!messages.length && before === undefined) return { messages: [] };
-			throw Error("Invalid subagent page");
-		}
-		const start = Math.max(0, end - 40);
-		return { before: start || undefined, messages: messages.slice(start, end) };
 	}
 
 	async reloadResources(requestId: string) {
@@ -602,9 +536,9 @@ export class PiChat {
 			return;
 		}
 		const ready = () => {
-			if (this.busy || !this.selected || info.tui || this.state.plan?.review || this.state.plan?.panel ||
+			if (this.busy || !this.selected || info.tui ||
 				this.state.queue.followUp.length || this.state.queue.steering.length || this.state.activeTools?.length)
-				throw Error("Finish running tasks, queued input, questions and reviews before opening Pi TUI");
+				throw Error("Finish the current turn, queued input and dialogs before opening Pi TUI");
 		};
 		// The first read-only snapshot can reach the UI while the empty
 		// conversation's initial worker is still opening.
@@ -632,7 +566,6 @@ export class PiChat {
 					info.runtimeId = session.runtimeId;
 					this.update(false, true);
 				},
-				done: runtime => this.jobs.recover(runtime),
 			});
 			if (this.closed) return;
 			info.tui = undefined;
@@ -656,7 +589,7 @@ export class PiChat {
 	}
 
 	async reload(preserveModel = false) {
-		if (this.running || this.background) throw Error("Wait for the conversation to settle");
+		if (this.running) throw Error("Wait for the conversation to settle");
 		this.epoch++;
 		await this.opening;
 		await this.worker?.close();

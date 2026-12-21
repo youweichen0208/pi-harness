@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { auditArchive } from "./audit.mjs";
 
 /**
  * Cross-checks the Request Monitor's host telemetry against the eval relay,
@@ -40,6 +41,20 @@ const pct = (n, d) => d ? Math.round((n / d) * 1000) / 10 : null;
 const median = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.floor((s.length - 1) / 2)]; };
 
 export function auditArm(artifactDir) {
+	const meta = readJson(join(artifactDir, "manifest.json"));
+	if (meta?.stage && meta.arm && meta.model) {
+		const previous = join(dirname(artifactDir), "s" + (meta.stage - 1));
+		const prompt = join(artifactDir, "prompt.md");
+		return { method: "wire", ...auditArchive(artifactDir, {
+			arm: meta.arm, prompt: existsSync(prompt) ? readFileSync(prompt, "utf8") : "",
+			previous: meta.stage > 1 && meta.track !== "reset" ? previous : undefined,
+			mapping: { [meta.model]: meta.mapping ?? [meta.model] },
+		}) };
+	}
+	return { method: "legacy-estimate", ok: false, ...legacyEstimate(artifactDir) };
+}
+
+function legacyEstimate(artifactDir) {
 	const trace = readJsonl(join(artifactDir, "trace.jsonl"));
 	const relay = trace.filter(e => e.type === "llm_response").map(r => ({ ...r, t: Date.parse(r.startedAt) }));
 	const sessions = loadTelemetry(artifactDir);
@@ -163,9 +178,16 @@ function countBy(rows, fn) {
 }
 
 export function renderAuditMarkdown(label, a) {
+	if (a.method === "wire") return [
+		"### " + label,
+		"- 请求对账 " + a.matched + "/" + a.total + "，" + (a.ok ? "通过" : "需核查"),
+		"- 监控丢弃 " + a.droppedCount + "，用量不一致 " + a.mismatches.length + "，模型漂移 " + a.drift.length,
+		"- 摘要 " + a.summaries.length + " 条，合并用量不同 " + a.summaries.filter(s => !s.equal).length + " 条",
+		...a.issues.map(s => "- " + s), "",
+	].join("\n");
 	const u = x => `in=${x.input} out=${x.output} cr=${x.cacheRead} cw=${x.cacheWrite}`;
 	return [
-		`### ${label}`,
+		`### ${label} · 历史估算，不能用于正式对账`,
 		`- Relay (ground truth): ${a.relay.total} reqs, errors=${a.relay.errors}, ${u(a.relay.usage)}, actors=${JSON.stringify(a.relay.byActor)}`,
 		`- Monitor: ${a.monitor.total} recs in ${a.monitor.sessions} session file(s) (hook=${a.monitor.hook}, transcript=${a.monitor.transcript}), errors=${a.monitor.errors}, inflight/orphaned=${a.monitor.inFlightOrOrphaned}, ${u(a.monitor.usage)}, actors=${JSON.stringify(a.monitor.byActor)}`,
 		`- Matching: ${a.matching.matched}/${a.relay.total} (${a.matching.coveragePct}%) — by usage ${a.matching.byUsage}, time-only ${a.matching.byTimeOnly}; missed=${a.matching.missedByMonitor.length}, phantom=${a.matching.phantomInMonitor.length}`,

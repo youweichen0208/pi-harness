@@ -8,9 +8,9 @@ import { getAgentDir, getPackageDir } from "@earendil-works/pi-coding-agent";
 import "../patch-node-pty.js";
 import { spawn, type IPty } from "node-pty";
 import { nodeEnvironment } from "./connection.js";
-import { HostGate, type HostIdentity, type HostOperation, type HostRequest } from "./identity.js";
+import type { HostIdentity } from "./identity.js";
 import { summarizeTerminalOutput } from "./diagnostics.js";
-import { describeError, type Selection } from "./ipc.js";
+import type { Selection } from "./ipc.js";
 import { isRecord } from "./presentation.js";
 import { piProfile } from "./storage-path.js";
 import { fingerprint, readSession, sameFingerprint, type FileFingerprint } from "./session-file.js";
@@ -21,12 +21,10 @@ export interface TuiOptions {
 	rows: number;
 	output(data: string): void;
 	connected(phase: "opening" | "active"): void;
-	done(runtimeId: string): void;
 }
 
 interface Binding {
 	owner: HostIdentity;
-	operations: ReadonlyMap<string, HostOperation>;
 	file: string;
 	expected: FileFingerprint;
 	dataDir: string;
@@ -67,9 +65,8 @@ export class NativeTui {
 	}
 
 	async run(binding: Binding) {
-		const { owner, file, expected, operations, dataDir, model } = binding;
-		const { workspace: cwd, sessionId, runtimeId } = owner;
-		const gate = new HostGate(owner, operations);
+		const { owner, file, expected, dataDir, model } = binding;
+		const { workspace: cwd, sessionId } = owner;
 		const token = randomUUID();
 		const dir = process.platform === "win32" ? undefined : mkdtempSync(join(tmpdir(), "pi-pty-"));
 		const address = dir ? join(dir, "ipc") : "\\\\.\\pipe\\pi-pty-" + randomUUID();
@@ -94,11 +91,7 @@ export class NativeTui {
 					this.options.connected("active");
 					return;
 				}
-				if (!this.active || packet.type !== "host") return socket.destroy();
-				void gate.dispatch(packet as unknown as HostRequest).then(
-					result => sendLine(socket, { type: "reply", id: packet.id, ok: true, result }),
-					error => sendLine(socket, { type: "reply", id: packet.id, ok: false, error: describeError(error) }),
-				);
+				socket.destroy();
 			});
 		});
 		let timeout: NodeJS.Timeout | undefined;
@@ -117,7 +110,7 @@ export class NativeTui {
 			if (model) argv.push("--provider", model.provider, "--model", model.modelId);
 			if (model?.thinkingLevel) argv.push("--thinking", model.thinkingLevel);
 			const env = nodeEnvironment({ ...process.env, TERM: "xterm-256color", PI_CODING_AGENT_DIR: piProfile(getAgentDir(), cwd, dataDir),
-				PI_SKIP_VERSION_CHECK: "1", PI_HARNESS_TUI: JSON.stringify({ address, token, sessionId, runtimeId, dataDir }) });
+				PI_SKIP_VERSION_CHECK: "1", PI_HARNESS_TUI: JSON.stringify({ address, token, sessionId }) });
 			const terminal = this.terminal = spawn(process.execPath, argv, {
 				cwd, name: "xterm-256color", cols: this.options.cols, rows: this.options.rows, env,
 			});
@@ -145,11 +138,9 @@ export class NativeTui {
 			this.active = false;
 			clearTimeout(timeout);
 			clearTimeout(this.force);
-			gate.revoke();
 			for (const socket of sockets) socket.destroy();
 			if (server.listening) await new Promise<void>(resolve => server.close(() => resolve()));
 			if (dir) rmSync(dir, { recursive: true, force: true });
-			this.options.done(runtimeId);
 		}
 	}
 }

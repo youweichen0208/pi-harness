@@ -2,6 +2,7 @@
 // Check the native settlement event *and* the new answer independently.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createConnection } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import { PROTOCOL_VERSION } from "../../dist/server/protocol-version.js";
@@ -86,7 +87,7 @@ export function observeWorkbench({ check = () => {}, timeout = 30000, observe = 
 		}
 		// Keep CI failures diagnosable without logging prompts, provider keys or local paths.
 		const progress = {
-			revision: state?.rev, streaming: state?.isStreaming, pending: state?.activity?.pending,
+			revision: state?.rev, streaming: state?.isStreaming,
 			worker: !!state?.runtime?.runtimeId, conflict: state?.runtime?.conflict,
 			roles: state?.messages?.slice(-6).map(m => m.role),
 			blocks: state?.streamingMessage?.content.map(b => b.type),
@@ -137,7 +138,7 @@ export function observeWorkbench({ check = () => {}, timeout = 30000, observe = 
 				checkTurnOwner(origin, state, receipt);
 				if (state.errorMessage && !state.isStreaming && state.messages.length > previous) throw Error("Pi reported a turn error");
 				return receipt?.ok &&
-					!state.isStreaming && !wire.activity.pending && state.messages.length > previous &&
+					!state.isStreaming && state.messages.length > previous &&
 					wire.activity.events.some(e => e.name === "agent_settled" && e.at > (prior ?? 0)) &&
 					state.messages.slice(previous).some(m => m.role === "assistant");
 			}, "new answer and agent_settled", ms);
@@ -147,9 +148,10 @@ export function observeWorkbench({ check = () => {}, timeout = 30000, observe = 
 	return wire;
 }
 
-export async function connectWorkbench(port, { clientId = randomUUID(), wikiCwd, cookie, ...options } = {}) {
+export async function connectWorkbench(port, { clientId = randomUUID(), wikiCwd, cookie, socketPath, ...options } = {}) {
 	const wire = observeWorkbench(options);
-	const ws = new WebSocket("ws://127.0.0.1:" + port + "/ws", { handshakeTimeout: 10000, ...(cookie && { headers: { Cookie: cookie } }) });
+	const ws = new WebSocket("ws://127.0.0.1:" + port + "/ws", { handshakeTimeout: 10000,
+		...(socketPath && { createConnection: () => createConnection(socketPath) }), ...(cookie && { headers: { Cookie: cookie } }) });
 	wire.write = raw => ws.send(raw);
 	wire.close = () => ws.terminate();
 	ws.on("message", wire.receive);

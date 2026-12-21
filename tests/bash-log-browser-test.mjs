@@ -18,22 +18,18 @@ const output = Array.from({ length: 1907 }, (_, i) => [
 
 await withSnapshotBrowser([["web", 1440, "en", "warm"], ["web", 390, "zh", "graphite"]], async ({ page, snapshot, width, sent }) => {
 	const clipboard = await captureClipboard(page);
-	const job = { id: "job-log", type: "bash_task", label: "Run checks", status: "running", outputUrl: "/api/job-output?jobId=job-log" };
-	let body = output, reads = 0;
-	await page.route("**/api/job-output?*", route => { reads++; return route.fulfill({ contentType: "text/plain", body }); });
-	for (const name of ["bash", "bash_task"]) {
-		const task = name === "bash_task";
+	{
+		const name = "bash";
 		const messages = [
 			{ id: "u", role: "user", content: [{ type: "text", text: "Run checks" }] },
 			{ id: "a-" + name, role: "assistant", content: [{ type: "toolCall", id: name, name, argumentsText: JSON.stringify({ command }) }] },
-			{ id: "r-" + name, role: "toolResult", toolName: name, toolCallId: name, content: [{ type: "text", text: task ? "Started." : output }],
-				...(task ? { jobs: [job] } : { details: { exitCode: 0 } }) },
+			{ id: "r-" + name, role: "toolResult", toolName: name, toolCallId: name, content: [{ type: "text", text: output }],
+				details: { exitCode: 0 } },
 		];
-		snapshot({ messages }, { jobs: task ? [job] : [] });
+		snapshot({ messages });
 		await page.locator('[data-tool-call-id="' + name + '"]').waitFor();
 		const row = await openTool(page, name);
 		assert.equal(await row.locator(".execution-input code").first().textContent(), command);
-		assert.equal(reads, 0, "no log downloads while the reader is closed");
 		await row.locator(".execution-zoom").click();
 		const dialog = page.locator("dialog.execution-reader");
 		await dialog.waitFor();
@@ -61,25 +57,6 @@ await withSnapshotBrowser([["web", 1440, "en", "warm"], ["web", 390, "zh", "grap
 		await dialog.locator(".execution-wrap").click();
 		await log.evaluate(el => el.scrollTop = el.scrollHeight - el.clientHeight - 120);
 		await page.waitForTimeout(120);
-		if (task) {
-			const top = await log.evaluate(el => el.scrollTop);
-			const refresh = page.waitForResponse(r => r.url().includes("/api/job-output?"));
-			body += "next batch\n".repeat(3000);
-			await refresh;
-			await page.waitForTimeout(100);
-			assert.equal(await log.evaluate(el => el.scrollTop), top);
-			assert.equal(await log.locator("[data-line]").first().getAttribute("data-line"), "1", "reading history pins the original range");
-			await dialog.locator(".command-bottom").click();
-			await log.locator('[data-line="4907"]').waitFor();
-			body += "done\n";
-			await log.locator('[data-line="4908"]').waitFor();
-			assert(await log.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight < 2));
-			assert.equal(await log.locator("[data-line]").count(), 4000);
-			await log.evaluate(el => el.scrollTop = 0);
-			await log.getByRole("button").click();
-			await log.locator('[data-line="1"]').waitFor();
-			assert.equal(await log.textContent(), body, "loading older lines preserves the source");
-		}
 		await page.keyboard.press("Escape");
 		await dialog.waitFor({ state: "detached" });
 	}
@@ -102,23 +79,6 @@ await withSnapshotBrowser([["web", 1440, "en", "warm"], ["web", 390, "zh", "grap
 	await reader.locator(".command-log").filter({hasText: "entire saved output"}).waitFor();
 	await page.keyboard.press("Escape");
 	await reader.waitFor({ state: "detached" });
-	const tail = "first\nsecond\n";
-	const report = { type: job.type, id: job.id, status: "completed", exitCode: 0 };
-	snapshot({ messages: [
-		{ id: "check", role: "user", content: [{ type: "text", text: "Read output" }] },
-		{ id: "poll", role: "assistant", content: [{ type: "toolCall", id: "poll", name: "task_output", argumentsText: JSON.stringify({ id: job.id }) }] },
-		{ id: "tail", role: "toolResult", toolCallId: "poll", toolName: "task_output", jobs: [report],
-			content: [{ type: "text", text: JSON.stringify({ ...report, output: tail }) }] },
-	] });
-	await page.locator('[data-tool-call-id="poll"]').waitFor();
-	await page.setViewportSize({ width: 320, height: 720 });
-	const poll = await openTool(page, "poll");
-	await poll.locator(".execution-zoom").click();
-	await reader.waitFor();
-	assert.equal(await reader.locator(".command-log").textContent(), tail, "render the recorded output, not the serialized envelope");
-	assert(await reader.locator(".tool-heading strong").evaluate(el => el.scrollWidth <= el.clientWidth + 1), "the heading is legible at 320px");
-	await page.keyboard.press("Escape");
-	await reader.waitFor({ state: "detached" });
 	assert(!sent.some(m => m.type === "prompt"));
-	console.log("PASS numbered command reader, wrap, copy, background updates and scroll at", width);
+	console.log("PASS numbered command reader, wrap, copy and scroll at", width);
 });

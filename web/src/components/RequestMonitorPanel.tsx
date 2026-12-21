@@ -4,7 +4,7 @@ import { useT } from "../i18n";
 import { clearRequestMonitor, fetchRequestDetail, fetchRequestMonitor, mergeRequestSnapshot, requestExportUrl } from "../request-monitor";
 import type { RequestActor, RequestAlert, RequestAlertCode, RequestDetailResponse, RequestMonitorSnapshot, RequestRecord } from "../types";
 
-type FilterKind = "all" | "parent" | "subagent" | "system" | "alerts";
+type FilterKind = "all" | "parent" | "system" | "alerts";
 type DetailTab = "overview" | "structure" | "tools" | "guide";
 
 interface RequestMonitorPanelProps {
@@ -186,7 +186,6 @@ export function RequestMonitorPanel({
 		const list = snapshot?.records ?? [];
 		return list.filter(rec => {
 			if (filter === "parent") return rec.actor === "parent-normal" || rec.actor === "parent-plan";
-			if (filter === "subagent") return rec.actor === "subagent";
 			if (filter === "system") return isSystemActor(rec.actor);
 			if (filter === "alerts") return alertSeqMap.has(rec.seq);
 			return true;
@@ -336,7 +335,7 @@ export function RequestMonitorPanel({
 								<span className="rm-kpi-label">{t("rmKpiRequests")}</span>
 								<strong className="rm-kpi-val">{summary.totalRequests}</strong>
 								<span className="rm-kpi-sub">
-									{t("rmKpiReqBreakdown", {
+									{t(summary.subagentRequests ? "rmKpiReqHistorical" : "rmKpiReqBreakdown", {
 										p: summary.parentRequests,
 										s: summary.subagentRequests,
 										sys: summary.cacheWarmRequests + summary.unattributedRequests,
@@ -400,18 +399,6 @@ export function RequestMonitorPanel({
 							</p>
 						)}
 
-						{snapshot.planChain?.map((stage, i) => (
-							<p key={stage.conversationId} className="rm-note" data-plan-stage={i + 1}>
-								{t("rmPlanStage", {
-									n: i + 1,
-									requests: stage.summary.totalRequests,
-									tokens: fmtTokens(stage.summary.tokens.total),
-									cost: fmtMoney(stage.summary.cost),
-									hit: fmtPct(stage.summary.cacheHitRate),
-									alerts: stage.alertCount,
-								})}
-							</p>
-						))}
 
 						{snapshot.alerts.length > 0 && (
 							<section className="rm-alerts" aria-label={t("rmAlertsHeading")}>
@@ -450,7 +437,7 @@ export function RequestMonitorPanel({
 						)}
 
 						<div className="rm-filters" role="tablist" aria-label={t("rmFilterLabel")}>
-							{(["all", "parent", "subagent", "system", "alerts"] as FilterKind[]).map(kind => (
+							{(["all", "parent", "system", "alerts"] as FilterKind[]).map(kind => (
 								<button
 									key={kind}
 									type="button"

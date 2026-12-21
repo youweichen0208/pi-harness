@@ -94,18 +94,6 @@ try {
 	assert(await longFile.locator('.file-name-text').evaluate(el=>el.scrollWidth>el.clientWidth));
 	assert(await panel.locator('[role=tree]').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
 	assert.equal(await panel.locator('.activity-panel, [role=separator]').count(),0);
-	const box = () => panel.locator('.right-files-pane').boundingBox();
-	const initial = await box();
-	await openPanelShortcut(page, "tasks");
-	await page.locator('.workspace-tasks .activity-panel').waitFor();
-	assert.equal(await page.locator('.workspace-tasks .activity-panel > header').evaluate(el=>el.offsetHeight),40, 'desktop task header');
-	const group = page.locator('.workspace-tasks [data-section=agents] h3 > button');
-	assert.equal(await group.getAttribute('aria-expanded'), 'true');
-	await group.click();
-	assert(await panel.isHidden());
-	await group.click();
-	await openPanelShortcut(page, "files");
-	assert.deepEqual(await box(), initial, 'toggling subagents and returning preserves file bounds');
 	for(const theme of ['light','dark']) {
 		await page.evaluate(theme=>document.documentElement.dataset.appearance=theme,theme);
 		await sleep(350);

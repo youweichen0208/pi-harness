@@ -10,7 +10,6 @@ import { chromium } from 'playwright-core';
 import { CHROME_PATH } from './lib/chrome.mjs';
 import { projectedPi } from "./lib/pi-snapshot-browser.mjs";
 import { captureClipboard, expandWork, jumpToTool, openTool } from "./lib/chat-actions.mjs";
-import { openTaskPanel } from "./lib/open-task-panel.mjs";
 const root = mkdtempSync(join(tmpdir(), 'pi-design14-'));
 const cwd = join(root, 'workspace'); mkdirSync(cwd);
 writeFileSync(join(cwd, 'README.md'), '# Design review\n\n## Overview\n\nA local test document.\n');
@@ -46,7 +45,7 @@ try {
 			const message = JSON.parse(String(wire));
 			if (message.type === 'snapshot') {
 				// Seed once per connection. Later server snapshots (like deltas)
-				// describe the empty chat, not the transcript and tasks advanced below.
+				// describe the empty chat, not the transcript advanced below.
 				if (seeded) return;
 				seeded = true;
 				Object.assign(message.state, { messages, ...projectedPi(message.state), isStreaming: forceRunning });
@@ -86,9 +85,6 @@ try {
 	const target = await jumpToTool(page, "a-0", "cmd-0");
 	await target.locator('.execution-output pre').waitFor();
 	assert.equal(await page.locator('.execution-tool').count(), 10);
-	await openTaskPanel(page, "zh");
-	const panel = page.locator(".activity-panel:visible");
-	await panel.getByText("暂无任务", { exact: true }).waitFor();
 	const colors = await page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ['--green', '--red', '--yellow-fg', '--accent'].map(key => s.getPropertyValue(key).trim()); });
 	assert.deepEqual(colors, ['#12a453', '#dc4848', '#8a5a00', '#008ac4']);
 	await openPanelShortcut(page, "files");
@@ -139,11 +135,8 @@ try {
 	])];
 	snapshot.state.streamingMessage = null;
 	snapshot.state.isStreaming = true;
-	snapshot.state.activity.todos = [{ phase: "检查", text: "检查文档", status: "in_progress" }];
 	snapshot.state.stats = { ...snapshot.state.stats, tokens: { input: 6, cacheRead: 94, cacheWrite: 0, output: 10 }, contextUsage: { tokens: 600, contextWindow: 10000, percent: 6 } };
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	await panel.locator('[data-step=in_progress]').filter({ hasText: "检查文档" }).waitFor();
-	assert(await page.locator(".right-files-pane [role=tree]").isHidden());
 	const continuing = page.locator('.execution[data-continuing=true]');
 	await continuing.locator('[data-tool-call-id="read-0"]').waitFor();
 	assert.equal(await continuing.locator('.execution-tool[data-tool-state=success]').count(), 2);
@@ -178,15 +171,8 @@ try {
 	}
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	snapshot.state.isStreaming = false;
-	snapshot.state.activity.todos[0].status = "completed";
 	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	await panel.locator("[data-step=completed]").filter({ hasText: "检查文档" }).waitFor();
 	assert.equal(await page.locator('.execution-summary').innerText(), 'Ran commands', "no invented duration");
-	// A tool error does not mutate the independent native todo status.
-	snapshot.state.messages.push({ id: 'a-plan-error', role: 'assistant', content: [{ type: 'toolCall', id: 'bad-plan', name: 'todo', argumentsText: '{"action":"update","status":"completed"}' }] }, { id: 'r-plan-error', role: 'toolResult', toolName: 'todo', toolCallId: 'bad-plan', isError: true, content: [{ type: 'text', text: 'Validation failed for tool "plan": steps is required' }] });
-	snapshot.state.rev += 1; socket.send(JSON.stringify(snapshot));
-	await panel.locator("[data-step=completed]").filter({ hasText: "检查文档" }).waitFor();
-
 	// The queue contains the authored Pi draft.
 	snapshot.state.queue = { steering: ['/skill:digitalocean-server-ops'], followUp: ['普通待发问题'] };
 	snapshot.state.isStreaming = true;

@@ -1,17 +1,13 @@
 import { memo, useContext, useId, useMemo } from "react";
-import { FiChevronRight, FiCornerDownRight } from "react-icons/fi";
+import { FiChevronRight } from "react-icons/fi";
 import type { UiToolCallBlock, UiToolDetails } from "../types";
 import { executionText, useT } from "../i18n";
 import { activeTool, chatToolState, toolStateLabel, type ToolView } from "../chat-tool-state";
 import { durationText, emptyToolResult, field, grepSummary, operation, readSkill, readTarget, toolAction, toolFiles } from "../tool-presentation";
 import { useChangeLinks } from "../changes-context";
 import { toolArguments, toolKey } from "../tool-results";
-import { taskAssignments, taskShortcuts } from "../task-presentation";
 import { outputPath } from "../task-outputs";
-import { jobKey, jobLabels, jobState, jobTitle } from "../activity-history";
-import { openActivity } from "../activity-links";
 import { commandPreview, compactCommandLabel, elapsedLabel } from "../bash-presentation";
-import { bashTaskCommand } from "../bash-steps";
 import { latestOutputLine, outputSilenceSeconds } from "../live-tool-output";
 import { browserAction, browserTarget } from "../browser-progress";
 import { WorkspacePathContext } from "../workspace-context";
@@ -19,7 +15,6 @@ import { ChangeCounts } from "./ChangeSummaryCard";
 import { SearchReveal, useDisclosure } from "./ChatDisclosure";
 import { FileName, openToolFile } from "./ChatFile";
 import { ToolDetails } from "./ToolDetails";
-import { ExecutionLinks, TaskShortcuts } from "./TaskAssignments";
 import { useLiveClock } from "./ThinkingBlock";
 
 const knowledgeLabels = {
@@ -60,10 +55,10 @@ function ToolRow({ block, view, source, disclosureId, disclosureSlot, conversati
 	const cwd = useContext(WorkspacePathContext);
 	const links = useChangeLinks();
 	const reveal = useContext(SearchReveal);
-	const { result, status, agents = result?.agents, jobs = result?.jobs } = view;
+	const { result, status } = view;
 	const state = chatToolState(view);
 	const active = activeTool(state);
-	const executing = view.connected !== false && (state === "running" || state === "background");
+	const executing = view.connected !== false && (state === "running");
 	const pending = state === "generating" || state === "queued";
 	const success = state === "success";
 	const key = toolKey(source, block.id);
@@ -71,9 +66,6 @@ function ToolRow({ block, view, source, disclosureId, disclosureSlot, conversati
 	const [open, toggle] = useDisclosure(disclosureId ?? key, !!wrap || state === "failed" || state === "partial" || state === "interrupted", hit, disclosureSlot);
 	const name = block.name;
 	const args = useMemo(() => toolArguments(block.argumentsText), [block.argumentsText]);
-	const tasks = useMemo(() => name === "task" ? taskAssignments(args, agents, jobs) : undefined, [name, args, agents, jobs]);
-	const shortcuts = useMemo(() => agents?.length || jobs?.length ? taskShortcuts(tasks, agents, jobs, open) : undefined,
-		[tasks, agents, jobs, open]);
 	const details = result?.details as UiToolDetails | undefined;
 	const read = name === "read";
 	const target = readTarget(args);
@@ -82,7 +74,7 @@ function ToolRow({ block, view, source, disclosureId, disclosureSlot, conversati
 		...file, path: outputPath(file.path, cwd), oldPath: file.oldPath && outputPath(file.oldPath, cwd),
 	})), [block, result, cwd]);
 	const first = files[0];
-	const command = name === "bash" || name === "bash_task" || name === "remote_command" || name === "remote_exec";
+	const command = name === "bash" || name === "remote_command" || name === "remote_exec";
 	const search = ["grep", "find", "ast_grep", "glob", "search", "web_search", "mcp_search"].includes(name);
 	const run = command || name === "eval" || name === "python";
 	const match = search && (name === "grep" || details?.matchCount !== undefined) ? grepSummary(result) : undefined;
@@ -91,18 +83,16 @@ function ToolRow({ block, view, source, disclosureId, disclosureSlot, conversati
 	const ms = result?.durationMs ?? status?.durationMs ?? (state === "running" && start !== undefined ? Math.max(0, now - start) : undefined);
 	const exit = details?.exitCode ?? status?.exitCode;
 	const browser = browserAction(name, args.action, executing, success);
-	const assignment = tasks && (tasks.rows.length === 1 ? tasks.rows[0].title : executionText("toolTaskCount", { count: tasks.rows.length }));
-	const firstTask = Array.isArray(args.tasks) ? args.tasks[0] : undefined;
-	const subject = field(assignment, block.intent, args.description, args.task, firstTask?.description, firstTask?.task, args.file, args.action, args.query, args.path, args.url, args.name);
+	const subject = field(block.intent, args.description, args.task, args.file, args.action, args.query, args.path, args.url, args.name);
 	const label = skill ? (success ? "Used skill" : executing ? "Using skill" : "Skill")
 		: files.length && !read ? (success ? (files.length === 1 ? operation(first) : "Edited") : executing ? "Editing" : "Edit")
 		: run && state === "failed" && exit !== undefined ? "Ran"
 		: browser || toolAction(name, args.action, executing, success);
-	const rawCommand = name === "bash_task" ? bashTaskCommand(block.argumentsText) : field(args.command, args.code, args.script, block.intent);
-	const description = name === "bash" ? field(args.description) : name === "bash_task" ? field(args.label) : "";
+	const rawCommand = field(args.command, args.code, args.script, block.intent);
+	const description = name === "bash" ? field(args.description) : "";
 	const caption = skill ? skill.name : read || first ? ""
 		: search ? field(args.pattern, args.query, args.glob, subject)
-		: run ? description || [command ? "" : name === "python" ? "Python" : "Eval", name === "bash_task" && !args.command ? rawCommand.split(" ").slice(0, 2).join(" ") : compactCommandLabel(commandPreview(rawCommand, cwd))].filter(Boolean).join(" · ")
+		: run ? description || [command ? "" : name === "python" ? "Python" : "Eval", compactCommandLabel(commandPreview(rawCommand, cwd))].filter(Boolean).join(" · ")
 		: browser ? browserTarget(args.url) : subject;
 	const path = first?.path || (read && !skill ? target.path : "");
 	const changed = first && links?.files.find(file => file.toolIds?.includes(block.id) && file.path === first.path);
@@ -118,7 +108,6 @@ function ToolRow({ block, view, source, disclosureId, disclosureSlot, conversati
 	const lastLine = state === "running" && !open && run && view.liveOutput ? latestOutputLine(view.liveOutput) : "";
 	const note = details?.proposal === "pending" ? executionText("toolProposal") : details?.proposal === "discarded" ? executionText("toolDiscarded")
 		: active && view.connected === false ? executionText("toolLiveDisconnected")
-		: state === "background" ? "Background"
 		: state !== "success" && state !== "running" ? executionText(toolStateLabel[state])
 		: !match && emptyToolResult(result) && !files.length && !run ? executionText("traceEmpty") : "";
 	return <div className="execution-tool" data-tool-call-id={block.id} data-tool-name={name} data-tool-state={state} data-msg-id={source} data-paused={active && view.connected === false || undefined}
@@ -150,14 +139,7 @@ function ToolRow({ block, view, source, disclosureId, disclosureSlot, conversati
 		</div>
 		{lastLine && <div className="execution-ticker">{lastLine}</div>}
 		{!open && feedback && <small role="status">{feedback}</small>}
-		{!!shortcuts?.rows.length && <TaskShortcuts rows={shortcuts.rows} disclosureId={disclosureId ?? key} conversationId={conversationId} resultId={result?.id} streaming={view.streaming} />}
-		{!!shortcuts?.jobs.length && <ExecutionLinks id={"jobs:" + (disclosureId ?? key)}>{shortcuts.jobs.map(job => <button key={job.id} type="button" className="execution-job" data-job-id={job.id}
-			data-status={jobState(job, view.streaming)}
-			disabled={!conversationId} title={t("jobLabel")} onClick={() => conversationId && openActivity(conversationId, "jobs", { jobId: jobKey(result?.id ?? "", job.id) })}>
-			<FiCornerDownRight /><span>{jobTitle(job)}</span><small>{executionText(jobLabels[jobState(job, view.streaming)])}</small>
-			{job.exitCode !== undefined && <small>exit {job.exitCode}</small>}<FiChevronRight />
-		</button>)}</ExecutionLinks>}
-		{open && <ToolDetails block={block} args={args} view={view} files={files} disclosureId={disclosureId ?? key} tasks={tasks}
+		{open && <ToolDetails block={block} args={args} view={view} files={files}
 			conversationId={conversationId} reveal={hit} feedback={feedback} />}
 	</div>;
 }

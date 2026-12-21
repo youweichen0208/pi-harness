@@ -1,0 +1,6 @@
+{
+	"fastapi/sse.py": [["_check_id_no_null", "_validate_sse_id"], ["_check_data_exclusive", "_validate_payload_choice"]],
+	"fastapi/openapi/utils.py": [["sse_content", "event_encoding"]],
+	"fastapi/responses.py": [],
+	"fastapi/routing.py": [["_async_stream_sse", "_stream_event_bytes"], ["_serialize_sse_item", "_encode_event"], ["sse_aiter", "event_source_iterator"]]
+}

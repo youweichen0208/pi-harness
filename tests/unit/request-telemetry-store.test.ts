@@ -109,30 +109,28 @@ describe("RequestTelemetryStore", () => {
 		expect(rewritten?.prefixMutated).toBe(true);
 	});
 
-	it("overwrites forged Worker identity/actor and enforces plan & restricted tool leak policies", () => {
+	it("overwrites forged Worker identity/actor and enforces restricted tool leak policies", () => {
 		const dataDir = makeTmp();
 		const chatId = "22222222-2222-4222-8222-222222222222";
 		const wikiId = "33333333-3333-4333-8333-333333333333";
 		const store = new RequestTelemetryStore(dataDir);
 
-		// Forged Chat Worker claims parent-normal & wrong runtimeId while host knows Plan mode is active!
-		const planRec = store.ingest(
+		const chatRec = store.ingest(
 			{ sessionId: chatId, runtimeId: "real-rt", entryType: "chat" },
 			{
 				...makeDraft({
-					actor: "parent-normal",
+					actor: "parent-plan",
 					tools: [{ name: "read", schemaChars: 100 }, { name: "bash", schemaChars: 100 }],
 				}),
 				runtimeId: "forged-rt",
 				seq: 999,
 			},
-			{ isPlanMode: true },
 		);
-		expect(planRec?.seq).toBe(1);
-		expect(planRec?.runtimeId).toBe("real-rt");
-		expect(planRec?.actor).toBe("parent-plan");
+		expect(chatRec?.seq).toBe(1);
+		expect(chatRec?.runtimeId).toBe("real-rt");
+		expect(chatRec?.actor).toBe("parent-normal");
 		const chatSnap = store.snapshot({ conversationId: chatId, sessionId: chatId, cwd: dataDir });
-		expect(chatSnap.alerts.some(a => a.code === "PLAN_MODE_WRITE_TOOL_LEAK")).toBe(true);
+		expect(chatSnap.records[0]?.actor).toBe("parent-normal");
 
 		// Forged Restricted Wiki Worker claims parent-normal
 		const wikiRec = store.ingest(
@@ -279,4 +277,26 @@ describe("RequestTelemetryStore", () => {
 		expect(existsSync(oldFile)).toBe(false);
 		expect(existsSync(newFile)).toBe(true);
 	});
+});
+
+it("a dedicated archive receives every finalized revision across compaction, including swept records", () => {
+	const dataDir = makeTmp();
+	const id = "eeeeeeee-eeee-4eee-aeee-eeeeeeeeeeee";
+	const host = { sessionId: id, runtimeId: "r1", entryType: "chat" as const };
+	let now = 100000;
+	const archive: number[] = [];
+	const store = new RequestTelemetryStore(dataDir, () => now, { finalized: rec => archive.push(rec.seq) });
+	for (let i = 1; i <= 520; i++) {
+		now += 250;
+		store.ingest(host, makeDraft({ localSeq: i, startedAt: now }));
+	}
+	expect(store.getHookRecords(id).records).toHaveLength(500);
+	expect(archive).toHaveLength(520);
+	store.ingest(host, makeDraft({ localSeq: 520, stopReason: "error" }));
+	store.ingest(host, makeDraft({ localSeq: 521, endedAt: undefined, stopReason: undefined,
+		attempts: [{ attempt: 1, startedAt: now, outcome: "in_flight" }] }));
+	expect(archive.slice(-2)).toEqual([520, 520]);
+	store.markOrphaned(id, "r1", "test");
+	expect(archive.at(-1)).toBe(521);
+	expect(store.droppedCount).toBe(0);
 });

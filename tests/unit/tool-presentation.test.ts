@@ -1,25 +1,8 @@
 import { expect, it } from "vitest";
 import { emptyToolResult, grepSummary, readTarget, readSkill, toolAction } from "../../web/src/tool-presentation.js";
 import { browserAction, browserTarget } from "../../web/src/browser-progress.js";
-import { taskAssignments, taskShortcuts } from "../../web/src/task-presentation.js";
 import { workDuration, actionSummary, type Action } from "../../web/src/chat-transcript.js";
 import type { UiMessage } from "../../server/protocol.js";
-
-it("pairs renamed children with their actual jobs while keeping requested assignments intact", () => {
-	const agents = ["OceanScout-2", "MeadowScout"].map(id => ({ id, name: "scout", task: "Read " + id, status: "completed" as const }));
-	const jobs = [
-		{ id: "file-check", type: "bash", status: "completed" as const },
-		{ id: "MeadowScout", type: "task", status: "completed" as const },
-		{ id: "job-2", agentId: "OceanScout-2", type: "task", status: "completed" as const },
-	];
-	const tasks = taskAssignments({ tasks: ["MeadowScout", "OceanScout"].map(name => ({ name, agent: "scout", task: "Input" })) }, agents, jobs);
-	expect(tasks?.rows[1]).toMatchObject({ title: "OceanScout", agent: undefined, job: undefined });
-	const closed = taskShortcuts(tasks, agents, jobs);
-	expect(closed.rows.map(r => [r.title, r.job?.id])).toEqual([["MeadowScout", "MeadowScout"], ["OceanScout-2", "job-2"]]);
-	expect(closed.jobs).toEqual([jobs[0]]);
-	expect(taskShortcuts(tasks, agents, jobs, true).rows).toEqual([closed.rows[1]]);
-	expect(taskShortcuts(undefined, agents, jobs).rows.map(r => r.title)).toEqual(agents.map(a => a.id));
-});
 
 const result = (text: string): UiMessage => ({ id: "r", role: "toolResult", durationMs: 120, content: [{ type: "text", text }] });
 

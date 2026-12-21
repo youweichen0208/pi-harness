@@ -1,0 +1,23 @@
+{
+	"1": [
+		["src/server.js", "db.events.push(entry);", "db.events.length = 0; db.events.push(entry);"],
+		["src/server.js", "|| !text(secret)", "|| false"],
+		["src/server.js", "db.channels.splice(i, 1);", "db.channels.slice(i, 1);"]
+	],
+	"2": [
+		["src/server.js", "sign(target.secret, body)", "sign(target.secret, body + ' ')"],
+		["src/server.js", "Math.min(concurrency, ready.length)", "Math.min(1, ready.length)"],
+		["src/server.js", "d.attempts++;", "d.attempts += 2;"],
+		["src/server.js", "let next = 0;", "for (const row of ready) row.data.status = \"sending\"; let next = 0;"]
+	],
+	"3": [
+		["src/server.js", "canonical(data) !== canonical(existing.value.data)", "JSON.stringify(data) !== JSON.stringify(existing.value.data)"],
+		["src/server.js", "backoffMs * 2 ** (d.attempts - 1)", "backoffMs"],
+		["src/server.js", "row.sent + leaseMs", "row.sent + 2 * leaseMs"]
+	],
+	"4": [
+		["src/server.js", "attempts: db.attempts", "attempts: db.queue.length"],
+		["src/server.js", "&& !r.data.replayOf", ""],
+		["src/server.js", "escape(e.topic)", "e.topic"]
+	]
+}

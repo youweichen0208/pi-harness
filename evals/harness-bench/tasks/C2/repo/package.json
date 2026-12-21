@@ -1,0 +1,11 @@
+{
+	"name": "meridian",
+	"private": true,
+	"type": "module",
+	"engines": {
+		"node": ">=22.19"
+	},
+	"scripts": {
+		"test": "node --test tests/*.test.js"
+	}
+}

@@ -458,7 +458,6 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 	// settlement. Follow its actual layout before paint, and leave a reader
 	// who scrolled away, jumped or opened search exactly where they are.
 	const liveRow = state.streamingMessage?.content.length ? state.streamingMessage.id : undefined;
-	const hasInteraction = !!state.plan;
 	useLayoutEffect(() => {
 		const root = scrollRef.current;
 		if (!root || searchOpen) return;
@@ -476,9 +475,9 @@ export function useTranscriptViewport(state: UiState, messages: UiMessage[], que
 			commit.observe(row, { childList: true, characterData: true, subtree: true });
 			resize.observe(row);
 		}
-		for (const el of root.querySelectorAll(":scope > .trailing-working, :scope > .pi-interaction")) resize.observe(el);
+		for (const el of root.querySelectorAll(":scope > .trailing-working")) resize.observe(el);
 		return () => { commit.disconnect(); resize.disconnect(); };
-	}, [lastOwner, liveRow, searchOpen, hasInteraction]);
+	}, [lastOwner, liveRow, searchOpen]);
 
 	const scrollToBottom = useCallback(() => {
 		const el = scrollRef.current;

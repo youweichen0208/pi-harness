@@ -10,7 +10,7 @@ import { requestToolNames, textOf } from "./lib/pi-workbench.mjs";
 
 const setup = { settings: { lastChangelogVersion: "1.10.0", quietStartup: true, defaultThinkingLevel: "off" } };
 
-await offlineCase("Web and official terminal share one locked session across all three extensions", async c => {
+await offlineCase("Web and official terminal share one locked session using native Pi tools", async c => {
 	const wire = await c.start(setup);
 	c.reply = () => "initial answer";
 	assert.equal(await wire.turn("start in Web"), "initial answer");
@@ -36,42 +36,18 @@ await offlineCase("Web and official terminal share one locked session across all
 		c.reply = (body, i) => {
 			const tools = requestToolNames(body);
 			assert(!tools.includes("embedded_browser") && !tools.includes("remote_exec"));
-			if (i === 2) {
-				for (const tool of ["ask", "task", "todo", "bash_task", "task_wait"]) assert(tools.includes(tool), tool);
-				return call("todo", { phases: [{ name: "Terminal", tasks: [{ content: "Check output", status: "completed" }] }] });
-			}
-			if (i === 3) return call("task", { tasks: [{ name: "Report", task: "Read with no tools.", tools: ["read"] }] });
-			if (i === 4) { assert.deepEqual(tools, ["read"]); return "separate child evidence"; }
-			if (i === 5) return call("bash_task", { command: "echo terminal-job", label: "Terminal job" });
-			if (i === 6) return "terminal complete";
-			if (i === 7) {
-				assert.deepEqual(tools.sort(), ["ask", "find", "grep", "ls", "read", "submit_plan"]);
-				return call("submit_plan", { text: "# Returned plan\n\nInspect the task." });
-			}
-			return "review in Web";
+			assert.deepEqual(tools, requestToolNames(c.requests[0]));
+			return i === 2 ? call("bash", { command: "echo native-pi" }) : "terminal complete";
 		};
 		await term.submit("check terminal tools");
-		await term.wait(() => term.output().includes("terminal complete") && readFileSync(file, "utf8").includes('"status":"completed"'), "TUI tools");
-		await term.wait(() => readFileSync(file, "utf8").split("\n").some(line => line.includes("harness:job") && line.includes('"status":"completed"')), "terminal job");
-		await term.submit("/plan");
-		await term.wait(() => readFileSync(file, "utf8").includes("harness:plan"), "TUI plan");
-		await term.submit("propose a plan");
-		await term.wait(() => term.output().includes("review in Web"), "plan submitted");
+		await term.wait(() => term.output().includes("terminal complete"), "terminal completed");
 		await term.back();
 		assert.equal(wire.id, id);
 		assert.equal(wire.state.sessionFile, file);
 		assert.notEqual(wire.state.runtime.runtimeId, runtime.runtimeId);
 		assert.notEqual(wire.state.runtime.hostId, runtime.hostId);
-		assert.equal(wire.state.plan.review.title, "Returned plan");
-		assert.equal(wire.activity.todos[0].phase, "Terminal");
-		assert.equal(wire.activity.jobs[0].status, "completed");
-		assert.equal(wire.activity.agents[0].status, "completed");
-		assert(wire.messages.some(m => textOf(m) === "review in Web"));
-		assert.equal(c.requests.length, 8);
-		const count = wire.events.length;
-		term.command("open");
-		await wire.wait(() => wire.events.slice(count).some(m => m.type === "notice" && m.level === "error"), "unresolved review blocks handoff");
-		assert(!wire.state.runtime.tui);
+		assert(wire.messages.some(m => textOf(m) === "terminal complete"));
+		assert(wire.messages.some(m => m.toolName === "bash" && textOf(m).includes("native-pi")));
 		assert.equal(gaps, 0);
 		assert(checks > 50);
 	} finally { clearInterval(timer); lock.close(); }
@@ -119,42 +95,25 @@ await offlineCase("stale terminal input and CLI interruption cannot repeat a req
 	assert(!JSON.stringify(c.requests).includes("must be ignored"));
 });
 
-await offlineCase("Pi TUI protects ownership, questions and read-only shell access", async c => {
+await offlineCase("Pi TUI protects session ownership", async c => {
 	const wire = await c.start(setup), term = terminal(wire);
 	const id = wire.id;
-	c.reply = (body, n) => {
-		if (n === 1) return call("ask", { questions: [{ question: "Choose target", options: ["Local", "Both"] }] });
-		assert(JSON.stringify(body.messages.at(-1)).includes("Local"));
-		return "Answer received";
-	};
 	await term.open();
 	await term.submit("/new");
 	await term.wait(() => term.output().includes("Return to the workbench"), "blocked conversation change");
-	await term.submit("/plan");
-	await term.wait(() => term.output().includes("read only"), "planning mode");
-	await term.submit("!echo forbidden > blocked.txt");
-	await term.wait(() => term.output().includes("Commands are disabled"), "shell guard");
-	assert(!existsSync(join(c.cwd, "blocked.txt")));
-	await term.submit("ask me before going further");
-	await term.wait(() => term.output().includes("Write an answer"), "terminal question");
-	term.write("\r");
-	await term.wait(() => term.output().includes("Answer received"), "answered in terminal");
 	await term.back();
 	assert.equal(wire.id, id);
-	assert(wire.state.plan);
-	assert.equal(c.requests.length, 2);
-});
+}, { noRequests: true });
 
-await offlineCase("CLI handoff waits for dialogs and running jobs", async c => {
+await offlineCase("CLI handoff waits for extension dialogs", async c => {
 	const dir = join(c.profile, "extensions");
 	mkdirSync(dir, { recursive: true });
 	writeFileSync(join(dir, "confirm.ts"), 'export default pi => pi.registerCommand("request-confirmation", {handler: async (_, ctx) => {void ctx.ui.confirm("Allow?", "A test.");}})');
-	writeFileSync(join(c.cwd, "wait.cjs"), 'setTimeout(()=>{},60000);');
 	const wire = await c.start(setup);
 	const blocked = async () => {
 		const { hostId, runtimeId } = wire.state.runtime;
 		const result = await wire.request({ type: "pi_tui", action: "open", conversationId: wire.id }, m => m.type === "notice" && m.level === "error");
-		assert.match(result.text, /Finish running tasks/);
+		assert.match(result.text, /Finish the current turn/);
 		assert(!wire.state.runtime.tui);
 		assert.equal(wire.state.runtime.hostId, hostId);
 		assert.equal(wire.state.runtime.runtimeId, runtimeId);
@@ -164,14 +123,7 @@ await offlineCase("CLI handoff waits for dialogs and running jobs", async c => {
 	await blocked();
 	wire.send({ type: "dialog_response", id: dialog.id, conversationId: wire.id, value: false });
 	await wire.wait(() => wire.events.some(m => m.type === "dialog_closed" && m.id === dialog.id), "confirmation resolved");
-	c.reply = (_, n) => n === 1 ? call("bash_task", { command: '"' + process.execPath + '" wait.cjs', label: "Waiting" }) : "job started";
-	assert.equal(await wire.turn("start a job"), "job started");
-	assert.equal(wire.activity.jobs[0].status, "running");
-	await blocked();
-	wire.send({ type: "job_cancel", id: wire.activity.jobs[0].id, conversationId: wire.id });
-	await wire.wait(() => wire.activity.jobs[0].status === "cancelled", "job cancelled");
 	const term = terminal(wire);
 	await term.open();
 	await term.back();
-	assert.equal(c.requests.length, 2);
-});
+}, { noRequests: true });

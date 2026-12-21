@@ -41,7 +41,7 @@ function makeRecord(overrides: Partial<RequestRecord>): RequestRecord {
 	};
 }
 
-describe("request-monitor-rules (20 Sentinel rules)", () => {
+describe("request-monitor-rules", () => {
 	it("produces zero alerts on a healthy multi-turn conversation (including short cold-start turns)", () => {
 		const t0 = 1_700_000_000_000;
 		const res = analyzeRequestRecords([
@@ -112,23 +112,8 @@ describe("request-monitor-rules (20 Sentinel rules)", () => {
 		expect(res.alerts.find(a => a.code === "PREFIX_MUTATED_MID_SESSION")).toMatchObject({ severity: "warn", evidence: { lostTokens: 256 } });
 	});
 
-	it("catches tool allowlist leaks (plan, subagent, restricted), idle host tools, and schema tax", () => {
+	it("catches tool allowlist leaks (restricted), idle host tools, and schema tax", () => {
 		const res = analyzeRequestRecords([
-			makeRecord({
-				seq: 1,
-				actor: "parent-plan",
-				tools: [{ name: "read", schemaChars: 400 }, { name: "bash", schemaChars: 600 }],
-				logicalToolsCount: 2,
-				logicalToolSchemaChars: 1_000,
-			}),
-			makeRecord({
-				seq: 2,
-				actor: "subagent",
-				actorKey: "subagent:a1",
-				tools: [{ name: "read", schemaChars: 400 }, { name: "task", schemaChars: 800 }],
-				logicalToolsCount: 2,
-				logicalToolSchemaChars: 1_200,
-			}),
 			makeRecord({
 				seq: 3,
 				actor: "wiki",
@@ -151,14 +136,12 @@ describe("request-monitor-rules (20 Sentinel rules)", () => {
 			desktopAllowed: false,
 		});
 		const byCode = new Map(res.alerts.map(a => [a.code, a]));
-		expect(byCode.get("PLAN_MODE_WRITE_TOOL_LEAK")?.evidence?.tools).toBe("bash");
-		expect(byCode.get("SUBAGENT_TOOL_LEAK")?.evidence?.tools).toBe("task");
 		expect(byCode.get("RESTRICTED_TOOL_LEAK")?.evidence?.tools).toBe("bash");
 		expect(byCode.get("IDLE_HOST_TOOL_EXPOSED")?.evidence?.tools).toBe("remote_exec");
 		expect(byCode.get("HIGH_TOOL_SCHEMA_TAX")?.requestSeqs).toEqual([4]);
 	});
 
-	it("catches inclusive-input, usage missing, HTTP errors, retry storms, tiered TTFT, tool loops, context spikes, fanout and SDK diagnostics", () => {
+	it("catches inclusive-input, usage missing, HTTP errors, retry storms, tiered TTFT, tool loops, context spikes and SDK diagnostics", () => {
 		const t0 = 1_700_000_000_000;
 		const records: RequestRecord[] = [
 			makeRecord({
@@ -198,18 +181,6 @@ describe("request-monitor-rules (20 Sentinel rules)", () => {
 				stopReason: "stop",
 			}),
 		];
-		// Add 26 subagent turns (> 25 and > 3 * 3 parent turns)
-		for (let i = 0; i < 26; i++) {
-			records.push(makeRecord({
-				seq: 4 + i,
-				actor: "subagent",
-				actorKey: "subagent:s1",
-				startedAt: t0 + 20_000 + i * 100,
-				logicalMessageCount: 1 + i * 2,
-				usageSource: "anthropic",
-				rawUsage: { input: 2048, output: 20, cacheRead: 1792, cacheWrite: 256 },
-			}));
-		}
 		const res = analyzeRequestRecords(records);
 		const codes = new Set(res.alerts.map(a => a.code));
 		expect(codes.has("INCLUSIVE_INPUT_TOKENS")).toBe(true);
@@ -220,13 +191,12 @@ describe("request-monitor-rules (20 Sentinel rules)", () => {
 		expect(res.alerts.find(a => a.code === "SLOW_TTFT")?.requestSeqs).toEqual([1]); // seq 2 under high threshold did NOT fire
 		expect(codes.has("TOOL_ERROR_LOOP")).toBe(true);
 		expect(codes.has("CONTEXT_GROWTH_SPIKE")).toBe(true);
-		expect(codes.has("SUBAGENT_TURN_FANOUT")).toBe(true);
 		expect(codes.has("SDK_DIAGNOSTIC_EMITTED")).toBe(true);
 	});
 });
 
 describe("transcript-analyzer", () => {
-	it("analyzes Pi JSONL + subagent JSONL + compaction/cache_warm without double-counting subagent rollup usage", () => {
+	it("uses historical rollup usage without loading retired child transcripts", () => {
 		const root = realpathSync.native(mkdtempSync(join(tmpdir(), "pi-rm-transcript-")));
 		temps.push(root);
 		const cwd = join(root, "project");
@@ -306,7 +276,7 @@ describe("transcript-analyzer", () => {
 		expect(snap.captureMode).toBe("transcript-only");
 		expect(snap.reconciledWithSessionStats).toBe(true);
 		// 2 parent + 1 subagent + 1 cache_warm + 1 compaction = 5 records (no duplicate subagent rollup!)
-		expect(snap.records.map(r => r.actor)).toEqual(["parent-normal", "subagent", "cache-warm", "compaction", "parent-normal"]);
+		expect(snap.records.map(r => r.actor)).toEqual(["parent-normal", "unattributed", "cache-warm", "compaction", "parent-normal"]);
 		expect(snap.summary.cost).toBeCloseTo(0.01 + 0.005 + 0.001 + 0.002 + 0.004, 6);
 		// Post-compaction turn (seq 5) has prefixReset=true -> 0 false cache busts!
 		expect(snap.summary.cacheBustCount).toBe(0);

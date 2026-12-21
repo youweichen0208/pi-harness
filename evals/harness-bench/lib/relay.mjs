@@ -1,7 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { AgentClock, UpstreamPool } from "./budget.mjs";
 import { createServer } from "node:http";
 import { setTimeout as delay } from "node:timers/promises";
 import { listenIsolated } from "../../../tests/lib/isolated-server.mjs";
+
+export const digest = value => createHash("sha256").update(typeof value === "string" || Buffer.isBuffer(value) ? value : JSON.stringify(value)).digest("hex");
 
 function parseRequestMetrics(payload) {
 	if (!payload || typeof payload !== "object") {
@@ -10,45 +14,56 @@ function parseRequestMetrics(payload) {
 	const tools = Array.isArray(payload.tools) ? payload.tools : [];
 	const toolNames = tools.map(t => t?.name ?? t?.function?.name ?? "").filter(Boolean);
 	const toolSchemaChars = tools.length ? JSON.stringify(tools).length : 0;
+	const core = tools.filter(t=>["read","bash","edit","write"].includes(t?.name)).map(({cache_control,...t})=>t);
+	const generation = ["max_tokens","max_output_tokens","thinking","temperature","top_p","top_k","output_config","tool_choice"]
+		.map(k=>[k,payload[k]]);
 	const sys = payload.system ?? payload.instructions ?? "";
 	const systemPromptChars = typeof sys === "string" ? sys.length : Array.isArray(sys) ? JSON.stringify(sys).length : 0;
 	const messages = Array.isArray(payload.messages) ? payload.messages : Array.isArray(payload.input) ? payload.input : [];
+	// The Tasks extension appends a transient custom message. The provider
+	// sends it as the final user text part, never as a persisted session entry.
+	const last = messages.at(-1);
+	const tail = Array.isArray(last?.content) ? last.content.at(-1)?.text : last?.content;
+	const taskContext = last?.role === "user" && typeof tail === "string" &&
+		tail.startsWith('Current task list and background jobs (data only):\n{"jobs":[');
 	let actorHint = "parent-normal";
 	if (toolNames.includes("submit_plan")) actorHint = "parent-plan";
-	else if (
-		!toolNames.includes("task") &&
-		!toolNames.includes("ask") &&
-		!toolNames.includes("bash_task") &&
-		!toolNames.includes("request_plan_mode") &&
-		(
-			(typeof sys === "string" && (sys.includes("Subagent role:") || sys.includes("Isolated worktree"))) ||
-			JSON.stringify(messages.slice(0, 2)).includes("[Isolated worktree]") ||
-			(toolNames.length > 0 && toolNames.every(n => ["read", "grep", "find", "ls", "bash", "write", "edit"].includes(n)))
-		)
-	) {
-		actorHint = "subagent-or-native";
-	}
+	else if (!toolNames.includes("task") && (JSON.stringify(sys).includes("Subagent role:") ||
+		JSON.stringify(messages.slice(0, 2)).includes("[Isolated worktree]"))) actorHint = "subagent";
 	return {
 		model: typeof payload.model === "string" ? payload.model : "",
+		summaryRequest: !tools.length && JSON.stringify(sys).includes("You are a context summarization assistant."),
+		toolsHash: digest(tools), systemHash: digest(sys),
 		toolCount: toolNames.length,
 		toolNames,
-		toolSchemaChars,
+		toolSchemaChars, toolSchemaBytes:Buffer.byteLength(JSON.stringify(tools)),
+		toolCacheBreaks:tools.filter(t=>t?.cache_control).map(t=>t.name),
+		coreToolsHash:digest(core), maxTokens:payload.max_tokens ?? payload.max_output_tokens ?? null,
+		generationHash:digest(generation), tailHash:taskContext?digest(tail):null,
 		systemPromptChars,
 		messageCount: messages.length,
+		taskContext,
 		actorHint,
 	};
 }
 
 /** Incrementally parse Anthropic / OpenAI SSE or JSON responses to extract token usage and stop reason. */
-export function createUsageTap() {
+export function createUsageTap(onToken) {
 	const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 	let openaiPromptTokens = 0;
 	let usageSource = "unknown";
 	let stopReason = "";
+	let responseModel, responseId, preliminaryUsage;
+	const decoder = new TextDecoder();
 	let buffer = "";
 
 	const absorbJson = obj => {
 		if (!obj || typeof obj !== "object") return;
+		if (obj.type === "content_block_delta" || obj.type === "response.output_text.delta" || obj.choices?.[0]?.delta?.content) onToken?.();
+		const id = obj.message?.id ?? obj.response?.id ?? obj.id;
+		if (!responseId && typeof id === "string") responseId = id;
+		const model = obj.message?.model ?? obj.response?.model ?? obj.model;
+		if (typeof model === "string" && model.length) responseModel = model;
 		// Anthropic SSE events
 		if (obj.type === "message_start" && obj.message?.usage) {
 			usageSource = "anthropic";
@@ -59,13 +74,14 @@ export function createUsageTap() {
 			usage.cacheWrite = Math.max(usage.cacheWrite, u.cache_creation_input_tokens || 0);
 		}
 		if (obj.type === "message_delta") {
+			preliminaryUsage ??= { ...usage };
 			if (obj.delta?.stop_reason) stopReason = obj.delta.stop_reason;
 			if (obj.usage) {
 				usageSource = "anthropic";
-				if (typeof obj.usage.input_tokens === "number") usage.input = Math.max(usage.input, obj.usage.input_tokens);
-				if (typeof obj.usage.output_tokens === "number") usage.output = Math.max(usage.output, obj.usage.output_tokens);
-				if (typeof obj.usage.cache_read_input_tokens === "number") usage.cacheRead = Math.max(usage.cacheRead, obj.usage.cache_read_input_tokens);
-				if (typeof obj.usage.cache_creation_input_tokens === "number") usage.cacheWrite = Math.max(usage.cacheWrite, obj.usage.cache_creation_input_tokens);
+				if (typeof obj.usage.input_tokens === "number") usage.input = obj.usage.input_tokens;
+				if (typeof obj.usage.output_tokens === "number") usage.output = obj.usage.output_tokens;
+				if (typeof obj.usage.cache_read_input_tokens === "number") usage.cacheRead = obj.usage.cache_read_input_tokens;
+				if (typeof obj.usage.cache_creation_input_tokens === "number") usage.cacheWrite = obj.usage.cache_creation_input_tokens;
 			}
 		}
 		// Non-stream Anthropic JSON or OpenAI Responses/Completions usage
@@ -97,7 +113,7 @@ export function createUsageTap() {
 
 	return {
 		push(chunk) {
-			buffer += chunk.toString("utf8");
+			buffer += decoder.decode(chunk, { stream: true });
 			const lines = buffer.split("\n");
 			buffer = lines.pop() ?? "";
 			for (const rawLine of lines) {
@@ -109,7 +125,7 @@ export function createUsageTap() {
 			}
 		},
 		finish() {
-			const tail = buffer.trim();
+			const tail = (buffer + decoder.decode()).trim().replace(/^data:\s*/, "");
 			if (tail.startsWith("{")) {
 				try { absorbJson(JSON.parse(tail)); } catch {}
 			}
@@ -117,7 +133,7 @@ export function createUsageTap() {
 			if (usageSource === "openai") {
 				usage.input = Math.max(0, openaiPromptTokens - usage.cacheRead);
 			}
-			return { usage, usageSource, stopReason };
+			return { usage, usageSource, stopReason, responseModel, ...(responseId && { responseId }), ...(preliminaryUsage && { preliminaryUsage }) };
 		},
 	};
 }
@@ -127,205 +143,189 @@ export function createUsageTap() {
  * Real credentials never leave this process or touch temporary profiles/traces.
  */
 export async function startEvalRelay({
-	mode = "dry-run",
-	upstreamUrl,
-	authStyle = "bearer", // "bearer" | "x-api-key" | "model-runtime"
-	getUpstreamAuth,
-	allowedModels,
-	maxRequests = 80,
-	timeoutMs = 10 * 60 * 1000,
-	minIntervalMs = 0,
-	stopOnRefusal = false,
-	arm = "pi-harness",
-	dryRunHandler,
-	onRecord,
-} = {}) {
+	mode = "dry-run", upstreamUrl, upstreamModels, authStyle = "bearer", getUpstreamAuth,
+	allowedModels, maxRequests = 80, timeoutMs = 600_000, minIntervalMs = 0, stopOnRefusal = false,
+	arm = "pi-harness", dryRunHandler, paths = ["/v1/messages"], socketPath, onRecord, onDispatch, onFirstRequest,
+	pool = new UpstreamPool(16, Number.MAX_SAFE_INTEGER), clock = new AgentClock({ limitMs: timeoutMs }),
+}) {
 	if (!Number.isSafeInteger(maxRequests) || maxRequests <= 0) throw Error("Invalid maxRequests budget");
+	if (mode === "live" && (!allowedModels?.length || !getUpstreamAuth)) throw Error("Missing gateway or model allowlist");
 	const leaseToken = randomUUID();
-	const deadline = Date.now() + timeoutMs;
-	const allowed = allowedModels?.length ? new Set(allowedModels) : undefined;
-	const controllers = new Set();
-	const records = [];
-	let requests = 0, rejected = 0, exhausted = false, refusal, nextSlotAt = 0;
-
+	const allowed = new Set(allowedModels);
+	if (upstreamModels && [...allowed].some(id => !Object.hasOwn(upstreamModels,id) || !upstreamModels[id])) {
+		throw Error("Unmapped gateway model");
+	}
+	const controllers = new Set(), records = [];
+	let requests = 0, rejected = 0, exhausted = false, refusal, nextSlotAt = 0, closed = false, paused = false;
+	let stage = { clock, limit: maxRequests, count: 0, handler: dryRunHandler, index: 1 };
 	const server = createServer(async (req, res) => {
-		const deny = (status, text) => {
+		const current = stage;
+		const deny = (status, message) => {
 			rejected++;
+			if (res.destroyed || res.writableEnded) return;
 			res.writeHead(status, { "content-type": "application/json" });
-			res.end(JSON.stringify({ error: { message: text } }));
+			res.end(JSON.stringify({ error: { message } }));
 		};
 		if (req.method !== "POST") return deny(405, "Method not allowed");
-		const keyHeader = req.headers["x-api-key"];
-		const authHeader = req.headers.authorization;
-		if (keyHeader !== leaseToken && authHeader !== `Bearer ${leaseToken}`) {
-			return deny(403, "Invalid evaluation lease token");
+		if (req.headers["x-api-key"] !== leaseToken && req.headers.authorization !== "Bearer " + leaseToken) {
+			return deny(403, "Invalid evaluation lease");
 		}
+		if (closed || paused) return deny(403, "Evaluation lease inactive");
 		let incoming;
-		try { incoming = new URL(req.url ?? "/", "http://127.0.0.1"); }
-		catch { return deny(400, "Invalid URL"); }
-
+		try { incoming = new URL(req.url, "http://127.0.0.1"); }
+		catch { return deny(400, "Invalid request"); }
+		if (!paths.includes(incoming.pathname)) return deny(404, "Unknown model endpoint");
 		const controller = new AbortController();
 		controllers.add(controller);
+		const { signal } = controller;
 		res.once("close", () => { if (!res.writableFinished) controller.abort(); });
-		const timer = setTimeout(() => controller.abort(), Math.max(1, deadline - Date.now()));
-
+		const timer = setInterval(() => { if (current.clock.expired) controller.abort(); }, 100);
+		timer.unref();
 		const startedAt = Date.now();
-		let seq, record;
+		let record, release, finishQueue, finishActive, tap;
 		try {
 			const chunks = [];
-			for await (const part of req) chunks.push(part);
-			const bodyBuf = Buffer.concat(chunks);
+			let bytes = 0;
+			for await (const chunk of req) {
+				bytes += chunk.length;
+				if (bytes > 64 * 1024 * 1024) return deny(413, "Request too large");
+				chunks.push(chunk);
+			}
+			const body = Buffer.concat(chunks);
 			let payload;
-			try { payload = JSON.parse(bodyBuf.toString("utf8")); }
-			catch { return deny(400, "Invalid JSON request body"); }
-
+			try { payload = JSON.parse(body.toString("utf8")); }
+			catch { return deny(400, "Invalid JSON"); }
 			const meta = parseRequestMetrics(payload);
-			if (allowed && meta.model && !allowed.has(meta.model)) {
-				return deny(403, `Model "${meta.model}" is outside the authorized evaluation set`);
-			}
-			// Refine actor hint for native-pi arm
-			if (arm === "native-pi") meta.actorHint = "parent-normal";
-			else if (meta.actorHint === "subagent-or-native") meta.actorHint = "subagent";
-
+			if (!meta.model || (allowed.size && !allowed.has(meta.model))) return deny(403, "Unauthorized evaluation model");
+			const wireModel = mode === "live" ? upstreamModels?.[meta.model] : undefined;
+			const wireBody = wireModel && wireModel !== meta.model ? Buffer.from(JSON.stringify({ ...payload, model: wireModel })) : body;
+			if (["native-pi", "N", "C"].includes(arm)) meta.actorHint = "parent-normal";
 			if (refusal) return deny(refusal.status, refusal.message);
-			if (minIntervalMs > 0) {
-				const now = Date.now();
-				const slotTime = Math.max(nextSlotAt, now);
-				if (slotTime >= deadline) { exhausted = true; return deny(429, "Evaluation time budget exhausted"); }
-				nextSlotAt = slotTime + minIntervalMs;
-				if (slotTime > now) await delay(slotTime - now, undefined, { signal: controller.signal });
-			}
-			if (requests >= maxRequests || Date.now() >= deadline) {
+			const queuedAt = Date.now();
+			finishQueue = current.clock.begin("queue");
+			const slot = Math.max(queuedAt, nextSlotAt);
+			nextSlotAt = slot + minIntervalMs;
+			if (slot > queuedAt) await delay(slot - queuedAt, undefined, { signal });
+			release = await pool.acquire(signal);
+			const auth = mode === "live" ? await getUpstreamAuth(meta.model, signal) : null;
+			finishQueue();
+			signal.throwIfAborted();
+			if (paused || current !== stage || closed || refusal) return deny(403, "Evaluation lease inactive");
+			if (current.clock.expired || current.count >= current.limit || !pool.take()) {
 				exhausted = true;
-				return deny(429, "Evaluation request budget exhausted");
+				return deny(429, "Evaluation budget exhausted");
 			}
-			if (controller.signal.aborted || res.destroyed) return;
-
-			seq = ++requests;
+			finishActive = current.clock.begin("upstream");
+			current.count++;
+			const upstreamAt = Date.now();
+			const requestId = randomUUID();
 			record = {
-				seq,
-				startedAt: new Date(startedAt).toISOString(),
-				endpoint: incoming.pathname,
-				requestBytes: bodyBuf.length,
-				...meta,
-				status: 0,
-				ttftMs: null,
-				durationMs: 0,
-				usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				stopReason: "",
+				requestId, stage: current.index, seq: ++requests, startedAt: new Date(startedAt).toISOString(),
+				queuedAt, upstreamAt, queueMs: upstreamAt - queuedAt, endpoint: incoming.pathname,
+				requestBytes: body.length, ...meta, status: 0, ttftMs: null, firstByteMs: null,
+				...(wireModel ? { upstreamModel: wireModel, upstreamBytes: wireBody.length } : {}),
 			};
-
+			onDispatch?.({ ...record });
+			if (current.count === 1) onFirstRequest?.({
+				...meta, stage: current.index, tools: payload.tools ?? [], system: payload.system ?? payload.instructions ?? "",
+			});
+			res.setHeader("x-request-id", requestId);
+			tap = createUsageTap(() => { record.ttftMs ??= Date.now() - upstreamAt; });
+			const observe = chunk => {
+				record.firstByteMs ??= Date.now() - upstreamAt;
+				tap.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+			};
 			if (mode === "dry-run") {
-				const tap = createUsageTap();
-				const origWrite = res.write.bind(res);
-				res.write = (chunk, ...rest) => {
-					if (record.ttftMs === null) record.ttftMs = Date.now() - startedAt;
-					tap.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
-					return origWrite(chunk, ...rest);
+				const write = res.write.bind(res), end = res.end.bind(res);
+				res.write = (chunk, ...rest) => { observe(chunk); return write(chunk, ...rest); };
+				res.end = (chunk, ...rest) => {
+					if (chunk && typeof chunk !== "function") observe(chunk);
+					return end(chunk, ...rest);
 				};
-				await dryRunHandler(payload, res, { seq, meta, signal: controller.signal });
-				record.status = res.statusCode || 200;
-				const final = tap.finish();
-				record.usage = final.usage;
-				record.usageSource = final.usageSource;
-				record.stopReason = final.stopReason;
-				record.durationMs = Date.now() - startedAt;
-				records.push(record);
-				onRecord?.(record);
+				await current.handler(payload, res, { seq: current.count, meta, signal });
+				record.status = res.statusCode;
 				return;
 			}
-
-			// Live upstream forwarding
-			const resolved = await getUpstreamAuth(meta.model, controller.signal);
-			const targetBase = new URL(resolved.baseUrl || upstreamUrl);
-			const targetUrl = new URL(targetBase);
-			targetUrl.pathname = targetBase.pathname.replace(/\/$/, "") + incoming.pathname;
-			targetUrl.search = incoming.search;
-
+			const target = new URL(auth.baseUrl ?? upstreamUrl);
+			target.pathname = target.pathname.replace(/\/$/, "") + incoming.pathname;
+			if (incoming.searchParams.get("beta") === "true") target.searchParams.set("beta", "true");
 			const headers = {};
-			for (const [k, v] of Object.entries(req.headers)) {
-				const lower = k.toLowerCase();
-				if (["host", "connection", "content-length", "transfer-encoding", "authorization", "x-api-key"].includes(lower)) continue;
-				if (typeof v === "string") headers[lower] = v;
+			for (const key of ["content-type", "anthropic-version", "anthropic-beta", "accept", "user-agent"]) {
+				if (typeof req.headers[key] === "string") headers[key] = req.headers[key];
 			}
-			if (resolved.headers) {
-				for (const [k, v] of Object.entries(resolved.headers)) headers[k.toLowerCase()] = v;
+			Object.assign(headers, auth.headers);
+			if (auth.apiKey) {
+				if (authStyle === "x-api-key") headers["x-api-key"] = auth.apiKey;
+				else headers.authorization = "Bearer " + auth.apiKey;
 			}
-			if (resolved.apiKey) {
-				if (authStyle === "x-api-key") headers["x-api-key"] = resolved.apiKey;
-				else headers.authorization = `Bearer ${resolved.apiKey}`;
+			const response = await fetch(target, { method: "POST", body: wireBody, headers, signal, redirect: "error" });
+			record.status = response.status;
+			const upstreamId = response.headers.get("x-request-id");
+			if (upstreamId && !upstreamId.includes(auth.apiKey || leaseToken)) {
+				record.upstreamRequestId = upstreamId.slice(0, 256);
+				res.setHeader("x-upstream-request-id", record.upstreamRequestId);
 			}
-
-			const upstreamRes = await fetch(targetUrl, {
-				method: "POST",
-				headers,
-				body: bodyBuf,
-				signal: controller.signal,
-				redirect: "error",
-			});
-			record.status = upstreamRes.status;
-
-			if (stopOnRefusal && [401, 402, 403, 429].includes(upstreamRes.status)) {
-				const errText = (await upstreamRes.text().catch(() => "")).slice(0, 300);
-				refusal = { status: upstreamRes.status, message: `Upstream refused (${upstreamRes.status}): ${errText}` };
-				record.durationMs = Date.now() - startedAt;
-				records.push(record);
-				onRecord?.(record);
-				res.writeHead(upstreamRes.status, { "content-type": "application/json" });
-				res.end(JSON.stringify({ error: { message: refusal.message } }));
+			if (!response.ok) {
+				const message = "Gateway HTTP " + response.status;
+				if (stopOnRefusal && [401, 402, 403].includes(response.status)) refusal = { status: response.status, message };
+				await response.body?.cancel();
+				res.writeHead(response.status, { "content-type": "application/json" });
+				res.end(JSON.stringify({ error: { message } }));
 				return;
 			}
-
-			res.writeHead(upstreamRes.status, {
-				"content-type": upstreamRes.headers.get("content-type") ?? "application/json",
-			});
-			const tap = createUsageTap();
-			if (upstreamRes.body) {
-				for await (const part of upstreamRes.body) {
-					const buf = Buffer.from(part);
-					if (record.ttftMs === null) record.ttftMs = Date.now() - startedAt;
-					tap.push(buf);
-					if (!res.destroyed && !res.writableEnded) res.write(buf);
-				}
+			res.writeHead(response.status, { "content-type": response.headers.get("content-type") ?? "application/json" });
+			for await (const part of response.body ?? []) {
+				observe(part);
+				if (!res.write(part)) await once(res, "drain", { signal });
 			}
-			if (!res.destroyed && !res.writableEnded) res.end();
-			const final = tap.finish();
-			record.usage = final.usage;
-			record.usageSource = final.usageSource;
-			record.stopReason = final.stopReason;
-			record.durationMs = Date.now() - startedAt;
-			records.push(record);
-			onRecord?.(record);
-		} catch (error) {
+			res.end();
+		} catch (err) {
 			if (record) {
-				record.status = controller.signal.aborted ? 499 : 502;
-				record.durationMs = Date.now() - startedAt;
-				record.error = error instanceof Error ? error.message.slice(0, 200) : String(error);
+				record.status = signal.aborted ? 499 : 502;
+				record.error = signal.aborted ? "aborted" : "upstream failure";
+			}
+			if (!res.headersSent) deny(502, "Model forwarding failed");
+			else res.destroy();
+		} finally {
+			clearInterval(timer);
+			controllers.delete(controller);
+			finishQueue?.();
+			finishActive?.();
+			release?.();
+			if (record) {
+				record.endedAt = Date.now();
+				record.durationMs = record.endedAt - startedAt;
+				Object.assign(record, tap?.finish());
 				records.push(record);
 				onRecord?.(record);
 			}
-			if (!res.destroyed && !res.writableEnded) {
-				if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });
-				res.end(JSON.stringify({ error: { message: "Evaluation upstream failed" } }));
-			}
-		} finally {
-			clearTimeout(timer);
-			controllers.delete(controller);
 		}
 	});
-
-	const port = await listenIsolated(server);
+	let port;
+	if (socketPath) {
+		server.listen(socketPath);
+		await once(server, "listening");
+	} else port = await listenIsolated(server);
 	return {
-		baseUrl: `http://127.0.0.1:${port}`,
-		leaseToken,
+		baseUrl: port ? "http://127.0.0.1:" + port : undefined, socketPath, leaseToken,
 		get records() { return records.slice(); },
 		get requests() { return requests; },
 		get rejected() { return rejected; },
-		get exhausted() { return exhausted || Date.now() >= deadline; },
+		get exhausted() { return exhausted || stage.clock.expired; },
+		get paused() { return paused; },
 		get refusal() { return refusal; },
+		get clock() { return stage.clock; },
+		get pending() { return controllers.size; },
+		pause() { paused = true; for (const c of controllers) c.abort(); },
+		beginStage({ index, limit, clock, handler }) {
+			if (controllers.size || !Number.isSafeInteger(limit) || limit < 1) throw Error("Cannot begin stage");
+			stage = { index, limit, clock, count: 0, handler };
+			paused = exhausted = false;
+		},
 		async close() {
+			closed = true;
 			for (const c of controllers) c.abort();
-			server.closeAllConnections?.();
+			server.closeAllConnections();
 			await new Promise(done => server.close(done));
 		},
 	};

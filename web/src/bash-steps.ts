@@ -27,21 +27,6 @@ function bashCommand(argumentsText?: string): string | null {
 	} catch { return null; }
 }
 
-/** Prefer the launch command. Older control calls only have an action and ID. */
-export function bashTaskCommand(argumentsText?: string): string {
-	try {
-		const args: unknown = JSON.parse(argumentsText ?? "");
-		if (!args || typeof args !== "object") return "bash_task";
-		if ("command" in args && typeof args.command === "string" && args.command.trim()) return args.command;
-		const { action, id, cursor } = args as { action?: unknown; id?: unknown; cursor?: unknown };
-		const parts = ["bash_task"];
-		if (typeof action === "string" && action) parts.push(action);
-		if (typeof id === "string" && id) parts.push(id);
-		if (typeof cursor === "number") parts.push(`--cursor ${cursor}`);
-		return parts.join(" ");
-	} catch { return "bash_task"; }
-}
-
 /** Split top-level `&&` and `;` while preserving the original separators. */
 function commandParts(command: string): { text: string; separator: "" | "&&" | ";" }[] {
 	const parts: { text: string; separator: "" | "&&" | ";" }[] = [];

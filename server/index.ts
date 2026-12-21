@@ -254,19 +254,6 @@ app.get(["/api/tool-output", "/api/tool-output-list"], async (req, res) => {
 	} catch { res.sendStatus(404); }
 });
 
-app.get("/api/job-output", (req, res) => {
-	if (!originAllowed(req)) { res.sendStatus(403); return; }
-	const { clientId, conversationId, jobId } = req.query;
-	if (typeof clientId !== "string" || typeof conversationId !== "string" || typeof jobId !== "string") { res.sendStatus(400); return; }
-	const client = workspaceClient(clientId);
-	if (!client || client.conversationId !== conversationId) { res.sendStatus(403); return; }
-	try {
-		const output = client.jobOutput(jobId);
-		res.setHeader("Cache-Control", "no-store");
-		res.attachment("job-" + jobId + ".log").type("text/plain").send(output);
-	} catch { res.sendStatus(404); }
-});
-
 app.get("/api/requests", (req, res) => {
 	if (!originAllowed(req)) { res.sendStatus(403); return; }
 	const { clientId, conversationId, since } = req.query;
@@ -608,7 +595,7 @@ const closingClients = new Map<string, Promise<void>>();
 let shuttingDown = false;
 if (existsSync(join(DATA_DIR, "pi", "workbench.sqlite"))) {
 	const index = new ConversationIndex(piPath(join(DATA_DIR, "pi"), DATA_DIR));
-	try { index.jobs.recover(); index.plans.recover(); } finally { index.close(); }
+	try { index.recoverLegacy(); } finally { index.close(); }
 }
 const clientPreferences = new ClientStateStore(join(DATA_DIR, "client-state.json"));
 const clientIdleMs = clientIdleMsFromEnv(process.env.PI_WEB_CLIENT_IDLE_MINUTES);

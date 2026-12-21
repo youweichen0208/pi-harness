@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "src/index.js",
+      "...merged.get(row.key),...row",
+      "...row"
+    ],
+    [
+      "src/index.js",
+      "resolve(merged,\"dark\")",
+      "resolve(merged,\"light\")"
+    ],
+    [
+      "src/index.js",
+      "row[theme]=\"@\"+to",
+      "row[theme]=\"@\"+from"
+    ]
+  ]
+}

@@ -165,7 +165,7 @@ test("prompt acceptance, native follow-up, fork and external CLI write isolation
 	}
 });
 
-test("a first edit and a fast reply remain visible when IPC results and events arrive together", { timeout: 45000 }, async t => {
+test("a first prompt and a fast reply remain visible when IPC results and events arrive together", { timeout: 45000 }, async t => {
 	const provider = await scriptedProvider();
 	const root = mkdtempSync(join(tmpdir(), "pi-order-")), cwd = join(root, "project");
 	Object.assign(process.env, profileEnv(root, { models: provider.models }));
@@ -185,24 +185,6 @@ test("a first edit and a fast reply remain visible when IPC results and events a
 		assert(wire.state.runtime.ready && wire.state.runtime.runtimeId);
 		const conversationId = wire.id;
 		const indexed = () => JSON.parse(db.prepare("SELECT metadata FROM conversations WHERE owner=? AND id=?").get(owner, conversationId).metadata);
-
-		await t.test("the file is indexed before exposing the first checklist", async t => {
-			// Stop the follow-up read until the Worker has published the edit.
-			const request = WorkerConnection.prototype.request;
-			let indexedFile;
-			t.mock.method(WorkerConnection.prototype, "request", async function (action, ...args) {
-				if (action.kind === "state" || action.kind === "refresh") {
-					await until(() => wire.activity.todos.length === 1);
-					indexedFile = indexed().file;
-				}
-				return request.call(this, action, ...args);
-			});
-			await app.handle({ type: "pi_set_todos", conversationId, phases: [
-				{ name: "Build", tasks: [{ content: "Check files", status: "pending" }] },
-			] });
-			assert(wire.state.sessionFile && readFileSync(wire.state.sessionFile, "utf8").includes("Check files"));
-			assert.equal(indexedFile, wire.state.sessionFile);
-		});
 
 		await t.test("a late refresh continuation cannot replace a settled turn", async t => {
 			// Node can dispatch the rest of an IPC batch before resuming the
@@ -224,6 +206,7 @@ test("a first edit and a fast reply remain visible when IPC results and events a
 			assert(settledBeforeReceipt);
 			assert.equal(wire.state.isStreaming, false);
 			assert.equal(textOf(wire.messages.at(-1)), "done");
+			assert.equal(indexed().file, wire.state.sessionFile);
 			assert.equal(indexed().activeRun, false);
 			assert.equal(provider.requests.length, 1);
 		});

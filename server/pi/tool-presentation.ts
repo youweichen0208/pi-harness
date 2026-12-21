@@ -1,24 +1,9 @@
-import { jobIndex, todoList } from "./extensions/task-state.js";
-import { agentIndex } from "./extensions/agent-history.js";
 import { describeError } from "./ipc.js";
 import type { UiMessage, UiToolDetails, UiFileResult } from "../protocol.js";
 
 /** Explicit projection. Tool results can contain arbitrary nested provider
  * metadata, credentials or local paths that are not display fields. */
 export function projectToolResult(out: UiMessage, source: Record<string, unknown>) {
-	if (out.toolName === "task" && Array.isArray(source.agents)) {
-		out.agents = source.agents.slice(0, 4).flatMap(value => {
-			const agent = agentIndex(value);
-			return agent && agent.parentToolCallId === out.toolCallId ? [agent] : [];
-		});
-	}
-	if (out.toolName === "todo" && Array.isArray(source.phases)) {
-		try { out.todos = todoList(source.phases); } catch { /* Malformed external result. */ }
-	}
-	if (["bash_task", "task_wait", "task_status", "task_output", "task_cancel"].includes(out.toolName ?? "") && Array.isArray(source.jobs)) {
-		const job = jobIndex(source.jobs[0]);
-		if (job) out.jobs = [job];
-	}
 	const details: UiToolDetails = {};
 	for (const key of ["exitCode", "durationMs", "lines", "matchCount", "firstChangedLine"] as const) {
 		const value = source[key];

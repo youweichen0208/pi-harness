@@ -37,6 +37,6 @@ export function ConversationWorkingStatus({ state, connected, silenceNotified, t
 	if (!connected) return <div className="agent-working disconnected" role="status">{t("workDisconnected")}</div>;
 	const completed = new Map([...toolStatuses].filter(([, s]) => !s.running && (!s.conversationId || s.conversationId === state.conversationId)));
 	const messages = state.streamingMessage ? [...state.messages.filter(m => m.id !== state.streamingMessage?.id), { ...state.streamingMessage, role: "assistant" }] : state.messages;
-	const stage = conversationWait(messages, completed, state.streamingMessage?.id, state.activity);
+	const stage = conversationWait(messages, completed, state.streamingMessage?.id);
 	return stage && <WaitingIndicator key={`${state.conversationId}:${stage.key}:${stage.label}`} stage={stage} onStop={onStop} />;
 }

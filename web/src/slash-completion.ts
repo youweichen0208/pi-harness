@@ -32,7 +32,7 @@ export function slashMatches(commands: SlashCommandInfo[], draft: string, caret:
 	if (head) return (head.subcommands ?? []).filter(item => item.name.toLowerCase().startsWith(key))
 		.map(item => match({ ...head, name: head.name + " " + item.name, description: item.description, descriptionEn: undefined,
 			argumentHint: item.usage, argumentHintEn: undefined, unavailable: item.unavailable ?? head.unavailable }, item.name));
-	const rank = (c: SlashCommandInfo) => c.name === key ? 0 : c.name === "plan" ? 1 : c.name === "plan-review" ? 2 : 3;
+	const rank = (c: SlashCommandInfo) => c.name === key ? 0 : 1;
 	return commands.filter(command => {
 		const name = command.name.toLowerCase();
 		return name.startsWith(key) || name.slice(name.indexOf(":") + 1).startsWith(key);

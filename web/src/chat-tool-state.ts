@@ -1,11 +1,9 @@
-import type { PiAgent, PiJob, UiMessage, UiToolDetails, ServerMessage } from "../../server/protocol.js";
+import type { UiMessage, UiToolDetails, ServerMessage } from "../../server/protocol.js";
 
 export interface ToolView {
 	result?: UiMessage;
 	nestedCalls?: UiMessage["nestedCalls"];
 	status?: Partial<Extract<ServerMessage, { type: "tool_status" }>> & { startReceivedAt?: number };
-	jobs?: PiJob[];
-	agents?: PiAgent[];
 	streaming: boolean;
 	generating?: boolean;
 	retried?: boolean;
@@ -16,7 +14,7 @@ export interface ToolView {
 }
 
 export function chatToolState(view: ToolView) {
-	const { result, status, jobs = result?.jobs, streaming } = view;
+	const { result, status, streaming } = view;
 	const details = result?.details as UiToolDetails | undefined;
 	if (details?.skipped) return "skipped";
 	if (details?.timedOut) return "failed";
@@ -25,11 +23,6 @@ export function chatToolState(view: ToolView) {
 	if (files?.some(file => file.unchanged || file.isError) && files.some(file => !file.unchanged && !file.isError)) return "partial";
 	if (result?.isError || details?.isError || files?.some(item => item.isError)) return "failed";
 	if (details?.unchanged || files?.some(file => file.unchanged)) return "unchanged";
-	if (jobs?.some(job => job.type === "bash_task" && job.outputUrl && job.status === "running")) return "background";
-	if (jobs?.some(job => job.status === "running")) return streaming ? "background" : "interrupted";
-	if (jobs?.some(job => job.status === "failed" || job.exitCode)) return "failed";
-	if (jobs?.some(job => job.status === "cancelled")) return "cancelled";
-	if (jobs?.some(job => job.status === "interrupted")) return "interrupted";
 	const exitCode = details?.exitCode ?? status?.exitCode;
 	if (result) return exitCode ? "failed" : "success";
 	if (view.abandoned) return view.liveOutput || status?.running ? "interrupted" : "skipped";
@@ -43,14 +36,14 @@ export function chatToolState(view: ToolView) {
 export type ChatToolState = ReturnType<typeof chatToolState>;
 
 export const toolStateLabel = {
-	background: "backgroundRunning", running: "toolActiveLabel", success: "executionCompleted",
+	running: "toolActiveLabel", success: "executionCompleted",
 	cancelled: "toolCancelledLabel", interrupted: "toolInterruptedLabel", failed: "toolFailedLabel",
 	finished: "toolFinishedLabel", skipped: "toolSkippedLabel", queued: "toolPendingLabel", unknown: "toolUnknownLabel",
 	generating: "toolGenerating", partial: "toolPartialLabel", unchanged: "toolUnchangedLabel",
 } as const;
 
 export function activeTool(state: ChatToolState) {
-	return state === "running" || state === "background" || state === "queued" || state === "generating" || state === "finished";
+	return state === "running" || state === "queued" || state === "generating" || state === "finished";
 }
 
 export function showToolOutcome(state: ChatToolState) {

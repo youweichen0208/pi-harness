@@ -1,0 +1,7 @@
+{
+	"name": "local-subtitle-desk",
+	"private": true,
+	"type": "module",
+	"scripts": { "test": "node --test" },
+	"engines": { "node": ">=22.19.0" }
+}

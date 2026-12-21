@@ -1,3 +1,4 @@
+import { runtimeProfile } from "./runtime-profile.js";
 import type { AgentSession, AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import type { SlashCommandInfo, UiMessage } from "../protocol.js";
 import { describeError, type PiEvent, type WorkerState } from "./ipc.js";
@@ -32,8 +33,7 @@ export class SessionEvents {
 	private thinkingStarted = new Map<number, number>();
 	private thinkingDurations: Record<number, number> = {};
 
-	constructor(readonly session: AgentSession, readonly file: ReturnType<typeof guardedSession>, readonly send: (event: PiEvent) => void, private plan: import("./extensions/plan.js").PlanExtension,
-		private children: import("./extensions/subagents.js").Subagents, private tasks: import("./extensions/tasks.js").Tasks,
+	constructor(readonly session: AgentSession, readonly file: ReturnType<typeof guardedSession>, readonly send: (event: PiEvent) => void,
 		private monitor?: import("./request-collector.js").RequestCollector,
 		private restrictedHooks?: import("./assistant-runtime.js").RestrictedMonitorHooks) {
 		this.unsubscribe = session.subscribe(event => this.receive(event));
@@ -81,8 +81,7 @@ export class SessionEvents {
 			this.messageIndex = messages.length;
 		}
 		return {
-			tasks: this.tasks?.view() ?? { todos: [], jobs: [] }, children: this.children?.view() ?? { agents: [], agentEvents: [] },
-			plan: this.plan?.view(), sessionId: s.sessionId, file: s.sessionFile!, stamp: this.file.stamp, conflict: this.file.detached,
+			sessionId: s.sessionId, file: s.sessionFile!, stamp: this.file.stamp, conflict: this.file.detached,
 			idle: this.idle, isStreaming: !this.idle, bashRunning: s.isBashRunning, isCompacting: s.isCompacting,
 			isRetrying: s.isRetrying, streamingMessage: this.live, name: s.sessionName, messages,
 			activeTools: [...this.active.values()].map(({ toolCallId, toolName, startedAt }) => ({ toolCallId, toolName, startedAt })), model: projectModel(s.model) ?? null,
@@ -192,6 +191,7 @@ export class SessionEvents {
 				this.publish(true);
 				return;
 			case "turn_end":
+				if (!this.restrictedHooks) runtimeProfile.turnEnd?.(this.session.sessionId);
 				this.restrictedHooks?.onTurnEnd(event.toolResults.length > 0);
 				break;
 			case "tool_execution_start": {

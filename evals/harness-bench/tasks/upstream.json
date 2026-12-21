@@ -1,0 +1,38 @@
+{
+	"A1": {
+		"repo": "TanStack/query",
+		"base": "7368bd0f62360c2395eb31b1abf97dbaf0af46ce",
+		"reference": "24f1d45cbd3a252e2c8bb3471591502a2418b6ad",
+		"baseDigest": "193c37b9f1c083c446351946abe734fa70b8855a55fda93ef7af3f0e8800b474",
+		"referenceDigest": "e2afaf4e0f09ed78a5ee4596c589e704eb32ad09d6a682746d08ea0725b32327"
+	},
+	"A4": {
+		"repo": "fastapi/fastapi",
+		"base": "48d58ae3b6ef4ded5a4794618c00345667256d98",
+		"reference": "22381558446c5d1ac376680a6581dd63b3a04119",
+		"baseDigest": "1a0531a2728c1e309dca7de05f50844afe226cfd804e97908a1971d6f668e20c",
+		"referenceDigest": "1e9d6f8a0e071bd8eefa3887f33afae45120c6cabf4bc966a4d0eb75b56099ba"
+	},
+	"A5": {
+		"repo": "pytest-dev/pytest",
+		"base": "5eaad82074c08b63ee6667d9760d795ea16e73f9",
+		"reference": "79392133b63bc79efde860eb94901108b88cfcd6",
+		"baseDigest": "8d9e26e6c8bbdd5d7b543f416b150bfd259f3bce84eada1c7d3916576dc3d422",
+		"referenceDigest": "350e27771cd187f86762088442bd5ca3e2379bfd1f9868c1cc6860036fcc4c31"
+	},
+	"B1": {
+		"repo": "pallets/click",
+		"base": "fd183b2ced1cb5857784fe7fb22f4982f671f098",
+		"baseDigest": "04b8b1ab6ee5312036be45b73e8a206560f1c8c65348aa2812c233707fdf2d93"
+	},
+	"B3": {
+		"repo": "encode/httpx",
+		"base": "26d48e0634e6ee9cdc0533996db289ce4b430177",
+		"baseDigest": "41ce356ff41e37539b2abbb6b6b13b3f5c41d2c09422112e72074d2e96816e10"
+	},
+	"B4": {
+		"repo": "fastify/fastify",
+		"base": "91414fecaa0ad383c7f97c91f86bee87bf4f06c0",
+		"baseDigest": "e50ebd935ec89b63ffe901cda93d29e28242dd0bfac297136b470879b29b49ea"
+	}
+}

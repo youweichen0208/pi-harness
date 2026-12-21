@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "src/kv-line.js",
+      "out[key] = \"\";",
+      "continue;"
+    ],
+    [
+      "src/kv-line.js",
+      "value += line[i + 1];",
+      "value += line[i];"
+    ],
+    [
+      "src/kv-line.js",
+      "out[key] = value;",
+      "if (value) out[key] = value;"
+    ]
+  ]
+}

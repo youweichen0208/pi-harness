@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { withSnapshotBrowser } from "./lib/pi-snapshot-browser.mjs";
 import { expandWork, openTool } from "./lib/chat-actions.mjs";
-import { openTaskPanel } from "./lib/open-task-panel.mjs";
 
 await withSnapshotBrowser([["web", 1440, "zh"], ["web", 1440, "en"]], async ({ page, base, lang, emit, snapshot }) => {
 	const root = base.cwd;
@@ -14,8 +13,7 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 1440, "en"]], async ({ p
 	const result=id=>({id:'r-'+id,role:'toolResult',toolName:'bash',toolCallId:id,durationMs:1500,content:[{type:'text',text:'12 passed'}]});
 	const messages=[user,text('intro','Confirmed. Let me implement the degraded state.'),call('single',command),result('single'),text('prose',prose),
 		call('first','grep -rn readiness services/alpha-engine'),result('first'),call('live','pytest -q --require-postgres --tb=short')];
-	const todos = ["completed", "in_progress", "pending"].map((status, i) => ({ text: "Check " + i, phase: "Review", status }));
-	snapshot({ messages, isStreaming: true }, { todos });
+	snapshot({ messages, isStreaming: true });
 	const status = running => emit({ type: "tool_status", conversationId: base.conversationId, toolCallId: "live", toolName: "bash", isError: false, running });
 	status(true);
 	const single = page.locator('.execution-tool[data-tool-call-id="single"]');
@@ -37,12 +35,6 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 1440, "en"]], async ({ p
 	await live.and(page.locator('[data-tool-state="running"]')).waitFor();
 	assert.equal(await live.locator(".execution-verb").innerText(), "Running");
 	assert.equal(await commands.evaluate(el => getComputedStyle(el).borderTopWidth), "0px");
-	await openTaskPanel(page, lang);
-	const tasks = page.locator(".activity-panel:visible .pi-todo-list li");
-	await tasks.nth(2).waitFor();
-	assert.equal(await tasks.count(), 3);
-	assert.match(await tasks.nth(1).innerText(), /Check 1/);
-	assert.equal(await tasks.nth(1).getAttribute("data-step"), "in_progress");
 	for (const appearance of ["light", "dark"]) {
 		await page.evaluate(value => document.documentElement.dataset.appearance = value, appearance);
 		assert.equal(await live.count(), 1);
@@ -50,13 +42,10 @@ await withSnapshotBrowser([["web", 1440, "zh"], ["web", 1440, "en"]], async ({ p
 	await page.setViewportSize({ width: 390, height: 900 });
 	assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
 	status(false);
-	snapshot({ messages: [...messages, result('live')] }, { todos: todos.map(t => ({ ...t, status: "completed" })) });
-	const drawer = page.locator('.drawer-tasks.open[role="dialog"]');
-	await drawer.locator(".fluid-drawer-close").click();
-	await drawer.waitFor({ state: "hidden" });
-	await page.locator(".execution-progress").filter({ hasText: "3/3 steps" }).waitFor();
+	snapshot({ messages: [...messages, result('live')] });
+	await page.locator(".execution-head > .execution-summary[aria-expanded=false]").first().waitFor();
 	await expandWork(page);
 	await live.and(page.locator('[data-tool-state="success"]')).waitFor();
 	assert.equal(await page.locator('.execution-tool[data-tool-state="running"]').count(), 0);
 });
-console.log("PASS command prefix, time gap, unique prose, task list, lifecycle, themes and mobile");
+console.log("PASS command prefix, time gap, unique prose, lifecycle, themes and mobile");

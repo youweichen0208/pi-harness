@@ -7,8 +7,6 @@ import type {
 	RequestSdkDiagnostic,
 	RequestToolCallSummary,
 } from "../protocol.js";
-import { childHistory, savedAgents } from "./extensions/agent-history.js";
-import { isPlanning, planEntry, type PlanRecord } from "./extensions/plan-state.js";
 import { describeError } from "./ipc.js";
 import { analyzeRequestRecords, type MonitorPolicyContext } from "./request-monitor-rules.js";
 import { readSession } from "./session-file.js";
@@ -68,18 +66,12 @@ function toolResultPreview(content: unknown): string | undefined {
 }
 
 /**
- * Extract ordered transcript records from Pi session entries (either main session or a
- * single subagent transcript) without mutating disk files or spawning any Worker.
+ * Extract ordered records from one Pi session without mutating disk files or spawning any Worker.
  */
 export function extractRecordsFromEntries(
 	entries: readonly SessionEntry[],
 	options: {
-		actorKind: "parent" | "subagent";
 		actorKey: string;
-		agentId?: string;
-		agentName?: string;
-		parentToolCallId?: string;
-		includeSubagentRollupUsage?: boolean;
 		ttlResolver?: (provider?: string, model?: string) => number | undefined;
 	},
 ): RequestRecord[] {
@@ -101,7 +93,6 @@ export function extractRecordsFromEntries(
 	let currentProvider: string | undefined;
 	let currentModel: string | undefined;
 	let currentThinking: string | undefined;
-	let inPlanMode = false;
 	let pendingPrefixReset = false;
 	let msgCounter = 0;
 
@@ -116,11 +107,6 @@ export function extractRecordsFromEntries(
 		if (entry.type === "thinking_level_change") {
 			const e = entry as unknown as { thinkingLevel?: string };
 			if (typeof e.thinkingLevel === "string") currentThinking = e.thinkingLevel;
-			continue;
-		}
-		if (entry.type === "custom" && entry.customType === planEntry) {
-			const data = entry.data as PlanRecord | undefined;
-			if (data && typeof data.mode === "string") inPlanMode = isPlanning(data);
 			continue;
 		}
 		if (entry.type === "compaction") {
@@ -171,7 +157,6 @@ export function extractRecordsFromEntries(
 		}
 		if (entry.type === "usage") {
 			const uEntry = entry as unknown as { kind?: string; provider?: string; model?: string; usage?: unknown; note?: string };
-			if (uEntry.kind === "subagent" && !options.includeSubagentRollupUsage) continue;
 			const raw = rawUsageOf(uEntry.usage);
 			const promptTokens = raw.input + raw.cacheRead + raw.cacheWrite;
 			const actor: RequestActor = uEntry.kind === "cache_warm" ? "cache-warm" : "unattributed";
@@ -245,9 +230,7 @@ export function extractRecordsFromEntries(
 			}
 		}
 
-		const actor: RequestActor = options.actorKind === "subagent"
-			? "subagent"
-			: inPlanMode ? "parent-plan" : "parent-normal";
+		const actor: RequestActor = "parent-normal";
 		const outcome = stopReason === "error" ? "stream_error" : stopReason === "aborted" ? "aborted" : "ok";
 
 		records.push({
@@ -255,9 +238,6 @@ export function extractRecordsFromEntries(
 			source: "transcript",
 			actor,
 			actorKey: options.actorKey,
-			...(options.agentId ? { agentId: options.agentId } : {}),
-			...(options.agentName ? { agentName: options.agentName } : {}),
-			...(options.parentToolCallId ? { parentToolCallId: options.parentToolCallId } : {}),
 			startedAt: msgTs,
 			endedAt: msgTs,
 			provider,
@@ -311,40 +291,13 @@ export function analyzeConversationTranscript(opts: AnalyzeTranscriptOptions): R
 	if (opts.sessionFile && existsSync(opts.sessionFile)) {
 		const session = readSession(opts.sessionFile, opts.cwd, opts.sessionId, opts.sessionDir);
 		const entries = session.getEntries();
-		const branch = session.getBranch();
-		const agents = savedAgents(branch);
-
-		// Load child transcripts where present; fall back to parent `kind:"subagent"` rollup only if missing.
-		const subagentRecords: RequestRecord[] = [];
-		let loadedAnySubagentFile = false;
-		for (const agent of agents) {
-			try {
-				const child = childHistory(opts.dataDir, opts.sessionId, agent.id, opts.cwd);
-				const childRecs = extractRecordsFromEntries(child.getEntries(), {
-					actorKind: "subagent",
-					actorKey: `subagent:${agent.id}`,
-					agentId: agent.id,
-					agentName: agent.title || agent.name,
-					parentToolCallId: agent.parentToolCallId,
-					includeSubagentRollupUsage: false,
-					ttlResolver: opts.ttlResolver,
-				});
-				if (childRecs.length) {
-					loadedAnySubagentFile = true;
-					subagentRecords.push(...childRecs);
-				}
-			} catch {
-				/* Child file missing or unreadable; rollup usage fallback handles accounting below. */
-			}
-		}
-
 		const parentRecs = extractRecordsFromEntries(entries, {
-			actorKind: "parent",
+
 			actorKey: "parent",
-			includeSubagentRollupUsage: !loadedAnySubagentFile,
+
 			ttlResolver: opts.ttlResolver,
 		});
-		allRecords.push(...parentRecs, ...subagentRecords);
+		allRecords.push(...parentRecs);
 	}
 
 	allRecords.sort((a, b) => a.startedAt - b.startedAt);
@@ -382,6 +335,5 @@ export function buildSanitizedExport(snapshot: RequestMonitorSnapshot) {
 		summary: snapshot.summary,
 		alerts: snapshot.alerts,
 		records: snapshot.records.map(({ systemPreview: _sp, ...rest }) => rest),
-		...(snapshot.planChain ? { planChain: snapshot.planChain } : {}),
 	};
 }

@@ -1,0 +1,8 @@
+{
+	"packages/query-core/src/mutationCache.ts": [["scopeFor", "groupKeyOf"], ["firstPendingMutation", "activeWriter"], ["foundMutation", "nextWriter"]],
+	"packages/query-core/src/mutation.ts": [],
+	"packages/query-core/src/query.ts": [],
+	"packages/query-core/src/types.ts": [],
+	"packages/query-core/src/hydration.ts": [],
+	"packages/query-core/src/retryer.ts": [["continueFn", "resumePendingCall"]]
+}

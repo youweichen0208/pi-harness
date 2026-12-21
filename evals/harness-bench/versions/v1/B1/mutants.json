@@ -1,0 +1,7 @@
+{
+	"1": [
+		["src/click/preview.py", "source = ctx.get_parameter_source(key).name", "source = 'DEFAULT'"],
+		["src/click/preview.py", "item.callback = None", "item.callback = parameter.callback"],
+		["src/click/preview.py", "if masked else", "if False else"]
+	]
+}

@@ -33,7 +33,7 @@ try {
 				// An old server could emit a snapshot and even a dialog before ready.
 				socket.send(JSON.stringify({ type: "snapshot", state: { ...snapshot, conversationId: "wrong-client", cwd: "/wrong" } }));
 				socket.send(JSON.stringify({ type: "notice", level: "error", text: "early server frame" }));
-				socket.send(JSON.stringify({ type: "ready", serverVersion: "2.13.2", protocolVersion: 93 }));
+				socket.send(JSON.stringify({ type: "ready", serverVersion: "2.13.2", protocolVersion: 94 }));
 				socket.send(JSON.stringify({ type: "heartbeat" }));
 				socket.send(JSON.stringify({ type: "extension_editor", conversationId: snapshot.conversationId, text: "do not overwrite" }));
 			});

@@ -1,0 +1,19 @@
+{
+  "1": [
+    [
+      "src/input.js",
+      "code:\"DUPLICATE\"",
+      "code:\"INVALID\""
+    ],
+    [
+      "src/stock.js",
+      "a.at-b.at",
+      "b.at-a.at"
+    ],
+    [
+      "src/report.js",
+      "row.at>=to",
+      "row.at>to"
+    ]
+  ]
+}

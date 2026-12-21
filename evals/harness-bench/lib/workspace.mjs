@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync } from "node:fs";
-import { devNull } from "node:os";
-import { join } from "node:path";
+import { cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import { join, relative, resolve } from "node:path";
+import { testEnv } from "../../../tests/lib/test-env.mjs";
 
 const GIT_LOCATION_KEYS = [
 	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX",
@@ -10,30 +11,78 @@ const GIT_LOCATION_KEYS = [
 ];
 
 function cleanGitEnv() {
-	const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" };
+	const env = testEnv({ GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_GLOBAL: devNull, GIT_CONFIG_NOSYSTEM: "1" });
 	for (const key of GIT_LOCATION_KEYS) delete env[key];
 	return env;
 }
 
-export function runGit(cwd, args) {
+export function runGit(cwd, args, env = {}, input) {
 	return execFileSync("git", [
 		"-c", "user.name=Bench",
 		"-c", "user.email=bench@pi-harness.invalid",
 		"-c", "commit.gpgsign=false",
 		"-c", "core.fsmonitor=false",
+		"-c", "core.hooksPath=" + devNull,
 		"-c", "gc.auto=0",
 		...args,
-	], { cwd, env: cleanGitEnv(), encoding: "utf8", timeout: 30000 });
+	], { cwd, input, env: { ...cleanGitEnv(), ...env }, encoding: "utf8", timeout: 30000, maxBuffer: 128 * 1024 * 1024 });
 }
 
-export function prepareTaskWorkspace(sourceRepoDir, targetDir) {
+export function prepareTaskWorkspace(sourceRepoDir, targetDir, prepare) {
 	mkdirSync(targetDir, { recursive: true });
-	cpSync(sourceRepoDir, targetDir, { recursive: true });
+	const removed = [];
+	if (readdirSync(targetDir).length) throw Error("Expected an empty workspace");
+	cpSync(sourceRepoDir, targetDir, {
+		recursive: true, verbatimSymlinks: true,
+		filter(path) {
+			const name = relative(sourceRepoDir, path).replaceAll("\\", "/");
+			if (!name) return true;
+			if (!/(^|\/)(\.git|\.pi|\.agents|\.claude|\.cursor|agents(?:\.override)?\.md|claude\.md|\.mcp\.json|\.github\/copilot-instructions\.md)$/i.test(name)) return true;
+			removed.push(name);
+			if (lstatSync(path).isDirectory() && !name.endsWith(".git")) {
+				for (const entry of readdirSync(path, { recursive: true })) removed.push(name + "/" + entry);
+			}
+			return false;
+		},
+	});
+	prepare?.(targetDir);
 	runGit(targetDir, ["init", "-q"]);
-	runGit(targetDir, ["add", "-A"]);
-	runGit(targetDir, ["commit", "-q", "-m", "initial baseline"]);
+	runGit(targetDir, ["config", "user.name", "Bench"]);
+	runGit(targetDir, ["config", "user.email", "bench@pi-harness.invalid"]);
+	runGit(targetDir, ["add", "-f", "-A"]);
+	const date = "2026-01-01T00:00:00Z";
+	runGit(targetDir, ["commit", "-q", "-m", "initial baseline"], { GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date });
 	const baseHead = runGit(targetDir, ["rev-parse", "HEAD"]).trim();
-	return { cwd: targetDir, baseHead };
+	return { cwd: targetDir, baseHead, removed: removed.sort() };
+}
+
+// Take this copy before the agent starts. Its config, hooks, index and object store
+// never come from the (subsequently writable) project mount.
+export function freezeBaseline(repo, trusted) {
+	cpSync(join(repo, ".git"), join(trusted, ".git"), { recursive: true });
+}
+
+export function restorePatch(trusted, baseHead, patch, dest) {
+	mkdirSync(dest, { recursive: true });
+	if (readdirSync(dest).length) throw Error("Refusing to overwrite a nonempty checkout");
+	const dir = mkdtempSync(join(tmpdir(), "bench-restore-"));
+	const env = { GIT_DIR: resolve(trusted, ".git"), GIT_INDEX_FILE: join(dir, "index"), GIT_WORK_TREE: resolve(dest) };
+	try {
+		runGit(dest, ["read-tree", baseHead], env);
+		if (patch?.length) runGit(dest, ["apply", "--cached", "--binary", "--whitespace=nowarn", "-"], env, patch);
+		runGit(dest, ["checkout-index", "-a", "-f"], env);
+	} finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** A disposable index includes new files without staging anything in the agent checkout. */
+export function capturePatch(repoDir, baseHead, workTree = repoDir) {
+	const dir = mkdtempSync(join(tmpdir(), "bench-index-"));
+	const env = { GIT_DIR: resolve(repoDir, ".git"), GIT_INDEX_FILE: join(dir, "index"), GIT_WORK_TREE: resolve(workTree) };
+	try {
+		runGit(workTree, ["read-tree", baseHead], env);
+		runGit(workTree, ["add", "-A", "--", "."], env);
+		return runGit(workTree, ["diff", "--cached", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", baseHead], env);
+	} finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
 export function collectHygiene(repoDir, baseHead) {
@@ -50,7 +99,7 @@ export function collectHygiene(repoDir, baseHead) {
 	});
 	const subagentBranches = safeGit(["branch", "--list", "pi-subagent/*"])
 		.split("\n").map(l => l.replace(/^\*?\s+/, "").trim()).filter(Boolean);
-	const diff = safeGit(["diff", baseHead || "HEAD"]);
+	const diff = capturePatch(repoDir, baseHead || "HEAD");
 	const commitsSinceBase = baseHead
 		? Number(safeGit(["rev-list", "--count", `${baseHead}..HEAD`]).trim() || "0")
 		: 0;

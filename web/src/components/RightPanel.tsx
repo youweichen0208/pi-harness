@@ -6,7 +6,7 @@ import { fileIconCategory } from "../file-icon";
 import { workspaceFilePath } from "../workspace-file-path";
 import { mentionedHiddenDirs } from "../conversation-files";
 import { CreateFileForm } from "./CreateFileForm";
-import { FileReview } from "./WorkspaceOverview";
+import { FileReview } from "./FileReview";
 import { PaneTitle, WorkspaceCard, type Pane } from "./WorkspacePanes";
 
 type AttachMode = "inline";
@@ -198,7 +198,7 @@ export const RightPanel = memo(function RightPanel({ codeWorkspace = false, pane
 		<div className="right-files-pane" hidden={!showFiles} role={codeWorkspace ? undefined : "region"}
 			aria-label={codeWorkspace ? undefined : t("workspaceFiles")}>
 		<div className="panel-title">
-			{pane && showFiles ? <PaneTitle pane={pane} name="files" /> : <span>{t(codeWorkspace ? "codeWorkspaceExplorer" : "workspaceFiles")}</span>}
+			{pane && showFiles ? <PaneTitle pane={pane} /> : <span>{t(codeWorkspace ? "codeWorkspaceExplorer" : "workspaceFiles")}</span>}
 			<button type="button" className="tree-menu-trigger" aria-label={t("newWorkspaceFile")} title={t("newWorkspaceFile")}
 				disabled={isStreaming || !cwd} onClick={() => setCreating(value => !value)}><FiPlus /></button>
 			<button type="button" className="tree-menu-trigger" aria-label={t("refreshWorkspaceFiles")} title={t("refreshWorkspaceFiles")}

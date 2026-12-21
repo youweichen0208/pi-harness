@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-{{SCRIPT_HASH}}'; style-src 'sha256-{{STYLE_HASH}}'; base-uri 'none'; form-action 'none'">
+<meta name="color-scheme" content="light dark">
+<title>Pi × Harness · 评测记录</title>
+<style>{{STYLE}}</style>
+</head>
+<body>
+<header>
+	<div class="wrap nav">
+		<div class="brand">
+			<svg width="38" height="34" viewBox="0 0 38 34" aria-hidden="true">
+				<path d="M3 9h31M11 9v12q0 6-6 6m20-18v12q0 6 7 6" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+				<circle cx="18" cy="16" r="2.5" fill="currentColor"/>
+			</svg>
+			Pi <i>×</i> Harness
+		</div>
+		<span class="version" id="version"></span>
+		<nav><a href="report.md">评测报告</a><a href="components.md">组件贡献</a><a href="decisions.md">产品决策</a><a href="cases.md">案例库 ↗</a></nav>
+		<button class="theme" id="theme" aria-label="切换明暗主题" title="切换明暗主题">
+			<svg width="19" height="19" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M10 2a8 8 0 1 1 0 16Z" fill="currentColor"/></svg>
+		</button>
+	</div>
+</header>
+<main class="wrap">
+	<div class="title">
+		<h1>评测记录</h1>
+		<label class="phase">实验<select id="phase"></select></label>
+		<span id="scope"></span>
+	</div>
+	<form id="filters">
+		<label>项目<select id="task"></select></label>
+		<label>模型<select id="model"></select></label>
+		<label>实验组<select id="label"></select></label>
+		<label>波次<select id="wave"></select></label>
+		<label>预算检查点<select id="checkpoint"></select></label>
+		<label>污染标记<select id="pollution"></select></label>
+		<button id="reset" type="reset">重置</button>
+	</form>
+	<div class="tools">
+		<div role="group" aria-label="显示内容" class="tabs">
+			<button data-view="results" aria-pressed="true">阶段成绩</button>
+			<button data-view="budgets" aria-pressed="false">预算曲线</button>
+			<button data-view="requests" aria-pressed="false">请求核验</button>
+		</div>
+		<p id="count" role="status"></p>
+	</div>
+	<div id="content">
+		<section class="main-panel">
+			<div class="heading"><h2 id="measure">功能完成率</h2><div id="legend"></div></div>
+			<div id="plot"></div>
+			<div id="note"></div>
+			<div id="pages"></div>
+		</section>
+		<aside id="detail" tabindex="-1" aria-label="所选阶段"></aside>
+	</div>
+	<details id="history"><summary id="attempt-summary"></summary><div id="attempts"></div></details>
+	<div id="findings"></div>
+	<footer><span id="total"></span><a href="analysis.json">分析数据 ↗</a><a href="cases.json">案例数据 ↗</a></footer>
+</main>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>{{SCRIPT}}</script>
+</body>
+</html>

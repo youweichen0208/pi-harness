@@ -99,13 +99,10 @@ const diagnose: Verbs = ["Diagnose", "Diagnosing", "Diagnosed"];
 const edit: Verbs = ["Edit", "Editing", "Edited"];
 const run: Verbs = ["Run", "Running", "Ran"];
 const search: Verbs = ["Search", "Searching", "Searched"];
-const steps: Verbs = ["Steps", "Updating steps", "Updated steps"];
 const actions: Record<string, Verbs> = {
 	read: ["Read", "Reading", "Analyzed"],
-	task: ["Delegate", "Delegating", "Delegated"],
-	bash: run, bash_task: run, python: run, eval: run, remote_command: run, remote_exec: run,
+	bash: run, python: run, eval: run, remote_command: run, remote_exec: run,
 	grep: search, find: search, ast_grep: search, glob: search, search, web_search: search, mcp_search: search,
-	todo: steps, todo_write: steps,
 	embedded_browser: ["Browser", "Browsing", "Browsed"],
 	desktop_window: ["Desktop", "Using desktop", "Used desktop"],
 	edit, ast_edit: edit, write: ["Write", "Writing", "Wrote"],
@@ -114,8 +111,6 @@ const actions: Record<string, Verbs> = {
 	debug: ["Debug", "Debugging", "Debugged"],
 	fetch: ["Fetch", "Fetching", "Fetched"],
 	read_url: ["Read page", "Reading page", "Read page"],
-	ask: ["Ask", "Asking", "Asked"],
-	propose: ["Propose plan", "Proposing plan", "Proposed plan"],
 	compress: ["Compress context", "Compressing context", "Compressed context"],
 	wait: ["Wait", "Waiting", "Waited"],
 	cancel: ["Cancel", "Cancelling", "Cancelled"],
