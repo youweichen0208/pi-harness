@@ -52,7 +52,7 @@ function modelKeyFor(rec: RequestRecord): string | undefined {
 }
 
 function isPrimaryConversationActor(actor: RequestRecord["actor"]): boolean {
-	return actor === "parent-normal" || actor === "parent-plan";
+	return actor === "parent-normal";
 }
 
 function isUnattributedActor(actor: RequestRecord["actor"]): boolean {
@@ -91,11 +91,36 @@ function pushAlert(
  * 20 deterministic Harness Sentinel rules (strictly post-hoc observability; never a
  * replacement for runtime security enforcement).
  */
+type LegacyRequestRecord = Omit<RequestRecord, "actor"> & {
+	actor: RequestRecord["actor"] | "parent-plan" | "subagent";
+	agentId?: string;
+	agentName?: string;
+	role?: string;
+	worktree?: boolean;
+	parentToolCallId?: string;
+};
+
+/** Keep retired telemetry readable without exposing retired actors or subagent metadata. */
+function normalizeHistoricalRecord(record: RequestRecord): RequestRecord {
+	const current = { ...(record as LegacyRequestRecord) };
+	if (current.actor === "parent-plan" || current.actor === "subagent") {
+		current.actor = "unattributed";
+		current.actorKey = "unattributed";
+	}
+	delete current.agentId;
+	delete current.agentName;
+	delete current.role;
+	delete current.worktree;
+	delete current.parentToolCallId;
+	return current as RequestRecord;
+}
+
 export function analyzeRequestRecords(
 	rawRecords: readonly RequestRecord[],
 	policy: MonitorPolicyContext = {},
 ): { records: RequestRecord[]; summary: RequestMonitorSummary; alerts: RequestAlert[] } {
-	const semanticsSamples: UsageTurnSample[] = rawRecords.map(rec => ({
+	const sourceRecords = rawRecords.map(normalizeHistoricalRecord);
+	const semanticsSamples: UsageTurnSample[] = sourceRecords.map(rec => ({
 		seq: rec.seq,
 		usage: rec.rawUsage ?? rec.usage,
 		usageSource: rec.usageSource,
@@ -116,7 +141,7 @@ export function analyzeRequestRecords(
 	const usageSemantics = detectUsageSemantics(semanticsSamples);
 
 	// Re-normalize every record's usage consistently with the run-level semantics
-	const records: RequestRecord[] = rawRecords.map(rec => {
+	const records: RequestRecord[] = sourceRecords.map(rec => {
 		const base = rec.rawUsage ?? rec.usage;
 		const norm = normalizeUsage(base, usageSemantics);
 		return {
@@ -130,12 +155,12 @@ export function analyzeRequestRecords(
 	const rawDenom = agg.rawInput + agg.cacheRead + agg.cacheWrite;
 	const rawCacheHitRate = rawDenom > 0 ? Number((agg.cacheRead / rawDenom).toFixed(4)) : 0;
 
-	// Split cache anomalies on main + subagent + assistant streams (never on unattributed rows)
+	// Split cache anomalies on primary and assistant streams (never on unattributed rows)
 	const anomalySamples = semanticsSamples.filter((_s, idx) => !isUnattributedActor(records[idx].actor));
 	const { busts, ttlExpirations } = detectCacheAnomalies(anomalySamples, usageSemantics);
 
-	let parentRequests = 0, planRequests = 0, subagentRequests = 0, cacheWarmRequests = 0, unattributedRequests = 0;
-	let parentPrompt = 0, parentCacheRead = 0, subPrompt = 0, subCacheRead = 0;
+	let parentRequests = 0, cacheWarmRequests = 0, unattributedRequests = 0;
+	let parentPrompt = 0, parentCacheRead = 0;
 	let cost = 0, httpErrors = 0, totalRetries = 0;
 	let toolCallsTotal = 0, toolErrorCount = 0;
 	const ttfts: number[] = [];
@@ -182,17 +207,12 @@ export function analyzeRequestRecords(
 		const actorPrevPrompt = prevPromptByActor.get(rec.actorKey);
 		cost += rec.cost ?? 0;
 		if (rec.actor === "parent-normal") parentRequests++;
-		else if (rec.actor === "parent-plan") { parentRequests++; planRequests++; }
-		else if (rec.actor === "subagent") subagentRequests++;
 		else if (rec.actor === "cache-warm") cacheWarmRequests++;
 		else if (isUnattributedActor(rec.actor)) unattributedRequests++;
 
 		if (isPrimaryConversationActor(rec.actor)) {
 			parentPrompt += rec.usage.promptTokens;
 			parentCacheRead += rec.usage.cacheRead;
-		} else if (rec.actor === "subagent") {
-			subPrompt += rec.usage.promptTokens;
-			subCacheRead += rec.usage.cacheRead;
 		}
 
 		if (typeof rec.ttftMs === "number" && rec.ttftMs >= 0) {
@@ -428,8 +448,6 @@ export function analyzeRequestRecords(
 	const summary: RequestMonitorSummary = {
 		totalRequests: records.length,
 		parentRequests,
-		planRequests,
-		subagentRequests,
 		cacheWarmRequests,
 		unattributedRequests,
 		httpErrors,
@@ -449,7 +467,6 @@ export function analyzeRequestRecords(
 		rawCacheHitRate,
 		steadyCacheHitRate: agg.steadyCacheHitRate,
 		parentCacheHitRate: parentPrompt > 0 ? Number((parentCacheRead / parentPrompt).toFixed(4)) : null,
-		subagentCacheHitRate: subPrompt > 0 ? Number((subCacheRead / subPrompt).toFixed(4)) : null,
 		cacheBustCount: busts.length,
 		ttlExpirationCount: ttlExpirations.length,
 		avgTtftMs: avg(ttfts),

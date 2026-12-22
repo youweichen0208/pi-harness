@@ -87,9 +87,8 @@ export function renderMarkdownReport({ manifest, summaries }) {
 		lines.push(`- **Tools Used**: ${toolBreakdown || "(none)"} (errors: ${s.harnessTax.toolErrorCount})`);
 		const cacheBits = [`hit=${fmtPct(s.tokens.cacheHitRate)}`];
 		if (typeof s.tokens.steadyCacheHitRate === "number") cacheBits.push(`steady=${fmtPct(s.tokens.steadyCacheHitRate)}`);
-		if (typeof s.tokens.parentCacheHitRate === "number" && typeof s.tokens.subagentCacheHitRate === "number") {
-			cacheBits.push(`parent=${fmtPct(s.tokens.parentCacheHitRate)}`, `subagent=${fmtPct(s.tokens.subagentCacheHitRate)}`);
-		}
+		if (typeof s.tokens.parentCacheHitRate === "number") cacheBits.push(`parent=${fmtPct(s.tokens.parentCacheHitRate)}`);
+		if (typeof s.tokens.subagentCacheHitRate === "number") cacheBits.push(`subagent=${fmtPct(s.tokens.subagentCacheHitRate)}`);
 		cacheBits.push(`busts=${s.tokens.cacheBustCount ?? 0}`);
 		if (s.tokens.usageSemantics === "inclusive-input") cacheBits.push("semantics=inclusive-input-normalized");
 		lines.push(`- **Tokens**: in=${s.tokens.input.toLocaleString()}, out=${s.tokens.output.toLocaleString()}, cacheRead=${s.tokens.cacheRead.toLocaleString()}, cacheWrite=${s.tokens.cacheWrite.toLocaleString()}, ${cacheBits.join(", ")}`);

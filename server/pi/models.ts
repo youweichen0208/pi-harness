@@ -44,13 +44,22 @@ export async function closeModels() {
 	profiles.clear();
 }
 
-export async function loadModels(cwd: string, selection?: Selection, refresh = false) {
-	const profile = piProfile(getAgentDir(), cwd);
+export async function loadModelRuntime(profile: string) {
 	const registry = await sharedModels(profile);
 	const revision = modelRevision(profile);
-	if (refresh || revisions.get(registry) !== revision) {
+	if (revisions.get(registry) !== revision) {
 		await registry.refresh({ allowNetwork: false });
 		revisions.set(registry, revision);
+	}
+	return registry;
+}
+
+export async function loadModels(cwd: string, selection?: Selection, refresh = false) {
+	const profile = piProfile(getAgentDir(), cwd);
+	const registry = refresh ? await sharedModels(profile) : await loadModelRuntime(profile);
+	if (refresh) {
+		await registry.refresh({ allowNetwork: false });
+		revisions.set(registry, modelRevision(profile));
 	}
 	const available = await registry.getAvailable();
 	const models = available.flatMap(item => {

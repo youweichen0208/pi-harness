@@ -16020,8 +16020,6 @@ main.main, .wiki-assistant .main {
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
-.rm-actor-parent-plan { background: var(--accent-soft); color: var(--accent-text); }
-.rm-actor-subagent { background: var(--green-soft); color: var(--green-text); }
 .rm-row-model { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 .rm-row-tokens { color: var(--text-dim); white-space: nowrap; }
 .rm-row-cache { text-align: end; color: var(--text); white-space: nowrap; }

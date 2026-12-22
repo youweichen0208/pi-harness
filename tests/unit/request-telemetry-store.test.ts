@@ -119,7 +119,7 @@ describe("RequestTelemetryStore", () => {
 			{ sessionId: chatId, runtimeId: "real-rt", entryType: "chat" },
 			{
 				...makeDraft({
-					actor: "parent-plan",
+					actor: "unattributed",
 					tools: [{ name: "read", schemaChars: 100 }, { name: "bash", schemaChars: 100 }],
 				}),
 				runtimeId: "forged-rt",

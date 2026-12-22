@@ -30,8 +30,8 @@ export function validModelId(value: unknown): value is string {
 	return typeof value === "string" && !!value.trim() && value.length <= 240 && !/[\x00-\x1f]/.test(value);
 }
 
-/** Pi can also use commands and environment variables. Never evaluate or
- * distribute them when sharing or testing a provider from the settings UI. */
+/** The settings form accepts literal keys only. Saved Pi configuration may
+ * also use environment references and commands, resolved by ModelRuntime. */
 export function literalApiKey(value: unknown): value is string {
 	return typeof value === "string" && !!value.trim() && value.length <= 8192 &&
 		!/[\x00-\x1f\x7f]/.test(value) && !/^[!$]/.test(value.trimStart()) && !/^[A-Z_][A-Z0-9_]*_(KEY|TOKEN|SECRET)$/.test(value);

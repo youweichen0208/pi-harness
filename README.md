@@ -39,7 +39,7 @@ npm start
 
 同一服务商标识仅绑定一个协议和地址。切换协议、服务商或地址后，密钥输入框会清空。给已有服务商添加模型时，留空即可沿用原密钥。如果同一服务商标识已绑定不同的连接配置，请换一个服务商标识。保存后，已有对话仍使用原来的模型。要切换模型，选中需要的模型，再点 **在当前对话使用**。
 
-要检查连通性，点已保存模型或正在填写的模型 ID 旁的 **测试**。每次点击会向这个模型发一条简短请求，可能产生少量费用。成功时显示耗时，失败时提示原因，15 秒后超时。测试不会写入对话或保存配置，保存也不会自动发出测试请求。使用账号登录、命令或环境变量获取凭据的模型，需填写 API 密钥才能测试。
+要检查连通性，点已保存模型或正在填写的模型 ID 旁的 **测试**。每次点击会向这个模型发一条简短请求，可能产生少量费用。成功时显示耗时，失败时提示原因，15 秒后超时。测试不会写入对话或保存配置，保存也不会自动发出测试请求。测试走与聊天一致的 `ModelRuntime`：已保存模型或协议、地址未改且密钥留空的配置会直接使用已保存的登录（含 OAuth）、环境变量或命令凭据；修改了地址的草稿需填写直接 API 密钥，且不会沿用已保存的自定义请求头或兼容参数。
 
 ### 对话、Wiki、SSH 与 Playground 如何使用模型
 
@@ -52,6 +52,8 @@ npm start
 普通对话使用 Pi 的工具和系统提示词。你可以在 Pi 中配置工具、Skills、MCP 和自己的扩展。工作台不再内置规划审批、问卷、任务清单、后台作业或子代理。需要持续运行命令时，可使用项目终端。
 
 升级后，之前折叠的规划与执行记录会分开显示。每份对话沿用 Pi 保存的工具选择，包括只读配置。旧的待审批计划和后台作业不会自动执行。
+
+Web 聊天手动注册了 Pi 的 codemode、tool-search 和 MCP 内置扩展，但未注册 llama.cpp 扩展：SDK 公共入口未导出该扩展工厂，因此 Web 输入框没有 `/llama` 命令或 llama.cpp 模型来源。内置 Pi TUI 运行官方 CLI，自带 `/llama` 与 llama.cpp 支持。
 
 ## 常用命令与 Pi TUI
 
@@ -126,7 +128,7 @@ npm start
 | `<数据目录>/pi/` | 3.x 工作台索引、发送回执、受限助手历史与请求监控 |
 | `~/.omp`、`<数据目录>/omp/` | 2.x 数据。3.x 仅检查目录是否存在，不导入、重写或删除其中的文件 |
 
-升级前先停止旧服务并备份工作台数据和模型目录。切换版本后刷新已打开的浏览器页面。当前协议为 v95，旧页面无法操作新服务。若页面提示版本不符，先保留未发送的文字，再点刷新。
+升级前先停止旧服务并备份工作台数据和模型目录。切换版本后刷新已打开的浏览器页面。当前协议为 v96，旧页面无法操作新服务。若页面提示版本不符，先保留未发送的文字，再点刷新。
 
 要查看旧对话，先退出 3.x 并停止后台服务，再使用原 2.13.2 安装包和原来的数据目录。2.x 看不到新建的 Pi 对话。返回 3.x 时再次停止旧服务，使用相同的 Pi 配置和工作台数据路径即可。不要把新配置路径指向旧目录。
 
@@ -176,11 +178,13 @@ Open **Settings → Model setup** and choose Anthropic Messages, OpenAI Chat Com
 
 Search **Models** by provider or model name. Select a configured model to load its settings without displaying the saved key. To share a Base URL and API key across models, click **Add model**, press Enter for another row or paste IDs separated by commas or line breaks. Saving adds each distinct ID once and preserves existing models and their settings. Leave the key blank to reuse the provider’s current key. If that provider ID already uses another endpoint or API, choose a different provider ID. To switch an existing chat, select a saved model and click **Use in this chat**.
 
-Click **Test** next to a saved or unsaved model ID to send one short request. This may incur a small charge. The result shows latency or an error, with a 15-second timeout. Testing leaves the conversation and saved configuration untouched. Saving never triggers a test. For login, environment or command-based credentials, enter a direct API key to test.
+Click **Test** next to a saved or unsaved model ID to send one short request. This may incur a small charge. The result shows latency or an error, with a 15-second timeout. Testing leaves the conversation and saved configuration untouched. Saving never triggers a test. Tests run through the same `ModelRuntime` as chat: saved models, or unchanged endpoint and protocol with a blank key, use the saved login (including OAuth), environment or command credential. Drafts with an edited endpoint need a literal API key and do not reuse saved custom headers or compatibility settings.
 
 ### Native Pi sessions
 
 Pi manages tool selection, skills, MCP and user extensions. The workbench no longer adds its own plans, questionnaires, task lists, background jobs or subagents. Previously folded planning and execution sessions appear separately. Pi restores each session’s saved tools, including read-only selections.
+
+Web chat registers Pi's codemode, tool-search and MCP built-in extensions, but not llama.cpp: the SDK public entry point does not export that extension factory, so Web has no `/llama` command or llama.cpp model source. The built-in Pi TUI runs the official CLI, which includes `/llama` and llama.cpp support.
 
 Project terminals keep running when you switch chats. To continue in **Pi TUI**, wait for the current turn to finish and dismiss open dialogs. The web interface rereads the transcript on return. Reconnect any SSH node and review desktop permissions for the new runtime.
 
@@ -198,7 +202,7 @@ Set `PI_WEB_PRESERVE_PATH=1` to keep the supplied `PATH` and skip platform-speci
 
 ### Upgrading from 2.x
 
-Read the [3.0.0 breaking changes](.github/release-notes/v3.0.0.md). Stop the running service and back up your profiles before switching. The browser now uses protocol v95. Keep any unsent text and refresh open tabs. Pi reads `~/.pi/agent` by default. Web and desktop use `~/.pi-web` and `~/.pi-web-desktop` respectively. Set `PI_CODING_AGENT_DIR` and `PI_WEB_DATA_DIR` to choose other locations. Workbench records for 3.x live under `<dataDir>/pi/`.
+Read the [3.0.0 breaking changes](.github/release-notes/v3.0.0.md). Stop the running service and back up your profiles before switching. The browser now uses protocol v96. Keep any unsent text and refresh open tabs. Pi reads `~/.pi/agent` by default. Web and desktop use `~/.pi-web` and `~/.pi-web-desktop` respectively. Set `PI_CODING_AGENT_DIR` and `PI_WEB_DATA_DIR` to choose other locations. Workbench records for 3.x live under `<dataDir>/pi/`.
 
 The app checks only whether `~/.omp` or `<dataDir>/omp/` exists. To read your original conversations, stop 3.x and reopen 2.13.2 with its original data directory. Keep the new Pi profile separate. Reopen 3.x with the same Pi and workbench paths to resume your new conversations.
 

@@ -89,7 +89,7 @@ for (const [api, base, suffix] of routes) {
 		const draft = form.locator(".model-id-entry").nth(1);
 		await draft.locator(".model-test-button").click();
 		await draft.locator('.model-test-result[data-state="ok"]', { hasText: /Connected .*\d+ ms/ }).waitFor();
-		const probe = { path: base + suffix, query: "", model: other, authorized: true, streamed: true, prompt: false };
+		const probe = { path: base + suffix, query: api === "anthropic-messages" ? "?beta=true" : "", model: other, authorized: true, streamed: true, prompt: false };
 		assert.deepEqual(requests, [probe]);
 		assert(wire.state.runtime.needsModel);
 		assert(!wire.sent.some(m => m.type === "pi_configure_model" || m.type === "prompt"));

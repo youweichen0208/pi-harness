@@ -4,7 +4,7 @@ pi-harness 是官方 Pi（`@earendil-works/pi-coding-agent`）的 React 工作�
 
 ## 上下文指针（按需读取）
 
-- **架构与升级决策**：[产品范围](docs/adr/001-product.md)、[Worker 与权限](docs/adr/002-runtime.md)、[存储与恢复](docs/adr/003-storage.md)、[协议 v95](docs/adr/004-protocol.md)。
+- **架构与升级决策**：[产品范围](docs/adr/001-product.md)、[Worker 与权限](docs/adr/002-runtime.md)、[存储与恢复](docs/adr/003-storage.md)、[协议 v96](docs/adr/004-protocol.md)。
 
 - **领域术语与界面文案命名**：先读 `GLOSSARY.md` 与 `CONTEXT.md` 中的术语及 `_Avoid_` 禁用词。
 - **桌面打包与三平台发布门禁**：先读 `.github/workflows/release-desktop.yml` 与 `.github/workflows/ci.yml`。
@@ -54,7 +54,7 @@ pi-harness 是官方 Pi（`@earendil-works/pi-coding-agent`）的 React 工作�
 | 改动类型 | 针对性验收（依赖 `dist/` 的用例先 `npm run build`） |
 | --- | --- |
 | Pi SDK / 升级 | `npm run test:pi-contract`（覆盖事件、扩展、`appendEntry` 分支重放、工具防逃逸、`ModelRuntime` 文件锁） |
-| 协议 | `npm run check:protocol` + `node tests/version-handshake-test.mjs` + 94/95 前后端缓存重载验证 |
+| 协议 | `npm run check:protocol` + `node tests/version-handshake-test.mjs` + 95/96 前后端缓存重载验证 |
 | 权限与安全边界 | IPC 伪造身份负面测试 + 受限助手注入用户写扩展与 `mcp.json` 防逃逸测试 |
 | 可靠性与崩溃恢复 | Worker 崩溃注入 + v94 旧库恢复与 PID 复用保护（`node tests/pi-legacy-recovery-test.mjs`） |
 | 发送、重连与终端 | `node tests/prompt-receipts-test.mjs`、`node tests/terminal-workspace-scope-test.mjs` |

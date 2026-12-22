@@ -1555,11 +1555,9 @@ export interface ModelAccount {
 	enabled: boolean;
 }
 
-/** Request Monitor & Harness Sentinel wire types (served via HTTP /api/requests*; WS remains v94). */
+/** Request Monitor wire types (served via HTTP /api/requests*). */
 export type RequestActor =
 	| "parent-normal"
-	| "parent-plan"
-	| "subagent"
 	| "cache-warm"
 	| "compaction"
 	| "branch-summary"
@@ -1641,11 +1639,6 @@ export interface RequestRecord {
 	source: RequestDataSource;
 	actor: RequestActor;
 	actorKey: string;
-	agentId?: string;
-	agentName?: string;
-	role?: string;
-	worktree?: boolean;
-	parentToolCallId?: string;
 	startedAt: number;
 	endedAt?: number;
 	durationMs?: number;
@@ -1731,8 +1724,6 @@ export interface RequestAlert {
 export interface RequestMonitorSummary {
 	totalRequests: number;
 	parentRequests: number;
-	planRequests: number;
-	subagentRequests: number;
 	cacheWarmRequests: number;
 	unattributedRequests: number;
 	httpErrors: number;
@@ -1752,7 +1743,6 @@ export interface RequestMonitorSummary {
 	rawCacheHitRate: number;
 	steadyCacheHitRate: number | null;
 	parentCacheHitRate: number | null;
-	subagentCacheHitRate: number | null;
 	cacheBustCount: number;
 	ttlExpirationCount: number;
 	avgTtftMs: number | null;
