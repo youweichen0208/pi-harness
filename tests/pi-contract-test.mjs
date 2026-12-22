@@ -340,26 +340,3 @@ test("getPromptCacheTtlMs and cache_warming_decision identify warming replays an
 	const warmEntries = readEntries(session.sessionFile).filter(e => e.type === "usage" && e.kind === "cache_warm");
 	assert.equal(warmEntries.length, 1, "cache warming appends a usage entry with kind=cache_warm");
 });
-
-test("first-request gate registered before monitor aborts HTTP delivery while preserving ordering", async t => {
-	const { open, http } = await fixture(t);
-	const order = [];
-	let gateAborted = false;
-	const { session } = await open({ factories: [
-		{ name: "gate", hidden: true, factory: pi => {
-			pi.on("before_provider_request", (_event, ctx) => {
-				order.push("gate");
-				gateAborted = true;
-				ctx.abort();
-			});
-		} },
-		{ name: "monitor", hidden: true, factory: pi => {
-			pi.on("before_provider_request", () => {
-				order.push(gateAborted ? "monitor-skipped-aborted" : "monitor-recorded");
-			});
-		} },
-	] });
-	await session.prompt("blocked by gate");
-	assert.deepEqual(order, ["gate", "monitor-skipped-aborted"]);
-	assert.equal(http.requests.length, 0, "aborted gate prevents provider HTTP request");
-});

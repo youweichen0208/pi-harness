@@ -54,6 +54,22 @@ describe("request-monitor-rules", () => {
 		expect(res.summary.steadyCacheHitRate).toBeGreaterThan(0.88);
 	});
 
+	it("normalizes retired plan and subagent telemetry without dropping historical usage", () => {
+		const legacy = [
+			{ ...makeRecord({ seq: 1, cost: 0.01 }), actor: "parent-plan" },
+			{ ...makeRecord({ seq: 2, cost: 0.02 }), actor: "subagent", actorKey: "subagent:old", agentId: "old-agent", agentName: "scout", role: "worker", worktree: true, parentToolCallId: "old-call" },
+		] as unknown as RequestRecord[];
+		const res = analyzeRequestRecords(legacy);
+		expect(res.records.map(r => r.actor)).toEqual(["unattributed", "unattributed"]);
+		expect(res.summary.parentRequests).toBe(0);
+		expect(res.summary.unattributedRequests).toBe(2);
+		expect(res.summary.cost).toBeCloseTo(0.03, 6);
+		expect(res.summary).not.toHaveProperty("planRequests");
+		expect(res.summary).not.toHaveProperty("subagentRequests");
+		expect(res.summary).not.toHaveProperty("subagentCacheHitRate");
+		expect(JSON.stringify(res.records)).not.toMatch(/old-agent|scout|old-call|worktree/);
+	});
+
 	it("evaluates cache bust vs TTL expiration mutually exclusively, plus prefix/tail/system/tools drift rules", () => {
 		const t0 = 1_700_000_000_000;
 		const res = analyzeRequestRecords([

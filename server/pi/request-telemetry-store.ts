@@ -628,7 +628,7 @@ export class RequestTelemetryStore {
 		}
 
 		// Hybrid merge: combine live/persisted hook records with out-of-loop transcript rows
-		// (compaction, branch-summary, unattributed, pre-hook history, unmatched cache-warms & subagents)
+		// (compaction, branch-summary, unattributed, pre-hook history and unmatched cache-warms)
 		const transcriptSnap = analyzeConversationTranscript({
 			conversationId: opts.conversationId,
 			sessionId: opts.sessionId,
@@ -641,9 +641,8 @@ export class RequestTelemetryStore {
 		});
 
 		const firstParentHookAt = hookRecords
-			.filter(r => r.actor === "parent-normal" || r.actor === "parent-plan" || r.actor === "wiki" || r.actor === "ssh" || r.actor === "playground")
+			.filter(r => r.actor === "parent-normal" || r.actor === "wiki" || r.actor === "ssh" || r.actor === "playground")
 			.reduce((min, r) => Math.min(min, r.startedAt), Infinity);
-		const hookSubagentIds = new Set(hookRecords.filter(r => r.actor === "subagent" && r.agentId).map(r => r.agentId!));
 		const hookWarmTimes = hookRecords.filter(r => r.actor === "cache-warm").map(r => r.startedAt);
 
 		const extraTranscript: RequestRecord[] = [];
@@ -655,10 +654,6 @@ export class RequestTelemetryStore {
 			if (tr.actor === "cache-warm") {
 				const matched = hookWarmTimes.some(t => Math.abs(t - tr.startedAt) <= 15_000);
 				if (!matched) extraTranscript.push(tr);
-				continue;
-			}
-			if (tr.actor === "subagent") {
-				if (!tr.agentId || !hookSubagentIds.has(tr.agentId)) extraTranscript.push(tr);
 				continue;
 			}
 			// Pre-hook historical parent turns from before Phase 1b started capturing this session

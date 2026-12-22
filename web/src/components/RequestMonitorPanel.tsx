@@ -34,8 +34,6 @@ function alertCopyKey(code: RequestAlertCode): { title: string; desc: string; ti
 function actorLabelKey(actor: RequestActor): string {
 	switch (actor) {
 		case "parent-normal": return "rmActorParent";
-		case "parent-plan": return "rmActorPlan";
-		case "subagent": return "rmActorSubagent";
 		case "cache-warm": return "rmActorCacheWarm";
 		case "compaction": return "rmActorCompaction";
 		case "branch-summary": return "rmActorBranchSummary";
@@ -185,7 +183,7 @@ export function RequestMonitorPanel({
 	const visibleRecords = useMemo(() => {
 		const list = snapshot?.records ?? [];
 		return list.filter(rec => {
-			if (filter === "parent") return rec.actor === "parent-normal" || rec.actor === "parent-plan";
+			if (filter === "parent") return rec.actor === "parent-normal";
 			if (filter === "system") return isSystemActor(rec.actor);
 			if (filter === "alerts") return alertSeqMap.has(rec.seq);
 			return true;
@@ -335,9 +333,8 @@ export function RequestMonitorPanel({
 								<span className="rm-kpi-label">{t("rmKpiRequests")}</span>
 								<strong className="rm-kpi-val">{summary.totalRequests}</strong>
 								<span className="rm-kpi-sub">
-									{t(summary.subagentRequests ? "rmKpiReqHistorical" : "rmKpiReqBreakdown", {
+									{t("rmKpiReqBreakdown", {
 										p: summary.parentRequests,
-										s: summary.subagentRequests,
 										sys: summary.cacheWarmRequests + summary.unattributedRequests,
 									})}
 								</span>
@@ -581,12 +578,6 @@ export function RequestMonitorPanel({
 														{selectedRecord.toolsAdded?.length && selectedRecord.toolsRemoved?.length ? " · " : ""}
 														{selectedRecord.toolsRemoved?.length ? `-${selectedRecord.toolsRemoved.join(", -")}` : ""}
 													</dd>
-												</>
-											)}
-											{selectedRecord.agentName && (
-												<>
-													<dt>{t("rmDetailAgent")}</dt>
-													<dd>{selectedRecord.agentName} ({selectedRecord.agentId?.slice(0, 8)}){selectedRecord.role ? ` · ${selectedRecord.role}` : ""}{selectedRecord.worktree ? " · worktree" : ""}</dd>
 												</>
 											)}
 											{selectedRecord.errorMessage && (

@@ -162,7 +162,6 @@ function legacyEstimate(artifactDir) {
 			cacheHitRate: snapshot.summary.cacheHitRate,
 			steadyCacheHitRate: snapshot.summary.steadyCacheHitRate,
 			parentCacheHitRate: snapshot.summary.parentCacheHitRate,
-			subagentCacheHitRate: snapshot.summary.subagentCacheHitRate,
 			cacheBustCount: snapshot.summary.cacheBustCount,
 			p95TtftMs: snapshot.summary.p95TtftMs,
 			alertCounts: snapshot.summary.alertCounts,
